@@ -5,10 +5,10 @@ import { useRouter } from '../context/RouterContext';
 
 const NAV_ITEMS = [
   { label: 'Início', path: '/' },
-  { label: 'Votar (Grupos)', path: '/grupos' },
+  { label: 'Votar', path: '/grupos' },
   { label: 'Mata-Mata', path: '/chaveamento' },
+  { label: 'Inscrição', path: '/inscricao' },
   { label: 'Resultados', path: '/resultados' },
-  { label: 'Regras', path: '/regulamento' },
 ];
 
 interface NavbarProps {
@@ -55,7 +55,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           CAMP JP
         </motion.a>
 
-        {/* Zone 2: Public navigation */}
+        {/* Zone 2: Public navigation (5 focused links) */}
         <nav aria-label="Navegação principal" className="hidden md:flex items-center gap-7">
           {NAV_ITEMS.map((item) => {
             const active = isActive(item.path);
@@ -77,7 +77,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
                     layoutId="nav-active-underline"
                     transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-[21px] h-[1.5px] bg-zinc-100"
+                    className="absolute inset-x-0 -bottom-[21px] h-[2px] bg-amber-400"
                   />
                 )}
               </a>
@@ -122,7 +122,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           transition={{ duration: 0.15 }}
           className="md:hidden border-t border-zinc-800/80 bg-[#0b0b0e] px-4 py-4 space-y-1"
         >
-          {NAV_ITEMS.map((item) => {
+          {[...NAV_ITEMS, { label: 'Regulamento', path: '/regulamento' }].map((item) => {
             const active = isActive(item.path);
             return (
               <button

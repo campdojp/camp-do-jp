@@ -120,6 +120,9 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   totalParticipants: 32,
   regulation: DEFAULT_REGULATION,
   stageHistory: DEFAULT_STAGE_HISTORY,
+  countdownEndsAt: '',
+  countdownLabel: '',
+  registrationOpen: true,
 };
 
 export function buildInitialGroups(): Group[] {

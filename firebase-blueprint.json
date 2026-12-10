@@ -14,6 +14,9 @@
         "totalParticipants": { "type": "number" },
         "regulation": { "type": "object" },
         "stageHistory": { "type": "array" },
+        "countdownEndsAt": { "type": "string", "maxLength": 40 },
+        "countdownLabel": { "type": "string", "maxLength": 80 },
+        "registrationOpen": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -91,19 +94,50 @@
         "updatedAt"
       ]
     },
+    "Registration": {
+      "title": "Registration",
+      "description": "Public championship registration entry submitted with YouTube channel for organizer verification.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "channelUrl": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "channelHandle": { "type": "string", "maxLength": 100 },
+        "contactInfo": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "assignedGroupId": { "type": "string", "maxLength": 32 },
+        "assignedParticipantId": { "type": "string", "maxLength": 64 },
+        "reviewedBy": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "channelUrl",
+        "channelHandle",
+        "contactInfo",
+        "notes",
+        "status",
+        "assignedGroupId",
+        "assignedParticipantId",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "Vote": {
       "title": "Vote",
-      "description": "Persistent vote record keyed by {groupId}_{voterId} to guarantee one vote per voter per group.",
+      "description": "Persistent vote record keyed by {groupId}_{voterId} to guarantee one vote per device per contest.",
       "type": "object",
       "properties": {
         "groupId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "participantId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "voterId": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "challengeProof": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "challengeProof": { "type": "string", "maxLength": 256 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["groupId", "participantId", "voterId", "challengeProof", "createdAt", "updatedAt"]
+      "required": ["groupId", "participantId", "voterId", "createdAt", "updatedAt"]
     },
     "VoterReceipt": {
       "title": "VoterReceipt",
@@ -191,6 +225,10 @@
     "/participants/{participantId}": {
       "schema": { "$ref": "#/entities/Participant" },
       "description": "32 video editing competitors linked to groups."
+    },
+    "/registrations/{regId}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Public competitor registration queue readable and reviewable only by admins."
     },
     "/votes/{voteId}": {
       "schema": { "$ref": "#/entities/Vote" },

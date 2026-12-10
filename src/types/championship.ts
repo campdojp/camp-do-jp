@@ -1,6 +1,22 @@
 export type ChampionshipStatus = 'draft' | 'open' | 'evaluating' | 'finished';
 export type VotingStatus = 'scheduled' | 'open' | 'closed';
 export type KnockoutStage = 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
+export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface RegistrationRecord {
+  id: string;
+  name: string;
+  channelUrl: string;
+  channelHandle: string;
+  contactInfo: string;
+  notes: string;
+  status: RegistrationStatus;
+  assignedGroupId: string;
+  assignedParticipantId: string;
+  reviewedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface ContestTarget {
   id: string;
@@ -41,6 +57,9 @@ export interface ChampionshipConfig {
   totalParticipants: number;
   regulation: RegulationSections;
   stageHistory: StageRecord[];
+  countdownEndsAt?: string;
+  countdownLabel?: string;
+  registrationOpen?: boolean;
   updatedAt?: unknown;
 }
 
@@ -108,7 +127,7 @@ export interface VoteRecord {
   groupId: string;
   participantId: string;
   voterId: string;
-  challengeProof: string;
+  challengeProof?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

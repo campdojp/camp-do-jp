@@ -1,60 +1,75 @@
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
 import type { ContestTarget, VoterReceipt } from '../types/championship';
+import { getVotingStatusInfo } from '../utils/votingRules';
 
 export interface VoterSession {
   voterId: string;
-  sessionToken: string;
 }
 
-export interface VotingChallenge {
-  nonce: string;
-  voterId: string;
-  expiresInSeconds: number;
-  challengeToken?: string;
+const DEVICE_ID_STORAGE_KEY = 'campjp_device_id_v2';
+const DEVICE_ID_COOKIE_KEY = 'campjp_device_id';
+let cachedVoterId: string | null = null;
+
+function generateDeviceVoterId(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `v_${hex}`;
 }
 
-const VOTER_TOKEN_STORAGE_KEY = 'campjp_voter_token_v1';
-let cachedSession: VoterSession | null = null;
-
-function readStoredToken(): string | null {
+function readCookieDeviceId(): string | null {
   try {
-    return window.localStorage.getItem(VOTER_TOKEN_STORAGE_KEY);
+    const match = document.cookie
+      .split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith(`${DEVICE_ID_COOKIE_KEY}=`));
+    if (!match) return null;
+    const raw = decodeURIComponent(match.slice(DEVICE_ID_COOKIE_KEY.length + 1));
+    return /^v_[a-f0-9]{16,40}$/i.test(raw) ? raw : null;
   } catch {
     return null;
   }
 }
 
-function saveStoredToken(token: string) {
+function persistDeviceId(voterId: string): void {
   try {
-    window.localStorage.setItem(VOTER_TOKEN_STORAGE_KEY, token);
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, voterId);
   } catch {
-    // Ignore storage restrictions
+    // Ignore storage quota / privacy mode
+  }
+  try {
+    document.cookie = `${DEVICE_ID_COOKIE_KEY}=${encodeURIComponent(voterId)}; Path=/; Max-Age=31536000; SameSite=Lax`;
+  } catch {
+    // Ignore cookie restrictions
   }
 }
 
-export async function getOrInitVoterSession(): Promise<VoterSession> {
-  if (cachedSession) return cachedSession;
-  const storedToken = readStoredToken();
-  const headers: Record<string, string> = {};
-  if (storedToken) {
-    headers['x-voter-token'] = storedToken;
+export function getDeviceVoterIdSync(): string {
+  if (cachedVoterId) return cachedVoterId;
+
+  let existing: string | null = null;
+  try {
+    const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (stored && /^v_[a-f0-9]{16,40}$/i.test(stored)) {
+      existing = stored;
+    }
+  } catch {
+    // Ignore
   }
 
-  const res = await fetch('/api/voter/session', {
-    method: 'GET',
-    credentials: 'include',
-    headers,
-  });
-  if (!res.ok) {
-    throw new Error('Não foi possível inicializar a identificação do dispositivo.');
+  if (!existing) {
+    existing = readCookieDeviceId();
   }
-  const data = (await res.json()) as VoterSession;
-  cachedSession = data;
-  if (data.sessionToken) {
-    saveStoredToken(data.sessionToken);
-  }
-  return data;
+
+  const finalId = existing || generateDeviceVoterId();
+  cachedVoterId = finalId;
+  persistDeviceId(finalId);
+  return finalId;
+}
+
+export async function getOrInitVoterSession(): Promise<VoterSession> {
+  return { voterId: getDeviceVoterIdSync() };
 }
 
 export async function fetchVoterReceipt(
@@ -74,58 +89,23 @@ export async function fetchVoterReceipt(
   }
 }
 
-export async function requestChallenge(
-  contestId: string,
-  sessionToken: string,
-): Promise<VotingChallenge> {
-  const res = await fetch('/api/voting/challenge', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ groupId: contestId, sessionToken }),
-  });
-  const payload = await res.json();
-  if (!res.ok) {
-    throw new Error(payload.error || 'Não foi possível preparar a confirmação do voto.');
-  }
-  return payload as VotingChallenge;
-}
-
-export async function submitVerifiedVote(params: {
+export async function submitDirectVote(params: {
   contest: ContestTarget;
   participantId: string;
   session: VoterSession | null;
   isUpdate: boolean;
 }): Promise<VoterReceipt> {
   const { contest, participantId, isUpdate } = params;
-  const activeSession = params.session || (await getOrInitVoterSession());
-  const challenge = await requestChallenge(contest.id, activeSession.sessionToken);
-
-  const verifyRes = await fetch('/api/voting/verify', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      nonce: challenge.nonce,
-      challengeToken: challenge.challengeToken,
-      groupId: contest.id,
-      participantId,
-      sessionToken: activeSession.sessionToken,
-      votingOpensAt: contest.votingOpensAt,
-      votingClosesAt: contest.votingClosesAt,
-    }),
-  });
-
-  const verifyPayload = await verifyRes.json();
-  if (!verifyRes.ok) {
-    throw new Error(verifyPayload.error || 'Não foi possível validar seu voto no servidor.');
+  const statusInfo = getVotingStatusInfo(contest);
+  if (statusInfo.effectiveStatus !== 'open') {
+    throw new Error(
+      statusInfo.effectiveStatus === 'scheduled'
+        ? 'A votação para este confronto ainda não foi aberta.'
+        : 'A votação para este confronto já foi encerrada.',
+    );
   }
 
-  const { voterId, challengeProof } = verifyPayload as {
-    voterId: string;
-    challengeProof: string;
-  };
-
+  const voterId = params.session?.voterId || getDeviceVoterIdSync();
   const docId = `${contest.id}_${voterId}`;
   const voteRef = doc(db, 'votes', docId);
   const receiptRef = doc(db, 'voterReceipts', docId);
@@ -134,7 +114,6 @@ export async function submitVerifiedVote(params: {
   if (isUpdate) {
     batch.update(voteRef, {
       participantId,
-      challengeProof,
       updatedAt: serverTimestamp(),
     });
     batch.update(receiptRef, {
@@ -146,7 +125,6 @@ export async function submitVerifiedVote(params: {
       groupId: contest.id,
       participantId,
       voterId,
-      challengeProof,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -166,7 +144,7 @@ export async function submitVerifiedVote(params: {
       throw new Error(
         isUpdate
           ? 'A alteração de voto não está habilitada ou este confronto foi encerrado.'
-          : 'Este dispositivo já registrou seu voto único neste confronto ou a votação foi encerrada.',
+          : 'Este dispositivo já registrou seu voto neste confronto ou a votação foi encerrada.',
       );
     }
     handleFirestoreError(error, OperationType.WRITE, `votes/${docId}`);

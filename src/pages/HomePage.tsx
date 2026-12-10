@@ -1,22 +1,32 @@
-import { ArrowRight, CheckCircle2, Play, Vote, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Film, Play, Trophy, Vote, X } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { useRouter } from '../context/RouterContext';
-import type { ChampionshipConfig, Group, Participant } from '../types/championship';
+import { fetchVoterReceipt, getDeviceVoterIdSync } from '../services/votingService';
+import type { ChampionshipConfig, Group, Matchup, Participant } from '../types/championship';
 import { getChampionshipStatusLabel, getVotingStatusInfo } from '../utils/votingRules';
 
 interface HomePageProps {
   config: ChampionshipConfig;
   groups: Group[];
+  matchups: Matchup[];
   participants: Participant[];
   isPreviewDemo: boolean;
 }
 
-export function HomePage({ config, groups, participants, isPreviewDemo }: HomePageProps) {
+export function HomePage({
+  config,
+  groups,
+  matchups,
+  participants,
+  isPreviewDemo,
+}: HomePageProps) {
   const { navigate } = useRouter();
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
+  const [votedGroupIds, setVotedGroupIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!theaterParticipant) return;
@@ -27,11 +37,44 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
     return () => window.removeEventListener('keydown', onKey);
   }, [theaterParticipant]);
 
+  useEffect(() => {
+    let active = true;
+    async function checkReceipts() {
+      if (isPreviewDemo || groups.length === 0) return;
+      const voterId = getDeviceVoterIdSync();
+      const entries = await Promise.all(
+        groups.map(async (g) => {
+          const receipt = await fetchVoterReceipt(g.id, voterId);
+          return [g.id, Boolean(receipt)] as const;
+        }),
+      );
+      if (!active) return;
+      const next: Record<string, boolean> = {};
+      for (const [gid, ok] of entries) next[gid] = ok;
+      setVotedGroupIds(next);
+    }
+    void checkReceipts();
+    return () => {
+      active = false;
+    };
+  }, [groups, isPreviewDemo]);
+
+  const countdown = useMemo(
+    () => resolveActiveCountdown(config, groups, matchups),
+    [config, groups, matchups],
+  );
+
   const openGroups = groups.filter(
     (g) => getVotingStatusInfo(g).effectiveStatus === 'open',
   );
   const publishedCount = groups.filter((g) => g.resultsPublished).length;
+  const votedCount = Object.values(votedGroupIds).filter(Boolean).length;
   const activeParticipantCount = participants.length || config.totalParticipants;
+
+  const finalMatchup = matchups.find((m) => m.stage === 'final');
+  const champion = finalMatchup?.winnerId
+    ? participants.find((p) => p.id === finalMatchup.winnerId)
+    : undefined;
 
   return (
     <motion.div
@@ -59,75 +102,167 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
         </div>
       )}
 
-      {/* Editorial Hero */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-14 space-y-10">
-        <div className="max-w-3xl space-y-6">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-            <span className="text-zinc-200 font-medium">{config.organizer}</span>
-            <span aria-hidden="true">·</span>
-            <span>{config.edition}</span>
-            <span aria-hidden="true">·</span>
-            <span>{getChampionshipStatusLabel(config.status)}</span>
+      {/* 2-Column Asymmetric Broadcast Hero + Live Countdown Deck */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-14 space-y-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* Left Hero Copy */}
+          <div className="lg:col-span-7 flex flex-col justify-between space-y-6 pr-0 lg:pr-4">
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center gap-2.5 text-xs text-zinc-400">
+                <span className="text-amber-400 font-medium">{config.organizer}</span>
+                <span aria-hidden="true" className="text-zinc-700">
+                  ·
+                </span>
+                <span>{config.edition}</span>
+                <span aria-hidden="true" className="text-zinc-700">
+                  ·
+                </span>
+                <span className="text-zinc-200">{getChampionshipStatusLabel(config.status)}</span>
+              </div>
+
+              <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.5rem] font-extrabold tracking-tight text-white text-balance leading-[1.03]">
+                {config.title} — Campeonato Oficial de Edição
+              </h1>
+
+              <p className="text-sm sm:text-base text-zinc-400 leading-relaxed max-w-xl">
+                Escolha o grupo abaixo, assista às edições direto pelo player e registre seu voto
+                em 1 clique — 1 voto por dispositivo em cada chave e confronto do mata-mata.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => navigate('/grupos')}
+                className="inline-flex items-center gap-2.5 px-6 py-3 text-sm font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm transition-colors duration-150 whitespace-nowrap"
+              >
+                <Vote className="w-4 h-4" />
+                <span>Escolher Grupo para Votar</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              {config.registrationOpen !== false && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/inscricao')}
+                  className="px-5 py-3 text-sm font-semibold text-zinc-950 bg-amber-400 hover:bg-amber-300 rounded-sm transition-colors whitespace-nowrap"
+                >
+                  Inscrever meu Canal
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => navigate('/chaveamento')}
+                className="px-5 py-3 text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm transition-colors whitespace-nowrap"
+              >
+                Chaveamento (1º × 2º)
+              </button>
+            </div>
           </div>
 
-          <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-white text-balance leading-[1.08]">
-            {config.title} — Campeonato Oficial de Edição
-          </h1>
+          {/* Right Live Broadcast Countdown & Match Progress Deck */}
+          <div className="lg:col-span-5">
+            <div className="h-full border border-zinc-800/90 bg-[#0b0b0e] rounded-sm p-6 flex flex-col justify-between gap-6">
+              <div className="space-y-1.5 border-b border-zinc-800/80 pb-4">
+                <div className="flex items-center justify-between text-[11px] font-mono-tabular text-zinc-500">
+                  <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                    <Film className="w-3.5 h-3.5 text-amber-400" />
+                    <span>CRONÔMETRO OFICIAL</span>
+                  </span>
+                  <span>@JPEdits00</span>
+                </div>
+                <p className="text-xs text-zinc-400">
+                  {countdown.phase === 'until_start'
+                    ? 'Contagem regressiva até o início oficial da votação'
+                    : 'Tempo restante da rodada atual de votação'}
+                </p>
+              </div>
 
-          <p className="text-sm sm:text-base text-zinc-400 leading-relaxed max-w-2xl">
-            Escolha qualquer grupo abaixo para ver os participantes, assistir às edições e registrar
-            seu voto. Regra oficial: 1 voto por dispositivo em cada grupo e em cada confronto do
-            mata-mata.
-          </p>
+              <CountdownTimer
+                targetIso={countdown.targetIso}
+                label={countdown.label}
+                phase={countdown.phase}
+                variant="hero"
+                subtitle={
+                  countdown.isDefaultCycle
+                    ? 'Contagem regressiva automática da rodada (ajustável no painel Admin).'
+                    : undefined
+                }
+              />
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => navigate('/grupos')}
-              className="inline-flex items-center gap-2.5 px-6 py-3 text-sm font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm transition-colors duration-150 whitespace-nowrap"
-            >
-              <Vote className="w-4 h-4" />
-              <span>Escolher Grupo para Votar</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate('/chaveamento')}
-              className="px-5 py-3 text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm transition-colors whitespace-nowrap"
-            >
-              Ver Chaveamento (Oitavas → Final)
-            </button>
+              <div className="grid grid-cols-3 border-t border-zinc-800/80 pt-4 text-xs gap-3">
+                <div>
+                  <p className="text-zinc-500">Grupos abertos</p>
+                  <p className="font-mono-tabular text-base font-semibold text-white mt-0.5">
+                    {openGroups.length}/{groups.length}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-zinc-500">Seus votos</p>
+                  <p className="font-mono-tabular text-base font-semibold text-amber-400 mt-0.5">
+                    {votedCount}/{groups.length}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-zinc-500">Competidores</p>
+                  <p className="font-mono-tabular text-base font-semibold text-white mt-0.5">
+                    {activeParticipantCount}
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* 3-Step Flow */}
+        {champion && (
+          <div className="border border-amber-500/40 bg-[#0b0b0e] px-6 py-4 rounded-sm flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
+              <div>
+                <p className="text-[11px] font-mono-tabular text-amber-400">
+                  CAMPEÃO OFICIAL · {config.title}
+                </p>
+                <p className="font-display text-lg font-bold text-white">{champion.name}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/chaveamento')}
+              className="px-4 py-2 text-xs font-medium text-zinc-100 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+            >
+              Ver Chaveamento Completo →
+            </button>
+          </div>
+        )}
+
+        {/* Full-Width 3-Step Flow Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 border border-zinc-800/80 bg-[#0b0b0e] rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 text-xs">
-          <div className="p-5 space-y-1">
-            <p className="font-mono-tabular text-zinc-500">01. Escolha o grupo</p>
-            <p className="font-display text-sm font-semibold text-white">Prévia dos competidores</p>
-            <p className="text-zinc-400">
-              Veja quem está em cada um dos 8 grupos (A–H) antes mesmo de entrar na chave.
+          <div className="p-5 space-y-1.5">
+            <p className="font-mono-tabular text-amber-400/90">01. Escolha o grupo</p>
+            <p className="font-display text-sm font-semibold text-white">Prévia dos participantes</p>
+            <p className="text-zinc-400 leading-relaxed">
+              Veja os 4 editores de cada chave (A–H) e assista às prévias antes de votar.
             </p>
           </div>
-          <div className="p-5 space-y-1">
-            <p className="font-mono-tabular text-zinc-500">02. Assista e vote</p>
+          <div className="p-5 space-y-1.5">
+            <p className="font-mono-tabular text-amber-400/90">02. Vote em 1 clique</p>
             <p className="font-display text-sm font-semibold text-white">1 voto por dispositivo</p>
-            <p className="text-zinc-400">
-              Todos os grupos abrem juntos. Você vota em 1 editor por grupo com confirmação direta.
+            <p className="text-zinc-400 leading-relaxed">
+              Sem barreiras ou desafios. Todos os 8 grupos ficam abertos simultaneamente.
             </p>
           </div>
-          <div className="p-5 space-y-1">
-            <p className="font-mono-tabular text-zinc-500">03. Chaveamento eliminatório</p>
+          <div className="p-5 space-y-1.5">
+            <p className="font-mono-tabular text-amber-400/90">03. Mata-mata cruzado</p>
             <p className="font-display text-sm font-semibold text-white">1º vs 2º até a Final</p>
-            <p className="text-zinc-400">
-              Os 2 melhores de cada grupo avançam para Oitavas, Quartas, Semifinais e Grande Final.
+            <p className="text-zinc-400 leading-relaxed">
+              Os 2 primeiros de cada grupo avançam para Oitavas, Quartas, Semis e Final.
             </p>
           </div>
         </div>
       </section>
 
-      {/* Group Selection Grid with Rich Competitor Previews */}
+      {/* Group Selection Grid with Competitor Previews & Vote Tracking */}
       <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-zinc-800/80 pb-4">
           <div>
@@ -135,14 +270,14 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
               {openGroups.length} de {groups.length} grupos abertos · {activeParticipantCount}{' '}
               participantes
             </p>
-            <h2 className="font-display text-2xl font-semibold text-white">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
               Escolha um grupo e veja quem participa
             </h2>
           </div>
           <button
             type="button"
             onClick={() => navigate('/grupos')}
-            className="inline-flex items-center gap-2 text-xs font-medium text-zinc-200 hover:text-white transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 text-xs font-medium text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
           >
             <span>Votar em todos na mesma tela</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -153,6 +288,7 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
           {groups.map((group, idx) => {
             const status = getVotingStatusInfo(group);
             const isOpen = status.effectiveStatus === 'open' && !isPreviewDemo;
+            const hasVoted = Boolean(votedGroupIds[group.id]);
             const groupMembers = participants
               .filter((p) => p.groupId === group.id)
               .sort((a, b) => a.slotOrder - b.slotOrder);
@@ -163,18 +299,29 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.18, delay: Math.min(idx * 0.03, 0.2) }}
-                className="border border-zinc-800/80 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm flex flex-col justify-between transition-colors"
+                className={`border bg-[#0b0b0e] rounded-sm flex flex-col justify-between transition-colors ${
+                  hasVoted
+                    ? 'border-amber-500/45 hover:border-amber-400/70'
+                    : 'border-zinc-800/80 hover:border-zinc-600'
+                }`}
               >
                 <div className="p-5 space-y-4">
                   <div className="flex items-center justify-between border-b border-zinc-800/70 pb-3">
-                    <h3 className="font-display text-lg font-semibold text-white">{group.name}</h3>
-                    <span
-                      className={`text-[11px] font-mono-tabular ${
-                        isOpen ? 'text-zinc-100 font-medium' : 'text-zinc-500'
-                      }`}
-                    >
-                      {isPreviewDemo ? 'Em preparação' : status.label}
-                    </span>
+                    <h3 className="font-display text-lg font-bold text-white">{group.name}</h3>
+                    {hasVoted ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-400">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Votado</span>
+                      </span>
+                    ) : (
+                      <span
+                        className={`text-[11px] font-mono-tabular ${
+                          isOpen ? 'text-zinc-200 font-medium' : 'text-zinc-500'
+                        }`}
+                      >
+                        {isPreviewDemo ? 'Em preparação' : status.label}
+                      </span>
+                    )}
                   </div>
 
                   <div className="space-y-2.5">
@@ -191,7 +338,7 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
                                 name={member.name}
                                 channelName={channelTitle}
                                 avatarUrl={member.avatarUrl}
-                                sizeClass="w-7 h-7"
+                                sizeClass="w-8 h-8"
                               />
                               <div className="min-w-0">
                                 <p className="text-zinc-100 font-medium truncate">
@@ -214,7 +361,7 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
                                 <Play className="w-3 h-3" />
                               </button>
                             ) : member.qualified ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                              <CheckCircle2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                             ) : null}
                           </div>
                         );
@@ -230,7 +377,13 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
                   onClick={() => navigate(`/grupos/${group.id}`)}
                   className="w-full px-5 py-3 border-t border-zinc-800/80 bg-[#08080a] hover:bg-[#121216] text-xs font-semibold text-zinc-100 flex items-center justify-between transition-colors"
                 >
-                  <span>{isOpen ? `Entrar e votar no ${group.name}` : `Abrir ${group.name}`}</span>
+                  <span>
+                    {hasVoted
+                      ? `Ver ${group.name}`
+                      : isOpen
+                        ? `Entrar e votar no ${group.name}`
+                        : `Abrir ${group.name}`}
+                  </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </motion.div>
@@ -247,14 +400,14 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
               <p className="text-xs text-zinc-500 mb-1">
                 {publishedCount}/{groups.length} grupos apurados · 1 voto por dispositivo
               </p>
-              <h2 className="font-display text-xl font-semibold text-white">
+              <h2 className="font-display text-xl font-bold text-white">
                 Fases do Campeonato
               </h2>
             </div>
             <button
               type="button"
               onClick={() => navigate('/chaveamento')}
-              className="text-xs font-medium text-zinc-200 hover:text-white transition-colors whitespace-nowrap"
+              className="text-xs font-medium text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
             >
               Abrir Chaveamento do Mata-Mata →
             </button>
@@ -274,7 +427,7 @@ export function HomePage({ config, groups, participants, isPreviewDemo }: HomePa
                   <span className="font-mono-tabular">
                     0{idx + 1}. {stage.dateLabel}
                   </span>
-                  <span className={stage.status === 'active' ? 'text-zinc-200 font-medium' : ''}>
+                  <span className={stage.status === 'active' ? 'text-amber-400 font-medium' : ''}>
                     {stage.status === 'active'
                       ? 'Ativa'
                       : stage.status === 'completed'

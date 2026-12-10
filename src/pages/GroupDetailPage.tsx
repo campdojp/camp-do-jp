@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
+import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
@@ -21,11 +22,18 @@ import {
   getOrInitVoterSession,
   type VoterSession,
 } from '../services/votingService';
-import type { Group, Participant, PublishedResult, VoterReceipt } from '../types/championship';
+import type {
+  ChampionshipConfig,
+  Group,
+  Participant,
+  PublishedResult,
+  VoterReceipt,
+} from '../types/championship';
 import { formatDateTimeBR, getVotingStatusInfo } from '../utils/votingRules';
 
 interface GroupDetailPageProps {
   groupId: string;
+  config: ChampionshipConfig;
   groups: Group[];
   participants: Participant[];
   publishedResults: PublishedResult[];
@@ -34,6 +42,7 @@ interface GroupDetailPageProps {
 
 export function GroupDetailPage({
   groupId,
+  config,
   groups,
   participants,
   publishedResults,
@@ -165,22 +174,59 @@ export function GroupDetailPage({
             </p>
           </div>
 
-          <div className="border border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 rounded-sm text-xs space-y-1">
-            <p className="text-zinc-400">
-              Janela:{' '}
-              <span className="text-zinc-200">
-                {group.votingOpensAt ? formatDateTimeBR(group.votingOpensAt) : 'Abertura manual'}
-              </span>
-              {' — '}
-              <span className="text-zinc-200">
-                {group.votingClosesAt ? formatDateTimeBR(group.votingClosesAt) : 'Sem prazo fixado'}
-              </span>
-            </p>
-            <p className="text-zinc-500">
-              {group.allowVoteChange
-                ? '1 voto por dispositivo · Alteração liberada enquanto estiver aberto'
-                : 'Regra oficial: 1 voto por dispositivo neste grupo'}
-            </p>
+          <div className="space-y-2.5 self-start lg:self-end">
+            <div className="flex justify-start lg:justify-end">
+              {(() => {
+                const nowMs = Date.now();
+                const opensMs = group.votingOpensAt ? Date.parse(group.votingOpensAt) : 0;
+                if (group.votingStatus !== 'closed' && !Number.isNaN(opensMs) && opensMs > nowMs) {
+                  return (
+                    <CountdownTimer
+                      targetIso={group.votingOpensAt}
+                      label={`Início · ${group.name}`}
+                      phase="until_start"
+                      variant="inline"
+                    />
+                  );
+                }
+                if (group.votingClosesAt) {
+                  return (
+                    <CountdownTimer
+                      targetIso={group.votingClosesAt}
+                      label={`Encerramento · ${group.name}`}
+                      phase="until_end"
+                      variant="inline"
+                    />
+                  );
+                }
+                const activeTimer = resolveActiveCountdown(config, groups, []);
+                return (
+                  <CountdownTimer
+                    targetIso={activeTimer.targetIso}
+                    label={activeTimer.label}
+                    phase={activeTimer.phase}
+                    variant="inline"
+                  />
+                );
+              })()}
+            </div>
+            <div className="border border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 rounded-sm text-xs space-y-1">
+              <p className="text-zinc-400">
+                Janela:{' '}
+                <span className="text-zinc-200">
+                  {group.votingOpensAt ? formatDateTimeBR(group.votingOpensAt) : 'Abertura manual'}
+                </span>
+                {' — '}
+                <span className="text-zinc-200">
+                  {group.votingClosesAt ? formatDateTimeBR(group.votingClosesAt) : 'Sem prazo fixado'}
+                </span>
+              </p>
+              <p className="text-zinc-500">
+                {group.allowVoteChange
+                  ? '1 voto por dispositivo · Alteração liberada enquanto estiver aberto'
+                  : 'Regra oficial: 1 voto por dispositivo neste grupo'}
+              </p>
+            </div>
           </div>
         </div>
       </div>

@@ -52,6 +52,13 @@ export function Footer({ onSecretTrigger }: FooterProps) {
           </button>
           <button
             type="button"
+            onClick={() => navigate('/inscricao')}
+            className="hover:text-zinc-200 transition-colors whitespace-nowrap"
+          >
+            Inscrição
+          </button>
+          <button
+            type="button"
             onClick={() => navigate('/resultados')}
             className="hover:text-zinc-200 transition-colors whitespace-nowrap"
           >

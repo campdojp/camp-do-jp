@@ -159,6 +159,9 @@ export async function saveChampionshipConfig(config: ChampionshipConfig): Promis
       disqualificationRules: config.regulation.disqualificationRules.slice(0, 5000),
     },
     stageHistory: config.stageHistory.slice(0, 20),
+    countdownEndsAt: (config.countdownEndsAt || '').trim().slice(0, 40),
+    countdownLabel: (config.countdownLabel || '').trim().slice(0, 80),
+    registrationOpen: config.registrationOpen !== false,
     updatedAt: serverTimestamp(),
   };
 
@@ -364,6 +367,35 @@ export async function bulkUpdateGroupsVotingStatus(
   for (const g of groups) {
     batch.update(doc(db, 'groups', g.id), {
       votingStatus,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'groups/*');
+  }
+}
+
+export async function bulkUpdateAllGroupsSchedule(
+  groups: Group[],
+  schedule: {
+    votingStatus: VotingStatus;
+    votingOpensAt: string;
+    votingClosesAt: string;
+    allowVoteChange: boolean;
+  },
+): Promise<void> {
+  if (groups.length === 0) return;
+  const batch = writeBatch(db);
+  const cleanOpensAt = (schedule.votingOpensAt || '').slice(0, 40);
+  const cleanClosesAt = (schedule.votingClosesAt || '').slice(0, 40);
+  for (const g of groups) {
+    batch.update(doc(db, 'groups', g.id), {
+      votingStatus: schedule.votingStatus,
+      votingOpensAt: cleanOpensAt,
+      votingClosesAt: cleanClosesAt,
+      allowVoteChange: Boolean(schedule.allowVoteChange),
       updatedAt: serverTimestamp(),
     });
   }

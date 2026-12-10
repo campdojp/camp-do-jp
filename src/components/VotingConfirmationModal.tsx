@@ -1,6 +1,6 @@
-import { AlertCircle, CheckCircle2, ShieldCheck, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Vote, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { submitVerifiedVote, type VoterSession } from '../services/votingService';
+import { submitDirectVote, type VoterSession } from '../services/votingService';
 import type { ContestTarget, Participant, VoterReceipt } from '../types/championship';
 import { ParticipantAvatar } from './ParticipantAvatar';
 
@@ -50,7 +50,7 @@ export function VotingConfirmationModal({
     setSubmitting(true);
     setError(null);
     try {
-      const receipt = await submitVerifiedVote({
+      const receipt = await submitDirectVote({
         contest,
         participantId: participant.id,
         session,
@@ -74,7 +74,7 @@ export function VotingConfirmationModal({
       <div className="w-full max-w-md border border-zinc-800 bg-[#0b0b0e] rounded-sm shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800">
           <div className="flex items-center gap-2 text-xs text-zinc-400">
-            <ShieldCheck className="w-4 h-4 text-zinc-300" />
+            <Vote className="w-4 h-4 text-zinc-300" />
             <span>{contest.name}</span>
           </div>
           <button

@@ -52,13 +52,12 @@ export function RegulationPage({ config }: RegulationPageProps) {
 
       <div className="border border-zinc-800/80 bg-[#0b0b0e] p-6 rounded-sm space-y-2 text-xs text-zinc-400 leading-relaxed">
         <p className="font-medium text-zinc-200">
-          Nota técnica sobre integridade e 1 voto por dispositivo
+          Registro oficial e 1 voto por dispositivo
         </p>
         <p>
-          A votação pública combina identificação de dispositivo assinada no servidor, validação de
-          origem, limitação de requisições e chave única por grupo ou confronto no banco de dados.
-          Esse modelo garante 1 voto por dispositivo sem barreiras desnecessárias, reduzindo votos
-          duplicados e tentativas de automação.
+          Cada dispositivo recebe um identificador único e registra no máximo 1 voto por grupo ou
+          confronto eliminatório diretamente no banco de dados oficial do campeonato, mantendo as
+          parciais protegidas até a publicação pela organização.
         </p>
       </div>
     </motion.div>

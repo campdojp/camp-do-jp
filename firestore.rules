@@ -82,7 +82,8 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'title', 'organizer', 'edition', 'description', 'status',
-        'totalGroups', 'totalParticipants', 'regulation', 'stageHistory', 'updatedAt'
+        'totalGroups', 'totalParticipants', 'regulation', 'stageHistory',
+        'countdownEndsAt', 'countdownLabel', 'registrationOpen', 'updatedAt'
       ])
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
       && data.organizer is string && data.organizer.size() >= 1 && data.organizer.size() <= 80
@@ -109,6 +110,9 @@ service cloud.firestore {
       && data.regulation.schedule is string && data.regulation.schedule.size() <= 5000
       && data.regulation.disqualificationRules is string && data.regulation.disqualificationRules.size() <= 5000
       && data.stageHistory is list && data.stageHistory.size() <= 20
+      && (!('countdownEndsAt' in data) || (data.countdownEndsAt is string && data.countdownEndsAt.size() <= 40))
+      && (!('countdownLabel' in data) || (data.countdownLabel is string && data.countdownLabel.size() <= 80))
+      && (!('registrationOpen' in data) || data.registrationOpen is bool)
       && data.updatedAt is timestamp;
     }
 
@@ -186,7 +190,7 @@ service cloud.firestore {
 
     function isValidVote(data) {
       return data.keys().hasAll([
-        'groupId', 'participantId', 'voterId', 'challengeProof', 'createdAt', 'updatedAt'
+        'groupId', 'participantId', 'voterId', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'groupId', 'participantId', 'voterId', 'challengeProof', 'createdAt', 'updatedAt'
@@ -194,7 +198,7 @@ service cloud.firestore {
       && isValidId(data.groupId)
       && isValidId(data.participantId)
       && data.voterId is string && data.voterId.size() >= 12 && data.voterId.size() <= 64 && data.voterId.matches('^[a-zA-Z0-9_\\-]+$')
-      && data.challengeProof is string && data.challengeProof.size() >= 16 && data.challengeProof.size() <= 256
+      && (!('challengeProof' in data) || (data.challengeProof is string && data.challengeProof.size() <= 256))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -225,6 +229,36 @@ service cloud.firestore {
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
       && data.role in ['super_admin', 'admin']
       && data.createdAt is timestamp;
+    }
+
+    function isValidRegistration(data) {
+      return data.keys().hasAll([
+        'name', 'channelUrl', 'channelHandle', 'contactInfo', 'notes',
+        'status', 'assignedGroupId', 'assignedParticipantId', 'reviewedBy',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name', 'channelUrl', 'channelHandle', 'contactInfo', 'notes',
+        'status', 'assignedGroupId', 'assignedParticipantId', 'reviewedBy',
+        'createdAt', 'updatedAt'
+      ])
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && data.channelUrl is string && data.channelUrl.size() >= 5 && data.channelUrl.size() <= 500
+      && data.channelHandle is string && data.channelHandle.size() <= 100
+      && data.contactInfo is string && data.contactInfo.size() <= 120
+      && data.notes is string && data.notes.size() <= 400
+      && data.status in ['pending', 'approved', 'rejected']
+      && data.assignedGroupId is string && data.assignedGroupId.size() <= 32
+      && data.assignedParticipantId is string && data.assignedParticipantId.size() <= 64
+      && data.reviewedBy is string && data.reviewedBy.size() <= 200
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isRegistrationOpenInConfig() {
+      return !exists(/databases/$(database)/documents/championshipConfig/main)
+        || !('registrationOpen' in get(/databases/$(database)/documents/championshipConfig/main).data)
+        || get(/databases/$(database)/documents/championshipConfig/main).data.registrationOpen == true;
     }
 
     // Collection match blocks
@@ -258,6 +292,24 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/groups/$(incoming().groupId));
       allow delete: if isAdmin() && isValidId(participantId);
+    }
+
+    match /registrations/{regId} {
+      allow get, list, delete: if isAdmin();
+      allow create: if isValidId(regId)
+        && isRegistrationOpenInConfig()
+        && isValidRegistration(incoming())
+        && incoming().status == 'pending'
+        && incoming().assignedGroupId == ''
+        && incoming().assignedParticipantId == ''
+        && incoming().reviewedBy == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(regId)
+        && isValidRegistration(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
     }
 
     match /votes/{voteId} {

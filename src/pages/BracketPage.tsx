@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
+import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
@@ -27,6 +28,7 @@ import {
   type VoterSession,
 } from '../services/votingService';
 import type {
+  ChampionshipConfig,
   ContestTarget,
   KnockoutStage,
   Matchup,
@@ -37,6 +39,7 @@ import type {
 import { getKnockoutStageLabel, getVotingStatusInfo } from '../utils/votingRules';
 
 interface BracketPageProps {
+  config: ChampionshipConfig;
   matchups: Matchup[];
   participants: Participant[];
   publishedResults: PublishedResult[];
@@ -45,6 +48,7 @@ interface BracketPageProps {
 }
 
 export function BracketPage({
+  config,
   matchups,
   participants,
   publishedResults,
@@ -74,6 +78,8 @@ export function BracketPage({
   const [modalOpen, setModalOpen] = useState(false);
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [justVotedBanner, setJustVotedBanner] = useState<string | null>(null);
+  const [vsClickMap, setVsClickMap] = useState<Record<string, number>>({});
+  const [vsQuoteToast, setVsQuoteToast] = useState<string | null>(null);
 
   useEffect(() => {
     if (!theaterParticipant) return;
@@ -172,15 +178,17 @@ export function BracketPage({
         onClick={() => jumpToMatch(m)}
         className={`w-full text-left border rounded-sm bg-[#08080a] hover:border-zinc-500 transition-colors overflow-hidden ${
           isFocused
-            ? 'border-zinc-200'
+            ? 'border-amber-400/80'
             : isOpen
-              ? 'border-zinc-600'
-              : 'border-zinc-800/80'
+              ? 'border-amber-500/45'
+              : m.stage === 'final'
+                ? 'border-zinc-700'
+                : 'border-zinc-800/80'
         }`}
       >
         <div className="px-2.5 py-1 border-b border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-2 text-[10px] font-mono-tabular">
           <span className="text-zinc-500 uppercase">{m.id}</span>
-          <span className={isOpen ? 'text-zinc-100 font-medium' : 'text-zinc-500'}>
+          <span className={isOpen ? 'text-amber-400 font-medium' : 'text-zinc-500'}>
             {isOpen ? 'Aberta' : m.winnerId ? 'Definido' : 'Em breve'}
           </span>
         </div>
@@ -195,7 +203,7 @@ export function BracketPage({
               <div
                 key={idx}
                 className={`px-2.5 py-2 flex items-center justify-between gap-2 ${
-                  won ? 'bg-[#121216] text-white font-semibold' : ''
+                  won ? 'bg-amber-400/10 text-amber-200 font-semibold' : ''
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -211,14 +219,14 @@ export function BracketPage({
                   )}
                   <span
                     className={`truncate ${
-                      row.part ? 'text-zinc-100' : 'text-zinc-500 font-mono-tabular'
+                      row.part ? (won ? 'text-amber-200' : 'text-zinc-100') : 'text-zinc-500 font-mono-tabular'
                     }`}
                   >
                     {row.part ? row.part.name : row.seed}
                   </span>
                 </div>
-                <span className="font-mono-tabular text-[10px] text-zinc-500 shrink-0">
-                  {won ? 'Venc.' : row.part && ROUND_OF_16_SEEDS[m.id] ? row.seed.replace(' Grupo ', '') : ''}
+                <span className={`font-mono-tabular text-[10px] shrink-0 ${won ? 'text-amber-400' : 'text-zinc-500'}`}>
+                  {won ? 'Venc.' : ROUND_OF_16_SEEDS[m.id] ? row.seed.replace(' Grupo ', '') : ''}
                 </span>
               </div>
             );
@@ -398,14 +406,27 @@ export function BracketPage({
               um grupo enfrenta o 2º de outro). Clique em qualquer duelo da árvore para assistir às
               edições e votar.
             </p>
+            <div className="pt-1">
+              {(() => {
+                const activeTimer = resolveActiveCountdown(config, [], matchups);
+                return (
+                  <CountdownTimer
+                    targetIso={activeTimer.targetIso}
+                    label={activeTimer.label}
+                    phase={activeTimer.phase}
+                    variant="inline"
+                  />
+                );
+              })()}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             {champion && (
-              <div className="border border-zinc-600 bg-[#0b0b0e] px-5 py-3 rounded-sm flex items-center gap-3">
-                <Trophy className="w-5 h-5 text-zinc-100 shrink-0" />
+              <div className="border border-amber-400/50 bg-[#0b0b0e] px-5 py-3 rounded-sm flex items-center gap-3">
+                <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
                 <div>
-                  <p className="text-[11px] font-mono-tabular text-zinc-400">Campeão Oficial</p>
+                  <p className="text-[11px] font-mono-tabular text-amber-400">Campeão Oficial</p>
                   <p className="font-display text-sm font-bold text-white">{champion.name}</p>
                 </div>
               </div>
@@ -475,8 +496,8 @@ export function BracketPage({
             {/* Col 4: Grand Final */}
             <div className="space-y-4">
               <div className="text-center space-y-1">
-                <Trophy className="w-5 h-5 text-zinc-200 mx-auto" />
-                <p className="text-[11px] font-mono-tabular text-zinc-200 font-semibold">
+                <Trophy className="w-5 h-5 text-amber-400 mx-auto" />
+                <p className="text-[11px] font-mono-tabular text-amber-400 font-semibold">
                   Grande Final
                 </p>
               </div>
@@ -625,9 +646,23 @@ export function BracketPage({
                   </div>
 
                   <div className="lg:col-span-1 flex items-center justify-center py-1">
-                    <span className="font-mono-tabular text-xs font-semibold text-zinc-500 px-3 py-1 border border-zinc-800 bg-[#08080a] rounded-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextClicks = (vsClickMap[matchup.id] || 0) + 1;
+                        setVsClickMap((prev) => ({ ...prev, [matchup.id]: nextClicks }));
+                        if (nextClicks >= 3) {
+                          setVsQuoteToast(
+                            `"No mata-mata cada corte na batida decide quem sobe no pódio." — @JPEdits00 (${matchup.label})`,
+                          );
+                          setVsClickMap((prev) => ({ ...prev, [matchup.id]: 0 }));
+                        }
+                      }}
+                      title="Duelo eliminatório"
+                      className="font-mono-tabular text-xs font-semibold text-zinc-400 hover:text-amber-400 px-3 py-1 border border-zinc-800 hover:border-amber-400/50 bg-[#08080a] rounded-sm transition-colors"
+                    >
                       VS
-                    </span>
+                    </button>
                   </div>
 
                   <div className="lg:col-span-5">
@@ -738,6 +773,18 @@ export function BracketPage({
             );
           }}
         />
+      )}
+      {vsQuoteToast && (
+        <div className="fixed bottom-4 left-4 z-40 max-w-sm border border-amber-400/50 bg-[#0b0b0e]/95 backdrop-blur-sm px-4 py-3 rounded-sm text-xs text-zinc-100 shadow-xl flex items-start justify-between gap-3">
+          <span>{vsQuoteToast}</span>
+          <button
+            type="button"
+            onClick={() => setVsQuoteToast(null)}
+            className="text-zinc-400 hover:text-white shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
     </motion.div>
   );

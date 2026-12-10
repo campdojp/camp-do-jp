@@ -1,6 +1,7 @@
 import { ArrowRight, CheckCircle2, Vote, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
+import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { ParticipantCard } from '../components/ParticipantCard';
 import { SkeletonGrid } from '../components/SkeletonGrid';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
@@ -11,10 +12,11 @@ import {
   getOrInitVoterSession,
   type VoterSession,
 } from '../services/votingService';
-import type { Group, Participant, VoterReceipt } from '../types/championship';
+import type { ChampionshipConfig, Group, Participant, VoterReceipt } from '../types/championship';
 import { getVotingStatusInfo } from '../utils/votingRules';
 
 interface GroupsPageProps {
+  config: ChampionshipConfig;
   groups: Group[];
   participants: Participant[];
   loading: boolean;
@@ -23,7 +25,13 @@ interface GroupsPageProps {
 
 type GroupFilter = 'all' | 'open' | 'scheduled' | 'closed';
 
-export function GroupsPage({ groups, participants, loading, isPreviewDemo }: GroupsPageProps) {
+export function GroupsPage({
+  config,
+  groups,
+  participants,
+  loading,
+  isPreviewDemo,
+}: GroupsPageProps) {
   const { navigate } = useRouter();
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<GroupFilter>('all');
@@ -112,6 +120,53 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
               em <span className="text-zinc-200 font-medium">Votar</span>. Todos os 8 grupos abrem
               simultaneamente.
             </p>
+            <div className="pt-1">
+              {(() => {
+                const selectedGroupObj =
+                  selectedGroupId !== 'all'
+                    ? groups.find((g) => g.id === selectedGroupId)
+                    : undefined;
+                if (selectedGroupObj) {
+                  const nowMs = Date.now();
+                  const opensMs = selectedGroupObj.votingOpensAt
+                    ? Date.parse(selectedGroupObj.votingOpensAt)
+                    : 0;
+                  if (
+                    selectedGroupObj.votingStatus !== 'closed' &&
+                    !Number.isNaN(opensMs) &&
+                    opensMs > nowMs
+                  ) {
+                    return (
+                      <CountdownTimer
+                        targetIso={selectedGroupObj.votingOpensAt}
+                        label={`Início · ${selectedGroupObj.name}`}
+                        phase="until_start"
+                        variant="inline"
+                      />
+                    );
+                  }
+                  if (selectedGroupObj.votingClosesAt) {
+                    return (
+                      <CountdownTimer
+                        targetIso={selectedGroupObj.votingClosesAt}
+                        label={`Encerramento · ${selectedGroupObj.name}`}
+                        phase="until_end"
+                        variant="inline"
+                      />
+                    );
+                  }
+                }
+                const activeTimer = resolveActiveCountdown(config, groups, []);
+                return (
+                  <CountdownTimer
+                    targetIso={activeTimer.targetIso}
+                    label={activeTimer.label}
+                    phase={activeTimer.phase}
+                    variant="inline"
+                  />
+                );
+              })()}
+            </div>
           </div>
 
           <div
@@ -144,10 +199,20 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
           </div>
         </div>
 
-        {/* Interactive Group Picker with Competitor Count & Vote Check */}
+        {/* Interactive Group Picker + Device Progress Tracker */}
         {!loading && groups.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-xs text-zinc-500">Escolha o grupo para visualizar:</p>
+          <div className="border border-zinc-800/80 bg-[#0b0b0e] p-4 rounded-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-zinc-300 font-medium">
+                1º Escolher Grupo · Seu progresso neste dispositivo:{' '}
+                <strong className="font-mono-tabular text-amber-400">
+                  {Object.values(receiptsByGroup).filter(Boolean).length}/{groups.length} votados
+                </strong>
+              </span>
+              <span className="text-zinc-500">
+                Clique em um grupo ou veja todos abaixo (1 voto por grupo)
+              </span>
+            </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <button
                 type="button"
@@ -155,7 +220,7 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
                 className={`px-3.5 py-2 border rounded-sm font-medium transition-colors whitespace-nowrap ${
                   selectedGroupId === 'all'
                     ? 'border-zinc-100 bg-zinc-100 text-zinc-950'
-                    : 'border-zinc-800/80 bg-[#0b0b0e] text-zinc-300 hover:text-white hover:border-zinc-600'
+                    : 'border-zinc-800/80 bg-[#050506] text-zinc-300 hover:text-white hover:border-zinc-600'
                 }`}
               >
                 Todos os Grupos (A–H)
@@ -164,6 +229,7 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
               {groups.map((g) => {
                 const active = selectedGroupId === g.id;
                 const hasVoted = Boolean(receiptsByGroup[g.id]);
+                const gStatus = getVotingStatusInfo(g);
                 const count = participants.filter((p) => p.groupId === g.id).length;
                 return (
                   <button
@@ -174,13 +240,19 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
                       active
                         ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
                         : hasVoted
-                          ? 'border-zinc-600 bg-[#121216] text-zinc-100 hover:border-zinc-400'
-                          : 'border-zinc-800/80 bg-[#0b0b0e] text-zinc-300 hover:text-white hover:border-zinc-600'
+                          ? 'border-amber-500/45 bg-[#121216] text-amber-300 hover:border-amber-400/70'
+                          : gStatus.effectiveStatus === 'open'
+                            ? 'border-zinc-700 bg-[#050506] text-zinc-200 hover:border-zinc-500'
+                            : 'border-zinc-800/80 bg-[#050506] text-zinc-500 hover:text-zinc-300'
                     }`}
                   >
                     <span>Grupo {g.letter}</span>
                     <span className={active ? 'text-zinc-700' : 'text-zinc-500'}>({count})</span>
-                    {hasVoted && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+                    {hasVoted && (
+                      <CheckCircle2
+                        className={`w-3 h-3 shrink-0 ${active ? 'text-zinc-900' : 'text-amber-400'}`}
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -206,21 +278,41 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
         </div>
       )}
 
-      {justVotedBanner && (
-        <div className="border border-zinc-600 bg-[#0b0b0e] px-5 py-3.5 rounded-sm flex items-center justify-between gap-3 text-xs text-zinc-100">
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-zinc-100 shrink-0" />
-            <span>{justVotedBanner}</span>
+      {justVotedBanner && (() => {
+        const nextPendingGroup = groups.find(
+          (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g).effectiveStatus === 'open',
+        );
+        return (
+          <div className="border border-amber-500/50 bg-[#0b0b0e] px-5 py-4 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-100">
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{justVotedBanner}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              {nextPendingGroup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedGroupId(nextPendingGroup.id);
+                    setJustVotedBanner(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold rounded-sm transition-colors"
+                >
+                  <span>Votar no próximo aberto ({nextPendingGroup.name})</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setJustVotedBanner(null)}
+                className="text-zinc-400 hover:text-white"
+              >
+                Fechar
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setJustVotedBanner(null)}
-            className="text-zinc-400 hover:text-white"
-          >
-            Fechar
-          </button>
-        </div>
-      )}
+        );
+      })()}
 
       {loading ? (
         <div className="space-y-12">

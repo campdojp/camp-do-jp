@@ -2,6 +2,7 @@ import {
   AlertCircle,
   BarChart2,
   CheckCircle2,
+  Clock,
   Database,
   Download,
   ExternalLink,
@@ -18,10 +19,13 @@ import {
   Sliders,
   Trash2,
   Trophy,
+  UserPlus,
   Users,
+  Youtube,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import {
   KNOCKOUT_STAGES,
@@ -33,6 +37,7 @@ import { signInAdmin, signInAdminWithRedirect, signOutAdmin } from '../services/
 import {
   addAdminUser,
   advanceWinnerToNextMatchup,
+  bulkUpdateAllGroupsSchedule,
   bulkUpdateGroupsVotingStatus,
   computeGroupStandings,
   computeMatchupStandings,
@@ -52,6 +57,12 @@ import {
   upsertMatchup,
   upsertParticipant,
 } from '../services/championshipService';
+import {
+  approveRegistrationToGroup,
+  deleteRegistration,
+  fetchRegistrationsForAdmin,
+  rejectRegistration,
+} from '../services/registrationService';
 import { lookupYouTubeMetadata } from '../services/youtubeLookupService';
 import type {
   AdminUser,
@@ -62,6 +73,8 @@ import type {
   KnockoutStage,
   Matchup,
   Participant,
+  RegistrationRecord,
+  RegistrationStatus,
   VoteRecord,
   VotingStatus,
   YouTubeLookupResult,
@@ -78,7 +91,14 @@ interface AdminPageProps {
   onRefreshData: () => Promise<void>;
 }
 
-type AdminTab = 'overview' | 'participants' | 'groups' | 'knockout' | 'voting' | 'settings';
+type AdminTab =
+  | 'overview'
+  | 'participants'
+  | 'registrations'
+  | 'groups'
+  | 'knockout'
+  | 'voting'
+  | 'settings';
 
 function formatTimestamp(ts: unknown): string {
   if (!ts) return '—';
@@ -173,6 +193,29 @@ export function AdminPage({
     setConfigDraft(config);
   }, [config]);
 
+  // Batch Schedule Form for All 8 Groups
+  const [batchOpensAt, setBatchOpensAt] = useState<string>(() => groups[0]?.votingOpensAt || '');
+  const [batchClosesAt, setBatchClosesAt] = useState<string>(() => groups[0]?.votingClosesAt || '');
+  const [batchAllowChange, setBatchAllowChange] = useState<boolean>(false);
+  const [batchSyncCountdown, setBatchSyncCountdown] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (groups.length > 0 && !batchOpensAt && !batchClosesAt) {
+      setBatchOpensAt(groups[0].votingOpensAt || '');
+      setBatchClosesAt(groups[0].votingClosesAt || '');
+      setBatchAllowChange(Boolean(groups[0].allowVoteChange));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups]);
+
+  // Registrations Queue State
+  const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
+  const [regFilter, setRegFilter] = useState<RegistrationStatus | 'all'>('pending');
+  const [regVerifyMap, setRegVerifyMap] = useState<Record<string, YouTubeLookupResult>>({});
+  const [regVerifyBusy, setRegVerifyBusy] = useState<Record<string, boolean>>({});
+  const [regVerifyErr, setRegVerifyErr] = useState<Record<string, string>>({});
+  const [regTargetGroupMap, setRegTargetGroupMap] = useState<Record<string, string>>({});
+
   // Additional Admin Form State
   const [newAdminUid, setNewAdminUid] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
@@ -181,12 +224,14 @@ export function AdminPage({
     if (!authSession.isAdmin) return;
     setLoadingVotes(true);
     try {
-      const [vList, aList] = await Promise.all([
+      const [vList, aList, rList] = await Promise.all([
         fetchAllVotesForAdmin(),
         fetchAdmins().catch(() => []),
+        fetchRegistrationsForAdmin().catch(() => []),
       ]);
       setVotes(vList);
       setAdmins(aList);
+      setRegistrations(rList);
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -198,7 +243,7 @@ export function AdminPage({
   };
 
   useEffect(() => {
-    if (authSession.ready && authSession.isAdmin && !isPreviewDemo) {
+    if (authSession.ready && authSession.isAdmin) {
       void loadAdminRecords();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -749,12 +794,18 @@ export function AdminPage({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <aside className="lg:col-span-3 border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-2 space-y-1">
           {[
-            { id: 'participants', label: 'Participantes', icon: Users },
-            { id: 'voting', label: 'Votação & Placar', icon: Shield },
-            { id: 'knockout', label: 'Chaveamento', icon: GitBranch },
-            { id: 'groups', label: 'Grupos', icon: Layers },
-            { id: 'overview', label: 'Relatório', icon: BarChart2 },
-            { id: 'settings', label: 'Regras & Admins', icon: Sliders },
+            { id: 'participants', label: 'Participantes', icon: Users, badge: 0 },
+            {
+              id: 'registrations',
+              label: 'Inscrições',
+              icon: UserPlus,
+              badge: registrations.filter((r) => r.status === 'pending').length,
+            },
+            { id: 'voting', label: 'Votação & Horários', icon: Shield, badge: 0 },
+            { id: 'knockout', label: 'Chaveamento', icon: GitBranch, badge: 0 },
+            { id: 'groups', label: 'Grupos', icon: Layers, badge: 0 },
+            { id: 'overview', label: 'Relatório', icon: BarChart2, badge: 0 },
+            { id: 'settings', label: 'Regras & Admins', icon: Sliders, badge: 0 },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -763,14 +814,25 @@ export function AdminPage({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id as AdminTab)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-xs font-medium rounded-sm transition-colors text-left ${
+                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs font-medium rounded-sm transition-colors text-left ${
                   active
                     ? 'bg-zinc-100 text-zinc-950'
                     : 'text-zinc-400 hover:text-zinc-100 hover:bg-[#121216]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{tab.label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{tab.label}</span>
+                </span>
+                {tab.badge > 0 && (
+                  <span
+                    className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-sm ${
+                      active ? 'bg-zinc-950 text-amber-400' : 'bg-amber-400/15 text-amber-400'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1179,6 +1241,357 @@ export function AdminPage({
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TAB 2B: PUBLIC REGISTRATIONS & CHANNEL VERIFICATION */}
+          {activeTab === 'registrations' && (
+            <div className="space-y-6">
+              {/* Open / Close Public Registrations Bar */}
+              <div className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-semibold text-white">
+                    Fila de Inscrições (/inscricao)
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    Confira o canal no YouTube enviado pelo editor antes de aprovar sua entrada em
+                    um dos grupos (A–H).
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => {
+                      const nextOpen = !(configDraft.registrationOpen !== false);
+                      const nextConfig = { ...configDraft, registrationOpen: nextOpen };
+                      setConfigDraft(nextConfig);
+                      void runAction(
+                        'toggle-reg-open',
+                        async () => {
+                          if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                          await saveChampionshipConfig(nextConfig);
+                        },
+                        nextOpen
+                          ? 'Inscrições públicas abertas no site.'
+                          : 'Inscrições públicas encerradas.',
+                      );
+                    }}
+                    className={`px-3.5 py-2 text-xs font-semibold rounded-sm border transition-colors ${
+                      configDraft.registrationOpen !== false
+                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    {configDraft.registrationOpen !== false
+                      ? 'Inscrições: Abertas (clique p/ pausar)'
+                      : 'Inscrições: Pausadas (clique p/ abrir)'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => navigate('/inscricao')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm"
+                  >
+                    <span>Ver página /inscricao</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter Strip */}
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs">
+                {(
+                  [
+                    ['pending', `Pendentes (${registrations.filter((r) => r.status === 'pending').length})`],
+                    ['approved', `Aprovadas (${registrations.filter((r) => r.status === 'approved').length})`],
+                    ['rejected', `Recusadas (${registrations.filter((r) => r.status === 'rejected').length})`],
+                    ['all', `Todas (${registrations.length})`],
+                  ] as const
+                ).map(([st, lbl]) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setRegFilter(st)}
+                    className={`px-3.5 py-1.5 rounded-sm font-medium transition-colors ${
+                      regFilter === st
+                        ? 'bg-zinc-100 text-zinc-950'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              {/* List */}
+              {(() => {
+                const visibleRegs = registrations.filter(
+                  (r) => regFilter === 'all' || r.status === regFilter,
+                );
+                if (visibleRegs.length === 0) {
+                  return (
+                    <div className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-10 text-center text-xs text-zinc-500">
+                      Nenhuma inscrição nesta categoria no momento.
+                    </div>
+                  );
+                }
+
+                // Suggest group with fewest real (non-demo) members as default target
+                const fewestGroup =
+                  [...groups].sort((a, b) => {
+                    const countA = participants.filter((p) => p.groupId === a.id && !p.isDemo).length;
+                    const countB = participants.filter((p) => p.groupId === b.id && !p.isDemo).length;
+                    return countA - countB || a.order - b.order;
+                  })[0]?.id || 'a';
+
+                return (
+                  <div className="space-y-4">
+                    {visibleRegs.map((reg) => {
+                      const verified = regVerifyMap[reg.id];
+                      const verifyErr = regVerifyErr[reg.id];
+                      const verifying = Boolean(regVerifyBusy[reg.id]);
+                      const selectedGroupId = regTargetGroupMap[reg.id] || fewestGroup;
+                      const assignedGroup = groups.find((g) => g.id === reg.assignedGroupId);
+
+                      const handleVerifyRegChannel = async () => {
+                        setRegVerifyBusy((prev) => ({ ...prev, [reg.id]: true }));
+                        setRegVerifyErr((prev) => {
+                          const next = { ...prev };
+                          delete next[reg.id];
+                          return next;
+                        });
+                        try {
+                          const meta = await lookupYouTubeMetadata({ channelUrl: reg.channelUrl });
+                          setRegVerifyMap((prev) => ({ ...prev, [reg.id]: meta }));
+                        } catch (err) {
+                          setRegVerifyErr((prev) => ({
+                            ...prev,
+                            [reg.id]:
+                              err instanceof Error
+                                ? err.message
+                                : 'Não foi possível validar este canal no YouTube.',
+                          }));
+                        } finally {
+                          setRegVerifyBusy((prev) => ({ ...prev, [reg.id]: false }));
+                        }
+                      };
+
+                      return (
+                        <div
+                          key={reg.id}
+                          className="border border-zinc-800/90 bg-[#0b0b0e] rounded-sm p-5 space-y-4"
+                        >
+                          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-zinc-800/80 pb-4">
+                            <div className="flex items-start gap-3.5 min-w-0">
+                              <ParticipantAvatar
+                                name={reg.name}
+                                channelName={verified?.channelName || reg.channelHandle}
+                                avatarUrl={verified?.avatarUrl || ''}
+                                sizeClass="w-12 h-12"
+                              />
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="font-display text-base font-bold text-white">
+                                    {reg.name}
+                                  </h3>
+                                  <span
+                                    className={`text-[11px] font-mono-tabular ${
+                                      reg.status === 'approved'
+                                        ? 'text-emerald-400'
+                                        : reg.status === 'rejected'
+                                          ? 'text-red-400'
+                                          : 'text-amber-400'
+                                    }`}
+                                  >
+                                    {reg.status === 'approved'
+                                      ? `Aprovado (${assignedGroup?.name || reg.assignedGroupId.toUpperCase()})`
+                                      : reg.status === 'rejected'
+                                        ? 'Recusado'
+                                        : 'Aguardando verificação'}
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+                                  <a
+                                    href={reg.channelUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-amber-400 underline underline-offset-4"
+                                  >
+                                    <Youtube className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                    <span className="truncate max-w-xs">{reg.channelUrl}</span>
+                                    <ExternalLink className="w-3 h-3 shrink-0" />
+                                  </a>
+                                  {reg.contactInfo && (
+                                    <span className="text-zinc-400">
+                                      Contato: <strong className="text-zinc-200">{reg.contactInfo}</strong>
+                                    </span>
+                                  )}
+                                  <span className="font-mono-tabular text-[11px] text-zinc-500">
+                                    {formatTimestamp(reg.createdAt)}
+                                  </span>
+                                </div>
+
+                                {reg.notes && (
+                                  <p className="text-xs text-zinc-400 pt-1 leading-relaxed">
+                                    &ldquo;{reg.notes}&rdquo;
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={verifying}
+                                onClick={() => void handleVerifyRegChannel()}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-700 hover:border-zinc-500 bg-[#121216] text-zinc-100 rounded-sm disabled:opacity-45"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>
+                                  {verifying ? 'Verificando...' : 'Verificar Canal (YouTube)'}
+                                </span>
+                              </button>
+
+                              {reg.status !== 'pending' && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(busyAction)}
+                                  onClick={() =>
+                                    void runAction(
+                                      `del-reg-${reg.id}`,
+                                      () => deleteRegistration(reg.id),
+                                      `Registro de inscrição de "${reg.name}" apagado.`,
+                                    )
+                                  }
+                                  aria-label={`Apagar inscrição de ${reg.name}`}
+                                  className="p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {verified && (
+                            <div className="border border-emerald-900/50 bg-emerald-950/15 px-3.5 py-2.5 rounded-sm text-xs flex flex-wrap items-center justify-between gap-3">
+                              <span className="text-emerald-300">
+                                Canal real encontrado:{' '}
+                                <strong className="text-white">
+                                  {verified.channelName || reg.channelHandle}
+                                </strong>
+                                {verified.avatarUrl ? ' · Foto oficial carregada ✓' : ''}
+                              </span>
+                              {verified.channelUrl && (
+                                <a
+                                  href={verified.channelUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-emerald-200 underline underline-offset-4 hover:text-white"
+                                >
+                                  Conferir canal no YouTube
+                                </a>
+                              )}
+                            </div>
+                          )}
+
+                          {verifyErr && (
+                            <p className="text-xs text-red-300 border border-red-900/50 bg-red-950/20 px-3 py-2 rounded-sm">
+                              {verifyErr}
+                            </p>
+                          )}
+
+                          {reg.status === 'pending' && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                <label className="text-zinc-400" htmlFor={`grp-${reg.id}`}>
+                                  Colocar no grupo:
+                                </label>
+                                <select
+                                  id={`grp-${reg.id}`}
+                                  value={selectedGroupId}
+                                  onChange={(e) =>
+                                    setRegTargetGroupMap((prev) => ({
+                                      ...prev,
+                                      [reg.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                                >
+                                  {groups.map((g) => (
+                                    <option key={g.id} value={g.id}>
+                                      {g.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(busyAction)}
+                                  onClick={() =>
+                                    void runAction(
+                                      `reject-${reg.id}`,
+                                      () =>
+                                        rejectRegistration(
+                                          reg.id,
+                                          authSession.user?.email || 'admin',
+                                        ),
+                                      `Inscrição de "${reg.name}" recusada.`,
+                                    )
+                                  }
+                                  className="px-3.5 py-2 text-xs font-medium text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-40"
+                                >
+                                  Recusar
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(busyAction)}
+                                  onClick={() =>
+                                    void runAction(
+                                      `approve-${reg.id}`,
+                                      async () => {
+                                        if (isPreviewDemo) {
+                                          await ensureChampionshipInitialized(false);
+                                        }
+                                        let lookup = regVerifyMap[reg.id];
+                                        if (!lookup) {
+                                          lookup = await lookupYouTubeMetadata({
+                                            channelUrl: reg.channelUrl,
+                                          }).catch(() => undefined as unknown as YouTubeLookupResult);
+                                        }
+                                        await approveRegistrationToGroup({
+                                          reg,
+                                          groupId: selectedGroupId,
+                                          participants,
+                                          adminEmail: authSession.user?.email || 'admin',
+                                          verifiedChannelName: lookup?.channelName,
+                                          verifiedAvatarUrl: lookup?.avatarUrl,
+                                          verifiedChannelUrl: lookup?.channelUrl,
+                                        });
+                                      },
+                                      `"${reg.name}" aprovado e adicionado ao ${
+                                        groups.find((g) => g.id === selectedGroupId)?.name ||
+                                        selectedGroupId
+                                      }!`,
+                                    )
+                                  }
+                                  className="px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
+                                >
+                                  Aprovar e Adicionar ao Grupo
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1655,46 +2068,287 @@ export function AdminPage({
           {/* TAB 5: VOTING & PUBLICATION CONTROLS */}
           {activeTab === 'voting' && (
             <div className="space-y-6">
-              <div className="border border-zinc-800/80 bg-[#0b0b0e] p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <p className="text-xs text-zinc-400">
-                  Controle abertura, encerramento, prazos agendados, alteração de voto e publicação
-                  oficial por grupo ou em lote.
-                </p>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction) || groups.length === 0}
-                    onClick={() =>
-                      void runAction(
-                        'bulk-open-groups',
-                        async () => {
-                          if (isPreviewDemo) await ensureChampionshipInitialized(true);
-                          await bulkUpdateGroupsVotingStatus(groups, 'open');
-                        },
-                        'Todos os 8 grupos foram abertos juntos para votação.',
-                      )
-                    }
-                    className="px-3.5 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-40"
-                  >
-                    Abrir Todos os Grupos
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction) || groups.length === 0}
-                    onClick={() =>
-                      void runAction(
-                        'bulk-close-groups',
-                        async () => {
-                          if (isPreviewDemo) await ensureChampionshipInitialized(true);
-                          await bulkUpdateGroupsVotingStatus(groups, 'closed');
-                        },
-                        'Todos os grupos foram encerrados.',
-                      )
-                    }
-                    className="px-3.5 py-2 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm disabled:opacity-40"
-                  >
-                    Encerrar Todos
-                  </button>
+              {/* UNIFIED 8-GROUP SCHEDULE & BATCH CONTROLS */}
+              <div className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm space-y-5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Início, Fim e Cronômetro de Todos os 8 Grupos (A–H)</span>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      Defina em um só lugar quando os 8 grupos abrem e fecham. Se a data de início
+                      for futura, o site mostra o cronômetro até o início e abre automaticamente na
+                      hora marcada.
+                    </p>
+                  </div>
+
+                  {(() => {
+                    const activeTimer = resolveActiveCountdown(configDraft, groups, matchups);
+                    return (
+                      <CountdownTimer
+                        targetIso={activeTimer.targetIso}
+                        label={activeTimer.label}
+                        phase={activeTimer.phase}
+                        variant="inline"
+                      />
+                    );
+                  })()}
+                </div>
+
+                {/* Single Batch Schedule for All 8 Groups */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
+                  <div className="md:col-span-4">
+                    <label className="block text-zinc-300 mb-1.5 font-medium">
+                      Início de todos os grupos
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={toDatetimeLocalValue(batchOpensAt)}
+                      onChange={(e) => {
+                        const iso = e.target.value ? new Date(e.target.value).toISOString() : '';
+                        setBatchOpensAt(iso);
+                      }}
+                      className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+                    />
+                  </div>
+
+                  <div className="md:col-span-4">
+                    <label className="block text-zinc-300 mb-1.5 font-medium">
+                      Fim de todos os grupos
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={toDatetimeLocalValue(batchClosesAt)}
+                      onChange={(e) => {
+                        const iso = e.target.value ? new Date(e.target.value).toISOString() : '';
+                        setBatchClosesAt(iso);
+                      }}
+                      className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+                    />
+                  </div>
+
+                  <div className="md:col-span-4">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction) || groups.length === 0}
+                      onClick={() =>
+                        void runAction(
+                          'bulk-schedule-all',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            await bulkUpdateAllGroupsSchedule(groups, {
+                              votingStatus: 'open',
+                              votingOpensAt: batchOpensAt,
+                              votingClosesAt: batchClosesAt,
+                              allowVoteChange: batchAllowChange,
+                            });
+                            if (batchSyncCountdown) {
+                              const nowMs = Date.now();
+                              const opensMs = batchOpensAt ? Date.parse(batchOpensAt) : 0;
+                              const isFutureStart = !Number.isNaN(opensMs) && opensMs > nowMs;
+                              const targetIso = isFutureStart ? batchOpensAt : batchClosesAt;
+                              const targetLabel = isFutureStart
+                                ? 'Início da Votação · Todos os Grupos'
+                                : batchClosesAt
+                                  ? 'Encerramento · Fase de Grupos'
+                                  : '';
+                              const nextConfig = {
+                                ...configDraft,
+                                countdownEndsAt: targetIso || '',
+                                countdownLabel: targetLabel,
+                              };
+                              setConfigDraft(nextConfig);
+                              await saveChampionshipConfig(nextConfig);
+                            }
+                          },
+                          'Início, fim e cronômetro aplicados em todos os 8 grupos (A–H)!',
+                        )
+                      }
+                      className="w-full px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
+                    >
+                      {busyAction === 'bulk-schedule-all'
+                        ? 'Aplicando nos 8 grupos...'
+                        : 'Aplicar Horários nos 8 Grupos'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={batchAllowChange}
+                        onChange={(e) => setBatchAllowChange(e.target.checked)}
+                        className="accent-amber-400 w-3.5 h-3.5"
+                      />
+                      <span>Permitir trocar voto em todos</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={batchSyncCountdown}
+                        onChange={(e) => setBatchSyncCountdown(e.target.checked)}
+                        className="accent-amber-400 w-3.5 h-3.5"
+                      />
+                      <span>Atualizar cronômetro principal automaticamente</span>
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nowIso = new Date().toISOString();
+                        const endIso = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+                        setBatchOpensAt(nowIso);
+                        setBatchClosesAt(endIso);
+                      }}
+                      className="px-2.5 py-1 border border-zinc-800 bg-[#121216] hover:border-zinc-500 text-zinc-300 rounded-sm font-mono-tabular"
+                    >
+                      Agora → +48h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const startMs = Date.now() + 2 * 3600 * 1000;
+                        setBatchOpensAt(new Date(startMs).toISOString());
+                        setBatchClosesAt(new Date(startMs + 48 * 3600 * 1000).toISOString());
+                      }}
+                      className="px-2.5 py-1 border border-zinc-800 bg-[#121216] hover:border-zinc-500 text-zinc-300 rounded-sm font-mono-tabular"
+                    >
+                      Começa +2h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tomorrow = new Date();
+                        tomorrow.setDate(tomorrow.getDate() + 1);
+                        tomorrow.setHours(18, 0, 0, 0);
+                        const end = new Date(tomorrow.getTime() + 72 * 3600 * 1000);
+                        setBatchOpensAt(tomorrow.toISOString());
+                        setBatchClosesAt(end.toISOString());
+                      }}
+                      className="px-2.5 py-1 border border-zinc-800 bg-[#121216] hover:border-zinc-500 text-zinc-300 rounded-sm font-mono-tabular"
+                    >
+                      Amanhã 18h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBatchOpensAt('');
+                        setBatchClosesAt('');
+                      }}
+                      className="px-2.5 py-1 text-zinc-500 hover:text-zinc-200 border border-zinc-800 rounded-sm"
+                    >
+                      Limpar datas
+                    </button>
+                  </div>
+                </div>
+
+                {/* Custom Global Countdown Override & Quick Open/Close */}
+                <div className="border-t border-zinc-800/80 pt-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-zinc-500">Atalhos globais de status:</span>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction) || groups.length === 0}
+                      onClick={() =>
+                        void runAction(
+                          'bulk-open-groups',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            await bulkUpdateGroupsVotingStatus(groups, 'open');
+                          },
+                          'Todos os 8 grupos foram abertos agora para votação.',
+                        )
+                      }
+                      className="px-3 py-1.5 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-40"
+                    >
+                      Abrir Todos Agora
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction) || groups.length === 0}
+                      onClick={() =>
+                        void runAction(
+                          'bulk-close-groups',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            await bulkUpdateGroupsVotingStatus(groups, 'closed');
+                          },
+                          'Todos os 8 grupos foram encerrados.',
+                        )
+                      }
+                      className="px-3 py-1.5 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm disabled:opacity-40"
+                    >
+                      Encerrar Todos
+                    </button>
+                    {configDraft.countdownEndsAt && (
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => {
+                          const nextConfig = {
+                            ...configDraft,
+                            countdownEndsAt: '',
+                            countdownLabel: '',
+                          };
+                          setConfigDraft(nextConfig);
+                          void runAction(
+                            'timer-clear',
+                            async () => {
+                              if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                              await saveChampionshipConfig(nextConfig);
+                            },
+                            'Cronômetro manual limpo (agora acompanha automaticamente as datas dos grupos).',
+                          );
+                        }}
+                        className="px-3 py-1.5 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm"
+                      >
+                        Usar cronômetro automático
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <input
+                      type="text"
+                      value={configDraft.countdownLabel || ''}
+                      onChange={(e) =>
+                        setConfigDraft({ ...configDraft, countdownLabel: e.target.value })
+                      }
+                      placeholder="Título do cronômetro (ex: Início da Votação)"
+                      className="px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white w-56"
+                    />
+                    <input
+                      type="datetime-local"
+                      value={toDatetimeLocalValue(configDraft.countdownEndsAt || '')}
+                      onChange={(e) => {
+                        const iso = e.target.value ? new Date(e.target.value).toISOString() : '';
+                        setConfigDraft({ ...configDraft, countdownEndsAt: iso });
+                      }}
+                      className="px-2.5 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+                    />
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          'save-timer',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            await saveChampionshipConfig(configDraft);
+                          },
+                          'Cronômetro personalizado salvo.',
+                        )
+                      }
+                      className="px-3 py-1.5 font-medium bg-[#121216] border border-zinc-700 hover:border-zinc-500 text-zinc-100 rounded-sm"
+                    >
+                      Salvar Cronômetro
+                    </button>
+                  </div>
                 </div>
               </div>
 
