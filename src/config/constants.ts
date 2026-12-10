@@ -22,21 +22,45 @@ export const KNOCKOUT_STAGES: ReadonlyArray<{
   { id: 'final', label: 'Grande Final', shortLabel: 'Final', count: 1 },
 ];
 
+export const ROUND_OF_16_SEEDS: Record<
+  string,
+  { seedA: string; seedB: string; groupA: string; rankA: 0 | 1; groupB: string; rankB: 0 | 1; side: 'left' | 'right' }
+> = {
+  o1: { seedA: '1º Grupo A', seedB: '2º Grupo B', groupA: 'A', rankA: 0, groupB: 'B', rankB: 1, side: 'left' },
+  o2: { seedA: '1º Grupo C', seedB: '2º Grupo D', groupA: 'C', rankA: 0, groupB: 'D', rankB: 1, side: 'left' },
+  o3: { seedA: '1º Grupo E', seedB: '2º Grupo F', groupA: 'E', rankA: 0, groupB: 'F', rankB: 1, side: 'left' },
+  o4: { seedA: '1º Grupo G', seedB: '2º Grupo H', groupA: 'G', rankA: 0, groupB: 'H', rankB: 1, side: 'left' },
+  o5: { seedA: '1º Grupo B', seedB: '2º Grupo A', groupA: 'B', rankA: 0, groupB: 'A', rankB: 1, side: 'right' },
+  o6: { seedA: '1º Grupo D', seedB: '2º Grupo C', groupA: 'D', rankA: 0, groupB: 'C', rankB: 1, side: 'right' },
+  o7: { seedA: '1º Grupo F', seedB: '2º Grupo E', groupA: 'F', rankA: 0, groupB: 'E', rankB: 1, side: 'right' },
+  o8: { seedA: '1º Grupo H', seedB: '2º Grupo G', groupA: 'H', rankA: 0, groupB: 'G', rankB: 1, side: 'right' },
+};
+
+export const KNOCKOUT_LINEAGE: Record<string, { labelA: string; labelB: string }> = {
+  q1: { labelA: 'Venc. Oitavas 01', labelB: 'Venc. Oitavas 02' },
+  q2: { labelA: 'Venc. Oitavas 03', labelB: 'Venc. Oitavas 04' },
+  q3: { labelA: 'Venc. Oitavas 05', labelB: 'Venc. Oitavas 06' },
+  q4: { labelA: 'Venc. Oitavas 07', labelB: 'Venc. Oitavas 08' },
+  s1: { labelA: 'Venc. Quartas 01', labelB: 'Venc. Quartas 02' },
+  s2: { labelA: 'Venc. Quartas 03', labelB: 'Venc. Quartas 04' },
+  f1: { labelA: 'Venc. Semifinal 01', labelB: 'Venc. Semifinal 02' },
+};
+
 export const DEFAULT_REGULATION: RegulationSections = {
   generalRules:
-    'Conteúdo editável: O CAMP JP é o campeonato oficial de edição de vídeos organizado por @JPEdits00 (JP Edits). Todas as diretrizes oficiais de entrega, formatos aceitos e prazos são definidas pela administração antes de cada etapa.',
+    'Conteúdo editável: O CAMP JP é o campeonato oficial de edição de vídeos organizado por @JPEdits00 (JP Edits). Todas as diretrizes oficiais de entrega, formatos aceitos e prazos são definidas pela organização antes de cada etapa.',
   participationRules:
     'Conteúdo editável: A competição reúne 32 editores distribuídos em 8 grupos (A até H). Cada participante envia sua edição autoral para avaliação e votação da comunidade.',
   evaluationCriteria:
-    'Conteúdo editável: Em todas as etapas, as obras ficam disponíveis para reprodução antes do voto. Critérios como ritmo, sound design, color grading, narrativa visual e precisão de cortes orientam a escolha.',
+    'Conteúdo editável: Em todas as etapas, os vídeos ficam disponíveis para reprodução antes do voto. Critérios como ritmo, sound design, color grading, narrativa visual e precisão de cortes orientam a escolha.',
   groupFormat:
-    'Conteúdo editável: Na Fase de Grupos, todos os 8 grupos (A a H) abrem votação simultaneamente. Os 2 mais votados de cada chave avançam para o mata-mata: Oitavas, Quartas, Semifinais e Grande Final.',
+    'Conteúdo editável: Na Fase de Grupos, todos os 8 grupos (A a H) abrem votação simultaneamente. Os 2 mais votados de cada chave avançam para o mata-mata em cruzamento olímpico (1º de um grupo contra 2º de outro).',
   votingFormat:
-    'Conteúdo editável: Cada visitante tem direito a 1 voto por confronto — seja em cada grupo da fase inicial ou em cada duelo direto do mata-mata (Oitavas, Quartas, Semis e Final). Medidas anti-abuso garantem 1 voto único por confronto.',
+    'Conteúdo editável: Cada visitante tem direito a 1 voto por dispositivo em cada grupo e em cada confronto direto do mata-mata (Oitavas, Quartas, Semis e Final).',
   tiebreakers:
     'Conteúdo editável: Em caso de empate técnico na contagem oficial de votos em um grupo ou confronto eliminatório, aplicam-se os critérios de desempate definidos pela organização @JPEdits00.',
   schedule:
-    'Conteúdo editável: Abertura e encerramento da Fase de Grupos e das fases eliminatórias (Oitavas, Quartas, Semis e Final) seguem o controle oficial no painel administrativo.',
+    'Conteúdo editável: A abertura e o encerramento da Fase de Grupos e das fases eliminatórias (Oitavas, Quartas, Semis e Final) seguem o controle oficial do painel administrativo.',
   disqualificationRules:
     'Conteúdo editável: Uso de material não autorizado fora das regras, manipulação automatizada de votos, envio fora do prazo ou violação de conduta podem resultar em desclassificação imediata.',
 };
@@ -48,7 +72,7 @@ export const DEFAULT_STAGE_HISTORY: StageRecord[] = [
     dateLabel: 'Etapa 01',
     status: 'active',
     summary:
-      'Todos os 8 grupos abrem votação juntos. O público escolhe 1 edição por grupo e os 2 melhores de cada chave avançam.',
+      'Todos os 8 grupos abrem juntos. Cada dispositivo vota em 1 edição por grupo e os 2 melhores avançam.',
   },
   {
     id: 'stage-2',
@@ -56,7 +80,7 @@ export const DEFAULT_STAGE_HISTORY: StageRecord[] = [
     dateLabel: 'Etapa 02',
     status: 'upcoming',
     summary:
-      '16 editores classificados em 8 confrontos diretos (1 voto por confronto).',
+      '16 classificados em cruzamento 1º vs 2º de grupos diferentes (1 voto por dispositivo em cada confronto).',
   },
   {
     id: 'stage-3',
@@ -90,7 +114,7 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   organizer: 'JP Edits (@JPEdits00)',
   edition: 'Temporada Oficial · Edição 01',
   description:
-    'Campeonato oficial de edição de vídeos organizado por @JPEdits00. Na Fase de Grupos todos os 8 grupos (A–H) abrem juntos com 1 voto por confronto, seguindo para Oitavas, Quartas, Semifinais e Grande Final.',
+    'Campeonato oficial de edição de vídeos organizado por @JPEdits00. Na Fase de Grupos todos os 8 grupos (A–H) abrem juntos com 1 voto por dispositivo em cada grupo, seguindo para Oitavas (1º vs 2º), Quartas, Semifinais e Grande Final.',
   status: 'open',
   totalGroups: 8,
   totalParticipants: 32,

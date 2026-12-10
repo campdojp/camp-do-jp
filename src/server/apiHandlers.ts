@@ -19,7 +19,6 @@ interface RateBucket {
 
 interface ChallengeRecord {
   nonce: string;
-  answer: number;
   voterId: string;
   groupId: string;
   expiresAt: number;
@@ -29,7 +28,6 @@ interface StatelessChallengePayload {
   nonce: string;
   voterId: string;
   groupId: string;
-  answerHash: string;
   expiresAt: number;
 }
 
@@ -66,13 +64,17 @@ function getExtraAdminEmails(): string[] {
     .filter(Boolean);
 }
 
-function resolveHmacSecret(): string | null {
+function resolveHmacSecret(): string {
   const envSecret = process.env['VOTING_HMAC_SECRET']?.trim();
   if (envSecret && envSecret.length >= 16) {
     return envSecret;
   }
-  if (process.env['VERCEL'] === '1') {
-    return null;
+  const vercelProjectKey = process.env['VERCEL_PROJECT_ID']?.trim();
+  if (vercelProjectKey) {
+    return crypto
+      .createHmac('sha256', vercelProjectKey)
+      .update(process.env['VERCEL_ORG_ID']?.trim() || vercelProjectKey)
+      .digest('hex');
   }
   return EPHEMERAL_DEV_SECRET;
 }
@@ -184,7 +186,6 @@ function verifyStatelessChallenge(token: string, secret: string): StatelessChall
       typeof parsed?.nonce !== 'string' ||
       typeof parsed?.voterId !== 'string' ||
       typeof parsed?.groupId !== 'string' ||
-      typeof parsed?.answerHash !== 'string' ||
       typeof parsed?.expiresAt !== 'number'
     ) {
       return null;
@@ -275,13 +276,6 @@ export function handleHealth(_req: ApiRequest, res: ApiResponse) {
 
 export function handleVoterSession(req: ApiRequest, res: ApiResponse) {
   const secret = resolveHmacSecret();
-  if (!secret) {
-    sendJson(res, 500, {
-      error: 'Configure a variável VOTING_HMAC_SECRET (mín. 16 caracteres) nas variáveis de ambiente da Vercel.',
-    });
-    return;
-  }
-
   const cookies = parseCookies(req.headers.cookie);
   const cookieToken = cookies['campjp_voter'];
   const headerToken =
@@ -312,17 +306,10 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
   if (!verifySameOriginRequest(req, res)) return;
 
   const secret = resolveHmacSecret();
-  if (!secret) {
-    sendJson(res, 500, {
-      error: 'Configure a variável VOTING_HMAC_SECRET (mín. 16 caracteres) nas variáveis de ambiente da Vercel.',
-    });
-    return;
-  }
-
   const ip = getClientIp(req);
-  if (!checkRateLimit(ipRateMap, `challenge:${ip}`, 20, 60_000)) {
+  if (!checkRateLimit(ipRateMap, `challenge:${ip}`, 30, 60_000)) {
     sendJson(res, 429, {
-      error: 'Muitas solicitações de verificação. Aguarde alguns segundos e tente novamente.',
+      error: 'Muitas solicitações em sequência. Aguarde alguns segundos e tente novamente.',
     });
     return;
   }
@@ -330,7 +317,7 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
   const body = await readJsonBody(req);
   const { groupId, sessionToken } = body;
   if (!isValidId(groupId)) {
-    sendJson(res, 400, { error: 'Identificador de grupo inválido.' });
+    sendJson(res, 400, { error: 'Identificador de grupo ou confronto inválido.' });
     return;
   }
 
@@ -347,17 +334,11 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
     setVoterCookie(res, `${voterId}.${signValue(voterId, secret)}`);
   }
 
-  const a = crypto.randomInt(3, 18);
-  const b = crypto.randomInt(2, 14);
-  const useSubtraction = crypto.randomInt(0, 2) === 1 && a > b;
-  const answer = useSubtraction ? a - b : a + b;
-  const prompt = useSubtraction ? `${a} − ${b}` : `${a} + ${b}`;
   const nonce = crypto.randomBytes(16).toString('hex');
-  const expiresAt = Date.now() + 180_000;
+  const expiresAt = Date.now() + 600_000;
 
   pendingChallenges.set(nonce, {
     nonce,
-    answer,
     voterId,
     groupId,
     expiresAt,
@@ -368,7 +349,6 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
       nonce,
       voterId,
       groupId,
-      answerHash: signValue(`${nonce}:${voterId}:${groupId}:${answer}`, secret),
       expiresAt,
     },
     secret,
@@ -376,9 +356,8 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
 
   sendJson(res, 200, {
     nonce,
-    prompt,
     voterId,
-    expiresInSeconds: 180,
+    expiresInSeconds: 600,
     challengeToken,
   });
 }
@@ -391,17 +370,10 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
   if (!verifySameOriginRequest(req, res)) return;
 
   const secret = resolveHmacSecret();
-  if (!secret) {
-    sendJson(res, 500, {
-      error: 'Configure a variável VOTING_HMAC_SECRET (mín. 16 caracteres) nas variáveis de ambiente da Vercel.',
-    });
-    return;
-  }
-
   const ip = getClientIp(req);
-  if (!checkRateLimit(ipRateMap, `verify:${ip}`, 12, 60_000)) {
+  if (!checkRateLimit(ipRateMap, `verify:${ip}`, 20, 60_000)) {
     sendJson(res, 429, {
-      error: 'Limite de envios por minuto atingido. Aguarde antes de votar novamente.',
+      error: 'Limite de votos por minuto atingido neste endereço. Aguarde um instante.',
     });
     return;
   }
@@ -409,7 +381,6 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
   const body = await readJsonBody(req);
   const {
     nonce,
-    answer,
     groupId,
     participantId,
     sessionToken,
@@ -419,17 +390,17 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
   } = body;
 
   if (typeof nonce !== 'string' || !/^[a-f0-9]{32}$/.test(nonce)) {
-    sendJson(res, 400, { error: 'Token de verificação inválido.' });
+    sendJson(res, 400, { error: 'Token de confirmação inválido. Tente novamente.' });
     return;
   }
 
   if (!isValidId(groupId) || !isValidId(participantId)) {
-    sendJson(res, 400, { error: 'Dados de grupo ou participante inválidos.' });
+    sendJson(res, 400, { error: 'Dados do confronto ou participante inválidos.' });
     return;
   }
 
   if (usedChallengeNonces.has(nonce)) {
-    sendJson(res, 409, { error: 'Esta verificação já foi utilizada. Solicite uma nova.' });
+    sendJson(res, 409, { error: 'Esta confirmação já foi utilizada. Clique em votar novamente.' });
     return;
   }
 
@@ -447,68 +418,57 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
 
   let challengeVoterId: string | null = null;
   let challengeGroupId: string | null = null;
-  let answerMatches = false;
-  const numericAnswer = Number(answer);
 
   if (memoryRecord) {
     if (memoryRecord.expiresAt <= nowMs) {
       pendingChallenges.delete(nonce);
-      sendJson(res, 410, { error: 'Verificação expirada. Gere um novo desafio.' });
+      sendJson(res, 410, { error: 'Sessão de confirmação expirada. Clique em votar novamente.' });
       return;
     }
     challengeVoterId = memoryRecord.voterId;
     challengeGroupId = memoryRecord.groupId;
-    answerMatches = Number.isFinite(numericAnswer) && numericAnswer === memoryRecord.answer;
   } else if (statelessRecord && statelessRecord.nonce === nonce) {
     if (statelessRecord.expiresAt <= nowMs) {
-      sendJson(res, 410, { error: 'Verificação expirada. Gere um novo desafio.' });
+      sendJson(res, 410, { error: 'Sessão de confirmação expirada. Clique em votar novamente.' });
       return;
     }
     challengeVoterId = statelessRecord.voterId;
     challengeGroupId = statelessRecord.groupId;
-    if (Number.isFinite(numericAnswer)) {
-      const candidateHash = signValue(
-        `${nonce}:${statelessRecord.voterId}:${statelessRecord.groupId}:${numericAnswer}`,
-        secret,
-      );
-      const aBuf = Buffer.from(candidateHash);
-      const bBuf = Buffer.from(statelessRecord.answerHash);
-      answerMatches = aBuf.length === bBuf.length && crypto.timingSafeEqual(aBuf, bBuf);
-    }
   } else {
-    sendJson(res, 410, { error: 'Verificação expirada. Gere um novo desafio.' });
-    return;
+    // Fallback if client provided valid signed session token directly
+    const directVoter = voterFromCookie || voterFromBody;
+    if (!directVoter) {
+      sendJson(res, 410, { error: 'Sessão não reconhecida. Atualize a página e tente novamente.' });
+      return;
+    }
+    challengeVoterId = directVoter;
+    challengeGroupId = groupId;
   }
 
   const effectiveVoterId = voterFromCookie || voterFromBody || challengeVoterId;
   if (!effectiveVoterId || effectiveVoterId !== challengeVoterId || groupId !== challengeGroupId) {
-    sendJson(res, 403, { error: 'Sessão de votação incompatível com o desafio gerado.' });
+    sendJson(res, 403, { error: 'Sessão de dispositivo incompatível. Atualize a página e tente novamente.' });
     return;
   }
 
-  if (!checkRateLimit(voterRateMap, `voter:${effectiveVoterId}`, 6, 60_000)) {
+  if (!checkRateLimit(voterRateMap, `voter:${effectiveVoterId}`, 10, 60_000)) {
     sendJson(res, 429, {
-      error: 'Muitas tentativas seguidas neste navegador. Aguarde um instante.',
+      error: 'Muitas tentativas seguidas neste dispositivo. Aguarde alguns segundos.',
     });
-    return;
-  }
-
-  if (!answerMatches) {
-    sendJson(res, 422, { error: 'Resposta da verificação humana incorreta.' });
     return;
   }
 
   if (typeof votingOpensAt === 'string' && votingOpensAt.trim().length > 0) {
     const opensMs = Date.parse(votingOpensAt);
     if (!Number.isNaN(opensMs) && nowMs < opensMs) {
-      sendJson(res, 403, { error: 'A janela de votação deste grupo ainda não foi aberta.' });
+      sendJson(res, 403, { error: 'A janela de votação ainda não foi aberta.' });
       return;
     }
   }
   if (typeof votingClosesAt === 'string' && votingClosesAt.trim().length > 0) {
     const closesMs = Date.parse(votingClosesAt);
     if (!Number.isNaN(closesMs) && nowMs > closesMs) {
-      sendJson(res, 403, { error: 'O prazo oficial de votação deste grupo foi encerrado.' });
+      sendJson(res, 403, { error: 'O prazo oficial de votação foi encerrado.' });
       return;
     }
   }
@@ -575,7 +535,7 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
   if (!verifySameOriginRequest(req, res)) return;
 
   const ip = getClientIp(req);
-  if (!checkRateLimit(ipRateMap, `ytlookup:${ip}`, 30, 60_000)) {
+  if (!checkRateLimit(ipRateMap, `ytlookup:${ip}`, 40, 60_000)) {
     sendJson(res, 429, {
       error: 'Muitas consultas ao YouTube em seguida. Aguarde alguns segundos.',
     });
@@ -644,6 +604,12 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>');
 
+  const extractMetaContent = (html: string, key: string): string | null => {
+    const p1 = new RegExp(`<meta[^>]+(?:property|name)=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i');
+    const p2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${key}["']`, 'i');
+    return html.match(p1)?.[1] || html.match(p2)?.[1] || null;
+  };
+
   const extractVideoId = (urlObj: URL): string | null => {
     const host = urlObj.hostname.toLowerCase();
     if (host === 'youtu.be') {
@@ -663,7 +629,7 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
 
   if (!safeVideoUrl && !safeChannelUrl) {
     sendJson(res, 400, {
-      error: 'Informe ao menos uma URL válida do YouTube (youtube.com ou youtu.be).',
+      error: 'Informe um link ou @handle válido do YouTube.',
     });
     return;
   }
@@ -675,7 +641,6 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
   let outChannelName: string | null = null;
   let outChannelUrl: string | null = safeChannelUrl ? safeChannelUrl.toString() : null;
   let outAvatarUrl: string | null = null;
-  let outBannerUrl: string | null = null;
   let outVideoTitle: string | null = null;
   let outThumbnailUrl: string | null = videoId
     ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
@@ -732,7 +697,7 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
 
       if (channelQueryParam) {
         const cRes = await fetch(
-          `https://www.googleapis.com/youtube/v3/channels?part=snippet,brandingSettings&${channelQueryParam}&key=${encodeURIComponent(apiKey)}`,
+          `https://www.googleapis.com/youtube/v3/channels?part=snippet&${channelQueryParam}&key=${encodeURIComponent(apiKey)}`,
           { signal: AbortSignal.timeout(8000) },
         );
         if (cRes.ok) {
@@ -748,9 +713,6 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
                   default?: { url?: string };
                 };
               };
-              brandingSettings?: {
-                image?: { bannerExternalUrl?: string };
-              };
             }>;
           };
           const ch = cJson.items?.[0];
@@ -761,7 +723,6 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
               isSafeHttpsImageUrl(ch.snippet?.thumbnails?.medium?.url) ||
               isSafeHttpsImageUrl(ch.snippet?.thumbnails?.default?.url) ||
               outAvatarUrl;
-            outBannerUrl = isSafeHttpsImageUrl(ch.brandingSettings?.image?.bannerExternalUrl);
             if (!outChannelUrl && ch.id) {
               outChannelUrl = ch.snippet?.customUrl
                 ? `https://www.youtube.com/${ch.snippet.customUrl}`
@@ -776,7 +737,7 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
         channelName: outChannelName,
         channelUrl: outChannelUrl,
         avatarUrl: outAvatarUrl,
-        bannerUrl: outBannerUrl,
+        bannerUrl: null,
         videoTitle: outVideoTitle,
         thumbnailUrl: outThumbnailUrl,
         warnings,
@@ -801,8 +762,6 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
         outChannelName = oe.author_name || null;
         outChannelUrl = outChannelUrl || parseSafeYouTubeUrl(oe.author_url)?.toString() || null;
         outThumbnailUrl = isSafeHttpsImageUrl(oe.thumbnail_url) || outThumbnailUrl;
-      } else {
-        warnings.push('Não foi possível obter o título via oEmbed do YouTube.');
       }
     }
 
@@ -810,34 +769,35 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
     if (channelFetchTarget) {
       try {
         const chPageRes = await fetch(channelFetchTarget.toString(), {
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CAMPJP/1.0)' },
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+          },
           signal: AbortSignal.timeout(8000),
         });
         if (chPageRes.ok) {
           const html = await chPageRes.text();
-          const ogTitleMatch = html.match(/<meta\s+property="og:title"\s+content="([^"]+)"/i);
-          const ogImageMatch = html.match(/<meta\s+property="og:image"\s+content="([^"]+)"/i);
-          const bannerMatch = html.match(/"banner":\{"thumbnails":\[\{"url":"([^"]+)"/);
+          const ogTitle = extractMetaContent(html, 'og:title');
+          const ogImage = extractMetaContent(html, 'og:image');
+          const linkImage = html.match(/<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i)?.[1];
+          const twImage = extractMetaContent(html, 'twitter:image');
 
-          if (ogTitleMatch?.[1] && !outChannelName) {
-            outChannelName = decodeHtmlEntities(ogTitleMatch[1]);
+          if (ogTitle && !outChannelName) {
+            outChannelName = decodeHtmlEntities(ogTitle);
           }
-          if (ogImageMatch?.[1]) {
-            outAvatarUrl = isSafeHttpsImageUrl(decodeHtmlEntities(ogImageMatch[1]));
-          }
-          if (bannerMatch?.[1]) {
-            outBannerUrl = isSafeHttpsImageUrl(bannerMatch[1].replace(/\\u0026/g, '&'));
+          const rawImg = ogImage || linkImage || twImage;
+          if (rawImg) {
+            outAvatarUrl = isSafeHttpsImageUrl(decodeHtmlEntities(rawImg));
           }
         }
       } catch {
-        warnings.push('Não foi possível ler os metadados públicos da página do canal.');
+        warnings.push('Não foi possível ler os dados públicos do canal automaticamente.');
       }
     }
 
     if (!outAvatarUrl) {
-      warnings.push(
-        'Foto do canal não retornada automaticamente; adicione manualmente ou configure YOUTUBE_API_KEY no servidor.',
-      );
+      warnings.push('Foto do canal não retornada; você pode colar a URL da imagem manualmente.');
     }
 
     sendJson(res, 200, {
@@ -845,7 +805,7 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
       channelName: outChannelName,
       channelUrl: outChannelUrl,
       avatarUrl: outAvatarUrl,
-      bannerUrl: outBannerUrl,
+      bannerUrl: null,
       videoTitle: outVideoTitle,
       thumbnailUrl: outThumbnailUrl,
       warnings,

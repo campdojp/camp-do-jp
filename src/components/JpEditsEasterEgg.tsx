@@ -155,7 +155,7 @@ export function JpEditsEasterEgg({
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                   <span className="text-[11px] font-mono-tabular text-zinc-500">
-                    Dica: digite jp00 ou clique 5x em CAMP JP
+                    Dica: digite jp00 / jpedits ou clique 5x em CAMP JP
                   </span>
                 </div>
               </div>
@@ -164,17 +164,23 @@ export function JpEditsEasterEgg({
         )}
       </AnimatePresence>
 
-      {/* Subtle Floating Timeline Mode HUD when toggled on */}
+      {/* Subtle Floating Timeline Mode Viewfinder & HUD when toggled on */}
       {timelineMode && (
-        <button
-          type="button"
-          onClick={onToggleTimelineMode}
-          title="Clique para desativar Modo Timecode @JPEdits00"
-          className="fixed bottom-4 right-4 z-30 border border-zinc-800 bg-[#0b0b0e]/95 backdrop-blur-sm px-3 py-1.5 rounded-sm font-mono-tabular text-[11px] text-zinc-400 hover:text-zinc-100 hover:border-zinc-600 transition-colors flex items-center gap-2"
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-zinc-200 animate-pulse" />
-          <span>@JPEdits00 · {formattedTimecode}</span>
-        </button>
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-3 z-20 border border-zinc-800/35 rounded-sm"
+          />
+          <button
+            type="button"
+            onClick={onToggleTimelineMode}
+            title="Clique para desativar Modo Timecode @JPEdits00"
+            className="fixed bottom-4 right-4 z-30 border border-zinc-700/80 bg-[#0b0b0e]/95 backdrop-blur-sm px-3 py-1.5 rounded-sm font-mono-tabular text-[11px] text-zinc-300 hover:text-white hover:border-zinc-500 transition-colors flex items-center gap-2 shadow-lg"
+          >
+            <Film className="w-3 h-3 text-zinc-200" />
+            <span>@JPEdits00 · {formattedTimecode}</span>
+          </button>
+        </>
       )}
     </>
   );

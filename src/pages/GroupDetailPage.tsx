@@ -178,8 +178,8 @@ export function GroupDetailPage({
             </p>
             <p className="text-zinc-500">
               {group.allowVoteChange
-                ? 'Alteração de voto permitida durante a janela aberta'
-                : 'Voto único e definitivo neste grupo'}
+                ? '1 voto por dispositivo · Alteração liberada enquanto estiver aberto'
+                : 'Regra oficial: 1 voto por dispositivo neste grupo'}
             </p>
           </div>
         </div>

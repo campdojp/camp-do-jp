@@ -25,7 +25,8 @@ type GroupFilter = 'all' | 'open' | 'scheduled' | 'closed';
 
 export function GroupsPage({ groups, participants, loading, isPreviewDemo }: GroupsPageProps) {
   const { navigate } = useRouter();
-  const [filter, setFilter] = useState<GroupFilter>('all');
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<GroupFilter>('all');
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
 
   const [voterSession, setVoterSession] = useState<VoterSession | null>(null);
@@ -77,9 +78,10 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
   }, [groups, isPreviewDemo]);
 
   const filteredGroups = groups.filter((g) => {
+    if (selectedGroupId !== 'all' && g.id !== selectedGroupId) return false;
     const status = getVotingStatusInfo(g).effectiveStatus;
-    if (filter === 'all') return true;
-    return status === filter;
+    if (statusFilter === 'all') return true;
+    return status === statusFilter;
   });
 
   const openVoteModal = (group: Group, participant: Participant) => {
@@ -95,20 +97,20 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-10"
     >
-      {/* Header & Filter Controls */}
+      {/* Header & Group Selector */}
       <div className="space-y-6 border-b border-zinc-800/80 pb-6">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2">
             <p className="text-xs text-zinc-500">
-              {groups.length} grupos · 1 voto por grupo
+              {groups.length} grupos · 1 voto por dispositivo em cada grupo
             </p>
             <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
               Votação nos Grupos
             </h1>
             <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-              Todos os grupos abrem juntos. Assista às edições abaixo e clique em{' '}
-              <span className="text-zinc-200 font-medium">Votar</span> no melhor editor de cada
-              grupo.
+              Escolha um grupo abaixo para visualizar os competidores, assistir às edições e clicar
+              em <span className="text-zinc-200 font-medium">Votar</span>. Todos os 8 grupos abrem
+              simultaneamente.
             </p>
           </div>
 
@@ -123,14 +125,14 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
               { id: 'scheduled', label: 'Agendados' },
               { id: 'closed', label: 'Encerrados' },
             ].map((tab) => {
-              const active = filter === tab.id;
+              const active = statusFilter === tab.id;
               return (
                 <button
                   key={tab.id}
                   role="tab"
                   aria-selected={active}
                   type="button"
-                  onClick={() => setFilter(tab.id as GroupFilter)}
+                  onClick={() => setStatusFilter(tab.id as GroupFilter)}
                   className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
                     active ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
                   }`}
@@ -142,27 +144,47 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
           </div>
         </div>
 
-        {/* Quick Group Jump Strip */}
-        {!loading && filteredGroups.length > 1 && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-zinc-500 mr-1">Ir para o grupo:</span>
-            {filteredGroups.map((g) => {
-              const hasVoted = Boolean(receiptsByGroup[g.id]);
-              return (
-                <a
-                  key={g.id}
-                  href={`#grupo-${g.id}`}
-                  className={`px-3 py-1.5 border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 ${
-                    hasVoted
-                      ? 'border-zinc-500 bg-[#121216] text-white'
-                      : 'border-zinc-800/80 bg-[#0b0b0e] text-zinc-300 hover:text-white hover:border-zinc-600'
-                  }`}
-                >
-                  <span>Grupo {g.letter}</span>
-                  {hasVoted && <CheckCircle2 className="w-3 h-3 text-zinc-200" />}
-                </a>
-              );
-            })}
+        {/* Interactive Group Picker with Competitor Count & Vote Check */}
+        {!loading && groups.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-xs text-zinc-500">Escolha o grupo para visualizar:</p>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setSelectedGroupId('all')}
+                className={`px-3.5 py-2 border rounded-sm font-medium transition-colors whitespace-nowrap ${
+                  selectedGroupId === 'all'
+                    ? 'border-zinc-100 bg-zinc-100 text-zinc-950'
+                    : 'border-zinc-800/80 bg-[#0b0b0e] text-zinc-300 hover:text-white hover:border-zinc-600'
+                }`}
+              >
+                Todos os Grupos (A–H)
+              </button>
+
+              {groups.map((g) => {
+                const active = selectedGroupId === g.id;
+                const hasVoted = Boolean(receiptsByGroup[g.id]);
+                const count = participants.filter((p) => p.groupId === g.id).length;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setSelectedGroupId(g.id)}
+                    className={`px-3 py-2 border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                      active
+                        ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
+                        : hasVoted
+                          ? 'border-zinc-600 bg-[#121216] text-zinc-100 hover:border-zinc-400'
+                          : 'border-zinc-800/80 bg-[#0b0b0e] text-zinc-300 hover:text-white hover:border-zinc-600'
+                    }`}
+                  >
+                    <span>Grupo {g.letter}</span>
+                    <span className={active ? 'text-zinc-700' : 'text-zinc-500'}>({count})</span>
+                    {hasVoted && <CheckCircle2 className="w-3 h-3 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -212,7 +234,10 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
           </p>
           <button
             type="button"
-            onClick={() => setFilter('all')}
+            onClick={() => {
+              setSelectedGroupId('all');
+              setStatusFilter('all');
+            }}
             className="px-4 py-2 text-xs font-medium text-zinc-200 border border-zinc-700 rounded-sm hover:border-zinc-500"
           >
             Mostrar todos os grupos
@@ -237,23 +262,23 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
                 id={`grupo-${group.id}`}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.2, delay: Math.min(groups.indexOf(group) * 0.03, 0.18) }}
+                transition={{ duration: 0.18 }}
                 className="space-y-5 scroll-mt-24"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
                   <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <h2 className="font-display text-2xl font-semibold text-white">
                         {group.name}
                       </h2>
+                      <span aria-hidden="true" className="text-zinc-600">
+                        ·
+                      </span>
                       <span
-                        className={`inline-flex items-center gap-1.5 text-xs ${
+                        className={`text-xs ${
                           votingOpen ? 'text-zinc-100 font-medium' : 'text-zinc-500'
                         }`}
                       >
-                        {votingOpen && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-zinc-100 animate-pulse" />
-                        )}
                         {isPreviewDemo ? 'Aguardando ativação' : statusInfo.label}
                       </span>
                     </div>
@@ -261,7 +286,7 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
                       {votedEditor
                         ? `Seu voto neste grupo foi registrado para ${votedEditor.name}.`
                         : votingOpen
-                          ? 'Escolha 1 participante abaixo para registrar seu voto neste grupo.'
+                          ? 'Escolha 1 participante abaixo para registrar o voto do seu dispositivo.'
                           : `${groupParticipants.length} participantes`}
                     </p>
                   </div>
@@ -271,7 +296,7 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
                     onClick={() => navigate(`/grupos/${group.id}`)}
                     className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm transition-colors self-start sm:self-auto whitespace-nowrap"
                   >
-                    <span>Abrir {group.name}</span>
+                    <span>Abrir página do {group.name}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -291,7 +316,7 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
                           onWatch={(p) => setTheaterParticipant(p)}
                           footerSlot={
                             isVotedFor ? (
-                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-100 border border-zinc-600 bg-[#121216] rounded-sm">
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-100 border border-zinc-600 bg-[#121216] rounded-sm whitespace-nowrap">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>Seu voto</span>
                               </span>
@@ -300,7 +325,7 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
                                 type="button"
                                 disabled={!canVote}
                                 onClick={() => openVoteModal(group, participant)}
-                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-sm transition-colors ${
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap ${
                                   canVote
                                     ? 'bg-zinc-100 hover:bg-white text-zinc-950'
                                     : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
@@ -389,7 +414,7 @@ export function GroupsPage({ groups, participants, loading, isPreviewDemo }: Gro
             }));
             setModalOpen(false);
             setJustVotedBanner(
-              `Voto confirmado no ${votingGroup.name} para ${votingParticipant?.name || 'o editor'}! Você ainda pode votar nos outros grupos.`,
+              `Voto confirmado no ${votingGroup.name} para ${votingParticipant?.name || 'o editor'}. Você também pode votar nos demais grupos abertos.`,
             );
           }}
         />

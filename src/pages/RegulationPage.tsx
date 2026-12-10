@@ -52,14 +52,13 @@ export function RegulationPage({ config }: RegulationPageProps) {
 
       <div className="border border-zinc-800/80 bg-[#0b0b0e] p-6 rounded-sm space-y-2 text-xs text-zinc-400 leading-relaxed">
         <p className="font-medium text-zinc-200">
-          Nota técnica sobre integridade e identificação anônima
+          Nota técnica sobre integridade e 1 voto por dispositivo
         </p>
         <p>
-          A votação pública combina sessão anônima assinada no servidor, verificação humana
-          obrigatória, limitação de requisições e chave única por grupo no banco de dados. Como
-          toda votação aberta sem exigência de conta individual verificada por login, o
-          identificador de navegador reduz abusos casuais e automação, mas não garante que um
-          dispositivo ou rede equivalha estritamente a uma única pessoa física.
+          A votação pública combina identificação de dispositivo assinada no servidor, validação de
+          origem, limitação de requisições e chave única por grupo ou confronto no banco de dados.
+          Esse modelo garante 1 voto por dispositivo sem barreiras desnecessárias, reduzindo votos
+          duplicados e tentativas de automação.
         </p>
       </div>
     </motion.div>

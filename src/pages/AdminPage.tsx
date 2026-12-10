@@ -21,9 +21,13 @@ import {
   Users,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
-import { KNOCKOUT_STAGES, isSafeHttpUrl, resolveVideoThumbnailUrl } from '../config/constants';
+import {
+  KNOCKOUT_STAGES,
+  ROUND_OF_16_SEEDS,
+  resolveVideoThumbnailUrl,
+} from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import { signInAdmin, signInAdminWithRedirect, signOutAdmin } from '../services/authService';
 import {
@@ -157,6 +161,7 @@ export function AdminPage({
   const [lookupPreview, setLookupPreview] = useState<YouTubeLookupResult | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
+  const lastLookedUpKeyRef = useRef<string>('');
 
   // Group Editor State
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
@@ -389,13 +394,15 @@ export function AdminPage({
   });
 
   const openParticipantEditor = (p: Participant) => {
-    setEditingParticipant({
+    const prepared: Participant = {
       ...p,
       channelName: p.channelName || '',
       channelUrl: p.channelUrl || '',
       bannerUrl: p.bannerUrl || '',
       thumbnailUrl: p.thumbnailUrl || '',
-    });
+    };
+    setEditingParticipant(prepared);
+    lastLookedUpKeyRef.current = `${(prepared.channelUrl || '').trim()}|${prepared.youtubeUrl.trim()}`;
     setLookupPreview(null);
     setLookupError(null);
     setIsParticipantModalOpen(true);
@@ -409,18 +416,32 @@ export function AdminPage({
     openParticipantEditor(createEmptyParticipant(groupId, nextSlot));
   };
 
-  const handleYouTubeLookup = async () => {
-    if (!editingParticipant) return;
+  const looksLikeYouTubeInput = (raw: string): boolean => {
+    const val = raw.trim();
+    if (!val) return false;
+    if (val.startsWith('@') && val.length >= 3) return true;
+    return /(?:youtube\.com|youtu\.be)\//i.test(val);
+  };
+
+  const runYouTubeLookup = async (
+    targetChannelUrl: string,
+    targetVideoUrl: string,
+    silent = false,
+  ): Promise<YouTubeLookupResult | null> => {
+    const cleanChannel = targetChannelUrl.trim();
+    const cleanVideo = targetVideoUrl.trim();
+    if (!cleanChannel && !cleanVideo) return null;
+
     setLookupLoading(true);
-    setLookupError(null);
-    setLookupPreview(null);
+    if (!silent) setLookupError(null);
     try {
       const res = await lookupYouTubeMetadata({
-        channelUrl: editingParticipant.channelUrl,
-        videoUrl: editingParticipant.youtubeUrl,
+        channelUrl: cleanChannel,
+        videoUrl: cleanVideo,
       });
+      lastLookedUpKeyRef.current = `${cleanChannel}|${cleanVideo}`;
       setLookupPreview(res);
-      // Auto-apply retrieved fields immediately to make editing effortless
+      setLookupError(null);
       setEditingParticipant((prev) =>
         prev
           ? {
@@ -430,47 +451,86 @@ export function AdminPage({
               channelUrl: res.channelUrl || prev.channelUrl || '',
               avatarUrl: res.avatarUrl || prev.avatarUrl || '',
               bannerUrl: res.bannerUrl || prev.bannerUrl || '',
-              editTitle: res.videoTitle || prev.editTitle || '',
+              editTitle: prev.editTitle.trim() || res.videoTitle || '',
               thumbnailUrl: res.thumbnailUrl || prev.thumbnailUrl || '',
               isDemo: false,
             }
           : null,
       );
+      return res;
     } catch (err) {
-      setLookupError(
-        err instanceof Error ? err.message : 'Não foi possível importar metadados do YouTube.',
-      );
+      if (!silent) {
+        setLookupError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível reconhecer os dados do canal no YouTube.',
+        );
+      }
+      return null;
     } finally {
       setLookupLoading(false);
     }
   };
 
-  const applyLookupPreview = () => {
-    if (!editingParticipant || !lookupPreview) return;
-    setEditingParticipant({
-      ...editingParticipant,
-      name: editingParticipant.name.trim() || lookupPreview.channelName || '',
-      channelName: lookupPreview.channelName || editingParticipant.channelName || '',
-      channelUrl: lookupPreview.channelUrl || editingParticipant.channelUrl || '',
-      avatarUrl: lookupPreview.avatarUrl || editingParticipant.avatarUrl || '',
-      bannerUrl: lookupPreview.bannerUrl || editingParticipant.bannerUrl || '',
-      editTitle: lookupPreview.videoTitle || editingParticipant.editTitle || '',
-      thumbnailUrl: lookupPreview.thumbnailUrl || editingParticipant.thumbnailUrl || '',
-      isDemo: false,
-    });
-  };
+  // Automatic debounced recognition whenever a YouTube channel or video URL is pasted
+  useEffect(() => {
+    if (!isParticipantModalOpen || !editingParticipant) return;
+    const ch = (editingParticipant.channelUrl || '').trim();
+    const vid = editingParticipant.youtubeUrl.trim();
+    const key = `${ch}|${vid}`;
+
+    if (!looksLikeYouTubeInput(ch) && !looksLikeYouTubeInput(vid)) return;
+    if (key === lastLookedUpKeyRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void runYouTubeLookup(ch, vid, true);
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isParticipantModalOpen, editingParticipant?.channelUrl, editingParticipant?.youtubeUrl]);
 
   const saveParticipantInternal = async (
     participantToSave: Participant,
     addNextAfterSave: boolean,
   ) => {
-    const cleanName = participantToSave.name.trim();
+    let working = { ...participantToSave };
+    const ch = (working.channelUrl || '').trim();
+    const vid = working.youtubeUrl.trim();
+    const lookupKey = `${ch}|${vid}`;
+    const needsAutoRecognition =
+      (looksLikeYouTubeInput(ch) || looksLikeYouTubeInput(vid)) &&
+      (lookupKey !== lastLookedUpKeyRef.current || !working.avatarUrl || !working.name.trim());
+
+    if (needsAutoRecognition) {
+      const resolved = await runYouTubeLookup(ch, vid, true);
+      if (resolved) {
+        working = {
+          ...working,
+          name: working.name.trim() || resolved.channelName || '',
+          channelName: resolved.channelName || working.channelName || '',
+          channelUrl: resolved.channelUrl || working.channelUrl || '',
+          avatarUrl: resolved.avatarUrl || working.avatarUrl || '',
+          bannerUrl: resolved.bannerUrl || working.bannerUrl || '',
+          editTitle: working.editTitle.trim() || resolved.videoTitle || '',
+          thumbnailUrl: resolved.thumbnailUrl || working.thumbnailUrl || '',
+          isDemo: false,
+        };
+      }
+    }
+
+    const fallbackHandle = ch.startsWith('@')
+      ? ch.slice(1)
+      : working.channelName?.trim() || 'Editor';
+    const cleanName = working.name.trim() || (ch || vid ? fallbackHandle : '');
     if (!cleanName) return;
+
     const normalized: Participant = {
-      ...participantToSave,
+      ...working,
       name: cleanName,
-      editTitle: participantToSave.editTitle.trim() || `Edição — ${cleanName}`,
-      isDemo: participantToSave.isDemo && !participantToSave.youtubeUrl && !participantToSave.channelUrl,
+      channelName: working.channelName?.trim() || cleanName,
+      editTitle: working.editTitle.trim() || `Edição — ${cleanName}`,
+      isDemo: working.isDemo && !working.youtubeUrl && !working.channelUrl,
     };
 
     await runAction(
@@ -689,12 +749,12 @@ export function AdminPage({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <aside className="lg:col-span-3 border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-2 space-y-1">
           {[
-            { id: 'participants', label: 'Participantes & Canais', icon: Users },
-            { id: 'voting', label: 'Votação & Resultados', icon: Shield },
-            { id: 'knockout', label: 'Mata-Mata (Oitavas → Final)', icon: GitBranch },
-            { id: 'groups', label: 'Configurar Grupos', icon: Layers },
-            { id: 'overview', label: 'Relatório de Votos', icon: BarChart2 },
-            { id: 'settings', label: 'Regulamento & Admins', icon: Sliders },
+            { id: 'participants', label: 'Participantes', icon: Users },
+            { id: 'voting', label: 'Votação & Placar', icon: Shield },
+            { id: 'knockout', label: 'Chaveamento', icon: GitBranch },
+            { id: 'groups', label: 'Grupos', icon: Layers },
+            { id: 'overview', label: 'Relatório', icon: BarChart2 },
+            { id: 'settings', label: 'Regras & Admins', icon: Sliders },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -1251,8 +1311,8 @@ export function AdminPage({
                     Chaveamento Eliminatório (Oitavas → Final)
                   </h2>
                   <p className="text-xs text-zinc-400">
-                    Defina os confrontos 1v1, abra ou encerre votações (1 voto por confronto) e
-                    avance vencedores automaticamente até a Grande Final.
+                    Cruzamento olímpico 1º vs 2º de grupos distintos (1 voto por dispositivo em cada
+                    confronto). Puxe os 16 classificados ou avance os vencedores até a Final.
                   </p>
                 </div>
 
@@ -1367,6 +1427,11 @@ export function AdminPage({
                             </div>
                             <h3 className="font-display text-lg font-semibold text-white">
                               {m.label}
+                              {ROUND_OF_16_SEEDS[m.id] ? (
+                                <span className="ml-2 text-xs font-normal text-zinc-400">
+                                  ({ROUND_OF_16_SEEDS[m.id].seedA} × {ROUND_OF_16_SEEDS[m.id].seedB})
+                                </span>
+                              ) : null}
                             </h3>
                           </div>
 
@@ -2033,7 +2098,7 @@ export function AdminPage({
         </div>
       </div>
 
-      {/* Participant & Channel Editor Modal with Instant YouTube Auto-Import & Save-and-Publish */}
+      {/* Simplified Participant & Channel Modal with Automatic YouTube Channel + Photo Recognition */}
       {isParticipantModalOpen && editingParticipant && (
         <div
           role="dialog"
@@ -2042,7 +2107,7 @@ export function AdminPage({
         >
           <form
             onSubmit={handleSaveParticipant}
-            className="w-full max-w-2xl border border-zinc-800 bg-[#0b0b0e] rounded-sm p-6 space-y-5 max-h-[92vh] overflow-y-auto"
+            className="w-full max-w-xl border border-zinc-800 bg-[#0b0b0e] rounded-sm p-6 space-y-5 max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
               <div>
@@ -2050,7 +2115,7 @@ export function AdminPage({
                   Participante & Canal
                 </h2>
                 <p className="text-xs text-zinc-500 mt-0.5">
-                  Cole o link ou @ do canal / vídeo do YouTube para preencher automaticamente e salvar direto no site.
+                  Cole o link ou @ do canal: a foto do canal e o nome são reconhecidos automaticamente ao colar ou salvar.
                 </p>
               </div>
               <button
@@ -2062,11 +2127,11 @@ export function AdminPage({
               </button>
             </div>
 
-            {/* YouTube Links + Auto Import Bar */}
-            <div className="border border-zinc-800/80 bg-[#08080a] p-4 rounded-sm space-y-3">
+            {/* YouTube Links + Live Channel Avatar Preview */}
+            <div className="border border-zinc-800/80 bg-[#08080a] p-4 rounded-sm space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
-                  <label className="block text-zinc-400 mb-1">Canal do YouTube (URL ou @handle)</label>
+                  <label className="block text-zinc-400 mb-1">Link ou @ do Canal</label>
                   <input
                     type="text"
                     value={editingParticipant.channelUrl || ''}
@@ -2081,7 +2146,7 @@ export function AdminPage({
                   />
                 </div>
                 <div>
-                  <label className="block text-zinc-400 mb-1">URL do vídeo da competição</label>
+                  <label className="block text-zinc-400 mb-1">Link do Vídeo da Edição</label>
                   <input
                     type="text"
                     value={editingParticipant.youtubeUrl}
@@ -2097,24 +2162,50 @@ export function AdminPage({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex items-center gap-3 min-w-0">
+                  <ParticipantAvatar
+                    name={editingParticipant.name || editingParticipant.channelName || 'Canal'}
+                    channelName={editingParticipant.channelName || undefined}
+                    avatarUrl={editingParticipant.avatarUrl}
+                    sizeClass="w-11 h-11"
+                  />
+                  <div className="min-w-0 text-xs">
+                    <p className="font-medium text-white truncate">
+                      {lookupLoading
+                        ? 'Reconhecendo canal no YouTube...'
+                        : editingParticipant.channelName ||
+                          editingParticipant.name ||
+                          'Cole o link acima'}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate">
+                      {editingParticipant.avatarUrl
+                        ? 'Foto de perfil do canal capturada automaticamente'
+                        : lookupPreview?.channelName
+                          ? 'Canal identificado'
+                          : 'Reconhecimento automático ao colar ou salvar'}
+                    </p>
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   disabled={
                     lookupLoading ||
                     (!editingParticipant.channelUrl && !editingParticipant.youtubeUrl)
                   }
-                  onClick={() => void handleYouTubeLookup()}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 rounded-sm transition-colors"
+                  onClick={() =>
+                    void runYouTubeLookup(
+                      editingParticipant.channelUrl || '',
+                      editingParticipant.youtubeUrl,
+                      false,
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 disabled:opacity-40 rounded-sm transition-colors shrink-0"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>
-                    {lookupLoading ? 'Consultando YouTube...' : 'Importar e Preencher do YouTube'}
-                  </span>
+                  <span>{lookupLoading ? 'Buscando...' : 'Atualizar do YouTube'}</span>
                 </button>
-                <span className="text-[11px] text-zinc-500">
-                  Preenche automaticamente foto, banner, título e miniatura nos campos abaixo.
-                </span>
               </div>
 
               {lookupError && (
@@ -2122,82 +2213,21 @@ export function AdminPage({
                   {lookupError}
                 </p>
               )}
-
-              {lookupPreview && (
-                <div className="border border-zinc-700/80 bg-[#121216] p-4 rounded-sm space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-medium text-zinc-200">
-                      Dados importados e aplicados (
-                      {lookupPreview.source === 'youtube_api'
-                        ? 'YouTube Data API'
-                        : 'Metadados públicos / oEmbed'}
-                      )
-                    </span>
-                    <button
-                      type="button"
-                      onClick={applyLookupPreview}
-                      className="px-3 py-1 text-[11px] font-medium text-zinc-300 border border-zinc-700 hover:border-zinc-500 rounded-sm"
-                    >
-                      Reaplicar
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                    <div className="flex items-center gap-3">
-                      <ParticipantAvatar
-                        name={editingParticipant.name || lookupPreview.channelName || 'Canal'}
-                        channelName={lookupPreview.channelName || undefined}
-                        avatarUrl={lookupPreview.avatarUrl || ''}
-                        sizeClass="w-11 h-11"
-                      />
-                      <div className="min-w-0">
-                        <p className="font-medium text-white truncate">
-                          {lookupPreview.channelName || 'Canal não identificado'}
-                        </p>
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          {lookupPreview.channelUrl || 'URL do canal não informada'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      {lookupPreview.thumbnailUrl && isSafeHttpUrl(lookupPreview.thumbnailUrl) ? (
-                        <img
-                          src={lookupPreview.thumbnailUrl}
-                          alt="Prévia da miniatura"
-                          referrerPolicy="no-referrer"
-                          className="w-20 aspect-video object-cover rounded-sm border border-zinc-700 shrink-0"
-                        />
-                      ) : null}
-                      <p className="text-zinc-300 line-clamp-2">
-                        {lookupPreview.videoTitle || 'Título do vídeo não encontrado'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {lookupPreview.warnings.length > 0 && (
-                    <div className="text-[11px] text-zinc-400 space-y-0.5 pt-1 border-t border-zinc-800">
-                      {lookupPreview.warnings.map((w, i) => (
-                        <p key={i}>• {w}</p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
 
-            {/* Editable Fields */}
+            {/* Simplified Essential Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div>
-                <label className="block text-zinc-400 mb-1">Nome do editor *</label>
+                <label className="block text-zinc-400 mb-1">
+                  Nome do editor (opcional se colar o link)
+                </label>
                 <input
                   type="text"
-                  required
                   value={editingParticipant.name}
                   onChange={(e) =>
                     setEditingParticipant({ ...editingParticipant, name: e.target.value })
                   }
-                  placeholder="Ex: Nome ou apelido do editor"
+                  placeholder="Preenchido automaticamente pelo canal"
                   className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
                 />
               </div>
@@ -2210,7 +2240,7 @@ export function AdminPage({
                   onChange={(e) =>
                     setEditingParticipant({ ...editingParticipant, channelName: e.target.value })
                   }
-                  placeholder="Preenchido automaticamente ou manual"
+                  placeholder="Reconhecido automaticamente"
                   className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
                 />
               </div>
@@ -2235,7 +2265,7 @@ export function AdminPage({
               </div>
 
               <div>
-                <label className="block text-zinc-400 mb-1">Ordem no grupo (1–4)</label>
+                <label className="block text-zinc-400 mb-1">Posição no grupo (1–4)</label>
                 <input
                   type="number"
                   min={1}
@@ -2253,53 +2283,31 @@ export function AdminPage({
               </div>
             </div>
 
-            <div className="text-xs">
-              <label className="block text-zinc-400 mb-1">Título da edição (opcional — gera automático se vazio)</label>
-              <input
-                type="text"
-                value={editingParticipant.editTitle}
-                onChange={(e) =>
-                  setEditingParticipant({ ...editingParticipant, editTitle: e.target.value })
-                }
-                placeholder="Ex: Edição Oficial — Grupo A"
-                className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div>
-                <label className="block text-zinc-400 mb-1">Foto do canal (URL)</label>
+                <label className="block text-zinc-400 mb-1">Título da edição (opcional)</label>
+                <input
+                  type="text"
+                  value={editingParticipant.editTitle}
+                  onChange={(e) =>
+                    setEditingParticipant({ ...editingParticipant, editTitle: e.target.value })
+                  }
+                  placeholder="Automático pelo vídeo se vazio"
+                  className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-zinc-400 mb-1">
+                  Foto do canal (preenchida automática)
+                </label>
                 <input
                   type="text"
                   value={editingParticipant.avatarUrl}
                   onChange={(e) =>
                     setEditingParticipant({ ...editingParticipant, avatarUrl: e.target.value })
                   }
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-400 mb-1">Banner do canal (opcional)</label>
-                <input
-                  type="text"
-                  value={editingParticipant.bannerUrl || ''}
-                  onChange={(e) =>
-                    setEditingParticipant({ ...editingParticipant, bannerUrl: e.target.value })
-                  }
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-zinc-400 mb-1">Miniatura do vídeo (opcional)</label>
-                <input
-                  type="text"
-                  value={editingParticipant.thumbnailUrl || ''}
-                  onChange={(e) =>
-                    setEditingParticipant({ ...editingParticipant, thumbnailUrl: e.target.value })
-                  }
-                  placeholder="Automática do YouTube"
+                  placeholder="Capturada do canal do YouTube"
                   className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
                 />
               </div>
@@ -2313,21 +2321,10 @@ export function AdminPage({
                 onChange={(e) =>
                   setEditingParticipant({ ...editingParticipant, description: e.target.value })
                 }
+                placeholder="Notas rápidas sobre a edição..."
                 className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
               />
             </div>
-
-            <label className="flex items-center gap-2.5 text-xs text-zinc-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={editingParticipant.isDemo}
-                onChange={(e) =>
-                  setEditingParticipant({ ...editingParticipant, isDemo: e.target.checked })
-                }
-                className="accent-zinc-200 w-4 h-4"
-              />
-              <span>Identificar como registro demonstrativo</span>
-            </label>
 
             <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-zinc-800">
               <button
@@ -2339,18 +2336,30 @@ export function AdminPage({
               </button>
               <button
                 type="button"
-                disabled={Boolean(busyAction) || !editingParticipant.name.trim()}
+                disabled={
+                  Boolean(busyAction) ||
+                  lookupLoading ||
+                  (!editingParticipant.name.trim() &&
+                    !(editingParticipant.channelUrl || '').trim() &&
+                    !editingParticipant.youtubeUrl.trim())
+                }
                 onClick={() => void saveParticipantInternal(editingParticipant, true)}
                 className="px-4 py-2 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 disabled:opacity-40 rounded-sm"
               >
-                Salvar e Adicionar Próximo
+                Salvar e Próximo
               </button>
               <button
                 type="submit"
-                disabled={Boolean(busyAction) || !editingParticipant.name.trim()}
+                disabled={
+                  Boolean(busyAction) ||
+                  lookupLoading ||
+                  (!editingParticipant.name.trim() &&
+                    !(editingParticipant.channelUrl || '').trim() &&
+                    !editingParticipant.youtubeUrl.trim())
+                }
                 className="px-5 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 rounded-sm"
               >
-                {busyAction === 'save-participant' ? 'Publicando...' : 'Salvar e Publicar'}
+                {busyAction === 'save-participant' ? 'Salvando...' : 'Salvar e Publicar'}
               </button>
             </div>
           </form>

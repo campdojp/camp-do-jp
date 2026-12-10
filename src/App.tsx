@@ -66,8 +66,8 @@ function AppShell() {
         return;
       }
       if (e.key.length === 1) {
-        buffer = (buffer + e.key.toLowerCase()).slice(-6);
-        if (buffer.endsWith('jp00')) {
+        buffer = (buffer + e.key.toLowerCase()).slice(-8);
+        if (buffer.endsWith('jp00') || buffer.endsWith('jpedits')) {
           setEasterEggOpen(true);
           buffer = '';
         }

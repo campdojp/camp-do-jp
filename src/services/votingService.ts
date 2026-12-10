@@ -9,7 +9,6 @@ export interface VoterSession {
 
 export interface VotingChallenge {
   nonce: string;
-  prompt: string;
   voterId: string;
   expiresInSeconds: number;
   challengeToken?: string;
@@ -30,7 +29,7 @@ function saveStoredToken(token: string) {
   try {
     window.localStorage.setItem(VOTER_TOKEN_STORAGE_KEY, token);
   } catch {
-    // Ignore storage quota / private mode restrictions
+    // Ignore storage restrictions
   }
 }
 
@@ -48,7 +47,7 @@ export async function getOrInitVoterSession(): Promise<VoterSession> {
     headers,
   });
   if (!res.ok) {
-    throw new Error('Não foi possível inicializar a sessão de votação.');
+    throw new Error('Não foi possível inicializar a identificação do dispositivo.');
   }
   const data = (await res.json()) as VoterSession;
   cachedSession = data;
@@ -87,7 +86,7 @@ export async function requestChallenge(
   });
   const payload = await res.json();
   if (!res.ok) {
-    throw new Error(payload.error || 'Erro ao gerar verificação humana.');
+    throw new Error(payload.error || 'Não foi possível preparar a confirmação do voto.');
   }
   return payload as VotingChallenge;
 }
@@ -95,26 +94,23 @@ export async function requestChallenge(
 export async function submitVerifiedVote(params: {
   contest: ContestTarget;
   participantId: string;
-  nonce: string;
-  challengeToken?: string;
-  answer: string;
-  session: VoterSession;
+  session: VoterSession | null;
   isUpdate: boolean;
 }): Promise<VoterReceipt> {
-  const { contest, participantId, nonce, challengeToken, answer, session, isUpdate } = params;
+  const { contest, participantId, isUpdate } = params;
+  const activeSession = params.session || (await getOrInitVoterSession());
+  const challenge = await requestChallenge(contest.id, activeSession.sessionToken);
 
-  // 1. Server-side validation, rate limit, schedule window check & cryptographic proof
   const verifyRes = await fetch('/api/voting/verify', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      nonce,
-      challengeToken,
-      answer: Number(answer),
+      nonce: challenge.nonce,
+      challengeToken: challenge.challengeToken,
       groupId: contest.id,
       participantId,
-      sessionToken: session.sessionToken,
+      sessionToken: activeSession.sessionToken,
       votingOpensAt: contest.votingOpensAt,
       votingClosesAt: contest.votingClosesAt,
     }),
@@ -122,7 +118,7 @@ export async function submitVerifiedVote(params: {
 
   const verifyPayload = await verifyRes.json();
   if (!verifyRes.ok) {
-    throw new Error(verifyPayload.error || 'Falha na validação do voto no servidor.');
+    throw new Error(verifyPayload.error || 'Não foi possível validar seu voto no servidor.');
   }
 
   const { voterId, challengeProof } = verifyPayload as {
@@ -170,7 +166,7 @@ export async function submitVerifiedVote(params: {
       throw new Error(
         isUpdate
           ? 'A alteração de voto não está habilitada ou este confronto foi encerrado.'
-          : 'Este navegador já registrou seu voto único neste confronto ou a votação foi encerrada.',
+          : 'Este dispositivo já registrou seu voto único neste confronto ou a votação foi encerrada.',
       );
     }
     handleFirestoreError(error, OperationType.WRITE, `votes/${docId}`);
