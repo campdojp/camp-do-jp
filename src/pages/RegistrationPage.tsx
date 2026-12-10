@@ -32,7 +32,6 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
   );
   const [name, setName] = useState('');
   const [channelInput, setChannelInput] = useState('');
-  const [contactInfo, setContactInfo] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -66,7 +65,7 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
       const saved = await submitRegistration({
         name,
         channelInput,
-        contactInfo,
+        contactInfo: '',
         notes,
       });
       setReceipt({
@@ -78,7 +77,6 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
       });
       setName('');
       setChannelInput('');
-      setContactInfo('');
       setNotes('');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Não foi possível enviar sua inscrição.');
@@ -110,10 +108,10 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
           Inscreva seu canal no CAMP JP
         </h1>
         <p className="text-sm sm:text-base text-zinc-400 max-w-2xl leading-relaxed">
-          Envie o nome do seu perfil de editor e o link do seu{' '}
+          Envie seu nome (vulgo) de editor e o link do seu{' '}
           <strong className="text-zinc-200 font-medium">canal no YouTube</strong> (não é necessário
           enviar vídeo agora). A organização <span className="text-zinc-200">@JPEdits00</span>{' '}
-          verifica se o canal é real antes de aprovar sua entrada nas chaves.
+          confere se o canal é real e aprova sua vaga no campeonato.
         </p>
       </header>
 
@@ -123,17 +121,17 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
           {
             step: '01',
             title: 'Informe seu canal',
-            desc: 'Cole a URL do canal ou @arroba oficial no YouTube — links de vídeos não são aceitos aqui.',
+            desc: 'Cole a URL do canal ou @arroba oficial no YouTube — links de vídeos não entram aqui.',
           },
           {
             step: '02',
-            title: 'Verificação da organização',
-            desc: 'O admin confere se o canal existe, carrega sua foto oficial e analisa a vaga.',
+            title: 'Verificação real',
+            desc: 'O admin valida se o canal existe e aprova você substituindo uma vaga reserva.',
           },
           {
             step: '03',
-            title: 'Entrada nos grupos A–H',
-            desc: 'Após aprovado, seu canal entra automaticamente em um grupo oficial para a disputa.',
+            title: 'Sorteio nas chaves A–H',
+            desc: 'Os editores aprovados entram nas chaves oficiais por sorteio justo e aleatório.',
           },
         ].map((item) => (
           <div
@@ -190,8 +188,8 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
                 {receipt.name}, seu canal foi enviado para análise!
               </h2>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                O administrador vai conferir seu canal no YouTube ({receipt.channelHandle}) e, se
-                aprovado, adicionar você diretamente em um dos grupos oficiais do campeonato.
+                A organização vai conferir seu canal no YouTube ({receipt.channelHandle}) e, se
+                aprovado, adicionar você substituindo uma vaga nos grupos oficiais.
               </p>
             </div>
           </div>
@@ -236,43 +234,23 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
       ) : (
         <section className="border border-zinc-800/90 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm">
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
-            <div className="grid sm:grid-cols-2 gap-5">
-              <div>
-                <label
-                  htmlFor="reg-name"
-                  className="block text-xs font-medium text-zinc-300 mb-2"
-                >
-                  Nome de editor / Vulgo *
-                </label>
-                <input
-                  id="reg-name"
-                  type="text"
-                  required
-                  maxLength={100}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Ex: Kauan Edits"
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="reg-contact"
-                  className="block text-xs font-medium text-zinc-300 mb-2"
-                >
-                  Discord ou Instagram para contato (opcional)
-                </label>
-                <input
-                  id="reg-contact"
-                  type="text"
-                  maxLength={120}
-                  value={contactInfo}
-                  onChange={(e) => setContactInfo(e.target.value)}
-                  placeholder="Ex: discord: @seunome ou ig: @seunome"
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
-                />
-              </div>
+            <div>
+              <label
+                htmlFor="reg-name"
+                className="block text-xs font-medium text-zinc-300 mb-2"
+              >
+                Nome do editor (vulgo) *
+              </label>
+              <input
+                id="reg-name"
+                type="text"
+                required
+                maxLength={100}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ex: JP Edits"
+                className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+              />
             </div>
 
             <div>
@@ -280,7 +258,7 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
                 htmlFor="reg-channel"
                 className="block text-xs font-medium text-zinc-300 mb-2"
               >
-                Link ou @ do Canal do YouTube (NÃO envie link de vídeo) *
+                Link ou @ do Canal do YouTube (não envie link de vídeo) *
               </label>
               <input
                 id="reg-channel"
@@ -289,7 +267,7 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
                 maxLength={500}
                 value={channelInput}
                 onChange={(e) => setChannelInput(e.target.value)}
-                placeholder="Ex: https://www.youtube.com/@SeuCanal ou @SeuCanal"
+                placeholder="Ex: https://www.youtube.com/@JPEdits00 ou @JPEdits00"
                 className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
               />
               {channelInput.trim() && (
@@ -324,7 +302,7 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
                 htmlFor="reg-notes"
                 className="block text-xs font-medium text-zinc-300 mb-2"
               >
-                Software ou estilo de edição (opcional)
+                Estilo de edição ou observação (opcional)
               </label>
               <textarea
                 id="reg-notes"
@@ -332,7 +310,7 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
                 maxLength={400}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Ex: After Effects · AMV / Velocity / Storytelling..."
+                placeholder="Ex: After Effects · Velocity / AMV / Motion..."
                 className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
               />
             </div>
@@ -346,7 +324,7 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
 
             <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-zinc-800/80">
               <p className="text-[11px] text-zinc-500">
-                Sua inscrição só entra no site após a confirmação de canal real pela administração.
+                Sua inscrição entra após a verificação de canal real pela administração.
               </p>
               <button
                 type="submit"

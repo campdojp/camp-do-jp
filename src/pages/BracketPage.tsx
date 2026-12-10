@@ -78,8 +78,6 @@ export function BracketPage({
   const [modalOpen, setModalOpen] = useState(false);
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [justVotedBanner, setJustVotedBanner] = useState<string | null>(null);
-  const [vsClickMap, setVsClickMap] = useState<Record<string, number>>({});
-  const [vsQuoteToast, setVsQuoteToast] = useState<string | null>(null);
 
   useEffect(() => {
     if (!theaterParticipant) return;
@@ -271,9 +269,9 @@ export function BracketPage({
       <div
         className={`border rounded-sm bg-[#08080a] flex flex-col justify-between overflow-hidden transition-colors ${
           isWinner
-            ? 'border-zinc-200'
+            ? 'border-amber-400/70'
             : isVotedFor
-              ? 'border-zinc-400'
+              ? 'border-zinc-300'
               : 'border-zinc-800/80 hover:border-zinc-700'
         }`}
       >
@@ -646,23 +644,9 @@ export function BracketPage({
                   </div>
 
                   <div className="lg:col-span-1 flex items-center justify-center py-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextClicks = (vsClickMap[matchup.id] || 0) + 1;
-                        setVsClickMap((prev) => ({ ...prev, [matchup.id]: nextClicks }));
-                        if (nextClicks >= 3) {
-                          setVsQuoteToast(
-                            `"No mata-mata cada corte na batida decide quem sobe no pódio." — @JPEdits00 (${matchup.label})`,
-                          );
-                          setVsClickMap((prev) => ({ ...prev, [matchup.id]: 0 }));
-                        }
-                      }}
-                      title="Duelo eliminatório"
-                      className="font-mono-tabular text-xs font-semibold text-zinc-400 hover:text-amber-400 px-3 py-1 border border-zinc-800 hover:border-amber-400/50 bg-[#08080a] rounded-sm transition-colors"
-                    >
+                    <span className="font-mono-tabular text-xs font-semibold text-zinc-400 px-3 py-1 border border-zinc-800 bg-[#08080a] rounded-sm">
                       VS
-                    </button>
+                    </span>
                   </div>
 
                   <div className="lg:col-span-5">
@@ -702,7 +686,7 @@ export function BracketPage({
                           <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
                             <div
                               style={{ width: `${Math.max(2, row.percentage)}%` }}
-                              className={`h-full ${row.qualified ? 'bg-zinc-100' : 'bg-zinc-600'}`}
+                              className={`h-full ${row.qualified ? 'bg-amber-400' : 'bg-zinc-600'}`}
                             />
                           </div>
                         </div>
@@ -773,18 +757,6 @@ export function BracketPage({
             );
           }}
         />
-      )}
-      {vsQuoteToast && (
-        <div className="fixed bottom-4 left-4 z-40 max-w-sm border border-amber-400/50 bg-[#0b0b0e]/95 backdrop-blur-sm px-4 py-3 rounded-sm text-xs text-zinc-100 shadow-xl flex items-start justify-between gap-3">
-          <span>{vsQuoteToast}</span>
-          <button
-            type="button"
-            onClick={() => setVsQuoteToast(null)}
-            className="text-zinc-400 hover:text-white shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
       )}
     </motion.div>
   );

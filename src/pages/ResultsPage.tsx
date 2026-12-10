@@ -128,7 +128,7 @@ export function ResultsPage({
                                 {row.participantName}
                               </span>
                               {row.qualified && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-200 shrink-0">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-400 shrink-0">
                                   <Award className="w-3 h-3" />
                                   <span>Classificado</span>
                                 </span>
@@ -145,7 +145,7 @@ export function ResultsPage({
                               transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
                               style={{ transformOrigin: 'left' }}
                               className={`h-full w-full ${
-                                row.qualified ? 'bg-zinc-100' : 'bg-zinc-600'
+                                row.qualified ? 'bg-amber-400' : 'bg-zinc-600'
                               }`}
                             />
                           </div>
@@ -224,7 +224,7 @@ export function ResultsPage({
                             <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
                               <div
                                 style={{ width: `${Math.max(2, row.percentage)}%` }}
-                                className={`h-full ${row.qualified ? 'bg-zinc-100' : 'bg-zinc-600'}`}
+                                className={`h-full ${row.qualified ? 'bg-amber-400' : 'bg-zinc-600'}`}
                               />
                             </div>
                           </div>

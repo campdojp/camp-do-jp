@@ -2,7 +2,7 @@ import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
-import { JpEditsEasterEgg, type StudioLut } from './components/JpEditsEasterEgg';
+import { JpEditsEasterEgg } from './components/JpEditsEasterEgg';
 import { Navbar } from './components/Navbar';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
@@ -27,21 +27,6 @@ import type {
   PublishedResult,
 } from './types/championship';
 
-const TIMELINE_STORAGE_KEY = 'campjp_timeline_mode';
-const LUT_STORAGE_KEY = 'campjp_studio_lut';
-const KONAMI_SEQUENCE = [
-  'arrowup',
-  'arrowup',
-  'arrowdown',
-  'arrowdown',
-  'arrowleft',
-  'arrowright',
-  'arrowleft',
-  'arrowright',
-  'b',
-  'a',
-];
-
 function AppShell() {
   const { pathname, navigate } = useRouter();
   const [authSession, setAuthSession] = useState<AuthSessionState>({
@@ -61,92 +46,28 @@ function AppShell() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
 
-  // @JPEdits00 Easter Eggs State
+  // @JPEdits00 Easter Egg: Secret Clapperboard (5x logo, footer 00:24:00, or typing jp00/jpedits)
   const [easterEggOpen, setEasterEggOpen] = useState(false);
-  const [konamiUnlocked, setKonamiUnlocked] = useState(false);
-  const [fpsOverlay, setFpsOverlay] = useState<0 | 24 | 60>(0);
-  const [timelineMode, setTimelineMode] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(TIMELINE_STORAGE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [colorLut, setColorLut] = useState<StudioLut>(() => {
-    try {
-      const saved = window.localStorage.getItem(LUT_STORAGE_KEY);
-      if (saved === 'amber' || saved === 'mono') return saved;
-      return 'obsidian';
-    } catch {
-      return 'obsidian';
-    }
-  });
 
   useEffect(() => {
-    let textBuffer = '';
-    let keyQueue: string[] = [];
-
+    let buffer = '';
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
-
-      const lowerKey = e.key.toLowerCase();
-      keyQueue = [...keyQueue, lowerKey].slice(-KONAMI_SEQUENCE.length);
-      if (
-        keyQueue.length === KONAMI_SEQUENCE.length &&
-        KONAMI_SEQUENCE.every((k, idx) => keyQueue[idx] === k)
-      ) {
-        setKonamiUnlocked(true);
-        setEasterEggOpen(true);
-        keyQueue = [];
-        return;
-      }
-
       if (e.key.length === 1) {
-        textBuffer = (textBuffer + lowerKey).slice(-10);
-        if (textBuffer.endsWith('jp00') || textBuffer.endsWith('jpedits')) {
+        buffer = (buffer + e.key.toLowerCase()).slice(-8);
+        if (buffer.endsWith('jp00') || buffer.endsWith('jpedits')) {
           setEasterEggOpen(true);
-          textBuffer = '';
-        } else if (textBuffer.endsWith('24fps')) {
-          setFpsOverlay((prev) => (prev === 24 ? 0 : 24));
-          textBuffer = '';
-        } else if (textBuffer.endsWith('60fps')) {
-          setFpsOverlay((prev) => (prev === 60 ? 0 : 60));
-          textBuffer = '';
+          buffer = '';
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-
-  const toggleTimelineMode = () => {
-    setTimelineMode((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(TIMELINE_STORAGE_KEY, next ? '1' : '0');
-      } catch {
-        // Ignore storage error
-      }
-      return next;
-    });
-  };
-
-  const handleChangeLut = (lut: StudioLut) => {
-    setColorLut(lut);
-    try {
-      window.localStorage.setItem(LUT_STORAGE_KEY, lut);
-    } catch {
-      // Ignore storage error
-    }
-  };
-
-  const handleCycleFps = () => {
-    setFpsOverlay((prev) => (prev === 0 ? 24 : prev === 24 ? 60 : 0));
-  };
 
   useEffect(() => {
     void testConnection();
@@ -303,15 +224,8 @@ function AppShell() {
     );
   };
 
-  const lutClass =
-    colorLut === 'amber'
-      ? 'studio-lut-amber'
-      : colorLut === 'mono'
-        ? 'studio-lut-mono'
-        : '';
-
   return (
-    <div className={`min-h-screen flex flex-col bg-[#050506] studio-backdrop text-zinc-100 ${lutClass}`}>
+    <div className="min-h-screen flex flex-col bg-[#050506] studio-backdrop text-zinc-100">
       <Navbar onSecretTrigger={() => setEasterEggOpen(true)} />
       <main className="flex-1">
         {loadError && (
@@ -331,17 +245,7 @@ function AppShell() {
         <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
       </main>
       <Footer onSecretTrigger={() => setEasterEggOpen(true)} />
-      <JpEditsEasterEgg
-        open={easterEggOpen}
-        timelineMode={timelineMode}
-        colorLut={colorLut}
-        fpsOverlay={fpsOverlay}
-        konamiUnlocked={konamiUnlocked}
-        onClose={() => setEasterEggOpen(false)}
-        onToggleTimelineMode={toggleTimelineMode}
-        onChangeLut={handleChangeLut}
-        onCycleFps={handleCycleFps}
-      />
+      <JpEditsEasterEgg open={easterEggOpen} onClose={() => setEasterEggOpen(false)} />
     </div>
   );
 }

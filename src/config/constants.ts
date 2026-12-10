@@ -209,14 +209,13 @@ export function buildInitialMatchups(): Matchup[] {
 
 export function buildDemoParticipants(): Participant[] {
   const list: Participant[] = [];
-  GROUP_LETTERS.forEach((letter, groupIdx) => {
+  GROUP_LETTERS.forEach((letter) => {
     const groupId = letter.toLowerCase();
     for (let slot = 1; slot <= 4; slot++) {
-      const globalNum = groupIdx * 4 + slot;
       list.push({
         id: `demo_${groupId}_${slot}`,
-        name: `Editor Exemplo ${String(globalNum).padStart(2, '0')}`,
-        channelName: `Canal Exemplo ${letter}${slot}`,
+        name: `Bot ${letter}${slot}`,
+        channelName: `Vaga aberta · Grupo ${letter}`,
         channelUrl: '',
         groupId,
         slotOrder: slot,
@@ -224,9 +223,9 @@ export function buildDemoParticipants(): Participant[] {
         bannerUrl: '',
         youtubeUrl: '',
         thumbnailUrl: '',
-        editTitle: `Edição Demonstrativa ${letter}${slot}`,
+        editTitle: `Vaga reserva #${slot} (Grupo ${letter})`,
         description:
-          'Espaço reservado para cadastro do canal oficial e vídeo enviado pelo participante no painel administrativo.',
+          'Vaga automática reservada. Será substituída assim que um editor real tiver sua inscrição aprovada.',
         isDemo: true,
         qualified: false,
       });

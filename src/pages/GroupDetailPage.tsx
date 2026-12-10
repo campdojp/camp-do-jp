@@ -311,7 +311,7 @@ export function GroupDetailPage({
                         <div className="min-w-0">
                           <p className="text-[11px] font-mono-tabular text-zinc-500">
                             {group.name} · #{participant.slotOrder}
-                            {participant.isDemo ? ' · Exemplo' : ''}
+                            {participant.isDemo ? ' · Vaga Bot' : ''}
                             {isVotedFor ? ' · Voto registrado' : ''}
                           </p>
                           <h2 className="font-display text-lg font-semibold text-white truncate">
@@ -467,7 +467,7 @@ export function GroupDetailPage({
                     animate={{ scaleX: Math.max(0.02, entry.percentage / 100) }}
                     transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
                     style={{ transformOrigin: 'left' }}
-                    className={`h-full w-full ${entry.qualified ? 'bg-zinc-100' : 'bg-zinc-600'}`}
+                    className={`h-full w-full ${entry.qualified ? 'bg-amber-400' : 'bg-zinc-600'}`}
                   />
                 </div>
               </div>

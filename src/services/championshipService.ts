@@ -251,6 +251,62 @@ export async function deleteParticipant(participantId: string): Promise<void> {
   }
 }
 
+export async function resetParticipantsToBots(groups: Group[]): Promise<void> {
+  const activeGroups = groups.length > 0 ? groups : buildInitialGroups();
+  try {
+    const existingSnap = await getDocs(query(collection(db, 'participants'), limit(200)));
+    const batch = writeBatch(db);
+    for (const d of existingSnap.docs) {
+      batch.delete(d.ref);
+    }
+    for (const g of activeGroups) {
+      const letter = g.letter.toUpperCase();
+      for (let slot = 1; slot <= 4; slot++) {
+        const botId = `demo_${g.id}_${slot}`;
+        batch.set(doc(db, 'participants', botId), {
+          name: `Bot ${letter}${slot}`,
+          channelName: `Vaga aberta · Grupo ${letter}`,
+          channelUrl: '',
+          groupId: g.id,
+          slotOrder: slot,
+          avatarUrl: '',
+          bannerUrl: '',
+          youtubeUrl: '',
+          thumbnailUrl: '',
+          editTitle: `Vaga reserva #${slot} (${g.name})`,
+          description:
+            'Vaga automática reservada. Será substituída assim que um editor real tiver sua inscrição aprovada.',
+          isDemo: true,
+          qualified: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'participants/*');
+  }
+}
+
+export async function applyGroupDrawAssignments(
+  assignments: Array<{ participantId: string; groupId: string; slotOrder: number }>,
+): Promise<void> {
+  if (assignments.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const item of assignments) {
+      batch.update(doc(db, 'participants', item.participantId), {
+        groupId: item.groupId,
+        slotOrder: Math.max(1, Math.min(16, item.slotOrder)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'participants/*');
+  }
+}
+
 export async function fetchAllVotesForAdmin(): Promise<VoteRecord[]> {
   try {
     const snap = await getDocs(query(collection(db, 'votes'), limit(5000)));

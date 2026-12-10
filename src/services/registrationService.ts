@@ -217,6 +217,34 @@ export async function fetchRegistrationsForAdmin(): Promise<RegistrationRecord[]
   }
 }
 
+export function pickRandomAvailableGroupId(
+  groups: { id: string; order: number }[],
+  participants: Participant[],
+): string {
+  if (groups.length === 0) return 'a';
+
+  // Prefer groups that still have demo bot slots waiting to be replaced
+  const withBots = groups.filter((g) =>
+    participants.some((p) => p.groupId === g.id && p.isDemo),
+  );
+  const candidatePool =
+    withBots.length > 0
+      ? withBots
+      : (() => {
+          const minReal = Math.min(
+            ...groups.map((g) => participants.filter((p) => p.groupId === g.id).length),
+          );
+          return groups.filter(
+            (g) => participants.filter((p) => p.groupId === g.id).length === minReal,
+          );
+        })();
+
+  const rand = new Uint32Array(1);
+  crypto.getRandomValues(rand);
+  const idx = rand[0] % candidatePool.length;
+  return candidatePool[idx].id;
+}
+
 export async function approveRegistrationToGroup(params: {
   reg: RegistrationRecord;
   groupId: string;
@@ -231,9 +259,16 @@ export async function approveRegistrationToGroup(params: {
     throw new Error('Selecione o grupo de destino.');
   }
 
-  const groupParticipants = params.participants.filter((p) => p.groupId === cleanGroupId);
+  const groupParticipants = params.participants
+    .filter((p) => p.groupId === cleanGroupId)
+    .sort((a, b) => a.slotOrder - b.slotOrder);
+
+  // If there is an open bot slot (isDemo === true), replace it directly!
+  const botToReplace = groupParticipants.find((p) => p.isDemo);
   const maxSlot = groupParticipants.reduce((acc, p) => Math.max(acc, p.slotOrder || 0), 0);
-  const nextSlot = Math.min(16, maxSlot + 1);
+  const assignedSlot = botToReplace
+    ? botToReplace.slotOrder
+    : Math.min(16, maxSlot + 1);
 
   const participantId = `ed_${cleanGroupId}_${Date.now().toString(36)}`;
   const channelUrl =
@@ -257,7 +292,7 @@ export async function approveRegistrationToGroup(params: {
     channelName,
     channelUrl: channelUrl.slice(0, 500),
     groupId: cleanGroupId,
-    slotOrder: nextSlot,
+    slotOrder: assignedSlot,
     avatarUrl: avatarUrl.slice(0, 500),
     bannerUrl: '',
     youtubeUrl: '',
@@ -276,6 +311,9 @@ export async function approveRegistrationToGroup(params: {
 
   try {
     const batch = writeBatch(db);
+    if (botToReplace) {
+      batch.delete(doc(db, 'participants', botToReplace.id));
+    }
     batch.set(doc(db, 'participants', participantId), participantPayload);
     batch.update(doc(db, 'registrations', params.reg.id), {
       status: 'approved',

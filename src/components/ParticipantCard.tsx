@@ -22,6 +22,7 @@ export function ParticipantCard({
   compact = false,
 }: ParticipantCardProps) {
   const { navigate } = useRouter();
+  const isBot = participant.isDemo;
   const channelTitle = participant.channelName?.trim() || participant.name;
   const hasChannelUrl = Boolean(participant.channelUrl && isSafeHttpUrl(participant.channelUrl));
   const groupLabel = group ? group.name : `Grupo ${participant.groupId.toUpperCase()}`;
@@ -36,9 +37,13 @@ export function ParticipantCard({
 
   return (
     <motion.article
-      whileHover={{ y: -2 }}
+      whileHover={{ y: isBot ? 0 : -2 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="border border-zinc-800/80 bg-[#0b0b0e] hover:border-zinc-700 rounded-sm overflow-hidden flex flex-col justify-between transition-colors duration-150"
+      className={`rounded-sm overflow-hidden flex flex-col justify-between transition-colors duration-150 ${
+        isBot
+          ? 'border border-dashed border-zinc-800/80 bg-[#08080a] hover:border-zinc-700'
+          : 'border border-zinc-800/90 bg-[#0b0b0e] hover:border-zinc-600'
+      }`}
     >
       <div>
         {/* 1. Dedicated Video Thumbnail Zone */}
@@ -57,18 +62,30 @@ export function ParticipantCard({
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-mono-tabular text-zinc-500 truncate">
                   {groupLabel} · #{participant.slotOrder}
-                  {participant.isDemo ? ' · Exemplo' : ''}
                 </p>
+                {isBot ? (
+                  <span className="text-[10px] font-mono-tabular text-zinc-500 border border-zinc-800 px-1.5 py-0.5 rounded-sm shrink-0">
+                    Vaga Bot
+                  </span>
+                ) : participant.qualified ? (
+                  <span className="text-[10px] font-mono-tabular text-amber-400 font-medium shrink-0">
+                    Classificado
+                  </span>
+                ) : null}
               </div>
-              <h3 className="font-display text-sm sm:text-base font-semibold text-white truncate mt-0.5">
+              <h3
+                className={`font-display text-sm sm:text-base font-semibold truncate mt-0.5 ${
+                  isBot ? 'text-zinc-400' : 'text-white'
+                }`}
+              >
                 {participant.name}
               </h3>
-              <p className="text-xs text-zinc-400 truncate">{channelTitle}</p>
+              <p className="text-xs text-zinc-500 truncate">{channelTitle}</p>
             </div>
           </div>
 
           <div className="space-y-1">
-            <p className="text-xs font-medium text-zinc-200 line-clamp-1">
+            <p className={`text-xs font-medium line-clamp-1 ${isBot ? 'text-zinc-500' : 'text-zinc-200'}`}>
               {participant.editTitle}
             </p>
             {!compact && participant.description && (
@@ -81,35 +98,47 @@ export function ParticipantCard({
       </div>
 
       {/* 3. Clean Action Row */}
-      <div className="px-4 py-3 border-t border-zinc-800/80 bg-[#08080a] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-4 py-3 border-t border-zinc-800/80 bg-[#070709] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleOpenVideo}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white transition-colors whitespace-nowrap"
-          >
-            <Play className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Assistir edição</span>
-          </button>
-
-          {hasChannelUrl ? (
-            <a
-              href={participant.channelUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap"
-            >
-              <span>Canal</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          ) : (
+          {isBot ? (
             <button
               type="button"
-              onClick={() => navigate(`/participantes/${participant.id}`)}
-              className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap"
+              onClick={() => navigate('/inscricao')}
+              className="text-xs text-amber-400/90 hover:text-amber-300 font-medium transition-colors whitespace-nowrap"
             >
-              Detalhes
+              Inscrever nesta vaga →
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleOpenVideo}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white transition-colors whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5 text-zinc-400" />
+                <span>Assistir edição</span>
+              </button>
+
+              {hasChannelUrl ? (
+                <a
+                  href={participant.channelUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap"
+                >
+                  <span>Canal</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/participantes/${participant.id}`)}
+                  className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap"
+                >
+                  Detalhes
+                </button>
+              )}
+            </>
           )}
         </div>
 

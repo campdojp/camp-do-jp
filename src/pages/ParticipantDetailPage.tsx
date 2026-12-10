@@ -119,7 +119,7 @@ export function ParticipantDetailPage({
                   {participant.name}
                 </h1>
                 {participant.qualified && (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-zinc-200">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-400">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Classificado</span>
                   </span>
@@ -127,7 +127,7 @@ export function ParticipantDetailPage({
               </div>
               <p className="text-sm text-zinc-400">
                 Canal: <span className="text-zinc-200">{channelTitle}</span>
-                {participant.isDemo ? ' · Exemplo' : ''}
+                {participant.isDemo ? ' · Vaga aberta (Bot)' : ''}
               </p>
               <p className="text-xs text-zinc-300">{participant.editTitle}</p>
             </div>

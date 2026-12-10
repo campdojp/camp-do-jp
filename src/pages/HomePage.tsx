@@ -69,6 +69,8 @@ export function HomePage({
   );
   const publishedCount = groups.filter((g) => g.resultsPublished).length;
   const votedCount = Object.values(votedGroupIds).filter(Boolean).length;
+  const confirmedEditorsCount = participants.filter((p) => !p.isDemo).length;
+  const openBotSlotsCount = participants.filter((p) => p.isDemo).length;
   const activeParticipantCount = participants.length || config.totalParticipants;
 
   const finalMatchup = matchups.find((m) => m.stage === 'final');
@@ -103,8 +105,13 @@ export function HomePage({
       )}
 
       {/* 2-Column Asymmetric Broadcast Hero + Live Countdown Deck */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-14 space-y-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      <section className="relative overflow-hidden border-b border-zinc-800/60 pb-12">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 studio-grid-hairline opacity-35"
+        />
+        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-10 sm:pt-14 space-y-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Left Hero Copy */}
           <div className="lg:col-span-7 flex flex-col justify-between space-y-6 pr-0 lg:pr-4">
             <div className="space-y-5">
@@ -205,9 +212,9 @@ export function HomePage({
                   </p>
                 </div>
                 <div>
-                  <p className="text-zinc-500">Competidores</p>
+                  <p className="text-zinc-500">Confirmados</p>
                   <p className="font-mono-tabular text-base font-semibold text-white mt-0.5">
-                    {activeParticipantCount}
+                    {confirmedEditorsCount}/{activeParticipantCount}
                   </p>
                 </div>
               </div>
@@ -239,26 +246,27 @@ export function HomePage({
         {/* Full-Width 3-Step Flow Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 border border-zinc-800/80 bg-[#0b0b0e] rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 text-xs">
           <div className="p-5 space-y-1.5">
-            <p className="font-mono-tabular text-amber-400/90">01. Escolha o grupo</p>
-            <p className="font-display text-sm font-semibold text-white">Prévia dos participantes</p>
+            <p className="font-mono-tabular text-amber-400/90">01. Inscrição do canal</p>
+            <p className="font-display text-sm font-semibold text-white">Envie seu YouTube</p>
             <p className="text-zinc-400 leading-relaxed">
-              Veja os 4 editores de cada chave (A–H) e assista às prévias antes de votar.
+              Editores enviam o canal para verificação e entram substituindo vagas abertas nos grupos.
             </p>
           </div>
           <div className="p-5 space-y-1.5">
-            <p className="font-mono-tabular text-amber-400/90">02. Vote em 1 clique</p>
+            <p className="font-mono-tabular text-amber-400/90">02. Sorteio & Votação</p>
             <p className="font-display text-sm font-semibold text-white">1 voto por dispositivo</p>
             <p className="text-zinc-400 leading-relaxed">
-              Sem barreiras ou desafios. Todos os 8 grupos ficam abertos simultaneamente.
+              Chaves sorteadas de forma justa. Assista às prévias e vote direto em cada grupo aberto.
             </p>
           </div>
           <div className="p-5 space-y-1.5">
             <p className="font-mono-tabular text-amber-400/90">03. Mata-mata cruzado</p>
             <p className="font-display text-sm font-semibold text-white">1º vs 2º até a Final</p>
             <p className="text-zinc-400 leading-relaxed">
-              Os 2 primeiros de cada grupo avançam para Oitavas, Quartas, Semis e Final.
+              Os 2 primeiros de cada grupo avançam para Oitavas, Quartas, Semis e Grande Final.
             </p>
           </div>
+        </div>
         </div>
       </section>
 
@@ -267,8 +275,8 @@ export function HomePage({
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-zinc-800/80 pb-4">
           <div>
             <p className="text-xs text-zinc-500 mb-1">
-              {openGroups.length} de {groups.length} grupos abertos · {activeParticipantCount}{' '}
-              participantes
+              {openGroups.length} de {groups.length} grupos abertos · {confirmedEditorsCount} confirmados
+              {openBotSlotsCount > 0 ? ` · ${openBotSlotsCount} vagas abertas` : ''}
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
               Escolha um grupo e veja quem participa
@@ -328,10 +336,13 @@ export function HomePage({
                     {groupMembers.length > 0 ? (
                       groupMembers.map((member) => {
                         const channelTitle = member.channelName?.trim() || member.name;
+                        const isBot = member.isDemo;
                         return (
                           <div
                             key={member.id}
-                            className="flex items-center justify-between gap-2.5 text-xs"
+                            className={`flex items-center justify-between gap-2.5 text-xs ${
+                              isBot ? 'opacity-65' : ''
+                            }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <ParticipantAvatar
@@ -341,11 +352,19 @@ export function HomePage({
                                 sizeClass="w-8 h-8"
                               />
                               <div className="min-w-0">
-                                <p className="text-zinc-100 font-medium truncate">
+                                <p
+                                  className={`font-medium truncate ${
+                                    isBot ? 'text-zinc-400' : 'text-zinc-100'
+                                  }`}
+                                >
                                   {member.name}
                                 </p>
                                 <p className="text-[11px] text-zinc-500 truncate">
-                                  {channelTitle !== member.name ? channelTitle : member.editTitle}
+                                  {isBot
+                                    ? 'Vaga aberta (Bot)'
+                                    : channelTitle !== member.name
+                                      ? channelTitle
+                                      : member.editTitle}
                                 </p>
                               </div>
                             </div>
