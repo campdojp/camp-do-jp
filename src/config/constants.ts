@@ -123,6 +123,15 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   countdownEndsAt: '',
   countdownLabel: '',
   registrationOpen: true,
+  announcement: {
+    enabled: false,
+    badge: 'Novidade Oficial',
+    title: '',
+    message: '',
+    ctaLabel: '',
+    ctaRoute: '/grupos',
+    updatedAtIso: '',
+  },
 };
 
 export function buildInitialGroups(): Group[] {

@@ -46,6 +46,16 @@ export interface StageRecord {
   summary: string;
 }
 
+export interface ChampionshipAnnouncement {
+  enabled: boolean;
+  badge: string;
+  title: string;
+  message: string;
+  ctaLabel: string;
+  ctaRoute: string;
+  updatedAtIso?: string;
+}
+
 export interface ChampionshipConfig {
   id?: string;
   title: string;
@@ -60,6 +70,7 @@ export interface ChampionshipConfig {
   countdownEndsAt?: string;
   countdownLabel?: string;
   registrationOpen?: boolean;
+  announcement?: ChampionshipAnnouncement;
   updatedAt?: unknown;
 }
 

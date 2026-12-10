@@ -17,6 +17,7 @@
         "countdownEndsAt": { "type": "string", "maxLength": 40 },
         "countdownLabel": { "type": "string", "maxLength": 80 },
         "registrationOpen": { "type": "boolean" },
+        "announcement": { "type": "object", "description": "Optional featured broadcast announcement banner managed by admins." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

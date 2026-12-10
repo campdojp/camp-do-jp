@@ -1,5 +1,6 @@
 import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
+import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { JpEditsEasterEgg } from './components/JpEditsEasterEgg';
@@ -241,6 +242,9 @@ function AppShell() {
               </button>
             </div>
           </div>
+        )}
+        {cleanPath !== '/admin' && (
+          <AnnouncementBanner announcement={config.announcement} />
         )}
         <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
       </main>

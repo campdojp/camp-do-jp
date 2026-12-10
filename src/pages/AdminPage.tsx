@@ -14,6 +14,7 @@ import {
   Layers,
   Lock,
   LogOut,
+  Megaphone,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import {
@@ -103,6 +105,7 @@ type AdminTab =
   | 'overview'
   | 'participants'
   | 'registrations'
+  | 'announcements'
   | 'draw'
   | 'groups'
   | 'knockout'
@@ -923,6 +926,12 @@ export function AdminPage({
               badge: registrations.filter((r) => r.status === 'pending').length,
             },
             { id: 'draw', label: 'Sorteio de Grupos', icon: Dices, badge: 0 },
+            {
+              id: 'announcements',
+              label: 'Anúncios',
+              icon: Megaphone,
+              badge: config.announcement?.enabled ? 1 : 0,
+            },
             { id: 'voting', label: 'Votação & Horários', icon: Shield, badge: 0 },
             { id: 'knockout', label: 'Chaveamento', icon: GitBranch, badge: 0 },
             { id: 'groups', label: 'Grupos', icon: Layers, badge: 0 },
@@ -1815,6 +1824,292 @@ export function AdminPage({
               })()}
             </div>
           )}
+
+          {/* TAB 2B-ALT: ANNOUNCEMENTS MANAGER */}
+          {activeTab === 'announcements' && (() => {
+            const ann = configDraft.announcement || {
+              enabled: false,
+              badge: 'Novidade Oficial',
+              title: '',
+              message: '',
+              ctaLabel: '',
+              ctaRoute: '/grupos',
+              updatedAtIso: '',
+            };
+
+            const updateAnn = (patch: Partial<typeof ann>) => {
+              setConfigDraft((prev) => ({
+                ...prev,
+                announcement: {
+                  enabled: prev.announcement?.enabled ?? false,
+                  badge: prev.announcement?.badge ?? 'Novidade Oficial',
+                  title: prev.announcement?.title ?? '',
+                  message: prev.announcement?.message ?? '',
+                  ctaLabel: prev.announcement?.ctaLabel ?? '',
+                  ctaRoute: prev.announcement?.ctaRoute ?? '/grupos',
+                  updatedAtIso: prev.announcement?.updatedAtIso ?? '',
+                  ...patch,
+                },
+              }));
+            };
+
+            const applyPreset = (preset: {
+              badge: string;
+              title: string;
+              message: string;
+              ctaLabel: string;
+              ctaRoute: string;
+            }) => {
+              updateAnn({
+                ...preset,
+                enabled: true,
+              });
+            };
+
+            const saveAnnouncement = async (forceEnabled?: boolean) => {
+              const nextAnn = {
+                ...ann,
+                enabled: typeof forceEnabled === 'boolean' ? forceEnabled : ann.enabled,
+                updatedAtIso: new Date().toISOString(),
+              };
+              const nextConfig: ChampionshipConfig = {
+                ...configDraft,
+                announcement: nextAnn,
+              };
+              setConfigDraft(nextConfig);
+              await runAction(
+                'save-announcement',
+                async () => {
+                  if (isPreviewDemo) {
+                    await ensureChampionshipInitialized(false);
+                  }
+                  await saveChampionshipConfig(nextConfig);
+                },
+                nextAnn.enabled
+                  ? 'Anúncio publicado em destaque no topo do site! Nenhuma inscrição ou participante foi alterado.'
+                  : 'Anúncio ocultado do site público.',
+              );
+            };
+
+            return (
+              <div className="space-y-6">
+                <div className="border border-zinc-800/90 bg-[#0b0b0e] p-6 rounded-sm space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+                        <Megaphone className="w-4 h-4" />
+                        <span>Comunicados em Destaque no Topo do Site</span>
+                      </div>
+                      <h2 className="font-display text-xl font-bold text-white">
+                        Central de Anúncios
+                      </h2>
+                      <p className="text-xs text-zinc-400 max-w-2xl">
+                        Publique avisos em destaque para todos os visitantes (ex: sorteio dos grupos,
+                        abertura de votação ou novidades). Totalmente seguro: não altera inscrições nem participantes.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {ann.enabled && (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => void saveAnnouncement(false)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-700 hover:border-zinc-500 rounded-sm disabled:opacity-45"
+                        >
+                          <EyeOff className="w-3.5 h-3.5" />
+                          <span>Ocultar do Site</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={
+                          Boolean(busyAction) || (!ann.title.trim() && !ann.message.trim())
+                        }
+                        onClick={() => void saveAnnouncement(true)}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm transition-colors"
+                      >
+                        <Megaphone className="w-3.5 h-3.5" />
+                        <span>
+                          {busyAction === 'save-announcement'
+                            ? 'Publicando...'
+                            : 'Publicar Anúncio em Destaque'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick 1-click announcement templates */}
+                  <div className="space-y-2 text-xs">
+                    <p className="text-zinc-400">Modelos rápidos (clique para preencher):</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyPreset({
+                            badge: 'Sorteio dos Grupos',
+                            title: 'Sorteio oficial dos grupos realizado!',
+                            message:
+                              'As chaves A–H foram definidas! Confira em qual grupo cada editor caiu e prepare-se para a votação.',
+                            ctaLabel: 'Ver Grupos Sorteados',
+                            ctaRoute: '/grupos',
+                          })
+                        }
+                        className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+                      >
+                        Sorteio dos Grupos Realizado
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyPreset({
+                            badge: 'Aviso ao Vivo',
+                            title: 'Sorteio dos grupos hoje!',
+                            message:
+                              'Em breve vamos realizar o sorteio oficial das chaves A–H. Garanta sua inscrição antes do encerramento.',
+                            ctaLabel: 'Ir para Inscrição',
+                            ctaRoute: '/inscricao',
+                          })
+                        }
+                        className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+                      >
+                        Aviso de Sorteio em Breve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyPreset({
+                            badge: 'Votação Aberta',
+                            title: 'Votação oficial liberada em todos os grupos!',
+                            message:
+                              'Assista às edições e registre seu voto em cada grupo aberto (1 voto por dispositivo).',
+                            ctaLabel: 'Votar Agora',
+                            ctaRoute: '/grupos',
+                          })
+                        }
+                        className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+                      >
+                        Votação Aberta
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyPreset({
+                            badge: 'Mata-Mata',
+                            title: 'Chaveamento das Oitavas atualizado!',
+                            message:
+                              'Os classificados da Fase de Grupos já estão no mata-mata (1º × 2º). Confira os duelos e vote!',
+                            ctaLabel: 'Abrir Chaveamento',
+                            ctaRoute: '/chaveamento',
+                          })
+                        }
+                        className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+                      >
+                        Chaveamento Atualizado
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Form Fields */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block text-zinc-400 mb-1.5">Etiqueta de destaque</label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={ann.badge}
+                        onChange={(e) => updateAnn({ badge: e.target.value })}
+                        placeholder="Ex: Sorteio dos Grupos, Novidade Oficial..."
+                        className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1.5">
+                        Título principal do anúncio *
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={120}
+                        value={ann.title}
+                        onChange={(e) => updateAnn({ title: e.target.value })}
+                        placeholder="Ex: Sorteio dos grupos acontece hoje às 20h!"
+                        className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="text-xs">
+                    <label className="block text-zinc-400 mb-1.5">Mensagem / Detalhes</label>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      value={ann.message}
+                      onChange={(e) => updateAnn({ message: e.target.value })}
+                      placeholder="Escreva a novidade que aparecerá em destaque para quem abrir o site..."
+                      className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block text-zinc-400 mb-1.5">
+                        Texto do botão (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        value={ann.ctaLabel}
+                        onChange={(e) => updateAnn({ ctaLabel: e.target.value })}
+                        placeholder="Ex: Ver Grupos Sorteados (deixe vazio p/ sem botão)"
+                        className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-zinc-400 mb-1.5">
+                        Página de destino do botão
+                      </label>
+                      <select
+                        value={ann.ctaRoute}
+                        onChange={(e) => updateAnn({ ctaRoute: e.target.value })}
+                        className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                      >
+                        <option value="/grupos">Grupos e Votação (/grupos)</option>
+                        <option value="/chaveamento">Chaveamento Mata-Mata (/chaveamento)</option>
+                        <option value="/inscricao">Inscrição (/inscricao)</option>
+                        <option value="/resultados">Resultados (/resultados)</option>
+                        <option value="/regulamento">Regulamento (/regulamento)</option>
+                        <option value="">Sem link</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2.5 text-xs text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ann.enabled}
+                      onChange={(e) => updateAnn({ enabled: e.target.checked })}
+                      className="accent-amber-400 w-4 h-4"
+                    />
+                    <span>Exibir este anúncio em destaque no topo do site público</span>
+                  </label>
+                </div>
+
+                {/* Live Preview */}
+                <div className="space-y-2.5">
+                  <p className="text-xs text-zinc-400 font-medium">
+                    Prévia de como aparecerá em destaque na tela:
+                  </p>
+                  {ann.title.trim() || ann.message.trim() ? (
+                    <AnnouncementBanner announcement={ann} previewMode />
+                  ) : (
+                    <div className="border border-dashed border-zinc-800 bg-[#08080a] p-6 rounded-sm text-center text-xs text-zinc-500">
+                      Preencha um título ou clique em um dos modelos acima para visualizar o destaque.
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* TAB 2C: FAIR & RANDOM GROUP DRAW (SORTEIO DE GRUPOS) */}
           {activeTab === 'draw' && (() => {

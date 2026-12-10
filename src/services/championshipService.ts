@@ -163,6 +163,19 @@ export async function saveChampionshipConfig(config: ChampionshipConfig): Promis
     countdownEndsAt: (config.countdownEndsAt || '').trim().slice(0, 40),
     countdownLabel: (config.countdownLabel || '').trim().slice(0, 80),
     registrationOpen: config.registrationOpen !== false,
+    ...(config.announcement
+      ? {
+          announcement: {
+            enabled: Boolean(config.announcement.enabled),
+            badge: (config.announcement.badge || 'Novidade Oficial').trim().slice(0, 40),
+            title: (config.announcement.title || '').trim().slice(0, 120),
+            message: (config.announcement.message || '').trim().slice(0, 500),
+            ctaLabel: (config.announcement.ctaLabel || '').trim().slice(0, 40),
+            ctaRoute: (config.announcement.ctaRoute || '').trim().slice(0, 80),
+            updatedAtIso: (config.announcement.updatedAtIso || '').trim().slice(0, 40),
+          },
+        }
+      : {}),
     updatedAt: serverTimestamp(),
   };
 
