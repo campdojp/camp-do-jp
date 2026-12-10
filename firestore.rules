@@ -1,0 +1,331 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'eujotapelima@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn()
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Relational helpers (supports both Group A-H and Knockout Matchup confrontations)
+    function isContestVotingOpen(contestId) {
+      return isValidId(contestId) && (
+        (exists(/databases/$(database)/documents/groups/$(contestId))
+          && get(/databases/$(database)/documents/groups/$(contestId)).data.votingStatus == 'open')
+        ||
+        (exists(/databases/$(database)/documents/matchups/$(contestId))
+          && get(/databases/$(database)/documents/matchups/$(contestId)).data.votingStatus == 'open')
+      );
+    }
+
+    function isContestVoteChangeAllowed(contestId) {
+      return isValidId(contestId) && (
+        (exists(/databases/$(database)/documents/groups/$(contestId))
+          && get(/databases/$(database)/documents/groups/$(contestId)).data.allowVoteChange == true)
+        ||
+        (exists(/databases/$(database)/documents/matchups/$(contestId))
+          && get(/databases/$(database)/documents/matchups/$(contestId)).data.allowVoteChange == true)
+      );
+    }
+
+    function participantBelongsToContest(participantId, contestId) {
+      return isValidId(participantId)
+        && isValidId(contestId)
+        && exists(/databases/$(database)/documents/participants/$(participantId))
+        && (
+          get(/databases/$(database)/documents/participants/$(participantId)).data.groupId == contestId
+          || (
+            exists(/databases/$(database)/documents/matchups/$(contestId))
+            && (
+              get(/databases/$(database)/documents/matchups/$(contestId)).data.participantAId == participantId
+              || get(/databases/$(database)/documents/matchups/$(contestId)).data.participantBId == participantId
+            )
+          )
+        );
+    }
+
+    // Entity validators
+    function isValidChampionshipConfig(data) {
+      return data.keys().hasAll([
+        'title', 'organizer', 'edition', 'description', 'status',
+        'totalGroups', 'totalParticipants', 'regulation', 'stageHistory', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'title', 'organizer', 'edition', 'description', 'status',
+        'totalGroups', 'totalParticipants', 'regulation', 'stageHistory', 'updatedAt'
+      ])
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+      && data.organizer is string && data.organizer.size() >= 1 && data.organizer.size() <= 80
+      && data.edition is string && data.edition.size() >= 1 && data.edition.size() <= 80
+      && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
+      && data.status in ['draft', 'open', 'evaluating', 'finished']
+      && data.totalGroups is number && data.totalGroups >= 1 && data.totalGroups <= 32
+      && data.totalParticipants is number && data.totalParticipants >= 0 && data.totalParticipants <= 256
+      && data.regulation is map
+      && data.regulation.keys().hasAll([
+        'generalRules', 'participationRules', 'evaluationCriteria', 'groupFormat',
+        'votingFormat', 'tiebreakers', 'schedule', 'disqualificationRules'
+      ])
+      && data.regulation.keys().hasOnly([
+        'generalRules', 'participationRules', 'evaluationCriteria', 'groupFormat',
+        'votingFormat', 'tiebreakers', 'schedule', 'disqualificationRules'
+      ])
+      && data.regulation.generalRules is string && data.regulation.generalRules.size() <= 5000
+      && data.regulation.participationRules is string && data.regulation.participationRules.size() <= 5000
+      && data.regulation.evaluationCriteria is string && data.regulation.evaluationCriteria.size() <= 5000
+      && data.regulation.groupFormat is string && data.regulation.groupFormat.size() <= 5000
+      && data.regulation.votingFormat is string && data.regulation.votingFormat.size() <= 5000
+      && data.regulation.tiebreakers is string && data.regulation.tiebreakers.size() <= 5000
+      && data.regulation.schedule is string && data.regulation.schedule.size() <= 5000
+      && data.regulation.disqualificationRules is string && data.regulation.disqualificationRules.size() <= 5000
+      && data.stageHistory is list && data.stageHistory.size() <= 20
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidGroup(data) {
+      return data.keys().hasAll([
+        'letter', 'name', 'order', 'votingStatus', 'votingOpensAt',
+        'votingClosesAt', 'allowVoteChange', 'resultsPublished', 'qualifiedCount', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'letter', 'name', 'order', 'votingStatus', 'votingOpensAt',
+        'votingClosesAt', 'allowVoteChange', 'resultsPublished', 'qualifiedCount', 'updatedAt'
+      ])
+      && data.letter is string && data.letter.size() >= 1 && data.letter.size() <= 4 && data.letter.matches('^[A-Z0-9]+$')
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+      && data.order is number && data.order >= 1 && data.order <= 64
+      && data.votingStatus in ['scheduled', 'open', 'closed']
+      && data.votingOpensAt is string && data.votingOpensAt.size() <= 40
+      && data.votingClosesAt is string && data.votingClosesAt.size() <= 40
+      && data.allowVoteChange is bool
+      && data.resultsPublished is bool
+      && data.qualifiedCount is number && data.qualifiedCount >= 1 && data.qualifiedCount <= 16
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMatchup(data) {
+      return data.keys().hasAll([
+        'stage', 'matchOrder', 'label', 'participantAId', 'participantBId',
+        'votingStatus', 'votingOpensAt', 'votingClosesAt',
+        'allowVoteChange', 'resultsPublished', 'winnerId', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'stage', 'matchOrder', 'label', 'participantAId', 'participantBId',
+        'votingStatus', 'votingOpensAt', 'votingClosesAt',
+        'allowVoteChange', 'resultsPublished', 'winnerId', 'updatedAt'
+      ])
+      && data.stage in ['round_of_16', 'quarterfinals', 'semifinals', 'final']
+      && data.matchOrder is number && data.matchOrder >= 1 && data.matchOrder <= 32
+      && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+      && data.participantAId is string && data.participantAId.size() <= 64
+      && data.participantBId is string && data.participantBId.size() <= 64
+      && data.votingStatus in ['scheduled', 'open', 'closed']
+      && data.votingOpensAt is string && data.votingOpensAt.size() <= 40
+      && data.votingClosesAt is string && data.votingClosesAt.size() <= 40
+      && data.allowVoteChange is bool
+      && data.resultsPublished is bool
+      && data.winnerId is string && data.winnerId.size() <= 64
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidParticipant(data) {
+      return data.keys().hasAll([
+        'name', 'groupId', 'slotOrder', 'avatarUrl', 'youtubeUrl',
+        'editTitle', 'description', 'isDemo', 'qualified', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name', 'channelName', 'channelUrl', 'groupId', 'slotOrder',
+        'avatarUrl', 'bannerUrl', 'youtubeUrl', 'thumbnailUrl',
+        'editTitle', 'description', 'isDemo', 'qualified', 'updatedAt'
+      ])
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && (!('channelName' in data) || (data.channelName is string && data.channelName.size() <= 100))
+      && (!('channelUrl' in data) || (data.channelUrl is string && data.channelUrl.size() <= 500))
+      && isValidId(data.groupId)
+      && data.slotOrder is number && data.slotOrder >= 1 && data.slotOrder <= 16
+      && data.avatarUrl is string && data.avatarUrl.size() <= 500
+      && (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 500))
+      && data.youtubeUrl is string && data.youtubeUrl.size() <= 500
+      && (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500))
+      && data.editTitle is string && data.editTitle.size() >= 1 && data.editTitle.size() <= 140
+      && data.description is string && data.description.size() <= 1200
+      && data.isDemo is bool
+      && data.qualified is bool
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidVote(data) {
+      return data.keys().hasAll([
+        'groupId', 'participantId', 'voterId', 'challengeProof', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'groupId', 'participantId', 'voterId', 'challengeProof', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.groupId)
+      && isValidId(data.participantId)
+      && data.voterId is string && data.voterId.size() >= 12 && data.voterId.size() <= 64 && data.voterId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.challengeProof is string && data.challengeProof.size() >= 16 && data.challengeProof.size() <= 256
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidVoterReceipt(data) {
+      return data.keys().hasAll(['groupId', 'participantId', 'voterId', 'votedAt'])
+      && data.keys().hasOnly(['groupId', 'participantId', 'voterId', 'votedAt'])
+      && isValidId(data.groupId)
+      && isValidId(data.participantId)
+      && data.voterId is string && data.voterId.size() >= 12 && data.voterId.size() <= 64 && data.voterId.matches('^[a-zA-Z0-9_\\-]+$')
+      && data.votedAt is timestamp;
+    }
+
+    function isValidPublishedResult(data) {
+      return data.keys().hasAll(['groupId', 'published', 'totalVotes', 'standings', 'publishedAt'])
+      && data.keys().hasOnly(['groupId', 'published', 'totalVotes', 'standings', 'publishedAt'])
+      && isValidId(data.groupId)
+      && data.published is bool
+      && data.totalVotes is number && data.totalVotes >= 0 && data.totalVotes <= 10000000
+      && data.standings is list && data.standings.size() <= 16
+      && (data.standings.size() == 0 || data.standings[0] is map)
+      && data.publishedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+      && data.keys().hasOnly(['email', 'role', 'createdAt'])
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+      && data.role in ['super_admin', 'admin']
+      && data.createdAt is timestamp;
+    }
+
+    // Collection match blocks
+    match /championshipConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(configId) && isValidChampionshipConfig(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /groups/{groupId} {
+      allow get: if isValidId(groupId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(groupId) && isValidGroup(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(groupId);
+    }
+
+    match /matchups/{matchId} {
+      allow get: if isValidId(matchId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(matchId) && isValidMatchup(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(matchId);
+    }
+
+    match /participants/{participantId} {
+      allow get: if isValidId(participantId);
+      allow list: if true;
+      allow create, update: if isAdmin()
+        && isValidId(participantId)
+        && isValidParticipant(incoming())
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/groups/$(incoming().groupId));
+      allow delete: if isAdmin() && isValidId(participantId);
+    }
+
+    match /votes/{voteId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(voteId)
+        && isValidVote(incoming())
+        && voteId == (incoming().groupId + '_' + incoming().voterId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isContestVotingOpen(incoming().groupId)
+        && participantBelongsToContest(incoming().participantId, incoming().groupId)
+        && existsAfter(/databases/$(database)/documents/voterReceipts/$(voteId));
+      allow update: if isValidId(voteId) && isValidVote(incoming()) && (
+        isAdmin() || (
+          isContestVotingOpen(existing().groupId)
+          && isContestVoteChangeAllowed(existing().groupId)
+          && participantBelongsToContest(incoming().participantId, existing().groupId)
+          && incoming().voterId == existing().voterId
+          && incoming().groupId == existing().groupId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['participantId', 'challengeProof', 'updatedAt'])
+          && existsAfter(/databases/$(database)/documents/voterReceipts/$(voteId))
+        )
+      );
+      allow delete: if isAdmin() && isValidId(voteId);
+    }
+
+    match /voterReceipts/{receiptId} {
+      allow get: if isValidId(receiptId);
+      allow list: if false;
+      allow create: if isValidId(receiptId)
+        && isValidVoterReceipt(incoming())
+        && receiptId == (incoming().groupId + '_' + incoming().voterId)
+        && incoming().votedAt == request.time
+        && isContestVotingOpen(incoming().groupId)
+        && participantBelongsToContest(incoming().participantId, incoming().groupId)
+        && existsAfter(/databases/$(database)/documents/votes/$(receiptId));
+      allow update: if isValidId(receiptId) && isValidVoterReceipt(incoming()) && (
+        isAdmin() || (
+          isContestVotingOpen(existing().groupId)
+          && isContestVoteChangeAllowed(existing().groupId)
+          && participantBelongsToContest(incoming().participantId, existing().groupId)
+          && incoming().voterId == existing().voterId
+          && incoming().groupId == existing().groupId
+          && incoming().votedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['participantId', 'votedAt'])
+        )
+      );
+      allow delete: if isAdmin() && isValidId(receiptId);
+    }
+
+    match /publishedResults/{groupId} {
+      allow get: if isValidId(groupId) && (isAdmin() || resource.data.published == true);
+      allow list: if isAdmin() || resource.data.published == true;
+      allow create, update: if isAdmin()
+        && isValidId(groupId)
+        && isValidPublishedResult(incoming())
+        && incoming().groupId == groupId
+        && incoming().publishedAt == request.time;
+      allow delete: if isAdmin() && isValidId(groupId);
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isBootstrappedAdmin() && isValidId(adminId) && isValidAdminUser(incoming()) && incoming().createdAt == request.time;
+      allow delete: if isBootstrappedAdmin() && isValidId(adminId);
+    }
+  }
+}

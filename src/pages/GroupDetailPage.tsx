@@ -1,0 +1,497 @@
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ExternalLink,
+  Lock,
+  Maximize2,
+  Play,
+  Vote,
+  X,
+} from 'lucide-react';
+import { motion } from 'motion/react';
+import { useEffect, useState } from 'react';
+import { ParticipantAvatar } from '../components/ParticipantAvatar';
+import { VideoThumbnail } from '../components/VideoThumbnail';
+import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
+import { YouTubePlayer } from '../components/YouTubePlayer';
+import { isSafeHttpUrl } from '../config/constants';
+import { useRouter } from '../context/RouterContext';
+import {
+  fetchVoterReceipt,
+  getOrInitVoterSession,
+  type VoterSession,
+} from '../services/votingService';
+import type { Group, Participant, PublishedResult, VoterReceipt } from '../types/championship';
+import { formatDateTimeBR, getVotingStatusInfo } from '../utils/votingRules';
+
+interface GroupDetailPageProps {
+  groupId: string;
+  groups: Group[];
+  participants: Participant[];
+  publishedResults: PublishedResult[];
+  isPreviewDemo: boolean;
+}
+
+export function GroupDetailPage({
+  groupId,
+  groups,
+  participants,
+  publishedResults,
+  isPreviewDemo,
+}: GroupDetailPageProps) {
+  const { navigate } = useRouter();
+  const group = groups.find((g) => g.id.toLowerCase() === groupId.toLowerCase());
+
+  const [voterSession, setVoterSession] = useState<VoterSession | null>(null);
+  const [receipt, setReceipt] = useState<VoterReceipt | null>(null);
+  const [loadingVoteState, setLoadingVoteState] = useState(true);
+  const [selectedParticipant, setSelectedParticipant] = useState<Participant | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [inlinePlayingIds, setInlinePlayingIds] = useState<Record<string, boolean>>({});
+  const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
+  const [justVotedMessage, setJustVotedMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function loadSessionAndReceipt() {
+      if (!group || isPreviewDemo) {
+        setLoadingVoteState(false);
+        return;
+      }
+      setLoadingVoteState(true);
+      try {
+        const session = await getOrInitVoterSession();
+        if (!active) return;
+        setVoterSession(session);
+        const existing = await fetchVoterReceipt(group.id, session.voterId);
+        if (!active) return;
+        setReceipt(existing);
+      } catch (err) {
+        console.error('Erro ao verificar sessão de votação:', err);
+      } finally {
+        if (active) setLoadingVoteState(false);
+      }
+    }
+    void loadSessionAndReceipt();
+    return () => {
+      active = false;
+    };
+  }, [group?.id, isPreviewDemo]);
+
+  useEffect(() => {
+    if (!theaterParticipant) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTheaterParticipant(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [theaterParticipant]);
+
+  if (!group) {
+    return (
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-14">
+        <div className="border border-zinc-800 bg-[#0b0b0e] p-10 rounded-sm text-center space-y-4">
+          <h1 className="font-display text-2xl font-semibold text-white">
+            Grupo não encontrado
+          </h1>
+          <p className="text-sm text-zinc-400">
+            A chave solicitada não existe ou foi removida pela organização.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/grupos')}
+            className="px-5 py-2.5 text-xs font-medium bg-zinc-100 text-zinc-950 rounded-sm hover:bg-white"
+          >
+            Voltar para Grupos
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const groupParticipants = participants
+    .filter((p) => p.groupId === group.id)
+    .sort((a, b) => a.slotOrder - b.slotOrder);
+
+  const statusInfo = getVotingStatusInfo(group);
+  const votingOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
+  const publishedResult = publishedResults.find((r) => r.groupId === group.id && r.published);
+
+  const votedParticipant = receipt
+    ? groupParticipants.find((p) => p.id === receipt.participantId)
+    : null;
+
+  const canVoteOrChange = votingOpen && (!receipt || group.allowVoteChange);
+
+  const openVoteModal = (participant: Participant) => {
+    setSelectedParticipant(participant);
+    setModalOpen(true);
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 space-y-10"
+    >
+      {/* Editorial Group Header */}
+      <div className="space-y-5 border-b border-zinc-800/80 pb-6">
+        <button
+          type="button"
+          onClick={() => navigate('/grupos')}
+          className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Todos os grupos</span>
+        </button>
+
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+              <span>Chave {group.letter}</span>
+              <span aria-hidden="true">·</span>
+              <span>{groupParticipants.length} participantes</span>
+              <span aria-hidden="true">·</span>
+              <span className={statusInfo.effectiveStatus === 'open' ? 'text-zinc-100 font-medium' : ''}>
+                {statusInfo.label}
+              </span>
+            </div>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+              {group.name}
+            </h1>
+            <p className="text-sm text-zinc-400 max-w-2xl">
+              Assista às quatro edições enviadas e conheça os canais antes de registrar sua escolha.
+            </p>
+          </div>
+
+          <div className="border border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 rounded-sm text-xs space-y-1">
+            <p className="text-zinc-400">
+              Janela:{' '}
+              <span className="text-zinc-200">
+                {group.votingOpensAt ? formatDateTimeBR(group.votingOpensAt) : 'Abertura manual'}
+              </span>
+              {' — '}
+              <span className="text-zinc-200">
+                {group.votingClosesAt ? formatDateTimeBR(group.votingClosesAt) : 'Sem prazo fixado'}
+              </span>
+            </p>
+            <p className="text-zinc-500">
+              {group.allowVoteChange
+                ? 'Alteração de voto permitida durante a janela aberta'
+                : 'Voto único e definitivo neste grupo'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Discrete Receipt Banner */}
+      {(justVotedMessage || receipt) && (
+        <div className="border border-zinc-700/80 bg-[#0b0b0e] px-5 py-4 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-sm">
+            <CheckCircle2 className="w-4 h-4 text-zinc-100 shrink-0" />
+            <span className="text-zinc-200">
+              {justVotedMessage ||
+                `Voto registrado neste grupo para ${votedParticipant?.name || 'participante selecionado'}.`}
+            </span>
+          </div>
+          <span className="text-xs text-zinc-500">
+            {group.allowVoteChange && votingOpen
+              ? 'Você pode alterar sua escolha enquanto a votação estiver aberta.'
+              : 'Registro persistente confirmado.'}
+          </span>
+        </div>
+      )}
+
+      {isPreviewDemo && (
+        <div className="border border-zinc-800/80 bg-[#0b0b0e] px-5 py-4 rounded-sm text-xs text-zinc-400">
+          A votação é liberada após a inicialização oficial dos grupos no painel administrativo.
+        </div>
+      )}
+
+      {/* 4 Competitors 2x2 Grid */}
+      {groupParticipants.length === 0 ? (
+        <div className="border border-zinc-800 bg-[#0b0b0e] p-12 rounded-sm text-center text-sm text-zinc-400">
+          Nenhum participante foi cadastrado neste grupo ainda.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+          {groupParticipants.map((participant) => {
+            const isVotedFor = receipt?.participantId === participant.id;
+            const channelTitle = participant.channelName?.trim() || participant.name;
+            const hasChannelUrl = Boolean(
+              participant.channelUrl && isSafeHttpUrl(participant.channelUrl),
+            );
+            const isInlinePlaying = Boolean(inlinePlayingIds[participant.id]);
+
+            return (
+              <article
+                key={participant.id}
+                className={`border rounded-sm bg-[#0b0b0e] flex flex-col justify-between overflow-hidden transition-colors duration-150 ${
+                  isVotedFor
+                    ? 'border-zinc-300'
+                    : 'border-zinc-800/80 hover:border-zinc-700'
+                }`}
+              >
+                <div>
+                  {/* Video Area: Thumbnail first, swaps cleanly into official YouTube Player on click */}
+                  {isInlinePlaying ? (
+                    <div className="border-b border-zinc-800/80">
+                      <YouTubePlayer
+                        youtubeUrl={participant.youtubeUrl}
+                        title={participant.editTitle}
+                        participantName={participant.name}
+                      />
+                    </div>
+                  ) : (
+                    <VideoThumbnail
+                      participant={participant}
+                      onWatch={() =>
+                        setInlinePlayingIds((prev) => ({ ...prev, [participant.id]: true }))
+                      }
+                    />
+                  )}
+
+                  {/* Channel & Editor Identity */}
+                  <div className="p-5 space-y-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <ParticipantAvatar
+                          name={participant.name}
+                          channelName={channelTitle}
+                          avatarUrl={participant.avatarUrl}
+                          sizeClass="w-12 h-12"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-mono-tabular text-zinc-500">
+                            {group.name} · #{participant.slotOrder}
+                            {participant.isDemo ? ' · Exemplo' : ''}
+                            {isVotedFor ? ' · Voto registrado' : ''}
+                          </p>
+                          <h2 className="font-display text-lg font-semibold text-white truncate">
+                            {participant.name}
+                          </h2>
+                          <p className="text-xs text-zinc-400 truncate">{channelTitle}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {hasChannelUrl && (
+                          <a
+                            href={participant.channelUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-zinc-300 hover:text-white border border-zinc-800 hover:border-zinc-600 rounded-sm transition-colors"
+                          >
+                            <span>Canal</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/participantes/${participant.id}`)}
+                          className="px-3 py-1.5 text-xs text-zinc-400 hover:text-white border border-zinc-800/80 rounded-sm transition-colors"
+                        >
+                          Perfil
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <h3 className="text-sm font-medium text-zinc-200">
+                        {participant.editTitle}
+                      </h3>
+                      {participant.description && (
+                        <p className="text-xs text-zinc-400 leading-relaxed line-clamp-2">
+                          {participant.description}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Action Footer */}
+                <div className="px-5 py-3.5 border-t border-zinc-800/80 bg-[#08080a] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInlinePlayingIds((prev) => ({
+                          ...prev,
+                          [participant.id]: !prev[participant.id],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#121216] hover:border-zinc-600 rounded-sm transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{isInlinePlaying ? 'Ver miniatura' : 'Assistir edição'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTheaterParticipant(participant)}
+                      title="Abrir em tela ampliada"
+                      className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white transition-colors"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Expandir</span>
+                    </button>
+                  </div>
+
+                  {isVotedFor ? (
+                    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-zinc-100 border border-zinc-700 bg-[#121216] rounded-sm">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Voto confirmado</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!canVoteOrChange || loadingVoteState}
+                      onClick={() => openVoteModal(participant)}
+                      className={`inline-flex items-center gap-2 px-4 py-1.5 text-xs font-semibold rounded-sm transition-colors ${
+                        canVoteOrChange
+                          ? 'bg-zinc-100 hover:bg-white text-zinc-950'
+                          : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
+                      }`}
+                    >
+                      <Vote className="w-3.5 h-3.5" />
+                      <span>
+                        {!votingOpen
+                          ? statusInfo.label
+                          : receipt && !group.allowVoteChange
+                            ? 'Voto já utilizado'
+                            : receipt && group.allowVoteChange
+                              ? 'Alterar voto'
+                              : 'Votar'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Official Results Section */}
+      <section className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-6 sm:p-8 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+          <div>
+            <p className="text-xs text-zinc-500">Apuração Oficial</p>
+            <h2 className="font-display text-xl font-semibold text-white">
+              Resultado do {group.name}
+            </h2>
+          </div>
+          {publishedResult ? (
+            <span className="font-mono-tabular text-xs text-zinc-300">
+              {publishedResult.totalVotes} votos contabilizados
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-500">
+              <Lock className="w-3.5 h-3.5" />
+              <span>Oculto até liberação oficial</span>
+            </span>
+          )}
+        </div>
+
+        {publishedResult ? (
+          <div className="space-y-4">
+            {publishedResult.standings.map((entry) => (
+              <div
+                key={entry.participantId}
+                className="border border-zinc-800/80 bg-[#121216] p-4 rounded-sm space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono-tabular text-xs text-zinc-400">
+                      #{entry.rank}
+                    </span>
+                    <span className="font-medium text-white">{entry.participantName}</span>
+                    {entry.qualified && (
+                      <span className="text-xs font-medium text-zinc-200">· Classificado</span>
+                    )}
+                  </div>
+                  <div className="font-mono-tabular text-xs text-zinc-300">
+                    {entry.votes} votos ({entry.percentage.toFixed(1)}%)
+                  </div>
+                </div>
+                <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                  <motion.div
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: Math.max(0.02, entry.percentage / 100) }}
+                    transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                    style={{ transformOrigin: 'left' }}
+                    className={`h-full w-full ${entry.qualified ? 'bg-zinc-100' : 'bg-zinc-600'}`}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="py-6 text-center space-y-1.5">
+            <p className="text-sm text-zinc-300">
+              Os números deste grupo permanecem ocultos.
+            </p>
+            <p className="text-xs text-zinc-500">
+              A classificação será exibida aqui após a publicação oficial no painel administrativo.
+            </p>
+          </div>
+        )}
+      </section>
+
+      {/* Theater Modal */}
+      {theaterParticipant && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+        >
+          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-sm overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+              <div className="min-w-0">
+                <p className="text-xs text-zinc-400">
+                  {group.name} · {theaterParticipant.name}
+                  {theaterParticipant.channelName ? ` (${theaterParticipant.channelName})` : ''}
+                </p>
+                <h3 className="font-display text-base font-semibold text-white truncate">
+                  {theaterParticipant.editTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTheaterParticipant(null)}
+                aria-label="Fechar reprodutor"
+                className="p-2 text-zinc-400 hover:text-white rounded-sm"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-6">
+              <YouTubePlayer
+                youtubeUrl={theaterParticipant.youtubeUrl}
+                title={theaterParticipant.editTitle}
+                participantName={theaterParticipant.name}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <VotingConfirmationModal
+        open={modalOpen}
+        contest={group}
+        participant={selectedParticipant}
+        session={voterSession}
+        existingReceipt={receipt}
+        onClose={() => setModalOpen(false)}
+        onSuccess={(newReceipt) => {
+          setReceipt(newReceipt);
+          setModalOpen(false);
+          setJustVotedMessage(
+            `Seu voto para ${selectedParticipant?.name || 'o editor'} foi registrado com sucesso.`,
+          );
+        }}
+      />
+    </motion.div>
+  );
+}

@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "ChampionshipConfig": {
+      "title": "ChampionshipConfig",
+      "description": "Global configuration, status, stage history, and editable regulation for CAMP JP.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "organizer": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "edition": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["draft", "open", "evaluating", "finished"] },
+        "totalGroups": { "type": "number" },
+        "totalParticipants": { "type": "number" },
+        "regulation": { "type": "object" },
+        "stageHistory": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "organizer",
+        "edition",
+        "description",
+        "status",
+        "totalGroups",
+        "totalParticipants",
+        "regulation",
+        "stageHistory",
+        "updatedAt"
+      ]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Competition group (A-H) holding voting controls and publication state.",
+      "type": "object",
+      "properties": {
+        "letter": { "type": "string", "minLength": 1, "maxLength": 4, "pattern": "^[A-Z0-9]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "order": { "type": "number" },
+        "votingStatus": { "type": "string", "enum": ["scheduled", "open", "closed"] },
+        "votingOpensAt": { "type": "string", "maxLength": 40 },
+        "votingClosesAt": { "type": "string", "maxLength": 40 },
+        "allowVoteChange": { "type": "boolean" },
+        "resultsPublished": { "type": "boolean" },
+        "qualifiedCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "letter",
+        "name",
+        "order",
+        "votingStatus",
+        "votingOpensAt",
+        "votingClosesAt",
+        "allowVoteChange",
+        "resultsPublished",
+        "qualifiedCount",
+        "updatedAt"
+      ]
+    },
+    "Participant": {
+      "title": "Participant",
+      "description": "Competitor profile, YouTube channel identity, and video edit submission inside a group.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "channelName": { "type": "string", "maxLength": 100 },
+        "channelUrl": { "type": "string", "maxLength": 500 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slotOrder": { "type": "number" },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "bannerUrl": { "type": "string", "maxLength": 500 },
+        "youtubeUrl": { "type": "string", "maxLength": 500 },
+        "thumbnailUrl": { "type": "string", "maxLength": 500 },
+        "editTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "isDemo": { "type": "boolean" },
+        "qualified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "groupId",
+        "slotOrder",
+        "avatarUrl",
+        "youtubeUrl",
+        "editTitle",
+        "description",
+        "isDemo",
+        "qualified",
+        "updatedAt"
+      ]
+    },
+    "Vote": {
+      "title": "Vote",
+      "description": "Persistent vote record keyed by {groupId}_{voterId} to guarantee one vote per voter per group.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterId": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "challengeProof": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "participantId", "voterId", "challengeProof", "createdAt", "updatedAt"]
+    },
+    "VoterReceipt": {
+      "title": "VoterReceipt",
+      "description": "Single-document lookup receipt allowing a browser to verify its own vote in a group without exposing all votes.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterId": { "type": "string", "minLength": 12, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "votedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "participantId", "voterId", "votedAt"]
+    },
+    "PublishedResult": {
+      "title": "PublishedResult",
+      "description": "Official aggregated standings for a group, visible to visitors only when published is true.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "published": { "type": "boolean" },
+        "totalVotes": { "type": "number" },
+        "standings": { "type": "array" },
+        "publishedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "published", "totalVotes", "standings", "publishedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized administrator document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "role": { "type": "string", "enum": ["super_admin", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "Matchup": {
+      "title": "Matchup",
+      "description": "Knockout confrontation (Oitavas, Quartas, Semifinals, Final) with 1 vote per matchup.",
+      "type": "object",
+      "properties": {
+        "stage": { "type": "string", "enum": ["round_of_16", "quarterfinals", "semifinals", "final"] },
+        "matchOrder": { "type": "number" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "participantAId": { "type": "string", "maxLength": 64 },
+        "participantBId": { "type": "string", "maxLength": 64 },
+        "votingStatus": { "type": "string", "enum": ["scheduled", "open", "closed"] },
+        "votingOpensAt": { "type": "string", "maxLength": 40 },
+        "votingClosesAt": { "type": "string", "maxLength": 40 },
+        "allowVoteChange": { "type": "boolean" },
+        "resultsPublished": { "type": "boolean" },
+        "winnerId": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "stage",
+        "matchOrder",
+        "label",
+        "participantAId",
+        "participantBId",
+        "votingStatus",
+        "votingOpensAt",
+        "votingClosesAt",
+        "allowVoteChange",
+        "resultsPublished",
+        "winnerId",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/championshipConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ChampionshipConfig" },
+      "description": "Public championship configuration and editable regulation (writable by admins only)."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Competition groups A through H with individual voting windows and publication flags."
+    },
+    "/matchups/{matchId}": {
+      "schema": { "$ref": "#/entities/Matchup" },
+      "description": "Knockout bracket matchups for Oitavas, Quartas, Semifinals, and Final."
+    },
+    "/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "32 video editing competitors linked to groups."
+    },
+    "/votes/{voteId}": {
+      "schema": { "$ref": "#/entities/Vote" },
+      "description": "Immutable/admin-governed vote records readable only by admins to prevent premature result leaks."
+    },
+    "/voterReceipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/VoterReceipt" },
+      "description": "Single-document vote confirmation receipt (list blocked, get by exact groupId_voterId only)."
+    },
+    "/publishedResults/{groupId}": {
+      "schema": { "$ref": "#/entities/PublishedResult" },
+      "description": "Published official tallies per group or matchup, readable by public only when published == true."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role registry."
+    }
+  }
+}

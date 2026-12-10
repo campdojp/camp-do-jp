@@ -1,0 +1,6 @@
+{
+  "name": "CAMP JP",
+  "description": "Plataforma oficial do campeonato de edição de vídeos da JP Edits — 8 grupos, 32 participantes, votação auditável e resultados oficiais.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

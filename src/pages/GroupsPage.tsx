@@ -1,0 +1,399 @@
+import { ArrowRight, CheckCircle2, Vote, X } from 'lucide-react';
+import { motion } from 'motion/react';
+import { useEffect, useState } from 'react';
+import { ParticipantCard } from '../components/ParticipantCard';
+import { SkeletonGrid } from '../components/SkeletonGrid';
+import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
+import { YouTubePlayer } from '../components/YouTubePlayer';
+import { useRouter } from '../context/RouterContext';
+import {
+  fetchVoterReceipt,
+  getOrInitVoterSession,
+  type VoterSession,
+} from '../services/votingService';
+import type { Group, Participant, VoterReceipt } from '../types/championship';
+import { getVotingStatusInfo } from '../utils/votingRules';
+
+interface GroupsPageProps {
+  groups: Group[];
+  participants: Participant[];
+  loading: boolean;
+  isPreviewDemo: boolean;
+}
+
+type GroupFilter = 'all' | 'open' | 'scheduled' | 'closed';
+
+export function GroupsPage({ groups, participants, loading, isPreviewDemo }: GroupsPageProps) {
+  const { navigate } = useRouter();
+  const [filter, setFilter] = useState<GroupFilter>('all');
+  const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
+
+  const [voterSession, setVoterSession] = useState<VoterSession | null>(null);
+  const [receiptsByGroup, setReceiptsByGroup] = useState<Record<string, VoterReceipt | null>>({});
+  const [loadingReceipts, setLoadingReceipts] = useState(false);
+
+  const [votingGroup, setVotingGroup] = useState<Group | null>(null);
+  const [votingParticipant, setVotingParticipant] = useState<Participant | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [justVotedBanner, setJustVotedBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!theaterParticipant) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTheaterParticipant(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [theaterParticipant]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadSessionAndReceipts() {
+      if (isPreviewDemo || groups.length === 0) return;
+      setLoadingReceipts(true);
+      try {
+        const session = await getOrInitVoterSession();
+        if (!active) return;
+        setVoterSession(session);
+        const results = await Promise.all(
+          groups.map(async (g) => ({
+            groupId: g.id,
+            receipt: await fetchVoterReceipt(g.id, session.voterId),
+          })),
+        );
+        if (!active) return;
+        const map: Record<string, VoterReceipt | null> = {};
+        for (const item of results) {
+          map[item.groupId] = item.receipt;
+        }
+        setReceiptsByGroup(map);
+      } catch (err) {
+        console.error('Erro ao carregar sessão de votação:', err);
+      } finally {
+        if (active) setLoadingReceipts(false);
+      }
+    }
+    void loadSessionAndReceipts();
+  }, [groups, isPreviewDemo]);
+
+  const filteredGroups = groups.filter((g) => {
+    const status = getVotingStatusInfo(g).effectiveStatus;
+    if (filter === 'all') return true;
+    return status === filter;
+  });
+
+  const openVoteModal = (group: Group, participant: Participant) => {
+    setVotingGroup(group);
+    setVotingParticipant(participant);
+    setModalOpen(true);
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-10"
+    >
+      {/* Header & Filter Controls */}
+      <div className="space-y-6 border-b border-zinc-800/80 pb-6">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          <div className="space-y-2">
+            <p className="text-xs text-zinc-500">
+              {groups.length} grupos · 1 voto por grupo
+            </p>
+            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+              Votação nos Grupos
+            </h1>
+            <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
+              Todos os grupos abrem juntos. Assista às edições abaixo e clique em{' '}
+              <span className="text-zinc-200 font-medium">Votar</span> no melhor editor de cada
+              grupo.
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Filtrar grupos por status"
+            className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm self-start lg:self-auto"
+          >
+            {[
+              { id: 'all', label: 'Todos' },
+              { id: 'open', label: 'Abertos' },
+              { id: 'scheduled', label: 'Agendados' },
+              { id: 'closed', label: 'Encerrados' },
+            ].map((tab) => {
+              const active = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={active}
+                  type="button"
+                  onClick={() => setFilter(tab.id as GroupFilter)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                    active ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Quick Group Jump Strip */}
+        {!loading && filteredGroups.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-zinc-500 mr-1">Ir para o grupo:</span>
+            {filteredGroups.map((g) => {
+              const hasVoted = Boolean(receiptsByGroup[g.id]);
+              return (
+                <a
+                  key={g.id}
+                  href={`#grupo-${g.id}`}
+                  className={`px-3 py-1.5 border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 ${
+                    hasVoted
+                      ? 'border-zinc-500 bg-[#121216] text-white'
+                      : 'border-zinc-800/80 bg-[#0b0b0e] text-zinc-300 hover:text-white hover:border-zinc-600'
+                  }`}
+                >
+                  <span>Grupo {g.letter}</span>
+                  {hasVoted && <CheckCircle2 className="w-3 h-3 text-zinc-200" />}
+                </a>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {isPreviewDemo && (
+        <div className="border border-zinc-700 bg-[#0b0b0e] px-5 py-4 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <p className="text-zinc-300">
+            A votação ainda não foi ativada no banco de dados. Se você é o organizador, entre no{' '}
+            <span className="text-white font-medium">Admin</span> e clique em{' '}
+            <span className="text-white font-medium">Ativar Campeonato Agora</span>.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/admin')}
+            className="px-4 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            Ir para Admin
+          </button>
+        </div>
+      )}
+
+      {justVotedBanner && (
+        <div className="border border-zinc-600 bg-[#0b0b0e] px-5 py-3.5 rounded-sm flex items-center justify-between gap-3 text-xs text-zinc-100">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 text-zinc-100 shrink-0" />
+            <span>{justVotedBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setJustVotedBanner(null)}
+            className="text-zinc-400 hover:text-white"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="space-y-12">
+          <SkeletonGrid count={4} />
+          <SkeletonGrid count={4} />
+        </div>
+      ) : filteredGroups.length === 0 ? (
+        <div className="border border-zinc-800 bg-[#0b0b0e] rounded-sm p-12 text-center space-y-3">
+          <p className="font-display text-lg font-medium text-white">
+            Nenhum grupo encontrado para este filtro
+          </p>
+          <button
+            type="button"
+            onClick={() => setFilter('all')}
+            className="px-4 py-2 text-xs font-medium text-zinc-200 border border-zinc-700 rounded-sm hover:border-zinc-500"
+          >
+            Mostrar todos os grupos
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-14">
+          {filteredGroups.map((group) => {
+            const statusInfo = getVotingStatusInfo(group);
+            const votingOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
+            const receipt = receiptsByGroup[group.id] || null;
+            const groupParticipants = participants
+              .filter((p) => p.groupId === group.id)
+              .sort((a, b) => a.slotOrder - b.slotOrder);
+            const votedEditor = receipt
+              ? groupParticipants.find((p) => p.id === receipt.participantId)
+              : null;
+
+            return (
+              <motion.section
+                key={group.id}
+                id={`grupo-${group.id}`}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, delay: Math.min(groups.indexOf(group) * 0.03, 0.18) }}
+                className="space-y-5 scroll-mt-24"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h2 className="font-display text-2xl font-semibold text-white">
+                        {group.name}
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-xs ${
+                          votingOpen ? 'text-zinc-100 font-medium' : 'text-zinc-500'
+                        }`}
+                      >
+                        {votingOpen && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-zinc-100 animate-pulse" />
+                        )}
+                        {isPreviewDemo ? 'Aguardando ativação' : statusInfo.label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      {votedEditor
+                        ? `Seu voto neste grupo foi registrado para ${votedEditor.name}.`
+                        : votingOpen
+                          ? 'Escolha 1 participante abaixo para registrar seu voto neste grupo.'
+                          : `${groupParticipants.length} participantes`}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/grupos/${group.id}`)}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm transition-colors self-start sm:self-auto whitespace-nowrap"
+                  >
+                    <span>Abrir {group.name}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {groupParticipants.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                    {groupParticipants.map((participant) => {
+                      const isVotedFor = receipt?.participantId === participant.id;
+                      const canVote =
+                        votingOpen && (!receipt || group.allowVoteChange) && !loadingReceipts;
+
+                      return (
+                        <ParticipantCard
+                          key={participant.id}
+                          participant={participant}
+                          group={group}
+                          onWatch={(p) => setTheaterParticipant(p)}
+                          footerSlot={
+                            isVotedFor ? (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-100 border border-zinc-600 bg-[#121216] rounded-sm">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Seu voto</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={!canVote}
+                                onClick={() => openVoteModal(group, participant)}
+                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-sm transition-colors ${
+                                  canVote
+                                    ? 'bg-zinc-100 hover:bg-white text-zinc-950'
+                                    : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
+                                }`}
+                              >
+                                <Vote className="w-3.5 h-3.5" />
+                                <span>
+                                  {isPreviewDemo
+                                    ? 'Ativar no Admin'
+                                    : !votingOpen
+                                      ? 'Fechado'
+                                      : receipt && !group.allowVoteChange
+                                        ? 'Já votou'
+                                        : receipt && group.allowVoteChange
+                                          ? 'Trocar voto'
+                                          : 'Votar'}
+                                </span>
+                              </button>
+                            )
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-8 text-center text-xs text-zinc-500">
+                    Nenhum participante cadastrado neste grupo ainda.
+                  </div>
+                )}
+              </motion.section>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Theater Video Player Modal */}
+      {theaterParticipant && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+        >
+          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-sm overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+              <div className="min-w-0">
+                <p className="text-xs text-zinc-400">
+                  {theaterParticipant.name}
+                  {theaterParticipant.channelName ? ` · ${theaterParticipant.channelName}` : ''}
+                </p>
+                <h3 className="font-display text-base font-semibold text-white truncate">
+                  {theaterParticipant.editTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTheaterParticipant(null)}
+                aria-label="Fechar reprodutor"
+                className="p-2 text-zinc-400 hover:text-white rounded-sm"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-6">
+              <YouTubePlayer
+                youtubeUrl={theaterParticipant.youtubeUrl}
+                title={theaterParticipant.editTitle}
+                participantName={theaterParticipant.name}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {votingGroup && (
+        <VotingConfirmationModal
+          open={modalOpen}
+          contest={votingGroup}
+          participant={votingParticipant}
+          session={voterSession}
+          existingReceipt={receiptsByGroup[votingGroup.id] || null}
+          onClose={() => setModalOpen(false)}
+          onSuccess={(newReceipt) => {
+            setReceiptsByGroup((prev) => ({
+              ...prev,
+              [votingGroup.id]: newReceipt,
+            }));
+            setModalOpen(false);
+            setJustVotedBanner(
+              `Voto confirmado no ${votingGroup.name} para ${votingParticipant?.name || 'o editor'}! Você ainda pode votar nos outros grupos.`,
+            );
+          }}
+        />
+      )}
+    </motion.div>
+  );
+}

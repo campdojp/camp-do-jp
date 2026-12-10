@@ -1,0 +1,160 @@
+export type ChampionshipStatus = 'draft' | 'open' | 'evaluating' | 'finished';
+export type VotingStatus = 'scheduled' | 'open' | 'closed';
+export type KnockoutStage = 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
+
+export interface ContestTarget {
+  id: string;
+  name: string;
+  votingStatus: VotingStatus;
+  votingOpensAt: string;
+  votingClosesAt: string;
+  allowVoteChange: boolean;
+}
+
+export interface RegulationSections {
+  generalRules: string;
+  participationRules: string;
+  evaluationCriteria: string;
+  groupFormat: string;
+  votingFormat: string;
+  tiebreakers: string;
+  schedule: string;
+  disqualificationRules: string;
+}
+
+export interface StageRecord {
+  id: string;
+  name: string;
+  dateLabel: string;
+  status: 'completed' | 'active' | 'upcoming';
+  summary: string;
+}
+
+export interface ChampionshipConfig {
+  id?: string;
+  title: string;
+  organizer: string;
+  edition: string;
+  description: string;
+  status: ChampionshipStatus;
+  totalGroups: number;
+  totalParticipants: number;
+  regulation: RegulationSections;
+  stageHistory: StageRecord[];
+  updatedAt?: unknown;
+}
+
+export interface Group {
+  id: string;
+  letter: string;
+  name: string;
+  order: number;
+  votingStatus: VotingStatus;
+  votingOpensAt: string;
+  votingClosesAt: string;
+  allowVoteChange: boolean;
+  resultsPublished: boolean;
+  qualifiedCount: number;
+  updatedAt?: unknown;
+}
+
+export interface Matchup {
+  id: string;
+  stage: KnockoutStage;
+  matchOrder: number;
+  label: string;
+  participantAId: string;
+  participantBId: string;
+  votingStatus: VotingStatus;
+  votingOpensAt: string;
+  votingClosesAt: string;
+  allowVoteChange: boolean;
+  resultsPublished: boolean;
+  winnerId: string;
+  updatedAt?: unknown;
+}
+
+export interface Participant {
+  id: string;
+  name: string;
+  channelName?: string;
+  channelUrl?: string;
+  groupId: string;
+  slotOrder: number;
+  avatarUrl: string;
+  bannerUrl?: string;
+  youtubeUrl: string;
+  thumbnailUrl?: string;
+  editTitle: string;
+  description: string;
+  isDemo: boolean;
+  qualified: boolean;
+  updatedAt?: unknown;
+}
+
+export interface YouTubeLookupResult {
+  source: 'youtube_api' | 'oembed_metadata';
+  channelName: string | null;
+  channelUrl: string | null;
+  avatarUrl: string | null;
+  bannerUrl: string | null;
+  videoTitle: string | null;
+  thumbnailUrl: string | null;
+  warnings: string[];
+}
+
+export interface VoteRecord {
+  id: string;
+  groupId: string;
+  participantId: string;
+  voterId: string;
+  challengeProof: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface VoterReceipt {
+  id: string;
+  groupId: string;
+  participantId: string;
+  voterId: string;
+  votedAt?: unknown;
+}
+
+export interface StandingEntry {
+  participantId: string;
+  participantName: string;
+  editTitle: string;
+  votes: number;
+  percentage: number;
+  qualified: boolean;
+  rank: number;
+}
+
+export interface PublishedResult {
+  id: string;
+  groupId: string;
+  published: boolean;
+  totalVotes: number;
+  standings: StandingEntry[];
+  publishedAt?: unknown;
+}
+
+export interface AdminUser {
+  uid: string;
+  email: string;
+  role: 'super_admin' | 'admin';
+  createdAt?: unknown;
+}
+
+export interface AuthSessionState {
+  ready: boolean;
+  user: {
+    uid: string;
+    email: string;
+    displayName: string | null;
+    emailVerified: boolean;
+  } | null;
+  isAdmin: boolean;
+  isBootstrappedAdmin: boolean;
+}
