@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { JpEditsEasterEgg } from './components/JpEditsEasterEgg';
 import { Navbar } from './components/Navbar';
+import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { testConnection } from './lib/firebase';
@@ -249,6 +250,10 @@ function AppShell() {
         <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
       </main>
       <Footer onSecretTrigger={() => setEasterEggOpen(true)} />
+      <PartnerCornerWidget
+        partners={config.partnerYoutubers}
+        visible={cleanPath !== '/admin' && config.showPartnersCorner !== false}
+      />
       <JpEditsEasterEgg open={easterEggOpen} onClose={() => setEasterEggOpen(false)} />
     </div>
   );

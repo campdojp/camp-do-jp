@@ -25,6 +25,7 @@ import type {
   AdminUser,
   ChampionshipConfig,
   Group,
+  KnockoutStage,
   Matchup,
   Participant,
   PublishedResult,
@@ -32,6 +33,12 @@ import type {
   VoteRecord,
   VotingStatus,
 } from '../types/championship';
+
+function parseIsoMs(iso: string | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) && ms > 0 ? Math.floor(ms) : 0;
+}
 
 export interface LoadedChampionshipBundle {
   isPreviewDemo: boolean;
@@ -190,6 +197,7 @@ export async function saveChampionshipConfig(config: ChampionshipConfig): Promis
             })),
         }
       : {}),
+    showPartnersCorner: config.showPartnersCorner !== false,
     updatedAt: serverTimestamp(),
   };
 
@@ -204,14 +212,18 @@ export async function upsertGroup(group: Group): Promise<void> {
   const cleanId = group.id.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
   if (!cleanId) throw new Error('Identificador de grupo inválido.');
   const cleanLetter = group.letter.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  const votingOpensAt = (group.votingOpensAt || '').slice(0, 40);
+  const votingClosesAt = (group.votingClosesAt || '').slice(0, 40);
 
   const payload = {
     letter: cleanLetter || cleanId.toUpperCase(),
     name: group.name.trim().slice(0, 60) || `Grupo ${cleanLetter}`,
     order: Number(group.order) || 1,
     votingStatus: group.votingStatus,
-    votingOpensAt: (group.votingOpensAt || '').slice(0, 40),
-    votingClosesAt: (group.votingClosesAt || '').slice(0, 40),
+    votingOpensAt,
+    votingClosesAt,
+    votingOpensAtMs: parseIsoMs(votingOpensAt),
+    votingClosesAtMs: parseIsoMs(votingClosesAt),
     allowVoteChange: Boolean(group.allowVoteChange),
     resultsPublished: Boolean(group.resultsPublished),
     qualifiedCount: Math.max(1, Math.min(16, Number(group.qualifiedCount) || 2)),
@@ -465,6 +477,8 @@ export async function publishGroupResults(
       votingStatus: m.votingStatus,
       votingOpensAt: m.votingOpensAt,
       votingClosesAt: m.votingClosesAt,
+      votingOpensAtMs: parseIsoMs(m.votingOpensAt),
+      votingClosesAtMs: parseIsoMs(m.votingClosesAt),
       allowVoteChange: m.allowVoteChange,
       resultsPublished: m.resultsPublished,
       winnerId: m.winnerId,
@@ -544,6 +558,8 @@ export async function publishAllGroupsAndSyncBracket(
         votingStatus: m.votingStatus,
         votingOpensAt: m.votingOpensAt,
         votingClosesAt: m.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(m.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(m.votingClosesAt),
         allowVoteChange: m.allowVoteChange,
         resultsPublished: m.resultsPublished,
         winnerId: m.winnerId,
@@ -559,6 +575,8 @@ export async function publishAllGroupsAndSyncBracket(
         votingStatus: m.votingStatus,
         votingOpensAt: m.votingOpensAt,
         votingClosesAt: m.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(m.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(m.votingClosesAt),
         allowVoteChange: m.allowVoteChange,
         resultsPublished: m.resultsPublished,
         winnerId: m.winnerId,
@@ -579,12 +597,29 @@ export async function bulkUpdateGroupsVotingStatus(
   votingStatus: VotingStatus,
 ): Promise<void> {
   if (groups.length === 0) return;
+  const now = Date.now();
   const batch = writeBatch(db);
   for (const g of groups) {
-    batch.update(doc(db, 'groups', g.id), {
-      votingStatus,
-      updatedAt: serverTimestamp(),
-    });
+    if (votingStatus === 'open') {
+      const existingClosesMs = parseIsoMs(g.votingClosesAt);
+      const existingOpensMs = parseIsoMs(g.votingOpensAt);
+      // Clear stale past-end or future-start bounds so "Abrir Todos Agora" opens immediately
+      const nextOpensAt = existingOpensMs > now ? '' : g.votingOpensAt || '';
+      const nextClosesAt = existingClosesMs > 0 && existingClosesMs < now ? '' : g.votingClosesAt || '';
+      batch.update(doc(db, 'groups', g.id), {
+        votingStatus: 'open',
+        votingOpensAt: nextOpensAt.slice(0, 40),
+        votingClosesAt: nextClosesAt.slice(0, 40),
+        votingOpensAtMs: parseIsoMs(nextOpensAt),
+        votingClosesAtMs: parseIsoMs(nextClosesAt),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(doc(db, 'groups', g.id), {
+        votingStatus,
+        updatedAt: serverTimestamp(),
+      });
+    }
   }
   try {
     await batch.commit();
@@ -606,11 +641,15 @@ export async function bulkUpdateAllGroupsSchedule(
   const batch = writeBatch(db);
   const cleanOpensAt = (schedule.votingOpensAt || '').slice(0, 40);
   const cleanClosesAt = (schedule.votingClosesAt || '').slice(0, 40);
+  const opensAtMs = parseIsoMs(cleanOpensAt);
+  const closesAtMs = parseIsoMs(cleanClosesAt);
   for (const g of groups) {
     batch.update(doc(db, 'groups', g.id), {
       votingStatus: schedule.votingStatus,
       votingOpensAt: cleanOpensAt,
       votingClosesAt: cleanClosesAt,
+      votingOpensAtMs: opensAtMs,
+      votingClosesAtMs: closesAtMs,
       allowVoteChange: Boolean(schedule.allowVoteChange),
       updatedAt: serverTimestamp(),
     });
@@ -622,9 +661,150 @@ export async function bulkUpdateAllGroupsSchedule(
   }
 }
 
+export async function bulkUpdateMatchupsScheduleByStage(
+  existingMatchups: Matchup[],
+  stage: KnockoutStage | 'all',
+  schedule: {
+    votingStatus: VotingStatus;
+    votingOpensAt: string;
+    votingClosesAt: string;
+    allowVoteChange: boolean;
+  },
+): Promise<void> {
+  const pool = existingMatchups.length >= 15 ? existingMatchups : buildInitialMatchups();
+  const targets = stage === 'all' ? pool : pool.filter((m) => m.stage === stage);
+  if (targets.length === 0) return;
+
+  const cleanOpensAt = (schedule.votingOpensAt || '').slice(0, 40);
+  const cleanClosesAt = (schedule.votingClosesAt || '').slice(0, 40);
+  const opensAtMs = parseIsoMs(cleanOpensAt);
+  const closesAtMs = parseIsoMs(cleanClosesAt);
+
+  const batch = writeBatch(db);
+  for (const m of pool) {
+    const isTarget = stage === 'all' || m.stage === stage;
+    batch.set(doc(db, 'matchups', m.id), {
+      stage: m.stage,
+      matchOrder: m.matchOrder,
+      label: m.label,
+      participantAId: m.participantAId,
+      participantBId: m.participantBId,
+      votingStatus: isTarget ? schedule.votingStatus : m.votingStatus,
+      votingOpensAt: isTarget ? cleanOpensAt : (m.votingOpensAt || '').slice(0, 40),
+      votingClosesAt: isTarget ? cleanClosesAt : (m.votingClosesAt || '').slice(0, 40),
+      votingOpensAtMs: isTarget ? opensAtMs : parseIsoMs(m.votingOpensAt),
+      votingClosesAtMs: isTarget ? closesAtMs : parseIsoMs(m.votingClosesAt),
+      allowVoteChange: isTarget ? Boolean(schedule.allowVoteChange) : Boolean(m.allowVoteChange),
+      resultsPublished: Boolean(m.resultsPublished),
+      winnerId: (m.winnerId || '').slice(0, 64),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'matchups/*');
+  }
+}
+
+export async function clearVotesForContests(params: {
+  contestIds: string[] | 'all';
+  groups: Group[];
+  matchups: Matchup[];
+  participants: Participant[];
+}): Promise<{ deletedVotes: number }> {
+  const { contestIds, groups, matchups, participants } = params;
+  const targetSet = contestIds === 'all' ? null : new Set(contestIds);
+
+  try {
+    const [votesSnap, receiptsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'votes'), limit(5000))),
+      getDocs(query(collection(db, 'voterReceipts'), limit(5000))),
+    ]);
+
+    const deleteRefs: Array<ReturnType<typeof doc>> = [];
+    let deletedVotes = 0;
+
+    for (const d of votesSnap.docs) {
+      const data = d.data() as { groupId?: string };
+      if (!targetSet || (data.groupId && targetSet.has(data.groupId))) {
+        deleteRefs.push(d.ref);
+        deletedVotes += 1;
+      }
+    }
+
+    for (const d of receiptsSnap.docs) {
+      const data = d.data() as { groupId?: string };
+      if (!targetSet || (data.groupId && targetSet.has(data.groupId))) {
+        deleteRefs.push(d.ref);
+      }
+    }
+
+    // Commit deletes in batches of 400 (safely below Firestore's 500 write limit)
+    for (let i = 0; i < deleteRefs.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const ref of deleteRefs.slice(i, i + 400)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    // Reset published results / flags for cleared contests (never altering participants/registrations)
+    const metaBatch = writeBatch(db);
+    let metaOps = 0;
+
+    for (const g of groups) {
+      if (!targetSet || targetSet.has(g.id)) {
+        if (g.resultsPublished) {
+          metaBatch.update(doc(db, 'groups', g.id), {
+            resultsPublished: false,
+            updatedAt: serverTimestamp(),
+          });
+          metaBatch.delete(doc(db, 'publishedResults', g.id));
+          metaOps += 2;
+        }
+        for (const p of participants) {
+          if (p.groupId === g.id && p.qualified) {
+            metaBatch.update(doc(db, 'participants', p.id), {
+              qualified: false,
+              updatedAt: serverTimestamp(),
+            });
+            metaOps += 1;
+          }
+        }
+      }
+    }
+
+    for (const m of matchups) {
+      if (!targetSet || targetSet.has(m.id)) {
+        if (m.resultsPublished || m.winnerId) {
+          metaBatch.update(doc(db, 'matchups', m.id), {
+            resultsPublished: false,
+            winnerId: '',
+            updatedAt: serverTimestamp(),
+          });
+          metaBatch.delete(doc(db, 'publishedResults', m.id));
+          metaOps += 2;
+        }
+      }
+    }
+
+    if (metaOps > 0) {
+      await metaBatch.commit();
+    }
+
+    return { deletedVotes };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'votes/*');
+  }
+}
+
 export async function upsertMatchup(matchup: Matchup): Promise<void> {
   const cleanId = matchup.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
   if (!cleanId) throw new Error('Identificador de confronto inválido.');
+  const votingOpensAt = (matchup.votingOpensAt || '').slice(0, 40);
+  const votingClosesAt = (matchup.votingClosesAt || '').slice(0, 40);
 
   const payload = {
     stage: matchup.stage,
@@ -633,8 +813,10 @@ export async function upsertMatchup(matchup: Matchup): Promise<void> {
     participantAId: (matchup.participantAId || '').trim().slice(0, 64),
     participantBId: (matchup.participantBId || '').trim().slice(0, 64),
     votingStatus: matchup.votingStatus,
-    votingOpensAt: (matchup.votingOpensAt || '').slice(0, 40),
-    votingClosesAt: (matchup.votingClosesAt || '').slice(0, 40),
+    votingOpensAt,
+    votingClosesAt,
+    votingOpensAtMs: parseIsoMs(votingOpensAt),
+    votingClosesAtMs: parseIsoMs(votingClosesAt),
     allowVoteChange: Boolean(matchup.allowVoteChange),
     resultsPublished: Boolean(matchup.resultsPublished),
     winnerId: (matchup.winnerId || '').trim().slice(0, 64),
@@ -661,6 +843,8 @@ export async function initializeMatchupsInFirestore(): Promise<void> {
       votingStatus: m.votingStatus,
       votingOpensAt: m.votingOpensAt,
       votingClosesAt: m.votingClosesAt,
+      votingOpensAtMs: parseIsoMs(m.votingOpensAt),
+      votingClosesAtMs: parseIsoMs(m.votingClosesAt),
       allowVoteChange: m.allowVoteChange,
       resultsPublished: m.resultsPublished,
       winnerId: m.winnerId,
@@ -748,6 +932,8 @@ export async function publishMatchupResults(
       votingStatus: matchup.votingStatus,
       votingOpensAt: matchup.votingOpensAt,
       votingClosesAt: matchup.votingClosesAt,
+      votingOpensAtMs: parseIsoMs(matchup.votingOpensAt),
+      votingClosesAtMs: parseIsoMs(matchup.votingClosesAt),
       allowVoteChange: matchup.allowVoteChange,
       resultsPublished: publish,
       winnerId: matchup.winnerId,
@@ -814,6 +1000,8 @@ export async function populateRoundOf16FromGroups(
         votingStatus: m.votingStatus,
         votingOpensAt: m.votingOpensAt,
         votingClosesAt: m.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(m.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(m.votingClosesAt),
         allowVoteChange: m.allowVoteChange,
         resultsPublished: m.resultsPublished,
         winnerId: m.winnerId,
@@ -829,6 +1017,8 @@ export async function populateRoundOf16FromGroups(
         votingStatus: m.votingStatus,
         votingOpensAt: m.votingOpensAt,
         votingClosesAt: m.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(m.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(m.votingClosesAt),
         allowVoteChange: m.allowVoteChange,
         resultsPublished: m.resultsPublished,
         winnerId: m.winnerId,
@@ -876,6 +1066,8 @@ export async function advanceWinnerToNextMatchup(
     votingStatus: matchup.votingStatus,
     votingOpensAt: matchup.votingOpensAt,
     votingClosesAt: matchup.votingClosesAt,
+    votingOpensAtMs: parseIsoMs(matchup.votingOpensAt),
+    votingClosesAtMs: parseIsoMs(matchup.votingClosesAt),
     allowVoteChange: matchup.allowVoteChange,
     resultsPublished: matchup.resultsPublished,
     winnerId,
@@ -896,6 +1088,8 @@ export async function advanceWinnerToNextMatchup(
         votingStatus: target.votingStatus,
         votingOpensAt: target.votingOpensAt,
         votingClosesAt: target.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(target.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(target.votingClosesAt),
         allowVoteChange: target.allowVoteChange,
         resultsPublished: target.resultsPublished,
         winnerId: target.winnerId,
@@ -943,6 +1137,8 @@ export async function initializeChampionshipInFirestore(includeDemoParticipants:
         votingStatus: g.votingStatus,
         votingOpensAt: g.votingOpensAt,
         votingClosesAt: g.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(g.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(g.votingClosesAt),
         allowVoteChange: g.allowVoteChange,
         resultsPublished: g.resultsPublished,
         qualifiedCount: g.qualifiedCount,
@@ -960,6 +1156,8 @@ export async function initializeChampionshipInFirestore(includeDemoParticipants:
         votingStatus: m.votingStatus,
         votingOpensAt: m.votingOpensAt,
         votingClosesAt: m.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(m.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(m.votingClosesAt),
         allowVoteChange: m.allowVoteChange,
         resultsPublished: m.resultsPublished,
         winnerId: m.winnerId,

@@ -24,6 +24,8 @@ export interface ContestTarget {
   votingStatus: VotingStatus;
   votingOpensAt: string;
   votingClosesAt: string;
+  votingOpensAtMs?: number;
+  votingClosesAtMs?: number;
   allowVoteChange: boolean;
 }
 
@@ -80,6 +82,7 @@ export interface ChampionshipConfig {
   registrationOpen?: boolean;
   announcement?: ChampionshipAnnouncement;
   partnerYoutubers?: PartnerYouTuber[];
+  showPartnersCorner?: boolean;
   updatedAt?: unknown;
 }
 
@@ -91,6 +94,8 @@ export interface Group {
   votingStatus: VotingStatus;
   votingOpensAt: string;
   votingClosesAt: string;
+  votingOpensAtMs?: number;
+  votingClosesAtMs?: number;
   allowVoteChange: boolean;
   resultsPublished: boolean;
   qualifiedCount: number;
@@ -107,6 +112,8 @@ export interface Matchup {
   votingStatus: VotingStatus;
   votingOpensAt: string;
   votingClosesAt: string;
+  votingOpensAtMs?: number;
+  votingClosesAtMs?: number;
   allowVoteChange: boolean;
   resultsPublished: boolean;
   winnerId: string;

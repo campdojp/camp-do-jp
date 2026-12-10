@@ -37,14 +37,27 @@ service cloud.firestore {
       );
     }
 
-    // Relational helpers (supports both Group A-H and Knockout Matchup confrontations)
+    // Relational helpers (supports both Group A-H and Knockout Matchup confrontations with synchronized scheduling)
+    function isContestOpenBySchedule(data) {
+      return (
+        data.votingStatus == 'open'
+        && (!('votingOpensAtMs' in data) || data.votingOpensAtMs == 0 || request.time.toMillis() >= data.votingOpensAtMs)
+        && (!('votingClosesAtMs' in data) || data.votingClosesAtMs == 0 || request.time.toMillis() <= data.votingClosesAtMs)
+      ) || (
+        data.votingStatus == 'scheduled'
+        && ('votingOpensAtMs' in data) && data.votingOpensAtMs > 0
+        && request.time.toMillis() >= data.votingOpensAtMs
+        && (!('votingClosesAtMs' in data) || data.votingClosesAtMs == 0 || request.time.toMillis() <= data.votingClosesAtMs)
+      );
+    }
+
     function isContestVotingOpen(contestId) {
       return isValidId(contestId) && (
         (exists(/databases/$(database)/documents/groups/$(contestId))
-          && get(/databases/$(database)/documents/groups/$(contestId)).data.votingStatus == 'open')
+          && isContestOpenBySchedule(get(/databases/$(database)/documents/groups/$(contestId)).data))
         ||
         (exists(/databases/$(database)/documents/matchups/$(contestId))
-          && get(/databases/$(database)/documents/matchups/$(contestId)).data.votingStatus == 'open')
+          && isContestOpenBySchedule(get(/databases/$(database)/documents/matchups/$(contestId)).data))
       );
     }
 
@@ -83,7 +96,8 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'title', 'organizer', 'edition', 'description', 'status',
         'totalGroups', 'totalParticipants', 'regulation', 'stageHistory',
-        'countdownEndsAt', 'countdownLabel', 'registrationOpen', 'announcement', 'partnerYoutubers', 'updatedAt'
+        'countdownEndsAt', 'countdownLabel', 'registrationOpen', 'announcement',
+        'partnerYoutubers', 'showPartnersCorner', 'updatedAt'
       ])
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
       && data.organizer is string && data.organizer.size() >= 1 && data.organizer.size() <= 80
@@ -139,6 +153,7 @@ service cloud.firestore {
           && data.partnerYoutubers[0].role is string && data.partnerYoutubers[0].role.size() <= 80
         ))
       ))
+      && (!('showPartnersCorner' in data) || data.showPartnersCorner is bool)
       && data.updatedAt is timestamp;
     }
 
@@ -149,7 +164,8 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'letter', 'name', 'order', 'votingStatus', 'votingOpensAt',
-        'votingClosesAt', 'allowVoteChange', 'resultsPublished', 'qualifiedCount', 'updatedAt'
+        'votingClosesAt', 'votingOpensAtMs', 'votingClosesAtMs',
+        'allowVoteChange', 'resultsPublished', 'qualifiedCount', 'updatedAt'
       ])
       && data.letter is string && data.letter.size() >= 1 && data.letter.size() <= 4 && data.letter.matches('^[A-Z0-9]+$')
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
@@ -157,6 +173,8 @@ service cloud.firestore {
       && data.votingStatus in ['scheduled', 'open', 'closed']
       && data.votingOpensAt is string && data.votingOpensAt.size() <= 40
       && data.votingClosesAt is string && data.votingClosesAt.size() <= 40
+      && (!('votingOpensAtMs' in data) || (data.votingOpensAtMs is number && data.votingOpensAtMs >= 0))
+      && (!('votingClosesAtMs' in data) || (data.votingClosesAtMs is number && data.votingClosesAtMs >= 0))
       && data.allowVoteChange is bool
       && data.resultsPublished is bool
       && data.qualifiedCount is number && data.qualifiedCount >= 1 && data.qualifiedCount <= 16
@@ -171,7 +189,7 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'stage', 'matchOrder', 'label', 'participantAId', 'participantBId',
-        'votingStatus', 'votingOpensAt', 'votingClosesAt',
+        'votingStatus', 'votingOpensAt', 'votingClosesAt', 'votingOpensAtMs', 'votingClosesAtMs',
         'allowVoteChange', 'resultsPublished', 'winnerId', 'updatedAt'
       ])
       && data.stage in ['round_of_16', 'quarterfinals', 'semifinals', 'final']
@@ -182,6 +200,8 @@ service cloud.firestore {
       && data.votingStatus in ['scheduled', 'open', 'closed']
       && data.votingOpensAt is string && data.votingOpensAt.size() <= 40
       && data.votingClosesAt is string && data.votingClosesAt.size() <= 40
+      && (!('votingOpensAtMs' in data) || (data.votingOpensAtMs is number && data.votingOpensAtMs >= 0))
+      && (!('votingClosesAtMs' in data) || (data.votingClosesAtMs is number && data.votingClosesAtMs >= 0))
       && data.allowVoteChange is bool
       && data.resultsPublished is bool
       && data.winnerId is string && data.winnerId.size() <= 64
@@ -366,7 +386,7 @@ service cloud.firestore {
 
     match /voterReceipts/{receiptId} {
       allow get: if isValidId(receiptId);
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isValidId(receiptId)
         && isValidVoterReceipt(incoming())
         && receiptId == (incoming().groupId + '_' + incoming().voterId)

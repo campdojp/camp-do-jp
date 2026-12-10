@@ -133,8 +133,8 @@ export function HomePage({
               </h1>
 
               <p className="text-sm sm:text-base text-zinc-400 leading-relaxed max-w-xl">
-                Escolha o grupo abaixo, assista às edições direto pelo player e registre seu voto
-                em 1 clique — 1 voto por dispositivo em cada chave e confronto do mata-mata.
+                {config.description ||
+                  'Escolha o grupo abaixo, assista às edições direto pelo player e registre seu voto em 1 clique — 1 voto por dispositivo em cada chave e confronto do mata-mata.'}
               </p>
             </div>
 
@@ -165,6 +165,14 @@ export function HomePage({
                 className="px-5 py-3 text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm transition-colors whitespace-nowrap"
               >
                 Chaveamento (1º × 2º)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate('/regulamento')}
+                className="px-4 py-3 text-sm font-medium text-zinc-300 border border-zinc-800/80 bg-[#0b0b0e] hover:border-amber-400/50 hover:text-amber-300 rounded-sm transition-colors whitespace-nowrap"
+              >
+                Regulamento
               </button>
             </div>
           </div>
@@ -452,7 +460,7 @@ export function HomePage({
               </h2>
             </div>
             <p className="text-xs text-zinc-400">
-              Canais parceiros que fortalecem e acompanham esta edição do CAMP JP
+              Canais parceiros que ajudaram a divulgar e fortalecer esta edição do CAMP JP
             </p>
           </div>
 

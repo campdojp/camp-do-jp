@@ -133,6 +133,7 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
     updatedAtIso: '',
   },
   partnerYoutubers: [],
+  showPartnersCorner: true,
 };
 
 export function buildInitialGroups(): Group[] {

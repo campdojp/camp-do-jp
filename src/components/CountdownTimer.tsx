@@ -34,32 +34,51 @@ export function resolveActiveCountdown(
   const now = Date.now();
 
   if (config.countdownEndsAt && !Number.isNaN(Date.parse(config.countdownEndsAt))) {
-    const label = config.countdownLabel?.trim() || 'Encerramento da fase atual';
-    const hasStartWord = /in[íi]cio|come[çc]a|abertura/i.test(label);
-    const futureStarts = groups.filter(
-      (g) => g.votingStatus !== 'closed' && g.votingOpensAt && Date.parse(g.votingOpensAt) > now,
-    );
-    const anyGroupCurrentlyOpen = groups.some((g) => {
-      if (g.votingStatus !== 'open') return false;
-      const opens = g.votingOpensAt ? Date.parse(g.votingOpensAt) : 0;
-      const closes = g.votingClosesAt ? Date.parse(g.votingClosesAt) : Infinity;
-      return (Number.isNaN(opens) || now >= opens) && (Number.isNaN(closes) || now <= closes);
-    });
+    const manualMs = Date.parse(config.countdownEndsAt);
+    if (manualMs > now || (groups.length === 0 && matchups.length === 0)) {
+      const label = config.countdownLabel?.trim() || 'Encerramento da fase atual';
+      const hasStartWord = /in[íi]cio|come[çc]a|abertura/i.test(label);
+      const futureStarts = groups.filter(
+        (g) => g.votingStatus !== 'closed' && g.votingOpensAt && Date.parse(g.votingOpensAt) > now,
+      );
+      const anyGroupCurrentlyOpen = groups.some((g) => {
+        if (g.votingStatus === 'closed') return false;
+        const opens = g.votingOpensAt ? Date.parse(g.votingOpensAt) : 0;
+        const closes = g.votingClosesAt ? Date.parse(g.votingClosesAt) : Infinity;
+        if (g.votingStatus === 'scheduled') {
+          return Boolean(g.votingOpensAt) && !Number.isNaN(opens) && now >= opens && (Number.isNaN(closes) || now <= closes);
+        }
+        return (Number.isNaN(opens) || now >= opens) && (Number.isNaN(closes) || now <= closes);
+      });
 
-    const phase: CountdownPhase =
-      hasStartWord || (!anyGroupCurrentlyOpen && futureStarts.length > 0)
-        ? 'until_start'
-        : 'until_end';
+      const phase: CountdownPhase =
+        hasStartWord || (!anyGroupCurrentlyOpen && futureStarts.length > 0)
+          ? 'until_start'
+          : 'until_end';
 
-    return {
-      targetIso: config.countdownEndsAt,
-      label,
-      phase,
-      isDefaultCycle: false,
-    };
+      return {
+        targetIso: config.countdownEndsAt,
+        label,
+        phase,
+        isDefaultCycle: false,
+      };
+    }
   }
 
-  // 1) Prioritize future opening countdown if no active group/matchup is open yet
+  // 1) Check currently open contests first so active rounds show remaining closing time
+  const isContestLiveOpen = (c: { votingStatus: string; votingOpensAt: string; votingClosesAt: string }) => {
+    if (c.votingStatus === 'closed') return false;
+    const opens = c.votingOpensAt ? Date.parse(c.votingOpensAt) : 0;
+    const closes = c.votingClosesAt ? Date.parse(c.votingClosesAt) : Infinity;
+    if (c.votingStatus === 'scheduled') {
+      return Boolean(c.votingOpensAt) && !Number.isNaN(opens) && now >= opens && (Number.isNaN(closes) || now <= closes);
+    }
+    return (Number.isNaN(opens) || now >= opens) && (Number.isNaN(closes) || now <= closes);
+  };
+
+  const anyCurrentlyOpen = groups.some(isContestLiveOpen) || matchups.some(isContestLiveOpen);
+
+  // 2) If nothing is currently open, prioritize earliest upcoming scheduled opening
   const futureStarts: Array<{ ms: number; iso: string; label: string }> = [];
   for (const g of groups) {
     if (g.votingStatus !== 'closed' && g.votingOpensAt) {
@@ -78,20 +97,6 @@ export function resolveActiveCountdown(
     }
   }
 
-  const anyCurrentlyOpen =
-    groups.some((g) => {
-      if (g.votingStatus !== 'open') return false;
-      const opens = g.votingOpensAt ? Date.parse(g.votingOpensAt) : 0;
-      const closes = g.votingClosesAt ? Date.parse(g.votingClosesAt) : Infinity;
-      return (Number.isNaN(opens) || now >= opens) && (Number.isNaN(closes) || now <= closes);
-    }) ||
-    matchups.some((m) => {
-      if (m.votingStatus !== 'open') return false;
-      const opens = m.votingOpensAt ? Date.parse(m.votingOpensAt) : 0;
-      const closes = m.votingClosesAt ? Date.parse(m.votingClosesAt) : Infinity;
-      return (Number.isNaN(opens) || now >= opens) && (Number.isNaN(closes) || now <= closes);
-    });
-
   if (!anyCurrentlyOpen && futureStarts.length > 0) {
     futureStarts.sort((a, b) => a.ms - b.ms);
     return {
@@ -102,7 +107,7 @@ export function resolveActiveCountdown(
     };
   }
 
-  // 2) Otherwise look for earliest closing deadline among open/active contests
+  // 3) Otherwise look for earliest closing deadline among open/active contests
   const futureEnds: Array<{ ms: number; iso: string; label: string }> = [];
   for (const m of matchups) {
     if (m.votingStatus !== 'closed' && m.votingClosesAt) {
@@ -116,7 +121,7 @@ export function resolveActiveCountdown(
     if (g.votingStatus !== 'closed' && g.votingClosesAt) {
       const ms = Date.parse(g.votingClosesAt);
       if (!Number.isNaN(ms) && ms > now) {
-        futureEnds.push({ ms, iso: g.votingClosesAt, label: `Encerramento · ${g.name}` });
+        futureEnds.push({ ms, iso: g.votingClosesAt, label: `Encerramento · Fase de Grupos` });
       }
     }
   }

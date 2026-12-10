@@ -47,41 +47,45 @@ export function getVotingStatusInfo(
     return { effectiveStatus: 'closed', label: 'Votação encerrada' };
   }
 
+  const opens = contest.votingOpensAt ? Date.parse(contest.votingOpensAt) : NaN;
+  const closes = contest.votingClosesAt ? Date.parse(contest.votingClosesAt) : NaN;
+
   if (contest.votingStatus === 'scheduled') {
-    if (contest.votingOpensAt) {
-      const opens = Date.parse(contest.votingOpensAt);
-      if (!Number.isNaN(opens)) {
+    if (!Number.isNaN(opens)) {
+      if (nowMs < opens) {
         return {
           effectiveStatus: 'scheduled',
-          label: 'Agendada',
-          reason: `Abertura prevista: ${formatDateTimeBR(contest.votingOpensAt)}`,
+          label: `Abre ${formatDateTimeBR(contest.votingOpensAt)}`,
+          reason: `Abertura programada: ${formatDateTimeBR(contest.votingOpensAt)}`,
         };
       }
+      if (!Number.isNaN(closes) && nowMs > closes) {
+        return {
+          effectiveStatus: 'closed',
+          label: 'Prazo encerrado',
+          reason: `Encerrada em ${formatDateTimeBR(contest.votingClosesAt)}`,
+        };
+      }
+      return { effectiveStatus: 'open', label: 'Votação aberta' };
     }
-    return { effectiveStatus: 'scheduled', label: 'Aguardando abertura' };
+    return { effectiveStatus: 'scheduled', label: 'Fechado até o dia' };
   }
 
   // Contest status is 'open' — also verify optional start/end bounds
-  if (contest.votingOpensAt) {
-    const opens = Date.parse(contest.votingOpensAt);
-    if (!Number.isNaN(opens) && nowMs < opens) {
-      return {
-        effectiveStatus: 'scheduled',
-        label: 'Agendada',
-        reason: `Abre em ${formatDateTimeBR(contest.votingOpensAt)}`,
-      };
-    }
+  if (!Number.isNaN(opens) && nowMs < opens) {
+    return {
+      effectiveStatus: 'scheduled',
+      label: `Abre ${formatDateTimeBR(contest.votingOpensAt)}`,
+      reason: `Abre em ${formatDateTimeBR(contest.votingOpensAt)}`,
+    };
   }
 
-  if (contest.votingClosesAt) {
-    const closes = Date.parse(contest.votingClosesAt);
-    if (!Number.isNaN(closes) && nowMs > closes) {
-      return {
-        effectiveStatus: 'closed',
-        label: 'Prazo encerrado',
-        reason: `Encerrada em ${formatDateTimeBR(contest.votingClosesAt)}`,
-      };
-    }
+  if (!Number.isNaN(closes) && nowMs > closes) {
+    return {
+      effectiveStatus: 'closed',
+      label: 'Prazo encerrado',
+      reason: `Encerrada em ${formatDateTimeBR(contest.votingClosesAt)}`,
+    };
   }
 
   return { effectiveStatus: 'open', label: 'Votação aberta' };

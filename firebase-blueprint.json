@@ -19,6 +19,7 @@
         "registrationOpen": { "type": "boolean" },
         "announcement": { "type": "object", "description": "Optional featured broadcast announcement banner managed by admins." },
         "partnerYoutubers": { "type": "array", "description": "Optional bounded list (max 16) of partner YouTubers supporting the championship." },
+        "showPartnersCorner": { "type": "boolean", "description": "Whether to display the floating partner YouTubers corner widget on desktop." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -45,6 +46,8 @@
         "votingStatus": { "type": "string", "enum": ["scheduled", "open", "closed"] },
         "votingOpensAt": { "type": "string", "maxLength": 40 },
         "votingClosesAt": { "type": "string", "maxLength": 40 },
+        "votingOpensAtMs": { "type": "number" },
+        "votingClosesAtMs": { "type": "number" },
         "allowVoteChange": { "type": "boolean" },
         "resultsPublished": { "type": "boolean" },
         "qualifiedCount": { "type": "number" },
@@ -190,6 +193,8 @@
         "votingStatus": { "type": "string", "enum": ["scheduled", "open", "closed"] },
         "votingOpensAt": { "type": "string", "maxLength": 40 },
         "votingClosesAt": { "type": "string", "maxLength": 40 },
+        "votingOpensAtMs": { "type": "number" },
+        "votingClosesAtMs": { "type": "number" },
         "allowVoteChange": { "type": "boolean" },
         "resultsPublished": { "type": "boolean" },
         "winnerId": { "type": "string", "maxLength": 64 },

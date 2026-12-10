@@ -9,6 +9,7 @@ const NAV_ITEMS = [
   { label: 'Mata-Mata', path: '/chaveamento' },
   { label: 'Inscrição', path: '/inscricao' },
   { label: 'Resultados', path: '/resultados' },
+  { label: 'Regulamento', path: '/regulamento' },
 ];
 
 interface NavbarProps {
@@ -44,7 +45,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#050506]/95 backdrop-blur-md">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
         {/* Zone 1: Brand wordmark (5 rapid clicks unlocks @JPEdits00 Director's Cut) */}
         <motion.a
           href="/"
@@ -55,8 +56,8 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           CAMP JP
         </motion.a>
 
-        {/* Zone 2: Public navigation (5 focused links) */}
-        <nav aria-label="Navegação principal" className="hidden md:flex items-center gap-7">
+        {/* Zone 2: Public navigation (6 focused single-line links) */}
+        <nav aria-label="Navegação principal" className="hidden md:flex items-center gap-5 lg:gap-7">
           {NAV_ITEMS.map((item) => {
             const active = isActive(item.path);
             return (
@@ -122,7 +123,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           transition={{ duration: 0.15 }}
           className="md:hidden border-t border-zinc-800/80 bg-[#0b0b0e] px-4 py-4 space-y-1"
         >
-          {[...NAV_ITEMS, { label: 'Regulamento', path: '/regulamento' }].map((item) => {
+          {NAV_ITEMS.map((item) => {
             const active = isActive(item.path);
             return (
               <button

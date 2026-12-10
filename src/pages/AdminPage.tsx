@@ -45,6 +45,8 @@ import {
   applyGroupDrawAssignments,
   bulkUpdateAllGroupsSchedule,
   bulkUpdateGroupsVotingStatus,
+  bulkUpdateMatchupsScheduleByStage,
+  clearVotesForContests,
   computeGroupStandings,
   computeMatchupStandings,
   deleteGroup,
@@ -220,6 +222,29 @@ export function AdminPage({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groups]);
+
+  // Batch Schedule Form for Knockout Stages (Oitavas -> Final)
+  const [koBatchStage, setKoBatchStage] = useState<KnockoutStage | 'all'>('round_of_16');
+  const [koBatchOpensAt, setKoBatchOpensAt] = useState<string>('');
+  const [koBatchClosesAt, setKoBatchClosesAt] = useState<string>('');
+  const [koBatchAllowChange, setKoBatchAllowChange] = useState<boolean>(false);
+  const [koBatchSyncCountdown, setKoBatchSyncCountdown] = useState<boolean>(true);
+
+  useEffect(() => {
+    const sample =
+      koBatchStage === 'all'
+        ? matchups[0]
+        : matchups.find((m) => m.stage === koBatchStage);
+    if (sample) {
+      setKoBatchOpensAt(sample.votingOpensAt || '');
+      setKoBatchClosesAt(sample.votingClosesAt || '');
+      setKoBatchAllowChange(Boolean(sample.allowVoteChange));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [koBatchStage, matchups.length]);
+
+  // 2-step confirmation for Vote Cleanup (Reset Test Votes)
+  const [confirmVoteResetScope, setConfirmVoteResetScope] = useState<string | null>(null);
 
   // Registrations Queue State
   const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
@@ -945,7 +970,7 @@ export function AdminPage({
             { id: 'knockout', label: 'Chaveamento', icon: GitBranch, badge: 0 },
             { id: 'groups', label: 'Grupos', icon: Layers, badge: 0 },
             { id: 'overview', label: 'Relatório', icon: BarChart2, badge: 0 },
-            { id: 'settings', label: 'Regras & Admins', icon: Sliders, badge: 0 },
+            { id: 'settings', label: 'Site, Regras & Admins', icon: Sliders, badge: 0 },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -2234,19 +2259,47 @@ export function AdminPage({
                         <div className="space-y-1">
                           <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
                             <Youtube className="w-4 h-4" />
-                            <span>Vitrine na Página Inicial · Até 16 canais</span>
+                            <span>Vitrine na Página Inicial & Lista no Canto (PC) · Até 16 canais</span>
                           </div>
                           <h2 className="font-display text-xl font-bold text-white">
                             YouTubers Parceiros do Camp
                           </h2>
                           <p className="text-xs text-zinc-400 max-w-2xl">
-                            Divulgue criadores e canais parceiros que estão apoiando o campeonato. Cole o
-                            link ou @ do canal para puxar nome e foto automaticamente.
+                            Divulgue criadores e canais parceiros que ajudaram a divulgar o campeonato.
+                            Cole o link ou @ do canal para puxar nome e foto automaticamente.
                           </p>
                         </div>
-                        <span className="font-mono-tabular text-xs text-zinc-400 shrink-0">
-                          {partners.length}/16 parceiros
-                        </span>
+                        <div className="flex flex-col sm:items-end gap-2 shrink-0">
+                          <span className="font-mono-tabular text-xs text-zinc-400">
+                            {partners.length}/16 parceiros
+                          </span>
+                          <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              disabled={Boolean(busyAction)}
+                              checked={configDraft.showPartnersCorner !== false}
+                              onChange={(e) => {
+                                const nextConfig: ChampionshipConfig = {
+                                  ...configDraft,
+                                  showPartnersCorner: e.target.checked,
+                                };
+                                setConfigDraft(nextConfig);
+                                void runAction(
+                                  'toggle-partners-corner',
+                                  async () => {
+                                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                    await saveChampionshipConfig(nextConfig);
+                                  },
+                                  e.target.checked
+                                    ? 'Lista fixa de parceiros ativada no canto da tela no computador.'
+                                    : 'Lista fixa de parceiros no canto ocultada (vitrine na página inicial mantida).',
+                                );
+                              }}
+                              className="accent-amber-400 w-3.5 h-3.5"
+                            />
+                            <span>Mostrar lista no canto (PC)</span>
+                          </label>
+                        </div>
                       </div>
 
                       <form onSubmit={(e) => void handleAddPartner(e)} className="space-y-4">
@@ -3041,6 +3094,120 @@ export function AdminPage({
                             </div>
                           </div>
                         )}
+
+                        {/* Per-matchup Schedule & Vote Reset */}
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2 border-t border-zinc-800/70 text-xs items-end">
+                          <div className="md:col-span-4">
+                            <label className="block text-zinc-500 mb-1">Abertura do confronto</label>
+                            <input
+                              type="datetime-local"
+                              disabled={Boolean(busyAction)}
+                              value={toDatetimeLocalValue(m.votingOpensAt)}
+                              onChange={(e) => {
+                                const iso = e.target.value
+                                  ? new Date(e.target.value).toISOString()
+                                  : '';
+                                void runAction(
+                                  `m-open-at-${m.id}`,
+                                  async () => {
+                                    await ensureMatchupsReady();
+                                    await upsertMatchup({ ...m, votingOpensAt: iso });
+                                  },
+                                  `Abertura de ${m.label} atualizada.`,
+                                );
+                              }}
+                              className="w-full px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+                            />
+                          </div>
+                          <div className="md:col-span-4">
+                            <label className="block text-zinc-500 mb-1">Encerramento do confronto</label>
+                            <input
+                              type="datetime-local"
+                              disabled={Boolean(busyAction)}
+                              value={toDatetimeLocalValue(m.votingClosesAt)}
+                              onChange={(e) => {
+                                const iso = e.target.value
+                                  ? new Date(e.target.value).toISOString()
+                                  : '';
+                                void runAction(
+                                  `m-close-at-${m.id}`,
+                                  async () => {
+                                    await ensureMatchupsReady();
+                                    await upsertMatchup({ ...m, votingClosesAt: iso });
+                                  },
+                                  `Encerramento de ${m.label} atualizado.`,
+                                );
+                              }}
+                              className="w-full px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+                            />
+                          </div>
+                          <div className="md:col-span-2">
+                            <label className="w-full flex items-center justify-between px-3 py-1.5 border border-zinc-800 bg-[#121216] rounded-sm cursor-pointer">
+                              <span className="text-zinc-300">Trocar voto</span>
+                              <input
+                                type="checkbox"
+                                disabled={Boolean(busyAction)}
+                                checked={m.allowVoteChange}
+                                onChange={(e) =>
+                                  void runAction(
+                                    `m-chg-${m.id}`,
+                                    async () => {
+                                      await ensureMatchupsReady();
+                                      await upsertMatchup({ ...m, allowVoteChange: e.target.checked });
+                                    },
+                                    `Troca de voto ${e.target.checked ? 'habilitada' : 'desabilitada'} em ${m.label}.`,
+                                  )
+                                }
+                                className="accent-zinc-200 w-3.5 h-3.5"
+                              />
+                            </label>
+                          </div>
+                          <div className="md:col-span-2 flex justify-end">
+                            {confirmVoteResetScope === `m:${m.id}` ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(busyAction)}
+                                  onClick={() => {
+                                    setConfirmVoteResetScope(null);
+                                    void runAction(
+                                      `clear-v-${m.id}`,
+                                      async () => {
+                                        await clearVotesForContests({
+                                          contestIds: [m.id],
+                                          groups,
+                                          matchups,
+                                          participants,
+                                        });
+                                      },
+                                      `Votos de ${m.label} limpos com sucesso.`,
+                                    );
+                                  }}
+                                  className="px-2.5 py-1.5 text-xs font-semibold bg-red-500 hover:bg-red-400 text-white rounded-sm"
+                                >
+                                  Confirmar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmVoteResetScope(null)}
+                                  className="px-2 py-1.5 text-xs text-zinc-400 hover:text-white"
+                                >
+                                  Não
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction) || totalVotes === 0}
+                                onClick={() => setConfirmVoteResetScope(`m:${m.id}`)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-35"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Limpar votos</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     );
                   })}
@@ -3111,7 +3278,50 @@ export function AdminPage({
                     />
                   </div>
 
-                  <div className="md:col-span-4">
+                  <div className="md:col-span-4 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction) || groups.length === 0}
+                      onClick={() =>
+                        void runAction(
+                          'bulk-schedule-all-scheduled',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            await bulkUpdateAllGroupsSchedule(groups, {
+                              votingStatus: 'scheduled',
+                              votingOpensAt: batchOpensAt,
+                              votingClosesAt: batchClosesAt,
+                              allowVoteChange: batchAllowChange,
+                            });
+                            if (batchSyncCountdown) {
+                              const nowMs = Date.now();
+                              const opensMs = batchOpensAt ? Date.parse(batchOpensAt) : 0;
+                              const isFutureStart = !Number.isNaN(opensMs) && opensMs > nowMs;
+                              const targetIso = isFutureStart ? batchOpensAt : batchClosesAt;
+                              const targetLabel = isFutureStart
+                                ? 'Início da Votação · Todos os Grupos'
+                                : batchClosesAt
+                                  ? 'Encerramento · Fase de Grupos'
+                                  : '';
+                              const nextConfig = {
+                                ...configDraft,
+                                countdownEndsAt: targetIso || '',
+                                countdownLabel: targetLabel,
+                              };
+                              setConfigDraft(nextConfig);
+                              await saveChampionshipConfig(nextConfig);
+                            }
+                          },
+                          'Todos os 8 grupos foram fechados em sincronia e abrirão automaticamente no dia/hora marcados!',
+                        )
+                      }
+                      className="flex-1 px-3.5 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40 whitespace-nowrap"
+                    >
+                      {busyAction === 'bulk-schedule-all-scheduled'
+                        ? 'Agendando...'
+                        : 'Fechar e Abrir no Dia (Sincronizado)'}
+                    </button>
+
                     <button
                       type="button"
                       disabled={Boolean(busyAction) || groups.length === 0}
@@ -3145,14 +3355,12 @@ export function AdminPage({
                               await saveChampionshipConfig(nextConfig);
                             }
                           },
-                          'Início, fim e cronômetro aplicados em todos os 8 grupos (A–H)!',
+                          'Horários e abertura imediata aplicados nos 8 grupos (A–H)!',
                         )
                       }
-                      className="w-full px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
+                      className="px-3.5 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-40 whitespace-nowrap"
                     >
-                      {busyAction === 'bulk-schedule-all'
-                        ? 'Aplicando nos 8 grupos...'
-                        : 'Aplicar Horários nos 8 Grupos'}
+                      Aplicar & Abrir Agora
                     </button>
                   </div>
                 </div>
@@ -3233,7 +3441,7 @@ export function AdminPage({
                 {/* Custom Global Countdown Override & Quick Open/Close */}
                 <div className="border-t border-zinc-800/80 pt-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="text-zinc-500">Atalhos globais de status:</span>
+                    <span className="text-zinc-500">Atalhos sincronizados (8 grupos):</span>
                     <button
                       type="button"
                       disabled={Boolean(busyAction) || groups.length === 0}
@@ -3256,6 +3464,23 @@ export function AdminPage({
                       disabled={Boolean(busyAction) || groups.length === 0}
                       onClick={() =>
                         void runAction(
+                          'bulk-scheduled-groups',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            await bulkUpdateGroupsVotingStatus(groups, 'scheduled');
+                          },
+                          'Todos os 8 grupos foram colocados em modo Agendado (fechados juntos até a data de início).',
+                        )
+                      }
+                      className="px-3 py-1.5 font-medium text-amber-300 border border-amber-500/40 hover:border-amber-400 rounded-sm disabled:opacity-40"
+                    >
+                      Fechar até o Dia (Agendado)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction) || groups.length === 0}
+                      onClick={() =>
+                        void runAction(
                           'bulk-close-groups',
                           async () => {
                             if (isPreviewDemo) await ensureChampionshipInitialized(true);
@@ -3266,7 +3491,7 @@ export function AdminPage({
                       }
                       className="px-3 py-1.5 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm disabled:opacity-40"
                     >
-                      Encerrar Todos
+                      Fechar Todos Agora
                     </button>
                     <button
                       type="button"
@@ -3355,6 +3580,312 @@ export function AdminPage({
                       Salvar Cronômetro
                     </button>
                   </div>
+                </div>
+              </div>
+
+              {/* UNIFIED KNOCKOUT SCHEDULE (OITAVAS / QUARTAS / SEMIS / FINAL) */}
+              <div className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+                      <GitBranch className="w-3.5 h-3.5" />
+                      <span>Horários & Abertura do Mata-Mata</span>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      Configure em bloco as datas de início e fim de cada fase do mata-mata (Oitavas,
+                      Quartas, Semifinais, Final ou todas juntas).
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
+                  <div className="md:col-span-3">
+                    <label className="block text-zinc-300 mb-1.5 font-medium">Fase do Mata-Mata</label>
+                    <select
+                      value={koBatchStage}
+                      onChange={(e) => setKoBatchStage(e.target.value as KnockoutStage | 'all')}
+                      className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                    >
+                      <option value="round_of_16">Oitavas de Final (8 duelos)</option>
+                      <option value="quarterfinals">Quartas de Final (4 duelos)</option>
+                      <option value="semifinals">Semifinais (2 duelos)</option>
+                      <option value="final">Grande Final (1 duelo)</option>
+                      <option value="all">Todo o Mata-Mata (15 duelos)</option>
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <label className="block text-zinc-300 mb-1.5 font-medium">Início da fase</label>
+                    <input
+                      type="datetime-local"
+                      value={toDatetimeLocalValue(koBatchOpensAt)}
+                      onChange={(e) =>
+                        setKoBatchOpensAt(e.target.value ? new Date(e.target.value).toISOString() : '')
+                      }
+                      className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+                    />
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <label className="block text-zinc-300 mb-1.5 font-medium">Fim da fase</label>
+                    <input
+                      type="datetime-local"
+                      value={toDatetimeLocalValue(koBatchClosesAt)}
+                      onChange={(e) =>
+                        setKoBatchClosesAt(e.target.value ? new Date(e.target.value).toISOString() : '')
+                      }
+                      className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+                    />
+                  </div>
+
+                  <div className="md:col-span-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          'ko-batch-scheduled',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            else if (!matchupsPersisted) await initializeMatchupsInFirestore();
+                            await bulkUpdateMatchupsScheduleByStage(matchups, koBatchStage, {
+                              votingStatus: 'scheduled',
+                              votingOpensAt: koBatchOpensAt,
+                              votingClosesAt: koBatchClosesAt,
+                              allowVoteChange: koBatchAllowChange,
+                            });
+                            if (koBatchSyncCountdown) {
+                              const nowMs = Date.now();
+                              const opensMs = koBatchOpensAt ? Date.parse(koBatchOpensAt) : 0;
+                              const isFuture = !Number.isNaN(opensMs) && opensMs > nowMs;
+                              const stageName =
+                                koBatchStage === 'all'
+                                  ? 'Mata-Mata'
+                                  : KNOCKOUT_STAGES.find((s) => s.id === koBatchStage)?.label || 'Mata-Mata';
+                              const nextConfig = {
+                                ...configDraft,
+                                countdownEndsAt: (isFuture ? koBatchOpensAt : koBatchClosesAt) || '',
+                                countdownLabel: isFuture
+                                  ? `Início · ${stageName}`
+                                  : koBatchClosesAt
+                                    ? `Encerramento · ${stageName}`
+                                    : '',
+                              };
+                              setConfigDraft(nextConfig);
+                              await saveChampionshipConfig(nextConfig);
+                            }
+                          },
+                          'Horários aplicados e confrontos fechados até o dia/hora marcados!',
+                        )
+                      }
+                      className="flex-1 px-3 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap disabled:opacity-40"
+                    >
+                      Agendar (Abre no Dia)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          'ko-batch-open',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            else if (!matchupsPersisted) await initializeMatchupsInFirestore();
+                            await bulkUpdateMatchupsScheduleByStage(matchups, koBatchStage, {
+                              votingStatus: 'open',
+                              votingOpensAt: koBatchOpensAt,
+                              votingClosesAt: koBatchClosesAt,
+                              allowVoteChange: koBatchAllowChange,
+                            });
+                          },
+                          'Confrontos selecionados do Mata-Mata abertos para votação!',
+                        )
+                      }
+                      className="px-3 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap disabled:opacity-40"
+                    >
+                      Abrir Fase
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          'ko-batch-close',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            else if (!matchupsPersisted) await initializeMatchupsInFirestore();
+                            await bulkUpdateMatchupsScheduleByStage(matchups, koBatchStage, {
+                              votingStatus: 'closed',
+                              votingOpensAt: koBatchOpensAt,
+                              votingClosesAt: koBatchClosesAt,
+                              allowVoteChange: koBatchAllowChange,
+                            });
+                          },
+                          'Confrontos selecionados do Mata-Mata encerrados.',
+                        )
+                      }
+                      className="px-3 py-2 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm whitespace-nowrap disabled:opacity-40"
+                    >
+                      Encerrar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs pt-1">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={koBatchAllowChange}
+                        onChange={(e) => setKoBatchAllowChange(e.target.checked)}
+                        className="accent-amber-400 w-3.5 h-3.5"
+                      />
+                      <span>Permitir trocar voto na fase</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={koBatchSyncCountdown}
+                        onChange={(e) => setKoBatchSyncCountdown(e.target.checked)}
+                        className="accent-amber-400 w-3.5 h-3.5"
+                      />
+                      <span>Sincronizar cronômetro principal</span>
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKoBatchOpensAt(new Date().toISOString());
+                        setKoBatchClosesAt(new Date(Date.now() + 24 * 3600 * 1000).toISOString());
+                      }}
+                      className="px-2.5 py-1 border border-zinc-800 bg-[#121216] hover:border-zinc-500 text-zinc-300 rounded-sm font-mono-tabular"
+                    >
+                      Agora → +24h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const d = new Date();
+                        d.setDate(d.getDate() + 1);
+                        d.setHours(20, 0, 0, 0);
+                        setKoBatchOpensAt(d.toISOString());
+                        setKoBatchClosesAt(new Date(d.getTime() + 48 * 3600 * 1000).toISOString());
+                      }}
+                      className="px-2.5 py-1 border border-zinc-800 bg-[#121216] hover:border-zinc-500 text-zinc-300 rounded-sm font-mono-tabular"
+                    >
+                      Amanhã 20h (+48h)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKoBatchOpensAt('');
+                        setKoBatchClosesAt('');
+                      }}
+                      className="px-2.5 py-1 text-zinc-500 hover:text-zinc-200 border border-zinc-800 rounded-sm"
+                    >
+                      Limpar datas
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* VOTE CLEANUP (RESET TEST VOTES WITHOUT AFFECTING PARTICIPANTS/REGISTRATIONS) */}
+              <div className="border border-red-900/40 bg-[#0b0b0e] p-5 rounded-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-medium text-red-300">
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Limpar Votos de Teste / Zerar Votação</span>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      Remove os votos e comprovantes de dispositivo no servidor para que quem votou em
+                      testes possa votar novamente. Nunca altera inscrições nem participantes.
+                    </p>
+                  </div>
+                  <span className="font-mono-tabular text-xs text-zinc-300 shrink-0">
+                    {votes.length} voto{votes.length === 1 ? '' : 's'} registrado{votes.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  {(
+                    [
+                      {
+                        scope: 'all',
+                        label: `Limpar TODOS os Votos (${votes.length})`,
+                        contestIds: 'all' as const,
+                        disabled: votes.length === 0,
+                        msg: 'Todos os votos e bloqueios de teste foram limpos (inscrições e participantes intactos)!',
+                      },
+                      {
+                        scope: 'groups',
+                        label: 'Limpar Só Votos dos Grupos',
+                        contestIds: groups.map((g) => g.id),
+                        disabled: votes.filter((v) => groups.some((g) => g.id === v.groupId)).length === 0,
+                        msg: 'Votos da Fase de Grupos limpos com sucesso!',
+                      },
+                      {
+                        scope: 'knockout',
+                        label: 'Limpar Só Votos do Mata-Mata',
+                        contestIds: matchups.map((m) => m.id),
+                        disabled: votes.filter((v) => matchups.some((m) => m.id === v.groupId)).length === 0,
+                        msg: 'Votos do Mata-Mata limpos com sucesso!',
+                      },
+                    ] as const
+                  ).map((btn) =>
+                    confirmVoteResetScope === btn.scope ? (
+                      <div
+                        key={btn.scope}
+                        className="inline-flex items-center gap-2 border border-red-800/70 bg-red-950/30 px-3 py-1.5 rounded-sm"
+                      >
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => {
+                            setConfirmVoteResetScope(null);
+                            void runAction(
+                              `clear-votes-${btn.scope}`,
+                              async () => {
+                                await clearVotesForContests({
+                                  contestIds: btn.contestIds,
+                                  groups,
+                                  matchups,
+                                  participants,
+                                });
+                              },
+                              btn.msg,
+                            );
+                          }}
+                          className="px-2.5 py-1 text-xs font-semibold bg-red-500 hover:bg-red-400 text-white rounded-sm"
+                        >
+                          Confirmar Limpeza
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmVoteResetScope(null)}
+                          className="px-2 py-1 text-xs text-zinc-400 hover:text-white"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        key={btn.scope}
+                        type="button"
+                        disabled={Boolean(busyAction) || btn.disabled}
+                        onClick={() => setConfirmVoteResetScope(btn.scope)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-sm border transition-colors disabled:opacity-35 ${
+                          btn.scope === 'all'
+                            ? 'border-red-900/60 bg-red-950/20 text-red-200 hover:border-red-600'
+                            : 'border-zinc-800 bg-[#121216] text-zinc-300 hover:border-red-800/60 hover:text-red-200'
+                        }`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{btn.label}</span>
+                      </button>
+                    ),
+                  )}
                 </div>
               </div>
 
@@ -3463,6 +3994,51 @@ export function AdminPage({
                               </>
                             )}
                           </button>
+
+                          {confirmVoteResetScope === `g:${g.id}` ? (
+                            <div className="inline-flex items-center gap-1.5 border border-red-800/70 bg-red-950/30 px-2 py-1 rounded-sm">
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction)}
+                                onClick={() => {
+                                  setConfirmVoteResetScope(null);
+                                  void runAction(
+                                    `clear-v-${g.id}`,
+                                    async () => {
+                                      await clearVotesForContests({
+                                        contestIds: [g.id],
+                                        groups,
+                                        matchups,
+                                        participants,
+                                      });
+                                    },
+                                    `Votos do ${g.name} limpos com sucesso.`,
+                                  );
+                                }}
+                                className="px-2 py-0.5 text-[11px] font-semibold bg-red-500 hover:bg-red-400 text-white rounded-sm"
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmVoteResetScope(null)}
+                                className="px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-white"
+                              >
+                                Não
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction) || totalVotes === 0}
+                              onClick={() => setConfirmVoteResetScope(`g:${g.id}`)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-35"
+                              title={`Limpar votos apenas do ${g.name}`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Limpar votos</span>
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -3588,7 +4164,29 @@ export function AdminPage({
                   </h2>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                  <div>
+                    <label className="block text-zinc-400 mb-1.5">Título do site / campeonato</label>
+                    <input
+                      type="text"
+                      value={configDraft.title}
+                      onChange={(e) =>
+                        setConfigDraft({ ...configDraft, title: e.target.value })
+                      }
+                      className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-zinc-400 mb-1.5">Organizador / Marca</label>
+                    <input
+                      type="text"
+                      value={configDraft.organizer}
+                      onChange={(e) =>
+                        setConfigDraft({ ...configDraft, organizer: e.target.value })
+                      }
+                      className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                    />
+                  </div>
                   <div>
                     <label className="block text-zinc-400 mb-1.5">Edição atual</label>
                     <input
@@ -3621,7 +4219,9 @@ export function AdminPage({
                 </div>
 
                 <div className="text-xs">
-                  <label className="block text-zinc-400 mb-1.5">Descrição pública do evento</label>
+                  <label className="block text-zinc-400 mb-1.5">
+                    Descrição pública exibida na tela inicial (Hero)
+                  </label>
                   <textarea
                     rows={3}
                     value={configDraft.description}
@@ -3630,6 +4230,149 @@ export function AdminPage({
                     }
                     className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
                   />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-6 text-xs pt-1">
+                  <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={configDraft.registrationOpen !== false}
+                      onChange={(e) =>
+                        setConfigDraft({ ...configDraft, registrationOpen: e.target.checked })
+                      }
+                      className="accent-amber-400 w-4 h-4"
+                    />
+                    <span>Permitir novas inscrições em /inscricao</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={configDraft.showPartnersCorner !== false}
+                      onChange={(e) =>
+                        setConfigDraft({ ...configDraft, showPartnersCorner: e.target.checked })
+                      }
+                      className="accent-amber-400 w-4 h-4"
+                    />
+                    <span>Exibir lista fixa de Parceiros no canto no computador</span>
+                  </label>
+                </div>
+
+                {/* Editable Championship Stage Timeline */}
+                <div className="border-t border-zinc-800/80 pt-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-base font-semibold text-white">
+                        Fases do Campeonato (Linha do Tempo na Home)
+                      </h3>
+                      <p className="text-xs text-zinc-500">
+                        Edite nomes, datas, status e descrições das etapas exibidas na página inicial.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfigDraft({
+                          ...configDraft,
+                          stageHistory: [
+                            ...configDraft.stageHistory,
+                            {
+                              id: `stage_${Date.now()}`,
+                              name: `Etapa ${configDraft.stageHistory.length + 1}`,
+                              dateLabel: 'A definir',
+                              status: 'upcoming',
+                              summary: 'Descrição da etapa.',
+                            },
+                          ],
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-700 hover:border-zinc-500 text-zinc-200 rounded-sm"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Adicionar Etapa</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {configDraft.stageHistory.map((st, idx) => (
+                      <div
+                        key={st.id}
+                        className="border border-zinc-800 bg-[#121216] p-3.5 rounded-sm grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end"
+                      >
+                        <div className="md:col-span-3">
+                          <label className="block text-zinc-500 mb-1">Nome da etapa</label>
+                          <input
+                            type="text"
+                            value={st.name}
+                            onChange={(e) => {
+                              const next = [...configDraft.stageHistory];
+                              next[idx] = { ...st, name: e.target.value };
+                              setConfigDraft({ ...configDraft, stageHistory: next });
+                            }}
+                            className="w-full px-2.5 py-1.5 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white"
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className="block text-zinc-500 mb-1">Data / Período</label>
+                          <input
+                            type="text"
+                            value={st.dateLabel}
+                            onChange={(e) => {
+                              const next = [...configDraft.stageHistory];
+                              next[idx] = { ...st, dateLabel: e.target.value };
+                              setConfigDraft({ ...configDraft, stageHistory: next });
+                            }}
+                            className="w-full px-2.5 py-1.5 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white"
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className="block text-zinc-500 mb-1">Status</label>
+                          <select
+                            value={st.status}
+                            onChange={(e) => {
+                              const next = [...configDraft.stageHistory];
+                              next[idx] = {
+                                ...st,
+                                status: e.target.value as 'upcoming' | 'active' | 'completed',
+                              };
+                              setConfigDraft({ ...configDraft, stageHistory: next });
+                            }}
+                            className="w-full px-2.5 py-1.5 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white"
+                          >
+                            <option value="upcoming">Em breve</option>
+                            <option value="active">Ativa</option>
+                            <option value="completed">Concluída</option>
+                          </select>
+                        </div>
+                        <div className="md:col-span-4">
+                          <label className="block text-zinc-500 mb-1">Resumo</label>
+                          <input
+                            type="text"
+                            value={st.summary}
+                            onChange={(e) => {
+                              const next = [...configDraft.stageHistory];
+                              next[idx] = { ...st, summary: e.target.value };
+                              setConfigDraft({ ...configDraft, stageHistory: next });
+                            }}
+                            className="w-full px-2.5 py-1.5 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white"
+                          />
+                        </div>
+                        <div className="md:col-span-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = configDraft.stageHistory.filter((_, i) => i !== idx);
+                              setConfigDraft({ ...configDraft, stageHistory: next });
+                            }}
+                            aria-label={`Remover etapa ${st.name}`}
+                            className="p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="border-t border-zinc-800/80 pt-5 space-y-4">
@@ -3678,7 +4421,7 @@ export function AdminPage({
                   >
                     {busyAction === 'save-config'
                       ? 'Salvando...'
-                      : 'Salvar Configurações e Regulamento'}
+                      : 'Salvar Todas as Configurações e Regulamento'}
                   </button>
                 </div>
               </form>
