@@ -223,13 +223,13 @@ export function pickRandomAvailableGroupId(
 ): string {
   if (groups.length === 0) return 'a';
 
-  // Prefer groups that still have demo bot slots waiting to be replaced
-  const withBots = groups.filter((g) =>
+  // Prefer groups that still have example placeholder slots
+  const withExamples = groups.filter((g) =>
     participants.some((p) => p.groupId === g.id && p.isDemo),
   );
   const candidatePool =
-    withBots.length > 0
-      ? withBots
+    withExamples.length > 0
+      ? withExamples
       : (() => {
           const minReal = Math.min(
             ...groups.map((g) => participants.filter((p) => p.groupId === g.id).length),
@@ -263,11 +263,11 @@ export async function approveRegistrationToGroup(params: {
     .filter((p) => p.groupId === cleanGroupId)
     .sort((a, b) => a.slotOrder - b.slotOrder);
 
-  // If there is an open bot slot (isDemo === true), replace it directly!
-  const botToReplace = groupParticipants.find((p) => p.isDemo);
+  // If there is an example slot (isDemo === true), replace it directly
+  const exampleToReplace = groupParticipants.find((p) => p.isDemo);
   const maxSlot = groupParticipants.reduce((acc, p) => Math.max(acc, p.slotOrder || 0), 0);
-  const assignedSlot = botToReplace
-    ? botToReplace.slotOrder
+  const assignedSlot = exampleToReplace
+    ? exampleToReplace.slotOrder
     : Math.min(16, maxSlot + 1);
 
   const participantId = `ed_${cleanGroupId}_${Date.now().toString(36)}`;
@@ -311,8 +311,8 @@ export async function approveRegistrationToGroup(params: {
 
   try {
     const batch = writeBatch(db);
-    if (botToReplace) {
-      batch.delete(doc(db, 'participants', botToReplace.id));
+    if (exampleToReplace) {
+      batch.delete(doc(db, 'participants', exampleToReplace.id));
     }
     batch.set(doc(db, 'participants', participantId), participantPayload);
     batch.update(doc(db, 'registrations', params.reg.id), {

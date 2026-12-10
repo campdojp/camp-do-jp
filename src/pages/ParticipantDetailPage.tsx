@@ -127,7 +127,7 @@ export function ParticipantDetailPage({
               </div>
               <p className="text-sm text-zinc-400">
                 Canal: <span className="text-zinc-200">{channelTitle}</span>
-                {participant.isDemo ? ' · Vaga aberta (Bot)' : ''}
+                {participant.isDemo ? ' · Espaço de exemplo' : ''}
               </p>
               <p className="text-xs text-zinc-300">{participant.editTitle}</p>
             </div>

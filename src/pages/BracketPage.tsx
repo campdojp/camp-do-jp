@@ -184,9 +184,9 @@ export function BracketPage({
                 : 'border-zinc-800/80'
         }`}
       >
-        <div className="px-2.5 py-1 border-b border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-2 text-[10px] font-mono-tabular">
-          <span className="text-zinc-500 uppercase">{m.id}</span>
-          <span className={isOpen ? 'text-amber-400 font-medium' : 'text-zinc-500'}>
+        <div className="px-2.5 py-1.5 border-b border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-2 text-[10px] font-mono-tabular">
+          <span className="text-zinc-400 uppercase">{m.label}</span>
+          <span className={isOpen ? 'text-amber-400 font-semibold' : m.winnerId ? 'text-zinc-200' : 'text-zinc-500'}>
             {isOpen ? 'Aberta' : m.winnerId ? 'Definido' : 'Em breve'}
           </span>
         </div>
@@ -213,7 +213,7 @@ export function BracketPage({
                       sizeClass="w-5 h-5"
                     />
                   ) : (
-                    <span className="w-5 h-5 rounded-full border border-zinc-800 bg-[#0b0b0e] shrink-0" />
+                    <span className="w-5 h-5 rounded-full border border-dashed border-zinc-800 bg-[#0b0b0e] shrink-0" />
                   )}
                   <span
                     className={`truncate ${
@@ -458,41 +458,48 @@ export function BracketPage({
       )}
 
       {/* Full Balanced 16-Team Tournament Bracket Tree */}
-      <section className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-5 sm:p-6 space-y-5">
+      <section className="border border-zinc-800/90 bg-[#0b0b0e] rounded-sm p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800/80 pb-4">
           <div className="flex items-center gap-2.5">
-            <GitBranch className="w-4 h-4 text-zinc-300" />
-            <h2 className="font-display text-base font-semibold text-white">
-              Mapa Completo da Chave (Oitavas → Grande Final)
-            </h2>
+            <GitBranch className="w-4 h-4 text-amber-400" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-white">
+                Mapa Completo da Chave (Oitavas → Grande Final)
+              </h2>
+              <p className="text-[11px] text-zinc-400">
+                Atualizado automaticamente com 1º e 2º colocados assim que cada grupo publica o resultado oficial.
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-zinc-500">
-            Clique em qualquer confronto da chave para ir direto ao duelo
+          <p className="text-xs text-zinc-500 shrink-0">
+            Clique em qualquer duelo para assistir e votar
           </p>
         </div>
 
         <div className="overflow-x-auto pb-2">
-          <div className="min-w-[980px] grid grid-cols-7 gap-3 items-center">
+          <div className="min-w-[1040px] grid grid-cols-7 gap-3 items-center">
             {/* Col 1: Left Round of 16 */}
             <div className="space-y-3">
-              <p className="text-[11px] font-mono-tabular text-zinc-500 text-center">Oitavas (A–H)</p>
+              <p className="text-[11px] font-mono-tabular text-zinc-400 text-center">
+                Oitavas (A/C/E/G)
+              </p>
               {['o1', 'o2', 'o3', 'o4'].map((id) => renderTreeMatchNode(id, true))}
             </div>
 
             {/* Col 2: Left Quarterfinals */}
-            <div className="space-y-16">
-              <p className="text-[11px] font-mono-tabular text-zinc-500 text-center">Quartas</p>
+            <div className="space-y-16 border-l border-zinc-800/50 pl-3">
+              <p className="text-[11px] font-mono-tabular text-zinc-400 text-center">Quartas</p>
               {['q1', 'q2'].map((id) => renderTreeMatchNode(id, true))}
             </div>
 
             {/* Col 3: Left Semifinal */}
-            <div className="space-y-4">
-              <p className="text-[11px] font-mono-tabular text-zinc-500 text-center">Semifinal 1</p>
+            <div className="space-y-4 border-l border-zinc-800/50 pl-3">
+              <p className="text-[11px] font-mono-tabular text-zinc-400 text-center">Semifinal 1</p>
               {renderTreeMatchNode('s1')}
             </div>
 
             {/* Col 4: Grand Final */}
-            <div className="space-y-4">
+            <div className="space-y-4 border border-amber-500/35 bg-[#101014] p-3 rounded-sm">
               <div className="text-center space-y-1">
                 <Trophy className="w-5 h-5 text-amber-400 mx-auto" />
                 <p className="text-[11px] font-mono-tabular text-amber-400 font-semibold">
@@ -503,20 +510,22 @@ export function BracketPage({
             </div>
 
             {/* Col 5: Right Semifinal */}
-            <div className="space-y-4">
-              <p className="text-[11px] font-mono-tabular text-zinc-500 text-center">Semifinal 2</p>
+            <div className="space-y-4 border-r border-zinc-800/50 pr-3">
+              <p className="text-[11px] font-mono-tabular text-zinc-400 text-center">Semifinal 2</p>
               {renderTreeMatchNode('s2')}
             </div>
 
             {/* Col 6: Right Quarterfinals */}
-            <div className="space-y-16">
-              <p className="text-[11px] font-mono-tabular text-zinc-500 text-center">Quartas</p>
+            <div className="space-y-16 border-r border-zinc-800/50 pr-3">
+              <p className="text-[11px] font-mono-tabular text-zinc-400 text-center">Quartas</p>
               {['q3', 'q4'].map((id) => renderTreeMatchNode(id, true))}
             </div>
 
             {/* Col 7: Right Round of 16 */}
             <div className="space-y-3">
-              <p className="text-[11px] font-mono-tabular text-zinc-500 text-center">Oitavas (B–G)</p>
+              <p className="text-[11px] font-mono-tabular text-zinc-400 text-center">
+                Oitavas (B/D/F/H)
+              </p>
               {['o5', 'o6', 'o7', 'o8'].map((id) => renderTreeMatchNode(id, true))}
             </div>
           </div>

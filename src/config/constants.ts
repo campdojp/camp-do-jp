@@ -214,8 +214,8 @@ export function buildDemoParticipants(): Participant[] {
     for (let slot = 1; slot <= 4; slot++) {
       list.push({
         id: `demo_${groupId}_${slot}`,
-        name: `Bot ${letter}${slot}`,
-        channelName: `Vaga aberta · Grupo ${letter}`,
+        name: `Exemplo ${letter}${slot}`,
+        channelName: `Vaga de exemplo · Grupo ${letter}`,
         channelUrl: '',
         groupId,
         slotOrder: slot,
@@ -223,9 +223,9 @@ export function buildDemoParticipants(): Participant[] {
         bannerUrl: '',
         youtubeUrl: '',
         thumbnailUrl: '',
-        editTitle: `Vaga reserva #${slot} (Grupo ${letter})`,
+        editTitle: `Espaço de exemplo #${slot} (Grupo ${letter})`,
         description:
-          'Vaga automática reservada. Será substituída assim que um editor real tiver sua inscrição aprovada.',
+          'Participante de exemplo para grupos ainda sem competidores confirmados. Substituído automaticamente ao aprovar inscrições ou adicionar editores.',
         isDemo: true,
         qualified: false,
       });

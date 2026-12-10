@@ -146,14 +146,36 @@ export function GroupDetailPage({
     >
       {/* Editorial Group Header */}
       <div className="space-y-5 border-b border-zinc-800/80 pb-6">
-        <button
-          type="button"
-          onClick={() => navigate('/grupos')}
-          className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Todos os grupos</span>
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/grupos')}
+            className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Todos os grupos</span>
+          </button>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular">
+            {groups.map((g) => {
+              const isCurrent = g.id === group.id;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => navigate(`/grupos/${g.id}`)}
+                  className={`px-2.5 py-1 border rounded-sm transition-colors ${
+                    isCurrent
+                      ? 'border-amber-400 bg-amber-400 text-zinc-950 font-semibold'
+                      : 'border-zinc-800 bg-[#0b0b0e] text-zinc-400 hover:text-white hover:border-zinc-600'
+                  }`}
+                >
+                  {g.letter}
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2">
@@ -311,7 +333,7 @@ export function GroupDetailPage({
                         <div className="min-w-0">
                           <p className="text-[11px] font-mono-tabular text-zinc-500">
                             {group.name} · #{participant.slotOrder}
-                            {participant.isDemo ? ' · Vaga Bot' : ''}
+                            {participant.isDemo ? ' · Espaço de exemplo' : ''}
                             {isVotedFor ? ' · Voto registrado' : ''}
                           </p>
                           <h2 className="font-display text-lg font-semibold text-white truncate">

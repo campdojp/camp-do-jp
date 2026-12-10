@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import {
   DEFAULT_CHAMPIONSHIP_CONFIG,
+  ROUND_OF_16_SEEDS,
   buildDemoParticipants,
   buildInitialGroups,
   buildInitialMatchups,
@@ -251,7 +252,7 @@ export async function deleteParticipant(participantId: string): Promise<void> {
   }
 }
 
-export async function resetParticipantsToBots(groups: Group[]): Promise<void> {
+export async function resetParticipantsToExamples(groups: Group[]): Promise<void> {
   const activeGroups = groups.length > 0 ? groups : buildInitialGroups();
   try {
     const existingSnap = await getDocs(query(collection(db, 'participants'), limit(200)));
@@ -262,10 +263,10 @@ export async function resetParticipantsToBots(groups: Group[]): Promise<void> {
     for (const g of activeGroups) {
       const letter = g.letter.toUpperCase();
       for (let slot = 1; slot <= 4; slot++) {
-        const botId = `demo_${g.id}_${slot}`;
-        batch.set(doc(db, 'participants', botId), {
-          name: `Bot ${letter}${slot}`,
-          channelName: `Vaga aberta · Grupo ${letter}`,
+        const exampleId = `demo_${g.id}_${slot}`;
+        batch.set(doc(db, 'participants', exampleId), {
+          name: `Exemplo ${letter}${slot}`,
+          channelName: `Vaga de exemplo · Grupo ${letter}`,
           channelUrl: '',
           groupId: g.id,
           slotOrder: slot,
@@ -273,9 +274,9 @@ export async function resetParticipantsToBots(groups: Group[]): Promise<void> {
           bannerUrl: '',
           youtubeUrl: '',
           thumbnailUrl: '',
-          editTitle: `Vaga reserva #${slot} (${g.name})`,
+          editTitle: `Espaço de exemplo #${slot} (${g.name})`,
           description:
-            'Vaga automática reservada. Será substituída assim que um editor real tiver sua inscrição aprovada.',
+            'Participante de exemplo para grupos ainda sem competidores confirmados. Substituído automaticamente ao aprovar inscrições ou adicionar editores.',
           isDemo: true,
           qualified: false,
           updatedAt: serverTimestamp(),
@@ -285,6 +286,21 @@ export async function resetParticipantsToBots(groups: Group[]): Promise<void> {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'participants/*');
+  }
+}
+
+export async function removeExampleParticipants(participants: Participant[]): Promise<number> {
+  const examples = participants.filter((p) => p.isDemo);
+  if (examples.length === 0) return 0;
+  try {
+    const batch = writeBatch(db);
+    for (const ex of examples) {
+      batch.delete(doc(db, 'participants', ex.id));
+    }
+    await batch.commit();
+    return examples.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'participants/*');
   }
 }
 
@@ -368,6 +384,7 @@ export async function publishGroupResults(
   participants: Participant[],
   votes: VoteRecord[],
   publish: boolean,
+  existingMatchups: Matchup[] = [],
 ): Promise<PublishedResult> {
   const { totalVotes, standings } = computeGroupStandings(group, participants, votes);
 
@@ -398,6 +415,36 @@ export async function publishGroupResults(
     }
   }
 
+  // Automatically sync this group's 1st & 2nd place into the Knockout Round of 16 matchups
+  const letter = group.letter.toUpperCase();
+  const firstId = publish ? standings[0]?.participantId || '' : '';
+  const secondId = publish ? standings[1]?.participantId || '' : '';
+  const matchupPool =
+    existingMatchups.length >= 15 ? existingMatchups : buildInitialMatchups();
+
+  for (const m of matchupPool) {
+    const seed = ROUND_OF_16_SEEDS[m.id];
+    if (!seed) continue;
+    const matchesA = seed.groupA === letter;
+    const matchesB = seed.groupB === letter;
+    if (!matchesA && !matchesB) continue;
+
+    batch.set(doc(db, 'matchups', m.id), {
+      stage: m.stage,
+      matchOrder: m.matchOrder,
+      label: m.label,
+      participantAId: matchesA ? firstId : m.participantAId,
+      participantBId: matchesB ? secondId : m.participantBId,
+      votingStatus: m.votingStatus,
+      votingOpensAt: m.votingOpensAt,
+      votingClosesAt: m.votingClosesAt,
+      allowVoteChange: m.allowVoteChange,
+      resultsPublished: m.resultsPublished,
+      winnerId: m.winnerId,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
   try {
     await batch.commit();
   } catch (error) {
@@ -412,6 +459,92 @@ export async function publishGroupResults(
     standings,
     publishedAt: new Date().toISOString(),
   };
+}
+
+export async function publishAllGroupsAndSyncBracket(
+  groups: Group[],
+  participants: Participant[],
+  votes: VoteRecord[],
+  existingMatchups: Matchup[],
+): Promise<void> {
+  if (groups.length === 0) return;
+
+  const batch = writeBatch(db);
+  const existingIds = new Set(participants.map((p) => p.id));
+  const topByLetter = new Map<string, [string, string]>();
+
+  for (const group of groups) {
+    const { totalVotes, standings } = computeGroupStandings(group, participants, votes);
+    const firstId = standings[0]?.participantId || '';
+    const secondId = standings[1]?.participantId || '';
+    topByLetter.set(group.letter.toUpperCase(), [firstId, secondId]);
+
+    batch.set(doc(db, 'publishedResults', group.id), {
+      groupId: group.id,
+      published: true,
+      totalVotes,
+      standings,
+      publishedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'groups', group.id), {
+      resultsPublished: true,
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const standing of standings) {
+      if (existingIds.has(standing.participantId)) {
+        batch.update(doc(db, 'participants', standing.participantId), {
+          qualified: standing.qualified,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  }
+
+  const baseMatchups =
+    existingMatchups.length >= 15 ? existingMatchups : buildInitialMatchups();
+  for (const m of baseMatchups) {
+    const seed = ROUND_OF_16_SEEDS[m.id];
+    if (seed) {
+      const pA = topByLetter.get(seed.groupA)?.[seed.rankA] || '';
+      const pB = topByLetter.get(seed.groupB)?.[seed.rankB] || '';
+      batch.set(doc(db, 'matchups', m.id), {
+        stage: m.stage,
+        matchOrder: m.matchOrder,
+        label: m.label,
+        participantAId: pA,
+        participantBId: pB,
+        votingStatus: m.votingStatus,
+        votingOpensAt: m.votingOpensAt,
+        votingClosesAt: m.votingClosesAt,
+        allowVoteChange: m.allowVoteChange,
+        resultsPublished: m.resultsPublished,
+        winnerId: m.winnerId,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(doc(db, 'matchups', m.id), {
+        stage: m.stage,
+        matchOrder: m.matchOrder,
+        label: m.label,
+        participantAId: m.participantAId,
+        participantBId: m.participantBId,
+        votingStatus: m.votingStatus,
+        votingOpensAt: m.votingOpensAt,
+        votingClosesAt: m.votingClosesAt,
+        allowVoteChange: m.allowVoteChange,
+        resultsPublished: m.resultsPublished,
+        winnerId: m.winnerId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'publishedResults/*');
+  }
 }
 
 export async function bulkUpdateGroupsVotingStatus(

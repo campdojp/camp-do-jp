@@ -22,7 +22,7 @@ export function ParticipantCard({
   compact = false,
 }: ParticipantCardProps) {
   const { navigate } = useRouter();
-  const isBot = participant.isDemo;
+  const isExample = participant.isDemo;
   const channelTitle = participant.channelName?.trim() || participant.name;
   const hasChannelUrl = Boolean(participant.channelUrl && isSafeHttpUrl(participant.channelUrl));
   const groupLabel = group ? group.name : `Grupo ${participant.groupId.toUpperCase()}`;
@@ -37,12 +37,14 @@ export function ParticipantCard({
 
   return (
     <motion.article
-      whileHover={{ y: isBot ? 0 : -2 }}
+      whileHover={{ y: isExample ? 0 : -2 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       className={`rounded-sm overflow-hidden flex flex-col justify-between transition-colors duration-150 ${
-        isBot
+        isExample
           ? 'border border-dashed border-zinc-800/80 bg-[#08080a] hover:border-zinc-700'
-          : 'border border-zinc-800/90 bg-[#0b0b0e] hover:border-zinc-600'
+          : participant.qualified
+            ? 'border border-amber-500/45 bg-[#0b0b0e] hover:border-amber-400/80'
+            : 'border border-zinc-800/90 bg-[#0b0b0e] hover:border-zinc-600'
       }`}
     >
       <div>
@@ -63,9 +65,9 @@ export function ParticipantCard({
                 <p className="text-[11px] font-mono-tabular text-zinc-500 truncate">
                   {groupLabel} · #{participant.slotOrder}
                 </p>
-                {isBot ? (
+                {isExample ? (
                   <span className="text-[10px] font-mono-tabular text-zinc-500 border border-zinc-800 px-1.5 py-0.5 rounded-sm shrink-0">
-                    Vaga Bot
+                    Exemplo
                   </span>
                 ) : participant.qualified ? (
                   <span className="text-[10px] font-mono-tabular text-amber-400 font-medium shrink-0">
@@ -75,7 +77,7 @@ export function ParticipantCard({
               </div>
               <h3
                 className={`font-display text-sm sm:text-base font-semibold truncate mt-0.5 ${
-                  isBot ? 'text-zinc-400' : 'text-white'
+                  isExample ? 'text-zinc-400' : 'text-white'
                 }`}
               >
                 {participant.name}
@@ -85,7 +87,11 @@ export function ParticipantCard({
           </div>
 
           <div className="space-y-1">
-            <p className={`text-xs font-medium line-clamp-1 ${isBot ? 'text-zinc-500' : 'text-zinc-200'}`}>
+            <p
+              className={`text-xs font-medium line-clamp-1 ${
+                isExample ? 'text-zinc-500' : 'text-zinc-200'
+              }`}
+            >
               {participant.editTitle}
             </p>
             {!compact && participant.description && (
@@ -100,13 +106,13 @@ export function ParticipantCard({
       {/* 3. Clean Action Row */}
       <div className="px-4 py-3 border-t border-zinc-800/80 bg-[#070709] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
-          {isBot ? (
+          {isExample ? (
             <button
               type="button"
               onClick={() => navigate('/inscricao')}
               className="text-xs text-amber-400/90 hover:text-amber-300 font-medium transition-colors whitespace-nowrap"
             >
-              Inscrever nesta vaga →
+              Inscrever-se nesta vaga →
             </button>
           ) : (
             <>

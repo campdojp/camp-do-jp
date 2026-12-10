@@ -53,10 +53,12 @@ import {
   initializeChampionshipInFirestore,
   initializeMatchupsInFirestore,
   populateRoundOf16FromGroups,
+  publishAllGroupsAndSyncBracket,
   publishGroupResults,
   publishMatchupResults,
   removeAdminUser,
-  resetParticipantsToBots,
+  removeExampleParticipants,
+  resetParticipantsToExamples,
   saveChampionshipConfig,
   upsertGroup,
   upsertMatchup,
@@ -223,12 +225,13 @@ export function AdminPage({
   const [regVerifyErr, setRegVerifyErr] = useState<Record<string, string>>({});
   const [regTargetGroupMap, setRegTargetGroupMap] = useState<Record<string, string>>({});
 
-  // Reset to 32 Bots Confirmation & Fair Group Draw State
-  const [confirmResetBots, setConfirmResetBots] = useState(false);
+  // Reset to Example Placeholders Confirmation & Fair Group Draw State
+  const [confirmResetExamples, setConfirmResetExamples] = useState(false);
   const [drawMode, setDrawMode] = useState<'real_only' | 'all'>('real_only');
   const [drawDraft, setDrawDraft] = useState<Array<{ group: Group; members: Participant[] }> | null>(
     null,
   );
+  const [drawRemovedIds, setDrawRemovedIds] = useState<string[]>([]);
   const [drawSeed, setDrawSeed] = useState<string>('');
   const [isDrawing, setIsDrawing] = useState(false);
 
@@ -551,6 +554,81 @@ export function AdminPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isParticipantModalOpen, editingParticipant?.channelUrl, editingParticipant?.youtubeUrl]);
 
+  const secureShuffle = <T,>(items: T[]): T[] => {
+    const copy = [...items];
+    const buf = new Uint32Array(1);
+    for (let i = copy.length - 1; i > 0; i--) {
+      crypto.getRandomValues(buf);
+      const j = buf[0] % (i + 1);
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const triggerFairDrawPreview = (modeOverride?: 'real_only' | 'all', switchToDrawTab = false) => {
+    if (groups.length === 0 || participants.length === 0) return;
+    const mode = modeOverride || drawMode;
+    setDrawMode(mode);
+    setIsDrawing(true);
+
+    if (switchToDrawTab) {
+      setActiveTab('draw');
+    }
+
+    const randBytes = new Uint32Array(2);
+    crypto.getRandomValues(randBytes);
+    const seedLabel = `CAMPJP-${randBytes[0].toString(16).slice(0, 4).toUpperCase()}-${randBytes[1].toString(16).slice(0, 4).toUpperCase()}`;
+
+    window.setTimeout(() => {
+      const orderedGroups = [...groups].sort((a, b) => a.order - b.order);
+      const realEditors = participants.filter((p) => !p.isDemo);
+      const exampleSlots = participants.filter((p) => p.isDemo);
+      const buckets = new Map<string, Participant[]>();
+      for (const g of orderedGroups) buckets.set(g.id, []);
+      const unusedExamples: string[] = [];
+
+      if (mode === 'real_only' && realEditors.length > 0) {
+        const shuffledReal = secureShuffle(realEditors);
+        const shuffledExamples = secureShuffle(exampleSlots);
+
+        shuffledReal.forEach((editor, idx) => {
+          const target = orderedGroups[idx % orderedGroups.length];
+          buckets.get(target.id)?.push(editor);
+        });
+
+        let exIdx = 0;
+        for (const g of orderedGroups) {
+          const list = buckets.get(g.id)!;
+          // Example slots are reserved solely for empty groups with no real competitors yet
+          if (list.length === 0) {
+            while (list.length < 4 && exIdx < shuffledExamples.length) {
+              list.push(shuffledExamples[exIdx++]);
+            }
+          }
+        }
+        while (exIdx < shuffledExamples.length) {
+          unusedExamples.push(shuffledExamples[exIdx++].id);
+        }
+      } else {
+        const shuffledAll = secureShuffle(participants);
+        shuffledAll.forEach((p, idx) => {
+          const target = orderedGroups[idx % orderedGroups.length];
+          buckets.get(target.id)?.push(p);
+        });
+      }
+
+      const result = orderedGroups.map((g) => ({
+        group: g,
+        members: buckets.get(g.id) || [],
+      }));
+
+      setDrawSeed(seedLabel);
+      setDrawRemovedIds(unusedExamples);
+      setDrawDraft(result);
+      setIsDrawing(false);
+    }, 450);
+  };
+
   const saveParticipantInternal = async (
     participantToSave: Participant,
     addNextAfterSave: boolean,
@@ -586,13 +664,36 @@ export function AdminPage({
     const cleanName = working.name.trim() || (ch || vid ? fallbackHandle : '');
     if (!cleanName) return;
 
+    const resolvedGroupId =
+      working.groupId === '__random__'
+        ? pickRandomAvailableGroupId(groups, participants)
+        : working.groupId;
+
+    const isExistingParticipant = participants.some((p) => p.id === working.id);
+    const exampleToReplace = !isExistingParticipant
+      ? participants
+          .filter((p) => p.groupId === resolvedGroupId && p.isDemo)
+          .sort((a, b) => a.slotOrder - b.slotOrder)[0]
+      : undefined;
+
+    const resolvedSlotOrder =
+      working.groupId === '__random__'
+        ? exampleToReplace?.slotOrder ??
+          participants.filter((p) => p.groupId === resolvedGroupId && !p.isDemo).length + 1
+        : working.slotOrder;
+
     const normalized: Participant = {
       ...working,
+      groupId: resolvedGroupId,
+      slotOrder: resolvedSlotOrder,
       name: cleanName,
       channelName: working.channelName?.trim() || cleanName,
       editTitle: working.editTitle.trim() || `Edição — ${cleanName}`,
       isDemo: working.isDemo && !working.youtubeUrl && !working.channelUrl,
     };
+
+    const resolvedGroupName =
+      groups.find((g) => g.id === resolvedGroupId)?.name || resolvedGroupId;
 
     await runAction(
       'save-participant',
@@ -601,14 +702,18 @@ export function AdminPage({
           await ensureChampionshipInitialized(normalized.id.startsWith('demo_'));
         }
         await upsertParticipant(normalized);
+        if (exampleToReplace && exampleToReplace.id !== normalized.id && !normalized.isDemo) {
+          await deleteParticipant(exampleToReplace.id);
+        }
       },
-      `"${normalized.name}" salvo e publicado ao vivo no site.`,
+      `"${normalized.name}" salvo no ${resolvedGroupName} e publicado ao vivo no site.`,
     );
 
     if (addNextAfterSave) {
-      let nextGroupId = normalized.groupId;
+      let nextGroupId =
+        participantToSave.groupId === '__random__' ? '__random__' : normalized.groupId;
       let nextSlot = normalized.slotOrder + 1;
-      if (nextSlot > 4) {
+      if (nextGroupId !== '__random__' && nextSlot > 4) {
         const currentIdx = groups.findIndex((g) => g.id === normalized.groupId);
         if (currentIdx >= 0 && currentIdx + 1 < groups.length) {
           nextGroupId = groups[currentIdx + 1].id;
@@ -1057,31 +1162,66 @@ export function AdminPage({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  {confirmResetBots ? (
+                  <button
+                    type="button"
+                    disabled={isDrawing || Boolean(busyAction) || participants.length === 0}
+                    onClick={() => triggerFairDrawPreview('real_only', true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap transition-colors"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span>Sortear Todos (A–H)</span>
+                  </button>
+
+                  {participants.some((p) => p.isDemo) && participants.some((p) => !p.isDemo) && (
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          'clear-examples',
+                          async () => {
+                            if (isPreviewDemo) {
+                              await ensureChampionshipInitialized(false);
+                            }
+                            await removeExampleParticipants(participants);
+                          },
+                          'Espaços de exemplo removidos. Apenas competidores reais permaneceram nos grupos.',
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 hover:border-zinc-600 hover:text-white rounded-sm whitespace-nowrap transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Limpar Exemplos ({participants.filter((p) => p.isDemo).length})</span>
+                    </button>
+                  )}
+
+                  {confirmResetExamples ? (
                     <div className="inline-flex items-center gap-1.5 border border-red-900/60 bg-red-950/20 px-2.5 py-1 rounded-sm">
                       <button
                         type="button"
                         disabled={Boolean(busyAction)}
                         onClick={() => {
-                          setConfirmResetBots(false);
+                          setConfirmResetExamples(false);
                           void runAction(
-                            'reset-bots',
+                            'reset-examples',
                             async () => {
                               if (isPreviewDemo) {
                                 await ensureChampionshipInitialized(false);
                               }
-                              await resetParticipantsToBots(groups);
+                              await resetParticipantsToExamples(groups);
                             },
-                            'Todos os participantes foram reiniciados para os 32 Bots (A1–H4). Ao aprovar inscrições, eles serão substituídos automaticamente.',
+                            'Todos os grupos foram restaurados com os espaços de exemplo (Exemplo A1–H4) para grupos vazios.',
                           );
                         }}
                         className="px-2.5 py-1 text-xs font-semibold bg-red-500 hover:bg-red-400 text-white rounded-sm disabled:opacity-40"
                       >
-                        {busyAction === 'reset-bots' ? 'Reiniciando...' : 'Confirmar Reset (32 Bots)'}
+                        {busyAction === 'reset-examples'
+                          ? 'Restaurando...'
+                          : 'Confirmar Reset (Exemplos)'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirmResetBots(false)}
+                        onClick={() => setConfirmResetExamples(false)}
                         className="px-2 py-1 text-xs text-zinc-400 hover:text-white"
                       >
                         Cancelar
@@ -1091,11 +1231,11 @@ export function AdminPage({
                     <button
                       type="button"
                       disabled={Boolean(busyAction)}
-                      onClick={() => setConfirmResetBots(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 hover:border-red-800/70 hover:text-red-300 rounded-sm whitespace-nowrap transition-colors"
+                      onClick={() => setConfirmResetExamples(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 hover:border-red-800/70 hover:text-red-300 rounded-sm whitespace-nowrap transition-colors"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reiniciar p/ 32 Bots</span>
+                      <span>Restaurar Exemplos</span>
                     </button>
                   )}
 
@@ -1170,14 +1310,14 @@ export function AdminPage({
                                         #{p.slotOrder} · {p.name}
                                         {p.isDemo && (
                                           <span className="ml-2 text-[10px] font-mono-tabular text-zinc-500 border border-zinc-800 px-1.5 py-0.5 rounded-sm">
-                                            Bot
+                                            Exemplo
                                           </span>
                                         )}
                                       </p>
                                       <p className="text-[11px] text-zinc-500 truncate">
                                         {p.channelName || 'Canal não informado'} ·{' '}
                                         {p.isDemo
-                                          ? 'Vaga reserva'
+                                          ? 'Espaço de exemplo'
                                           : p.youtubeUrl
                                             ? 'Com vídeo'
                                             : 'Canal confirmado'}{' '}
@@ -1256,7 +1396,7 @@ export function AdminPage({
                                     <p className="font-medium text-zinc-100 truncate">{p.name}</p>
                                     <p className="text-[11px] text-zinc-500 truncate">
                                       {p.channelName || 'Sem canal'} · #{p.slotOrder}
-                                      {p.isDemo ? ' · Bot (vaga aberta)' : ''}
+                                      {p.isDemo ? ' · Exemplo (grupo vazio)' : ''}
                                     </p>
                                   </div>
                                 </div>
@@ -1587,15 +1727,18 @@ export function AdminPage({
                                   className="px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
                                 >
                                   <option value="__random__">
-                                    Aleatório (sortear grupo com vaga aberta) · Sugerido: {groups.find((g) => g.id === fewestGroup)?.name || fewestGroup.toUpperCase()}
+                                    Aleatório (sortear grupo disponível) · Sugerido: {groups.find((g) => g.id === fewestGroup)?.name || fewestGroup.toUpperCase()}
                                   </option>
                                   {groups.map((g) => {
-                                    const botCount = participants.filter(
+                                    const exampleCount = participants.filter(
                                       (p) => p.groupId === g.id && p.isDemo,
+                                    ).length;
+                                    const realCount = participants.filter(
+                                      (p) => p.groupId === g.id && !p.isDemo,
                                     ).length;
                                     return (
                                       <option key={g.id} value={g.id}>
-                                        {g.name} ({botCount > 0 ? `${botCount} vaga${botCount > 1 ? 's' : ''} bot` : 'completo'})
+                                        {g.name} ({exampleCount > 0 ? `${exampleCount} exemplo${exampleCount > 1 ? 's' : ''}` : `${realCount} reais`})
                                       </option>
                                     );
                                   })}
@@ -1654,12 +1797,12 @@ export function AdminPage({
                                           verifiedChannelUrl: lookup?.channelUrl,
                                         });
                                       },
-                                      `"${reg.name}" aprovado e colocado no ${resolvedGroupName} (substituindo 1 vaga de bot)!`,
+                                      `"${reg.name}" aprovado e colocado no ${resolvedGroupName} (substituindo 1 espaço de exemplo)!`,
                                     );
                                   }}
                                   className="px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
                                 >
-                                  Aprovar (Substituir Bot no Grupo)
+                                  Aprovar e Colocar no Grupo
                                 </button>
                               </div>
                             </div>
@@ -1676,70 +1819,7 @@ export function AdminPage({
           {/* TAB 2C: FAIR & RANDOM GROUP DRAW (SORTEIO DE GRUPOS) */}
           {activeTab === 'draw' && (() => {
             const realEditors = participants.filter((p) => !p.isDemo);
-            const botSlots = participants.filter((p) => p.isDemo);
-
-            const secureShuffle = <T,>(items: T[]): T[] => {
-              const copy = [...items];
-              const buf = new Uint32Array(1);
-              for (let i = copy.length - 1; i > 0; i--) {
-                crypto.getRandomValues(buf);
-                const j = buf[0] % (i + 1);
-                [copy[i], copy[j]] = [copy[j], copy[i]];
-              }
-              return copy;
-            };
-
-            const handleRunFairDraw = () => {
-              if (groups.length === 0 || participants.length === 0) return;
-              setIsDrawing(true);
-
-              const randBytes = new Uint32Array(2);
-              crypto.getRandomValues(randBytes);
-              const seedLabel = `CAMPJP-${randBytes[0].toString(16).slice(0, 4).toUpperCase()}-${randBytes[1].toString(16).slice(0, 4).toUpperCase()}`;
-
-              window.setTimeout(() => {
-                const orderedGroups = [...groups].sort((a, b) => a.order - b.order);
-                const buckets = new Map<string, Participant[]>();
-                for (const g of orderedGroups) buckets.set(g.id, []);
-
-                if (drawMode === 'real_only' && realEditors.length > 0) {
-                  const shuffledReal = secureShuffle(realEditors);
-                  const shuffledBots = secureShuffle(botSlots);
-
-                  shuffledReal.forEach((editor, idx) => {
-                    const target = orderedGroups[idx % orderedGroups.length];
-                    buckets.get(target.id)?.push(editor);
-                  });
-
-                  let botIdx = 0;
-                  for (const g of orderedGroups) {
-                    const list = buckets.get(g.id)!;
-                    while (list.length < 4 && botIdx < shuffledBots.length) {
-                      list.push(shuffledBots[botIdx++]);
-                    }
-                  }
-                  while (botIdx < shuffledBots.length) {
-                    const target = orderedGroups[botIdx % orderedGroups.length];
-                    buckets.get(target.id)?.push(shuffledBots[botIdx++]);
-                  }
-                } else {
-                  const shuffledAll = secureShuffle(participants);
-                  shuffledAll.forEach((p, idx) => {
-                    const target = orderedGroups[idx % orderedGroups.length];
-                    buckets.get(target.id)?.push(p);
-                  });
-                }
-
-                const result = orderedGroups.map((g) => ({
-                  group: g,
-                  members: buckets.get(g.id) || [],
-                }));
-
-                setDrawSeed(seedLabel);
-                setDrawDraft(result);
-                setIsDrawing(false);
-              }, 550);
-            };
+            const exampleSlots = participants.filter((p) => p.isDemo);
 
             return (
               <div className="space-y-6">
@@ -1754,9 +1834,9 @@ export function AdminPage({
                         Sorteio Oficial dos Grupos (A–H)
                       </h2>
                       <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
-                        Distribui os competidores de forma aleatória e equilibrada pelos 8 grupos usando{' '}
-                        <span className="text-zinc-200">crypto.getRandomValues()</span>. Confira a prévia
-                        sorteada antes de salvar no banco de dados.
+                        Distribui os editores reais de forma aleatória e equilibrada pelos 8 grupos usando{' '}
+                        <span className="text-zinc-200">crypto.getRandomValues()</span>. Espaços de exemplo
+                        ficam apenas nos grupos que ainda não têm competidores.
                       </p>
                     </div>
 
@@ -1764,7 +1844,7 @@ export function AdminPage({
                       <button
                         type="button"
                         disabled={isDrawing || Boolean(busyAction) || participants.length === 0}
-                        onClick={handleRunFairDraw}
+                        onClick={() => triggerFairDrawPreview()}
                         className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm transition-colors"
                       >
                         <Shuffle className={`w-4 h-4 ${isDrawing ? 'animate-spin' : ''}`} />
@@ -1773,7 +1853,7 @@ export function AdminPage({
                             ? 'Sorteando chaves...'
                             : drawDraft
                               ? 'Sortear Novamente'
-                              : 'Realizar Sorteio Agora'}
+                              : 'Sortear Todos Agora'}
                         </span>
                       </button>
 
@@ -1803,6 +1883,14 @@ export function AdminPage({
                                   await ensureChampionshipInitialized(true);
                                 }
                                 await applyGroupDrawAssignments(assignments);
+                                if (drawRemovedIds.length > 0) {
+                                  const toRemove = participants.filter((p) =>
+                                    drawRemovedIds.includes(p.id),
+                                  );
+                                  if (toRemove.length > 0) {
+                                    await removeExampleParticipants(toRemove);
+                                  }
+                                }
                               },
                               `Sorteio (${drawSeed}) salvo e publicado ao vivo nos 8 grupos!`,
                             );
@@ -1832,7 +1920,7 @@ export function AdminPage({
                             : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-white'
                         }`}
                       >
-                        Equilibrar editores reais ({realEditors.length}) + Bots nas vagas ({botSlots.length})
+                        Sortear editores reais ({realEditors.length}) · Exemplos só nos grupos vazios ({exampleSlots.length})
                       </button>
                       <button
                         type="button"
@@ -1843,7 +1931,7 @@ export function AdminPage({
                             : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-white'
                         }`}
                       >
-                        Embaralhar todos ({participants.length})
+                        Embaralhar tudo ({participants.length})
                       </button>
                     </div>
 
@@ -1901,13 +1989,13 @@ export function AdminPage({
                             <span className="truncate flex-1">{m.name}</span>
                             {m.isDemo && (
                               <span className="text-[10px] font-mono-tabular text-zinc-600 shrink-0">
-                                Bot
+                                Exemplo
                               </span>
                             )}
                           </div>
                         ))}
                         {members.length === 0 && (
-                          <p className="text-xs text-zinc-600 py-2 text-center">Vazio</p>
+                          <p className="text-xs text-zinc-600 py-2 text-center">Grupo vazio</p>
                         )}
                       </div>
                     </div>
@@ -1920,33 +2008,44 @@ export function AdminPage({
           {/* TAB 3: GROUPS MANAGEMENT */}
           {activeTab === 'groups' && (
             <div className="space-y-6">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-zinc-400">
-                  Organize as chaves e os competidores vinculados a cada grupo.
+                  Organize as chaves, sorteie os editores e gerencie os grupos do torneio.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextOrder = groups.length + 1;
-                    setEditingGroup({
-                      id: `g_${Date.now()}`,
-                      letter: String.fromCharCode(64 + Math.min(26, nextOrder)),
-                      name: `Grupo ${String.fromCharCode(64 + Math.min(26, nextOrder))}`,
-                      order: nextOrder,
-                      votingStatus: 'scheduled',
-                      votingOpensAt: '',
-                      votingClosesAt: '',
-                      allowVoteChange: false,
-                      resultsPublished: false,
-                      qualifiedCount: 2,
-                    });
-                    setIsGroupModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Novo Grupo</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isDrawing || Boolean(busyAction) || participants.length === 0}
+                    onClick={() => triggerFairDrawPreview('real_only', true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                    <span>Sortear Todos nos Grupos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOrder = groups.length + 1;
+                      setEditingGroup({
+                        id: `g_${Date.now()}`,
+                        letter: String.fromCharCode(64 + Math.min(26, nextOrder)),
+                        name: `Grupo ${String.fromCharCode(64 + Math.min(26, nextOrder))}`,
+                        order: nextOrder,
+                        votingStatus: 'scheduled',
+                        votingOpensAt: '',
+                        votingClosesAt: '',
+                        allowVoteChange: false,
+                        resultsPublished: false,
+                        qualifiedCount: 2,
+                      });
+                      setIsGroupModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Novo Grupo</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -2607,6 +2706,29 @@ export function AdminPage({
                     >
                       Encerrar Todos
                     </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction) || groups.length === 0}
+                      onClick={() =>
+                        void runAction(
+                          'publish-all-sync-bracket',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                            await publishAllGroupsAndSyncBracket(
+                              groups,
+                              participants,
+                              votes,
+                              matchups,
+                            );
+                          },
+                          'Resultados finais publicados em todos os grupos e chaveamento das Oitavas atualizado automaticamente!',
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
+                    >
+                      <GitBranch className="w-3.5 h-3.5" />
+                      <span>Finalizar & Atualizar Chaveamento</span>
+                    </button>
                     {configDraft.countdownEndsAt && (
                       <button
                         type="button"
@@ -2753,14 +2875,19 @@ export function AdminPage({
                                     participants,
                                     votes,
                                     !g.resultsPublished,
+                                    matchups,
                                   );
                                 },
                                 g.resultsPublished
-                                  ? `Resultados do ${g.name} ocultados do público.`
-                                  : `Resultados do ${g.name} publicados oficialmente.`,
+                                  ? `Resultados do ${g.name} ocultados e vagas do chaveamento limpas.`
+                                  : `Resultados do ${g.name} publicados e 1º/2º colocados enviados automaticamente ao Chaveamento!`,
                               )
                             }
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-sm border border-zinc-700 bg-[#121216] text-zinc-200 hover:border-zinc-500 transition-colors"
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-sm border transition-colors ${
+                              g.resultsPublished
+                                ? 'border-zinc-700 bg-[#121216] text-zinc-200 hover:border-zinc-500'
+                                : 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:border-amber-400'
+                            }`}
                           >
                             {g.resultsPublished ? (
                               <>
@@ -2770,7 +2897,7 @@ export function AdminPage({
                             ) : (
                               <>
                                 <Eye className="w-3.5 h-3.5" />
-                                <span>Publicar Resultados</span>
+                                <span>Publicar & Atualizar Chaveamento</span>
                               </>
                             )}
                           </button>
@@ -3232,6 +3359,9 @@ export function AdminPage({
                   }
                   className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
                 >
+                  {!participants.some((p) => p.id === editingParticipant.id) && (
+                    <option value="__random__">Aleatório (sortear grupo disponível)</option>
+                  )}
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.name}

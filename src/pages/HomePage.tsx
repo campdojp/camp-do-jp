@@ -70,7 +70,7 @@ export function HomePage({
   const publishedCount = groups.filter((g) => g.resultsPublished).length;
   const votedCount = Object.values(votedGroupIds).filter(Boolean).length;
   const confirmedEditorsCount = participants.filter((p) => !p.isDemo).length;
-  const openBotSlotsCount = participants.filter((p) => p.isDemo).length;
+  const exampleSlotsCount = participants.filter((p) => p.isDemo).length;
   const activeParticipantCount = participants.length || config.totalParticipants;
 
   const finalMatchup = matchups.find((m) => m.stage === 'final');
@@ -274,22 +274,31 @@ export function HomePage({
       <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-zinc-800/80 pb-4">
           <div>
-            <p className="text-xs text-zinc-500 mb-1">
+            <p className="text-xs font-mono-tabular text-zinc-500 mb-1">
               {openGroups.length} de {groups.length} grupos abertos · {confirmedEditorsCount} confirmados
-              {openBotSlotsCount > 0 ? ` · ${openBotSlotsCount} vagas abertas` : ''}
+              {exampleSlotsCount > 0 ? ` · ${exampleSlotsCount} espaços de exemplo` : ''}
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
               Escolha um grupo e veja quem participa
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/grupos')}
-            className="inline-flex items-center gap-2 text-xs font-medium text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
-          >
-            <span>Votar em todos na mesma tela</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => navigate('/chaveamento')}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white transition-colors whitespace-nowrap"
+            >
+              <span>Ver Chaveamento ({publishedCount}/{groups.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/grupos')}
+              className="inline-flex items-center gap-2 text-xs font-medium text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
+            >
+              <span>Votar em todos na mesma tela</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -300,6 +309,7 @@ export function HomePage({
             const groupMembers = participants
               .filter((p) => p.groupId === group.id)
               .sort((a, b) => a.slotOrder - b.slotOrder);
+            const realCount = groupMembers.filter((m) => !m.isDemo).length;
 
             return (
               <motion.div
@@ -310,24 +320,41 @@ export function HomePage({
                 className={`border bg-[#0b0b0e] rounded-sm flex flex-col justify-between transition-colors ${
                   hasVoted
                     ? 'border-amber-500/45 hover:border-amber-400/70'
-                    : 'border-zinc-800/80 hover:border-zinc-600'
+                    : isOpen
+                      ? 'border-zinc-700/90 hover:border-zinc-500'
+                      : 'border-zinc-800/80 hover:border-zinc-600'
                 }`}
               >
                 <div className="p-5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-zinc-800/70 pb-3">
-                    <h3 className="font-display text-lg font-bold text-white">{group.name}</h3>
+                  <div className="flex items-start justify-between border-b border-zinc-800/70 pb-3 gap-2">
+                    <div>
+                      <p className="text-[10px] font-mono-tabular text-zinc-500 uppercase">
+                        Chave {group.letter} · {realCount > 0 ? `${realCount} reais` : 'Exemplo'}
+                      </p>
+                      <h3 className="font-display text-lg font-bold text-white mt-0.5">
+                        {group.name}
+                      </h3>
+                    </div>
                     {hasVoted ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-400">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-400 shrink-0">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Votado</span>
                       </span>
                     ) : (
                       <span
-                        className={`text-[11px] font-mono-tabular ${
-                          isOpen ? 'text-zinc-200 font-medium' : 'text-zinc-500'
+                        className={`text-[11px] font-mono-tabular shrink-0 ${
+                          group.resultsPublished
+                            ? 'text-amber-400 font-medium'
+                            : isOpen
+                              ? 'text-zinc-200 font-medium'
+                              : 'text-zinc-500'
                         }`}
                       >
-                        {isPreviewDemo ? 'Em preparação' : status.label}
+                        {isPreviewDemo
+                          ? 'Em preparação'
+                          : group.resultsPublished
+                            ? 'Apurado'
+                            : status.label}
                       </span>
                     )}
                   </div>
@@ -336,12 +363,12 @@ export function HomePage({
                     {groupMembers.length > 0 ? (
                       groupMembers.map((member) => {
                         const channelTitle = member.channelName?.trim() || member.name;
-                        const isBot = member.isDemo;
+                        const isExample = member.isDemo;
                         return (
                           <div
                             key={member.id}
                             className={`flex items-center justify-between gap-2.5 text-xs ${
-                              isBot ? 'opacity-65' : ''
+                              isExample ? 'opacity-65' : ''
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
@@ -354,14 +381,14 @@ export function HomePage({
                               <div className="min-w-0">
                                 <p
                                   className={`font-medium truncate ${
-                                    isBot ? 'text-zinc-400' : 'text-zinc-100'
+                                    isExample ? 'text-zinc-400' : 'text-zinc-100'
                                   }`}
                                 >
                                   {member.name}
                                 </p>
                                 <p className="text-[11px] text-zinc-500 truncate">
-                                  {isBot
-                                    ? 'Vaga aberta (Bot)'
+                                  {isExample
+                                    ? 'Espaço de exemplo'
                                     : channelTitle !== member.name
                                       ? channelTitle
                                       : member.editTitle}

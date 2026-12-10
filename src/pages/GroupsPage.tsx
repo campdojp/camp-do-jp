@@ -200,65 +200,78 @@ export function GroupsPage({
         </div>
 
         {/* Interactive Group Picker + Device Progress Tracker */}
-        {!loading && groups.length > 0 && (
-          <div className="border border-zinc-800/80 bg-[#0b0b0e] p-4 rounded-sm space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="text-zinc-300 font-medium">
-                1º Escolher Grupo · Seu progresso neste dispositivo:{' '}
-                <strong className="font-mono-tabular text-amber-400">
-                  {Object.values(receiptsByGroup).filter(Boolean).length}/{groups.length} votados
-                </strong>
-              </span>
-              <span className="text-zinc-500">
-                Clique em um grupo ou veja todos abaixo (1 voto por grupo)
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => setSelectedGroupId('all')}
-                className={`px-3.5 py-2 border rounded-sm font-medium transition-colors whitespace-nowrap ${
-                  selectedGroupId === 'all'
-                    ? 'border-zinc-100 bg-zinc-100 text-zinc-950'
-                    : 'border-zinc-800/80 bg-[#050506] text-zinc-300 hover:text-white hover:border-zinc-600'
-                }`}
-              >
-                Todos os Grupos (A–H)
-              </button>
+        {!loading && groups.length > 0 && (() => {
+          const votedTotal = Object.values(receiptsByGroup).filter(Boolean).length;
+          const pct = Math.round((votedTotal / Math.max(1, groups.length)) * 100);
+          return (
+            <div className="border border-zinc-800/80 bg-[#0b0b0e] p-4 sm:p-5 rounded-sm space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-300 font-medium">
+                  Seu progresso neste dispositivo:{' '}
+                  <strong className="font-mono-tabular text-amber-400">
+                    {votedTotal}/{groups.length} grupos votados ({pct}%)
+                  </strong>
+                </span>
+                <span className="text-zinc-500">
+                  1 voto oficial por grupo · Clique para filtrar
+                </span>
+              </div>
+              <div className="h-1 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                <div
+                  style={{ width: `${pct}%` }}
+                  className="h-full bg-amber-400 transition-all duration-300"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setSelectedGroupId('all')}
+                  className={`px-3.5 py-2 border rounded-sm font-medium transition-colors whitespace-nowrap ${
+                    selectedGroupId === 'all'
+                      ? 'border-zinc-100 bg-zinc-100 text-zinc-950'
+                      : 'border-zinc-800/80 bg-[#050506] text-zinc-300 hover:text-white hover:border-zinc-600'
+                  }`}
+                >
+                  Todos os Grupos (A–H)
+                </button>
 
-              {groups.map((g) => {
-                const active = selectedGroupId === g.id;
-                const hasVoted = Boolean(receiptsByGroup[g.id]);
-                const gStatus = getVotingStatusInfo(g);
-                const count = participants.filter((p) => p.groupId === g.id).length;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => setSelectedGroupId(g.id)}
-                    className={`px-3 py-2 border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
-                      active
-                        ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
-                        : hasVoted
-                          ? 'border-amber-500/45 bg-[#121216] text-amber-300 hover:border-amber-400/70'
-                          : gStatus.effectiveStatus === 'open'
-                            ? 'border-zinc-700 bg-[#050506] text-zinc-200 hover:border-zinc-500'
-                            : 'border-zinc-800/80 bg-[#050506] text-zinc-500 hover:text-zinc-300'
-                    }`}
-                  >
-                    <span>Grupo {g.letter}</span>
-                    <span className={active ? 'text-zinc-700' : 'text-zinc-500'}>({count})</span>
-                    {hasVoted && (
-                      <CheckCircle2
-                        className={`w-3 h-3 shrink-0 ${active ? 'text-zinc-900' : 'text-amber-400'}`}
-                      />
-                    )}
-                  </button>
-                );
-              })}
+                {groups.map((g) => {
+                  const active = selectedGroupId === g.id;
+                  const hasVoted = Boolean(receiptsByGroup[g.id]);
+                  const gStatus = getVotingStatusInfo(g);
+                  const realCount = participants.filter((p) => p.groupId === g.id && !p.isDemo).length;
+                  const totalCount = participants.filter((p) => p.groupId === g.id).length;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => setSelectedGroupId(g.id)}
+                      className={`px-3 py-2 border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                        active
+                          ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
+                          : hasVoted
+                            ? 'border-amber-500/45 bg-[#121216] text-amber-300 hover:border-amber-400/70'
+                            : gStatus.effectiveStatus === 'open'
+                              ? 'border-zinc-700 bg-[#050506] text-zinc-200 hover:border-zinc-500'
+                              : 'border-zinc-800/80 bg-[#050506] text-zinc-500 hover:text-zinc-300'
+                      }`}
+                    >
+                      <span>Grupo {g.letter}</span>
+                      <span className={active ? 'text-zinc-700' : 'text-zinc-500'}>
+                        ({realCount > 0 ? realCount : totalCount})
+                      </span>
+                      {hasVoted && (
+                        <CheckCircle2
+                          className={`w-3 h-3 shrink-0 ${active ? 'text-zinc-900' : 'text-amber-400'}`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {isPreviewDemo && (

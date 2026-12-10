@@ -126,7 +126,7 @@ export function RegistrationPage({ config }: RegistrationPageProps) {
           {
             step: '02',
             title: 'Verificação real',
-            desc: 'O admin valida se o canal existe e aprova você substituindo uma vaga reserva.',
+            desc: 'O admin valida se o canal existe e aprova você ocupando um espaço nos grupos.',
           },
           {
             step: '03',
