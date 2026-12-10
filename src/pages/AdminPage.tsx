@@ -83,6 +83,7 @@ import type {
   KnockoutStage,
   Matchup,
   Participant,
+  PartnerYouTuber,
   RegistrationRecord,
   RegistrationStatus,
   VoteRecord,
@@ -237,6 +238,14 @@ export function AdminPage({
   const [drawRemovedIds, setDrawRemovedIds] = useState<string[]>([]);
   const [drawSeed, setDrawSeed] = useState<string>('');
   const [isDrawing, setIsDrawing] = useState(false);
+
+  // Partner YouTubers Form State
+  const [partnerChannelInput, setPartnerChannelInput] = useState('');
+  const [partnerNameInput, setPartnerNameInput] = useState('');
+  const [partnerAvatarInput, setPartnerAvatarInput] = useState('');
+  const [partnerRoleInput, setPartnerRoleInput] = useState('Parceiro Oficial');
+  const [partnerLookupBusy, setPartnerLookupBusy] = useState(false);
+  const [partnerLookupError, setPartnerLookupError] = useState<string | null>(null);
 
   // Additional Admin Form State
   const [newAdminUid, setNewAdminUid] = useState('');
@@ -2107,6 +2116,264 @@ export function AdminPage({
                     </div>
                   )}
                 </div>
+
+                {/* Partner YouTubers Manager */}
+                {(() => {
+                  const partners = configDraft.partnerYoutubers || [];
+
+                  const resolvePartnerChannelInput = async (rawInput: string) => {
+                    const trimmed = rawInput.trim();
+                    if (!trimmed) return null;
+                    setPartnerLookupBusy(true);
+                    setPartnerLookupError(null);
+                    try {
+                      const normalizedInput = trimmed.startsWith('@')
+                        ? `https://www.youtube.com/${trimmed}`
+                        : trimmed;
+                      const res = await lookupYouTubeMetadata({ channelUrl: normalizedInput });
+                      if (res.channelName && !partnerNameInput.trim()) {
+                        setPartnerNameInput(res.channelName);
+                      }
+                      if (res.avatarUrl) {
+                        setPartnerAvatarInput(res.avatarUrl);
+                      }
+                      if (res.channelUrl) {
+                        setPartnerChannelInput(res.channelUrl);
+                      }
+                      return res;
+                    } catch (err) {
+                      setPartnerLookupError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Não foi possível reconhecer o canal automaticamente.',
+                      );
+                      return null;
+                    } finally {
+                      setPartnerLookupBusy(false);
+                    }
+                  };
+
+                  const handleAddPartner = async (e: React.FormEvent) => {
+                    e.preventDefault();
+                    if (!partnerChannelInput.trim() && !partnerNameInput.trim()) return;
+
+                    let finalUrl = partnerChannelInput.trim();
+                    if (finalUrl.startsWith('@')) {
+                      finalUrl = `https://www.youtube.com/${finalUrl}`;
+                    }
+                    let finalName = partnerNameInput.trim();
+                    let finalAvatar = partnerAvatarInput.trim();
+
+                    if (finalUrl && (!finalName || !finalAvatar)) {
+                      const looked = await resolvePartnerChannelInput(finalUrl);
+                      if (looked) {
+                        finalName = finalName || looked.channelName || '';
+                        finalAvatar = finalAvatar || looked.avatarUrl || '';
+                        finalUrl = looked.channelUrl || finalUrl;
+                      }
+                    }
+
+                    const fallbackHandle = partnerChannelInput.trim().replace(/^@/, '');
+                    const resolvedName = finalName || fallbackHandle || 'YouTuber Parceiro';
+
+                    const newPartner: PartnerYouTuber = {
+                      id: `partner_${Date.now()}`,
+                      name: resolvedName,
+                      channelUrl: finalUrl,
+                      avatarUrl: finalAvatar,
+                      role: partnerRoleInput.trim() || 'Parceiro Oficial',
+                    };
+
+                    const nextList = [...partners, newPartner].slice(0, 16);
+                    const nextConfig: ChampionshipConfig = {
+                      ...configDraft,
+                      partnerYoutubers: nextList,
+                    };
+                    setConfigDraft(nextConfig);
+
+                    await runAction(
+                      'add-partner-youtuber',
+                      async () => {
+                        if (isPreviewDemo) {
+                          await ensureChampionshipInitialized(false);
+                        }
+                        await saveChampionshipConfig(nextConfig);
+                      },
+                      `YouTuber parceiro "${newPartner.name}" adicionado na página inicial! Nenhuma inscrição foi alterada.`,
+                    );
+
+                    setPartnerChannelInput('');
+                    setPartnerNameInput('');
+                    setPartnerAvatarInput('');
+                    setPartnerRoleInput('Parceiro Oficial');
+                    setPartnerLookupError(null);
+                  };
+
+                  const handleRemovePartner = async (partnerId: string, partnerName: string) => {
+                    const nextList = partners.filter((p) => p.id !== partnerId);
+                    const nextConfig: ChampionshipConfig = {
+                      ...configDraft,
+                      partnerYoutubers: nextList,
+                    };
+                    setConfigDraft(nextConfig);
+                    await runAction(
+                      `del-partner-${partnerId}`,
+                      async () => {
+                        if (isPreviewDemo) {
+                          await ensureChampionshipInitialized(false);
+                        }
+                        await saveChampionshipConfig(nextConfig);
+                      },
+                      `Parceiro "${partnerName}" removido da vitrine.`,
+                    );
+                  };
+
+                  return (
+                    <div className="border border-zinc-800/90 bg-[#0b0b0e] p-6 rounded-sm space-y-6">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+                            <Youtube className="w-4 h-4" />
+                            <span>Vitrine na Página Inicial · Até 16 canais</span>
+                          </div>
+                          <h2 className="font-display text-xl font-bold text-white">
+                            YouTubers Parceiros do Camp
+                          </h2>
+                          <p className="text-xs text-zinc-400 max-w-2xl">
+                            Divulgue criadores e canais parceiros que estão apoiando o campeonato. Cole o
+                            link ou @ do canal para puxar nome e foto automaticamente.
+                          </p>
+                        </div>
+                        <span className="font-mono-tabular text-xs text-zinc-400 shrink-0">
+                          {partners.length}/16 parceiros
+                        </span>
+                      </div>
+
+                      <form onSubmit={(e) => void handleAddPartner(e)} className="space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
+                          <div className="md:col-span-5">
+                            <label className="block text-zinc-400 mb-1.5">
+                              Link ou @ do canal do YouTube *
+                            </label>
+                            <input
+                              type="text"
+                              value={partnerChannelInput}
+                              onChange={(e) => setPartnerChannelInput(e.target.value)}
+                              placeholder="Ex: https://www.youtube.com/@NomeDoCanal ou @Canal"
+                              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                            />
+                          </div>
+
+                          <div className="md:col-span-3">
+                            <label className="block text-zinc-400 mb-1.5">
+                              Nome do canal (automático)
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={100}
+                              value={partnerNameInput}
+                              onChange={(e) => setPartnerNameInput(e.target.value)}
+                              placeholder="Reconhecido ao buscar"
+                              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                            />
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label className="block text-zinc-400 mb-1.5">Cargo / Etiqueta</label>
+                            <input
+                              type="text"
+                              maxLength={80}
+                              value={partnerRoleInput}
+                              onChange={(e) => setPartnerRoleInput(e.target.value)}
+                              placeholder="Parceiro Oficial"
+                              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                            />
+                          </div>
+
+                          <div className="md:col-span-2 flex gap-2">
+                            <button
+                              type="button"
+                              disabled={partnerLookupBusy || !partnerChannelInput.trim()}
+                              onClick={() => void resolvePartnerChannelInput(partnerChannelInput)}
+                              className="px-3 py-2.5 text-xs font-medium border border-zinc-700 hover:border-zinc-500 text-zinc-200 rounded-sm disabled:opacity-45 shrink-0"
+                              title="Buscar nome e foto do canal"
+                            >
+                              {partnerLookupBusy ? '...' : 'Buscar'}
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={
+                                Boolean(busyAction) ||
+                                partnerLookupBusy ||
+                                partners.length >= 16 ||
+                                (!partnerChannelInput.trim() && !partnerNameInput.trim())
+                              }
+                              className="flex-1 px-3 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap"
+                            >
+                              Adicionar
+                            </button>
+                          </div>
+                        </div>
+
+                        {partnerLookupError && (
+                          <p className="text-xs text-amber-300">{partnerLookupError}</p>
+                        )}
+                      </form>
+
+                      {partners.length > 0 ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
+                          {partners.map((p) => (
+                            <div
+                              key={p.id}
+                              className="flex items-center justify-between gap-3 p-3.5 border border-zinc-800/80 bg-[#121216] rounded-sm text-xs"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <ParticipantAvatar
+                                  name={p.name}
+                                  channelName={p.name}
+                                  avatarUrl={p.avatarUrl}
+                                  sizeClass="w-10 h-10"
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-[10px] font-mono-tabular text-amber-400 uppercase truncate">
+                                    {p.role || 'Parceiro Oficial'}
+                                  </p>
+                                  <p className="font-semibold text-white truncate">{p.name}</p>
+                                  {p.channelUrl && (
+                                    <a
+                                      href={p.channelUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white underline underline-offset-2 truncate"
+                                    >
+                                      <span>Abrir canal</span>
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction)}
+                                onClick={() => void handleRemovePartner(p.id, p.name)}
+                                aria-label={`Remover parceiro ${p.name}`}
+                                className="p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm shrink-0 disabled:opacity-40"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="border border-dashed border-zinc-800 bg-[#08080a] p-6 rounded-sm text-center text-xs text-zinc-500">
+                          Nenhum YouTuber parceiro adicionado ainda. Quando você adicionar acima, eles
+                          aparecerão automaticamente na página inicial.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })()}

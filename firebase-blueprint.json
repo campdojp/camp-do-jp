@@ -18,6 +18,7 @@
         "countdownLabel": { "type": "string", "maxLength": 80 },
         "registrationOpen": { "type": "boolean" },
         "announcement": { "type": "object", "description": "Optional featured broadcast announcement banner managed by admins." },
+        "partnerYoutubers": { "type": "array", "description": "Optional bounded list (max 16) of partner YouTubers supporting the championship." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

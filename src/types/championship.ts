@@ -56,6 +56,14 @@ export interface ChampionshipAnnouncement {
   updatedAtIso?: string;
 }
 
+export interface PartnerYouTuber {
+  id: string;
+  name: string;
+  channelUrl: string;
+  avatarUrl: string;
+  role: string;
+}
+
 export interface ChampionshipConfig {
   id?: string;
   title: string;
@@ -71,6 +79,7 @@ export interface ChampionshipConfig {
   countdownLabel?: string;
   registrationOpen?: boolean;
   announcement?: ChampionshipAnnouncement;
+  partnerYoutubers?: PartnerYouTuber[];
   updatedAt?: unknown;
 }
 

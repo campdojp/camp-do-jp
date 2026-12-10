@@ -176,6 +176,20 @@ export async function saveChampionshipConfig(config: ChampionshipConfig): Promis
           },
         }
       : {}),
+    ...(Array.isArray(config.partnerYoutubers)
+      ? {
+          partnerYoutubers: config.partnerYoutubers
+            .slice(0, 16)
+            .filter((p) => p && typeof p.name === 'string' && p.name.trim().length > 0)
+            .map((p, idx) => ({
+              id: (p.id || `partner_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `partner_${idx + 1}`,
+              name: p.name.trim().slice(0, 100),
+              channelUrl: cleanOptionalUrl(p.channelUrl),
+              avatarUrl: cleanOptionalUrl(p.avatarUrl),
+              role: (p.role || 'YouTuber Parceiro').trim().slice(0, 80),
+            })),
+        }
+      : {}),
     updatedAt: serverTimestamp(),
   };
 

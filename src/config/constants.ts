@@ -132,6 +132,7 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
     ctaRoute: '/grupos',
     updatedAtIso: '',
   },
+  partnerYoutubers: [],
 };
 
 export function buildInitialGroups(): Group[] {

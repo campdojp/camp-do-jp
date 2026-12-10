@@ -1,9 +1,10 @@
-import { ArrowRight, CheckCircle2, Film, Play, Trophy, Vote, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ExternalLink, Film, Play, Trophy, Vote, X, Youtube } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { YouTubePlayer } from '../components/YouTubePlayer';
+import { isSafeHttpUrl } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import { fetchVoterReceipt, getDeviceVoterIdSync } from '../services/votingService';
 import type { ChampionshipConfig, Group, Matchup, Participant } from '../types/championship';
@@ -437,6 +438,67 @@ export function HomePage({
           })}
         </div>
       </section>
+
+      {/* Partner YouTubers Showcase */}
+      {config.partnerYoutubers && config.partnerYoutubers.length > 0 && (
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-zinc-800/80 pb-4">
+            <div>
+              <p className="text-xs font-mono-tabular uppercase tracking-wider text-amber-400 mb-1">
+                Apoio Oficial · Criadores Parceiros
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                YouTubers Parceiros do Camp
+              </h2>
+            </div>
+            <p className="text-xs text-zinc-400">
+              Canais parceiros que fortalecem e acompanham esta edição do CAMP JP
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {config.partnerYoutubers.map((partner) => {
+              const safeUrl = isSafeHttpUrl(partner.channelUrl) ? partner.channelUrl : '';
+              return (
+                <div
+                  key={partner.id}
+                  className="border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 rounded-sm p-4 flex items-center justify-between gap-3 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ParticipantAvatar
+                      name={partner.name}
+                      channelName={partner.name}
+                      avatarUrl={partner.avatarUrl}
+                      sizeClass="w-11 h-11"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-mono-tabular text-amber-400 uppercase truncate">
+                        {partner.role || 'YouTuber Parceiro'}
+                      </p>
+                      <h3 className="font-display text-sm font-semibold text-white truncate">
+                        {partner.name}
+                      </h3>
+                    </div>
+                  </div>
+
+                  {safeUrl ? (
+                    <a
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Abrir canal de ${partner.name}`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#08080a] hover:border-zinc-500 hover:text-white rounded-sm shrink-0 transition-colors"
+                    >
+                      <Youtube className="w-3.5 h-3.5 text-red-400" />
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Tournament Progression */}
       <section className="max-w-6xl mx-auto px-4 sm:px-6">

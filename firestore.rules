@@ -83,7 +83,7 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'title', 'organizer', 'edition', 'description', 'status',
         'totalGroups', 'totalParticipants', 'regulation', 'stageHistory',
-        'countdownEndsAt', 'countdownLabel', 'registrationOpen', 'announcement', 'updatedAt'
+        'countdownEndsAt', 'countdownLabel', 'registrationOpen', 'announcement', 'partnerYoutubers', 'updatedAt'
       ])
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
       && data.organizer is string && data.organizer.size() >= 1 && data.organizer.size() <= 80
@@ -124,6 +124,20 @@ service cloud.firestore {
         && data.announcement.ctaLabel is string && data.announcement.ctaLabel.size() <= 40
         && data.announcement.ctaRoute is string && data.announcement.ctaRoute.size() <= 80
         && (!('updatedAtIso' in data.announcement) || (data.announcement.updatedAtIso is string && data.announcement.updatedAtIso.size() <= 40))
+      ))
+      && (!('partnerYoutubers' in data) || (
+        data.partnerYoutubers is list
+        && data.partnerYoutubers.size() <= 16
+        && (data.partnerYoutubers.size() == 0 || (
+          data.partnerYoutubers[0] is map
+          && data.partnerYoutubers[0].keys().hasAll(['id', 'name', 'channelUrl', 'avatarUrl', 'role'])
+          && data.partnerYoutubers[0].keys().hasOnly(['id', 'name', 'channelUrl', 'avatarUrl', 'role'])
+          && data.partnerYoutubers[0].id is string && data.partnerYoutubers[0].id.size() >= 1 && data.partnerYoutubers[0].id.size() <= 64
+          && data.partnerYoutubers[0].name is string && data.partnerYoutubers[0].name.size() >= 1 && data.partnerYoutubers[0].name.size() <= 100
+          && data.partnerYoutubers[0].channelUrl is string && data.partnerYoutubers[0].channelUrl.size() <= 500
+          && data.partnerYoutubers[0].avatarUrl is string && data.partnerYoutubers[0].avatarUrl.size() <= 500
+          && data.partnerYoutubers[0].role is string && data.partnerYoutubers[0].role.size() <= 80
+        ))
       ))
       && data.updatedAt is timestamp;
     }
