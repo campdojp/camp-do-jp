@@ -817,3 +817,151 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
     });
   }
 }
+
+export async function handlePublicYouTubeChannelPreview(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Método não permitido.' });
+    return;
+  }
+  if (!verifySameOriginRequest(req, res)) return;
+
+  const ip = getClientIp(req);
+  if (!checkRateLimit(ipRateMap, `ytpub:${ip}`, 15, 60_000)) {
+    sendJson(res, 429, {
+      error: 'Muitas consultas em sequência. Aguarde alguns segundos.',
+    });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  const { channelUrl = '' } = body as { channelUrl?: unknown };
+
+  if (typeof channelUrl !== 'string' || !channelUrl.trim()) {
+    sendJson(res, 400, { error: 'Informe o link ou @ do canal do YouTube.' });
+    return;
+  }
+
+  let candidate = channelUrl.trim();
+  if (candidate.startsWith('@') && /^@[a-zA-Z0-9_.-]{2,60}$/.test(candidate)) {
+    candidate = `https://www.youtube.com/${candidate}`;
+  } else if (/^(www\.|m\.)?youtube\.com\//i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('Protocolo inválido.');
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)) {
+      throw new Error('Domínio inválido.');
+    }
+    const pathLower = parsed.pathname.toLowerCase();
+    if (
+      pathLower === '/' ||
+      pathLower === '/watch' ||
+      pathLower.startsWith('/shorts/') ||
+      pathLower.startsWith('/live/') ||
+      pathLower.startsWith('/embed/') ||
+      pathLower.startsWith('/playlist')
+    ) {
+      throw new Error('Link não é de canal.');
+    }
+  } catch {
+    sendJson(res, 400, { error: 'Informe um link ou @ válido de canal do YouTube.' });
+    return;
+  }
+
+  const decodeEntities = (str: string): string =>
+    str
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>');
+
+  const extractMeta = (html: string, key: string): string | null => {
+    const p1 = new RegExp(`<meta[^>]+(?:property|name)=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i');
+    const p2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${key}["']`, 'i');
+    return html.match(p1)?.[1] || html.match(p2)?.[1] || null;
+  };
+
+  let outChannelName: string | null = null;
+  const outChannelUrl = parsed.toString();
+  let outAvatarUrl: string | null = null;
+
+  try {
+    const apiKey = process.env['YOUTUBE_API_KEY']?.trim() || '';
+    if (apiKey) {
+      const pathParts = parsed.pathname.split('/').filter(Boolean);
+      let queryParam = '';
+      if (pathParts[0] === 'channel' && pathParts[1]) {
+        queryParam = `id=${encodeURIComponent(pathParts[1])}`;
+      } else if (pathParts[0]?.startsWith('@')) {
+        queryParam = `forHandle=${encodeURIComponent(pathParts[0])}`;
+      }
+      if (queryParam) {
+        const cRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/channels?part=snippet&${queryParam}&key=${encodeURIComponent(apiKey)}`,
+          { signal: AbortSignal.timeout(6000) },
+        );
+        if (cRes.ok) {
+          const cJson = (await cRes.json()) as {
+            items?: Array<{
+              snippet?: {
+                title?: string;
+                thumbnails?: { high?: { url?: string }; medium?: { url?: string } };
+              };
+            }>;
+          };
+          const ch = cJson.items?.[0];
+          if (ch?.snippet) {
+            outChannelName = ch.snippet.title || null;
+            outAvatarUrl =
+              ch.snippet.thumbnails?.high?.url || ch.snippet.thumbnails?.medium?.url || null;
+          }
+        }
+      }
+    }
+
+    if (!outAvatarUrl || !outChannelName) {
+      const chPageRes = await fetch(outChannelUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (chPageRes.ok) {
+        const html = await chPageRes.text();
+        const ogTitle = extractMeta(html, 'og:title');
+        const ogImage = extractMeta(html, 'og:image');
+        const linkImg = html.match(/<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i)?.[1];
+        const twImage = extractMeta(html, 'twitter:image');
+        if (ogTitle && !outChannelName) {
+          outChannelName = decodeEntities(ogTitle);
+        }
+        const rawImg = ogImage || linkImg || twImage;
+        if (rawImg && /^https?:\/\//i.test(rawImg)) {
+          outAvatarUrl = decodeEntities(rawImg);
+        }
+      }
+    }
+
+    sendJson(res, 200, {
+      channelName: outChannelName,
+      channelUrl: outChannelUrl,
+      avatarUrl: outAvatarUrl,
+    });
+  } catch {
+    sendJson(res, 200, {
+      channelName: outChannelName,
+      channelUrl: outChannelUrl,
+      avatarUrl: outAvatarUrl,
+    });
+  }
+}
+

@@ -345,6 +345,55 @@ export async function rejectRegistration(regId: string, adminEmail: string): Pro
   }
 }
 
+export async function reopenRegistrationAsPending(regId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'registrations', regId), {
+      status: 'pending',
+      reviewedBy: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `registrations/${regId}`);
+  }
+}
+
+export async function updateRegistrationDetails(params: {
+  regId: string;
+  name: string;
+  channelInput: string;
+  notes: string;
+  linkedParticipant?: Participant;
+}): Promise<void> {
+  const cleanName = params.name.trim().slice(0, 100);
+  if (!cleanName || cleanName.length < 2) {
+    throw new Error('Informe o nome do editor (mínimo 2 caracteres).');
+  }
+  const normalized = normalizeYouTubeChannelInput(params.channelInput);
+  const cleanNotes = params.notes.trim().slice(0, 400);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'registrations', params.regId), {
+      name: cleanName,
+      channelUrl: normalized.channelUrl.slice(0, 500),
+      channelHandle: normalized.channelHandle.slice(0, 100),
+      notes: cleanNotes,
+      updatedAt: serverTimestamp(),
+    });
+    if (params.linkedParticipant) {
+      batch.update(doc(db, 'participants', params.linkedParticipant.id), {
+        name: cleanName,
+        channelUrl: normalized.channelUrl.slice(0, 500),
+        description: cleanNotes || params.linkedParticipant.description,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `registrations/${params.regId}`);
+  }
+}
+
 export async function deleteRegistration(regId: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'registrations', regId));

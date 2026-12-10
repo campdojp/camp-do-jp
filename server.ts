@@ -7,6 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import {
   handleAdminVerify,
   handleHealth,
+  handlePublicYouTubeChannelPreview,
   handleVoterSession,
   handleVotingChallenge,
   handleVotingVerify,
@@ -48,6 +49,10 @@ async function startServer() {
 
   app.post('/api/youtube/lookup', async (req, res) => {
     await handleYouTubeLookup(req, res);
+  });
+
+  app.post('/api/youtube/channel-preview', async (req, res) => {
+    await handlePublicYouTubeChannelPreview(req, res);
   });
 
   if (!IS_PROD) {

@@ -1,11 +1,14 @@
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   BarChart2,
   CheckCircle2,
   Clock,
   Database,
   Dices,
   Download,
+  Edit2,
   ExternalLink,
   Eye,
   EyeOff,
@@ -74,6 +77,8 @@ import {
   fetchRegistrationsForAdmin,
   pickRandomAvailableGroupId,
   rejectRegistration,
+  reopenRegistrationAsPending,
+  updateRegistrationDetails,
 } from '../services/registrationService';
 import { lookupYouTubeMetadata } from '../services/youtubeLookupService';
 import type {
@@ -108,6 +113,7 @@ type AdminTab =
   | 'overview'
   | 'participants'
   | 'registrations'
+  | 'partners'
   | 'announcements'
   | 'draw'
   | 'groups'
@@ -249,10 +255,17 @@ export function AdminPage({
   // Registrations Queue State
   const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
   const [regFilter, setRegFilter] = useState<RegistrationStatus | 'all'>('pending');
+  const [regSearchTerm, setRegSearchTerm] = useState('');
+  const [regBulkVerifying, setRegBulkVerifying] = useState(false);
   const [regVerifyMap, setRegVerifyMap] = useState<Record<string, YouTubeLookupResult>>({});
   const [regVerifyBusy, setRegVerifyBusy] = useState<Record<string, boolean>>({});
   const [regVerifyErr, setRegVerifyErr] = useState<Record<string, string>>({});
   const [regTargetGroupMap, setRegTargetGroupMap] = useState<Record<string, string>>({});
+  const [regCustomAvatarMap, setRegCustomAvatarMap] = useState<Record<string, string>>({});
+  const [editingRegId, setEditingRegId] = useState<string | null>(null);
+  const [editingRegName, setEditingRegName] = useState('');
+  const [editingRegChannel, setEditingRegChannel] = useState('');
+  const [editingRegNotes, setEditingRegNotes] = useState('');
 
   // Reset to Example Placeholders Confirmation & Fair Group Draw State
   const [confirmResetExamples, setConfirmResetExamples] = useState(false);
@@ -265,12 +278,14 @@ export function AdminPage({
   const [isDrawing, setIsDrawing] = useState(false);
 
   // Partner YouTubers Form State
+  const [editingPartnerId, setEditingPartnerId] = useState<string | null>(null);
   const [partnerChannelInput, setPartnerChannelInput] = useState('');
   const [partnerNameInput, setPartnerNameInput] = useState('');
   const [partnerAvatarInput, setPartnerAvatarInput] = useState('');
   const [partnerRoleInput, setPartnerRoleInput] = useState('Parceiro Oficial');
   const [partnerLookupBusy, setPartnerLookupBusy] = useState(false);
   const [partnerLookupError, setPartnerLookupError] = useState<string | null>(null);
+  const partnerLastLookedUpRef = useRef<string>('');
 
   // Additional Admin Form State
   const [newAdminUid, setNewAdminUid] = useState('');
@@ -590,6 +605,41 @@ export function AdminPage({
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isParticipantModalOpen, editingParticipant?.channelUrl, editingParticipant?.youtubeUrl]);
+
+  // Automatic debounced recognition for Partner YouTuber channel links / @handles
+  useEffect(() => {
+    if (activeTab !== 'partners') return;
+    const raw = partnerChannelInput.trim();
+    if (!looksLikeYouTubeInput(raw)) return;
+    if (raw === partnerLastLookedUpRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setPartnerLookupBusy(true);
+        setPartnerLookupError(null);
+        try {
+          const normalized = raw.startsWith('@') ? `https://www.youtube.com/${raw}` : raw;
+          const res = await lookupYouTubeMetadata({ channelUrl: normalized });
+          partnerLastLookedUpRef.current = res.channelUrl || raw;
+          if (res.channelName) {
+            setPartnerNameInput((prev) => prev.trim() || res.channelName || '');
+          }
+          if (res.avatarUrl) {
+            setPartnerAvatarInput((prev) => prev.trim() || res.avatarUrl || '');
+          }
+          if (res.channelUrl) {
+            setPartnerChannelInput(res.channelUrl);
+          }
+        } catch {
+          // Silent auto-lookup; admin can click "Puxar Foto e Nome" or paste URL manually
+        } finally {
+          setPartnerLookupBusy(false);
+        }
+      })();
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [activeTab, partnerChannelInput]);
 
   const secureShuffle = <T,>(items: T[]): T[] => {
     const copy = [...items];
@@ -958,6 +1008,12 @@ export function AdminPage({
               label: 'Inscrições',
               icon: UserPlus,
               badge: registrations.filter((r) => r.status === 'pending').length,
+            },
+            {
+              id: 'partners',
+              label: 'Parceiros',
+              icon: Youtube,
+              badge: configDraft.partnerYoutubers?.length || 0,
             },
             { id: 'draw', label: 'Sorteio de Grupos', icon: Dices, badge: 0 },
             {
@@ -1505,11 +1561,12 @@ export function AdminPage({
               <div className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="font-display text-lg font-semibold text-white">
-                    Fila de Inscrições (/inscricao)
+                    Gestão de Inscritos (/inscricao)
                   </h2>
                   <p className="text-xs text-zinc-400">
-                    Confira o canal no YouTube enviado pelo editor antes de aprovar sua entrada em
-                    um dos grupos (A–H).
+                    Confira o canal no YouTube, ajuste nome ou foto/rosto do inscrito e aprove sua
+                    entrada em um dos grupos (A–H). Inscritos aprovados podem ter o vídeo ou foto
+                    editados em 1 clique.
                   </p>
                 </div>
 
@@ -1532,7 +1589,7 @@ export function AdminPage({
                           : 'Inscrições públicas encerradas.',
                       );
                     }}
-                    className={`px-3.5 py-2 text-xs font-semibold rounded-sm border transition-colors ${
+                    className={`px-3.5 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
                       configDraft.registrationOpen !== false
                         ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
                         : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
@@ -1546,7 +1603,7 @@ export function AdminPage({
                   <button
                     type="button"
                     onClick={() => navigate('/inscricao')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm whitespace-nowrap"
                   >
                     <span>Ver página /inscricao</span>
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -1554,40 +1611,119 @@ export function AdminPage({
                 </div>
               </div>
 
-              {/* Filter Strip */}
-              <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs">
-                {(
-                  [
-                    ['pending', `Pendentes (${registrations.filter((r) => r.status === 'pending').length})`],
-                    ['approved', `Aprovadas (${registrations.filter((r) => r.status === 'approved').length})`],
-                    ['rejected', `Recusadas (${registrations.filter((r) => r.status === 'rejected').length})`],
-                    ['all', `Todas (${registrations.length})`],
-                  ] as const
-                ).map(([st, lbl]) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setRegFilter(st)}
-                    className={`px-3.5 py-1.5 rounded-sm font-medium transition-colors ${
-                      regFilter === st
-                        ? 'bg-zinc-100 text-zinc-950'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
+              {/* Filter Strip + Search + Bulk Verify */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs">
+                  {(
+                    [
+                      ['pending', `Pendentes (${registrations.filter((r) => r.status === 'pending').length})`],
+                      ['approved', `Aprovados (${registrations.filter((r) => r.status === 'approved').length})`],
+                      ['rejected', `Recusados (${registrations.filter((r) => r.status === 'rejected').length})`],
+                      ['all', `Todos (${registrations.length})`],
+                    ] as const
+                  ).map(([st, lbl]) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setRegFilter(st)}
+                      className={`px-3.5 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
+                        regFilter === st
+                          ? 'bg-zinc-100 text-zinc-950'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  <input
+                    type="search"
+                    value={regSearchTerm}
+                    onChange={(e) => setRegSearchTerm(e.target.value)}
+                    placeholder="Buscar inscrito por nome, @ ou estilo..."
+                    className="w-full sm:w-64 px-3.5 py-2 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white focus:border-zinc-500"
+                  />
+
+                  {registrations.some((r) => r.status === 'pending') && (
+                    <button
+                      type="button"
+                      disabled={regBulkVerifying}
+                      onClick={() => {
+                        const pendingList = registrations.filter(
+                          (r) => r.status === 'pending' && !regVerifyMap[r.id],
+                        );
+                        if (pendingList.length === 0) {
+                          setFeedback({
+                            type: 'success',
+                            text: 'Todos os canais pendentes já foram verificados nesta sessão.',
+                          });
+                          return;
+                        }
+                        void (async () => {
+                          setRegBulkVerifying(true);
+                          let okCount = 0;
+                          for (const r of pendingList) {
+                            setRegVerifyBusy((prev) => ({ ...prev, [r.id]: true }));
+                            try {
+                              const meta = await lookupYouTubeMetadata({ channelUrl: r.channelUrl });
+                              setRegVerifyMap((prev) => ({ ...prev, [r.id]: meta }));
+                              const verifiedAvatar = meta.avatarUrl;
+                              if (verifiedAvatar) {
+                                setRegCustomAvatarMap((prev) =>
+                                  prev[r.id] ? prev : { ...prev, [r.id]: verifiedAvatar },
+                                );
+                              }
+                              okCount += 1;
+                            } catch (err) {
+                              setRegVerifyErr((prev) => ({
+                                ...prev,
+                                [r.id]:
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Não foi possível validar este canal.',
+                              }));
+                            } finally {
+                              setRegVerifyBusy((prev) => ({ ...prev, [r.id]: false }));
+                            }
+                          }
+                          setRegBulkVerifying(false);
+                          setFeedback({
+                            type: 'success',
+                            text: `Verificação em lote concluída: ${okCount}/${pendingList.length} canais reconhecidos no YouTube.`,
+                          });
+                        })();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm disabled:opacity-45 whitespace-nowrap"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${regBulkVerifying ? 'animate-spin' : ''}`} />
+                      <span>
+                        {regBulkVerifying ? 'Verificando pendentes...' : 'Verificar Todos Pendentes'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* List */}
               {(() => {
-                const visibleRegs = registrations.filter(
-                  (r) => regFilter === 'all' || r.status === regFilter,
-                );
+                const q = regSearchTerm.trim().toLowerCase();
+                const visibleRegs = registrations.filter((r) => {
+                  if (regFilter !== 'all' && r.status !== regFilter) return false;
+                  if (!q) return true;
+                  return (
+                    r.name.toLowerCase().includes(q) ||
+                    r.channelUrl.toLowerCase().includes(q) ||
+                    r.channelHandle.toLowerCase().includes(q) ||
+                    (r.notes || '').toLowerCase().includes(q)
+                  );
+                });
+
                 if (visibleRegs.length === 0) {
                   return (
                     <div className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-10 text-center text-xs text-zinc-500">
-                      Nenhuma inscrição nesta categoria no momento.
+                      Nenhum inscrito encontrado com esse filtro.
                     </div>
                   );
                 }
@@ -1608,6 +1744,15 @@ export function AdminPage({
                       const verifying = Boolean(regVerifyBusy[reg.id]);
                       const selectedGroupId = regTargetGroupMap[reg.id] || '__random__';
                       const assignedGroup = groups.find((g) => g.id === reg.assignedGroupId);
+                      const linkedParticipant = reg.assignedParticipantId
+                        ? participants.find((p) => p.id === reg.assignedParticipantId)
+                        : undefined;
+                      const customAvatar = regCustomAvatarMap[reg.id];
+                      const effectiveAvatar =
+                        (customAvatar !== undefined ? customAvatar : verified?.avatarUrl) ||
+                        linkedParticipant?.avatarUrl ||
+                        '';
+                      const isEditingThis = editingRegId === reg.id;
 
                       const handleVerifyRegChannel = async () => {
                         setRegVerifyBusy((prev) => ({ ...prev, [reg.id]: true }));
@@ -1619,6 +1764,10 @@ export function AdminPage({
                         try {
                           const meta = await lookupYouTubeMetadata({ channelUrl: reg.channelUrl });
                           setRegVerifyMap((prev) => ({ ...prev, [reg.id]: meta }));
+                          const verifiedAvatar = meta.avatarUrl;
+                          if (verifiedAvatar && !regCustomAvatarMap[reg.id]) {
+                            setRegCustomAvatarMap((prev) => ({ ...prev, [reg.id]: verifiedAvatar }));
+                          }
                         } catch (err) {
                           setRegVerifyErr((prev) => ({
                             ...prev,
@@ -1632,6 +1781,13 @@ export function AdminPage({
                         }
                       };
 
+                      const startEditReg = () => {
+                        setEditingRegId(reg.id);
+                        setEditingRegName(reg.name);
+                        setEditingRegChannel(reg.channelUrl);
+                        setEditingRegNotes(reg.notes || '');
+                      };
+
                       return (
                         <div
                           key={reg.id}
@@ -1642,7 +1798,7 @@ export function AdminPage({
                               <ParticipantAvatar
                                 name={reg.name}
                                 channelName={verified?.channelName || reg.channelHandle}
-                                avatarUrl={verified?.avatarUrl || ''}
+                                avatarUrl={effectiveAvatar}
                                 sizeClass="w-12 h-12"
                               />
                               <div className="min-w-0 space-y-1">
@@ -1704,6 +1860,17 @@ export function AdminPage({
                                 </span>
                               </button>
 
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isEditingThis ? setEditingRegId(null) : startEditReg()
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-800 hover:border-zinc-600 text-zinc-200 rounded-sm"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                                <span>{isEditingThis ? 'Fechar' : 'Editar'}</span>
+                              </button>
+
                               {reg.status !== 'pending' && (
                                 <button
                                   type="button"
@@ -1723,6 +1890,86 @@ export function AdminPage({
                               )}
                             </div>
                           </div>
+
+                          {/* Inline Registration Edit Form */}
+                          {isEditingThis && (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                void runAction(
+                                  `edit-reg-${reg.id}`,
+                                  async () => {
+                                    await updateRegistrationDetails({
+                                      regId: reg.id,
+                                      name: editingRegName,
+                                      channelInput: editingRegChannel,
+                                      notes: editingRegNotes,
+                                      linkedParticipant,
+                                    });
+                                    setEditingRegId(null);
+                                  },
+                                  `Dados da inscrição de "${editingRegName}" atualizados.`,
+                                );
+                              }}
+                              className="border border-zinc-800 bg-[#121216] p-4 rounded-sm space-y-3 text-xs"
+                            >
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-zinc-400 mb-1">
+                                    Nome / Vulgo do Editor *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    maxLength={80}
+                                    value={editingRegName}
+                                    onChange={(e) => setEditingRegName(e.target.value)}
+                                    className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-zinc-400 mb-1">
+                                    Canal do YouTube *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={editingRegChannel}
+                                    onChange={(e) => setEditingRegChannel(e.target.value)}
+                                    className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
+                                  />
+                                </div>
+                              </div>
+                              <div>
+                                <label className="block text-zinc-400 mb-1">
+                                  Observação / Estilo
+                                </label>
+                                <input
+                                  type="text"
+                                  maxLength={300}
+                                  value={editingRegNotes}
+                                  onChange={(e) => setEditingRegNotes(e.target.value)}
+                                  className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
+                                />
+                              </div>
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingRegId(null)}
+                                  className="px-3 py-1.5 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={Boolean(busyAction)}
+                                  className="px-4 py-1.5 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm"
+                                >
+                                  Salvar Alterações
+                                </button>
+                              </div>
+                            </form>
+                          )}
 
                           {verified && (
                             <div className="border border-emerald-900/50 bg-emerald-950/15 px-3.5 py-2.5 rounded-sm text-xs flex flex-wrap items-center justify-between gap-3">
@@ -1753,42 +2000,72 @@ export function AdminPage({
                           )}
 
                           {reg.status === 'pending' && (
-                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
-                              <div className="flex flex-wrap items-center gap-2.5">
-                                <label className="text-zinc-400" htmlFor={`grp-${reg.id}`}>
-                                  Colocar no grupo:
-                                </label>
-                                <select
-                                  id={`grp-${reg.id}`}
-                                  value={selectedGroupId}
-                                  onChange={(e) =>
-                                    setRegTargetGroupMap((prev) => ({
-                                      ...prev,
-                                      [reg.id]: e.target.value,
-                                    }))
-                                  }
-                                  className="px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                                >
-                                  <option value="__random__">
-                                    Aleatório (sortear grupo disponível) · Sugerido: {groups.find((g) => g.id === fewestGroup)?.name || fewestGroup.toUpperCase()}
-                                  </option>
-                                  {groups.map((g) => {
-                                    const exampleCount = participants.filter(
-                                      (p) => p.groupId === g.id && p.isDemo,
-                                    ).length;
-                                    const realCount = participants.filter(
-                                      (p) => p.groupId === g.id && !p.isDemo,
-                                    ).length;
-                                    return (
-                                      <option key={g.id} value={g.id}>
-                                        {g.name} ({exampleCount > 0 ? `${exampleCount} exemplo${exampleCount > 1 ? 's' : ''}` : `${realCount} reais`})
-                                      </option>
-                                    );
-                                  })}
-                                </select>
+                            <div className="space-y-3 pt-1 text-xs">
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-zinc-400 mb-1" htmlFor={`grp-${reg.id}`}>
+                                    Colocar no grupo:
+                                  </label>
+                                  <select
+                                    id={`grp-${reg.id}`}
+                                    value={selectedGroupId}
+                                    onChange={(e) =>
+                                      setRegTargetGroupMap((prev) => ({
+                                        ...prev,
+                                        [reg.id]: e.target.value,
+                                      }))
+                                    }
+                                    className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                                  >
+                                    <option value="__random__">
+                                      Aleatório (sortear grupo disponível) · Sugerido:{' '}
+                                      {groups.find((g) => g.id === fewestGroup)?.name ||
+                                        fewestGroup.toUpperCase()}
+                                    </option>
+                                    {groups.map((g) => {
+                                      const exampleCount = participants.filter(
+                                        (p) => p.groupId === g.id && p.isDemo,
+                                      ).length;
+                                      const realCount = participants.filter(
+                                        (p) => p.groupId === g.id && !p.isDemo,
+                                      ).length;
+                                      return (
+                                        <option key={g.id} value={g.id}>
+                                          {g.name} (
+                                          {exampleCount > 0
+                                            ? `${exampleCount} exemplo${exampleCount > 1 ? 's' : ''}`
+                                            : `${realCount} reais`}
+                                          )
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label
+                                    className="block text-zinc-400 mb-1"
+                                    htmlFor={`avatar-${reg.id}`}
+                                  >
+                                    URL da Foto / Rosto (puxa do YouTube ou cole outra URL):
+                                  </label>
+                                  <input
+                                    id={`avatar-${reg.id}`}
+                                    type="url"
+                                    value={effectiveAvatar}
+                                    onChange={(e) =>
+                                      setRegCustomAvatarMap((prev) => ({
+                                        ...prev,
+                                        [reg.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="https://... (opcional)"
+                                    className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                                  />
+                                </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex flex-wrap items-center justify-end gap-2">
                                 <button
                                   type="button"
                                   disabled={Boolean(busyAction)}
@@ -1830,13 +2107,16 @@ export function AdminPage({
                                             channelUrl: reg.channelUrl,
                                           }).catch(() => undefined as unknown as YouTubeLookupResult);
                                         }
+                                        const chosenAvatar =
+                                          (regCustomAvatarMap[reg.id] || '').trim() ||
+                                          lookup?.avatarUrl;
                                         await approveRegistrationToGroup({
                                           reg,
                                           groupId: resolvedGroupId,
                                           participants,
                                           adminEmail: authSession.user?.email || 'admin',
                                           verifiedChannelName: lookup?.channelName,
-                                          verifiedAvatarUrl: lookup?.avatarUrl,
+                                          verifiedAvatarUrl: chosenAvatar,
                                           verifiedChannelUrl: lookup?.channelUrl,
                                         });
                                       },
@@ -1850,6 +2130,60 @@ export function AdminPage({
                               </div>
                             </div>
                           )}
+
+                          {reg.status === 'approved' && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+                              <span className="text-zinc-400">
+                                {linkedParticipant
+                                  ? linkedParticipant.youtubeUrl
+                                    ? `Edit anexada: ${linkedParticipant.editTitle || 'Vídeo configurado ✓'}`
+                                    : 'Sem vídeo da edit anexado ainda.'
+                                  : 'Participante alocado no grupo.'}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {linkedParticipant && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openParticipantEditor(linkedParticipant)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                    <span>Editar Participante / Vídeo & Foto</span>
+                                  </button>
+                                )}
+                                {reg.assignedGroupId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate(`/grupos/${reg.assignedGroupId}`)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+                                  >
+                                    <span>Ver no {assignedGroup?.name || 'Grupo'}</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {reg.status === 'rejected' && (
+                            <div className="flex justify-end pt-1 text-xs">
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction)}
+                                onClick={() =>
+                                  void runAction(
+                                    `reopen-reg-${reg.id}`,
+                                    () => reopenRegistrationAsPending(reg.id),
+                                    `"${reg.name}" movido de volta para Pendentes.`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Mover p/ Pendentes</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -1858,6 +2192,480 @@ export function AdminPage({
               })()}
             </div>
           )}
+
+          {/* TAB 2B-2: DEDICATED PARTNER YOUTUBERS MANAGER */}
+          {activeTab === 'partners' && (() => {
+            const partners = configDraft.partnerYoutubers || [];
+
+            const resolvePartnerChannelInput = async (
+              rawInput: string,
+              overwriteExisting = false,
+            ) => {
+              const trimmed = rawInput.trim();
+              if (!trimmed) return null;
+              setPartnerLookupBusy(true);
+              setPartnerLookupError(null);
+              try {
+                const normalizedInput = trimmed.startsWith('@')
+                  ? `https://www.youtube.com/${trimmed}`
+                  : trimmed;
+                const res = await lookupYouTubeMetadata({ channelUrl: normalizedInput });
+                if (res.channelName && (overwriteExisting || !partnerNameInput.trim())) {
+                  setPartnerNameInput(res.channelName);
+                }
+                if (res.avatarUrl && (overwriteExisting || !partnerAvatarInput.trim())) {
+                  setPartnerAvatarInput(res.avatarUrl);
+                }
+                if (res.channelUrl) {
+                  setPartnerChannelInput(res.channelUrl);
+                  partnerLastLookedUpRef.current = res.channelUrl;
+                }
+                return res;
+              } catch (err) {
+                setPartnerLookupError(
+                  err instanceof Error
+                    ? err.message
+                    : 'Não foi possível reconhecer o canal automaticamente.',
+                );
+                return null;
+              } finally {
+                setPartnerLookupBusy(false);
+              }
+            };
+
+            const resetPartnerForm = () => {
+              setEditingPartnerId(null);
+              setPartnerChannelInput('');
+              setPartnerNameInput('');
+              setPartnerAvatarInput('');
+              setPartnerRoleInput('Parceiro Oficial');
+              setPartnerLookupError(null);
+              partnerLastLookedUpRef.current = '';
+            };
+
+            const startEditPartner = (p: PartnerYouTuber) => {
+              setEditingPartnerId(p.id);
+              setPartnerNameInput(p.name || '');
+              setPartnerChannelInput(p.channelUrl || '');
+              setPartnerAvatarInput(p.avatarUrl || '');
+              setPartnerRoleInput(p.role || 'Parceiro Oficial');
+              setPartnerLookupError(null);
+              partnerLastLookedUpRef.current = p.channelUrl || '';
+            };
+
+            const handleSavePartner = async (e: React.FormEvent) => {
+              e.preventDefault();
+              if (!partnerChannelInput.trim() && !partnerNameInput.trim()) return;
+
+              let finalUrl = partnerChannelInput.trim();
+              if (finalUrl.startsWith('@')) {
+                finalUrl = `https://www.youtube.com/${finalUrl}`;
+              }
+              let finalName = partnerNameInput.trim();
+              let finalAvatar = partnerAvatarInput.trim();
+
+              if (finalUrl && (!finalName || !finalAvatar)) {
+                const looked = await resolvePartnerChannelInput(finalUrl, false);
+                if (looked) {
+                  finalName = finalName || looked.channelName || '';
+                  finalAvatar = finalAvatar || looked.avatarUrl || '';
+                  finalUrl = looked.channelUrl || finalUrl;
+                }
+              }
+
+              const fallbackHandle = partnerChannelInput.trim().replace(/^@/, '');
+              const resolvedName = finalName || fallbackHandle || 'YouTuber Parceiro';
+
+              const partnerPayload: PartnerYouTuber = {
+                id: editingPartnerId || `partner_${Date.now()}`,
+                name: resolvedName,
+                channelUrl: finalUrl,
+                avatarUrl: finalAvatar,
+                role: partnerRoleInput.trim() || 'Parceiro Oficial',
+              };
+
+              const isEditing = Boolean(editingPartnerId);
+              const nextList = isEditing
+                ? partners.map((item) => (item.id === editingPartnerId ? partnerPayload : item))
+                : [...partners, partnerPayload].slice(0, 16);
+
+              const nextConfig: ChampionshipConfig = {
+                ...configDraft,
+                partnerYoutubers: nextList,
+              };
+              setConfigDraft(nextConfig);
+
+              await runAction(
+                isEditing ? `edit-partner-${partnerPayload.id}` : 'add-partner-youtuber',
+                async () => {
+                  if (isPreviewDemo) {
+                    await ensureChampionshipInitialized(false);
+                  }
+                  await saveChampionshipConfig(nextConfig);
+                },
+                isEditing
+                  ? `Parceiro "${partnerPayload.name}" atualizado com sucesso!`
+                  : `YouTuber parceiro "${partnerPayload.name}" adicionado na página inicial e no canto da tela!`,
+              );
+
+              resetPartnerForm();
+            };
+
+            const handleMovePartner = async (index: number, direction: -1 | 1) => {
+              const target = index + direction;
+              if (target < 0 || target >= partners.length) return;
+              const nextList = [...partners];
+              const [moved] = nextList.splice(index, 1);
+              nextList.splice(target, 0, moved);
+              const nextConfig: ChampionshipConfig = {
+                ...configDraft,
+                partnerYoutubers: nextList,
+              };
+              setConfigDraft(nextConfig);
+              await runAction(
+                'reorder-partners',
+                async () => {
+                  if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                  await saveChampionshipConfig(nextConfig);
+                },
+                'Ordem dos YouTubers Parceiros atualizada.',
+              );
+            };
+
+            const handleRemovePartner = async (partnerId: string, partnerName: string) => {
+              const nextList = partners.filter((p) => p.id !== partnerId);
+              const nextConfig: ChampionshipConfig = {
+                ...configDraft,
+                partnerYoutubers: nextList,
+              };
+              setConfigDraft(nextConfig);
+              if (editingPartnerId === partnerId) resetPartnerForm();
+              await runAction(
+                `del-partner-${partnerId}`,
+                async () => {
+                  if (isPreviewDemo) {
+                    await ensureChampionshipInitialized(false);
+                  }
+                  await saveChampionshipConfig(nextConfig);
+                },
+                `Parceiro "${partnerName}" removido da vitrine.`,
+              );
+            };
+
+            return (
+              <div className="space-y-6">
+                <div className="border border-zinc-800/90 bg-[#0b0b0e] p-6 rounded-sm space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+                        <Youtube className="w-4 h-4" />
+                        <span>Vitrine no Topo da Home + Lista no Canto (PC) · Até 16 canais</span>
+                      </div>
+                      <h2 className="font-display text-xl font-bold text-white">
+                        YouTubers Parceiros do Camp
+                      </h2>
+                      <p className="text-xs text-zinc-400 max-w-2xl">
+                        Adicione ou edite canais parceiros que divulgaram o campeonato, definindo o
+                        rosto/foto (automático pelo YouTube ou URL personalizada) e a ordem de
+                        exibição.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:items-end gap-2 shrink-0">
+                      <div className="flex items-center gap-3 text-xs">
+                        <span className="font-mono-tabular text-zinc-400">
+                          {partners.length}/16 parceiros
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigate('/')}
+                          className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 underline underline-offset-4"
+                        >
+                          <span>Ver na Página Inicial</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={Boolean(busyAction)}
+                          checked={configDraft.showPartnersCorner !== false}
+                          onChange={(e) => {
+                            const nextConfig: ChampionshipConfig = {
+                              ...configDraft,
+                              showPartnersCorner: e.target.checked,
+                            };
+                            setConfigDraft(nextConfig);
+                            void runAction(
+                              'toggle-partners-corner',
+                              async () => {
+                                if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                await saveChampionshipConfig(nextConfig);
+                              },
+                              e.target.checked
+                                ? 'Lista fixa de parceiros ativada no canto da tela no computador.'
+                                : 'Lista fixa de parceiros no canto ocultada (vitrine na página inicial mantida).',
+                            );
+                          }}
+                          className="accent-amber-400 w-3.5 h-3.5"
+                        />
+                        <span>Mostrar lista no canto (PC)</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Add / Edit Partner Form with Live Face Preview */}
+                  <form
+                    onSubmit={(e) => void handleSavePartner(e)}
+                    className={`border rounded-sm p-5 space-y-5 ${
+                      editingPartnerId
+                        ? 'border-amber-500/50 bg-[#121216]'
+                        : 'border-zinc-800/80 bg-[#08080a]'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/70 pb-4">
+                      <div className="flex items-center gap-4 min-w-0">
+                        <ParticipantAvatar
+                          name={partnerNameInput || partnerChannelInput || 'Parceiro'}
+                          channelName={partnerNameInput || partnerChannelInput || 'Parceiro'}
+                          avatarUrl={partnerAvatarInput}
+                          sizeClass="w-16 h-16"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-[11px] font-mono-tabular text-amber-400 uppercase">
+                            {editingPartnerId
+                              ? 'Editando Parceiro'
+                              : partnerRoleInput.trim() || 'Novo Parceiro'}
+                          </p>
+                          <p className="font-display text-base font-bold text-white truncate">
+                            {partnerNameInput.trim() || 'Prévia do Rosto / Nome do Parceiro'}
+                          </p>
+                          <p className="text-[11px] text-zinc-400">
+                            {partnerAvatarInput.trim()
+                              ? 'Foto/rosto configurada ✓'
+                              : 'Cole o @ do canal ou uma URL da foto abaixo'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {editingPartnerId && (
+                        <button
+                          type="button"
+                          onClick={resetPartnerForm}
+                          className="px-3 py-1.5 text-xs text-zinc-300 hover:text-white border border-zinc-700 rounded-sm self-start sm:self-center shrink-0"
+                        >
+                          Cancelar Edição
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                      <div>
+                        <label className="block text-zinc-400 mb-1.5">
+                          Link ou @ do canal do YouTube
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={partnerChannelInput}
+                            onChange={(e) => setPartnerChannelInput(e.target.value)}
+                            placeholder="Ex: https://www.youtube.com/@NomeDoCanal ou @Canal"
+                            className="flex-1 min-w-0 px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={partnerLookupBusy || !partnerChannelInput.trim()}
+                            onClick={() => void resolvePartnerChannelInput(partnerChannelInput, true)}
+                            className="px-3.5 py-2.5 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#16161c] text-zinc-100 rounded-sm disabled:opacity-45 shrink-0 whitespace-nowrap"
+                          >
+                            {partnerLookupBusy ? 'Buscando...' : 'Puxar Foto e Nome'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-zinc-400 mb-1.5">
+                          URL da Foto / Rosto (Cara do Parceiro)
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="url"
+                            value={partnerAvatarInput}
+                            onChange={(e) => setPartnerAvatarInput(e.target.value)}
+                            placeholder="Puxada do YouTube ou cole a URL da foto aqui"
+                            className="flex-1 min-w-0 px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                          />
+                          {partnerAvatarInput && (
+                            <button
+                              type="button"
+                              onClick={() => setPartnerAvatarInput('')}
+                              className="px-3 py-2.5 text-xs text-zinc-400 hover:text-white border border-zinc-800 rounded-sm shrink-0"
+                            >
+                              Limpar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-zinc-400 mb-1.5">Nome do Parceiro *</label>
+                        <input
+                          type="text"
+                          maxLength={100}
+                          value={partnerNameInput}
+                          onChange={(e) => setPartnerNameInput(e.target.value)}
+                          placeholder="Ex: JP Edits"
+                          className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-zinc-400 mb-1.5">Cargo / Etiqueta</label>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          value={partnerRoleInput}
+                          onChange={(e) => setPartnerRoleInput(e.target.value)}
+                          placeholder="Parceiro Oficial"
+                          className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                        />
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          {['Parceiro Oficial', 'Divulgação', 'Streamer', 'Apoio'].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setPartnerRoleInput(preset)}
+                              className={`px-2 py-1 text-[11px] rounded-sm border transition-colors ${
+                                partnerRoleInput === preset
+                                  ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                                  : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-zinc-200'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {partnerLookupError && (
+                      <p className="text-xs text-amber-300">{partnerLookupError}</p>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <button
+                        type="submit"
+                        disabled={
+                          Boolean(busyAction) ||
+                          partnerLookupBusy ||
+                          (!editingPartnerId && partners.length >= 16) ||
+                          (!partnerChannelInput.trim() && !partnerNameInput.trim())
+                        }
+                        className="px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap transition-colors"
+                      >
+                        {editingPartnerId ? 'Salvar Alterações do Parceiro' : 'Adicionar Parceiro'}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Saved Partners Cards */}
+                  {partners.length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+                      {partners.map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className={`flex items-center justify-between gap-3 p-4 border rounded-sm text-xs transition-colors ${
+                            editingPartnerId === p.id
+                              ? 'border-amber-400/60 bg-[#141418]'
+                              : 'border-zinc-800/80 bg-[#121216]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <ParticipantAvatar
+                              name={p.name}
+                              channelName={p.name}
+                              avatarUrl={p.avatarUrl}
+                              sizeClass="w-14 h-14"
+                            />
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-[10px] font-mono-tabular text-amber-400 uppercase truncate">
+                                #{idx + 1} · {p.role || 'Parceiro Oficial'}
+                              </p>
+                              <p className="font-display text-sm font-semibold text-white truncate">
+                                {p.name}
+                              </p>
+                              {p.channelUrl ? (
+                                <a
+                                  href={p.channelUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white underline underline-offset-2 truncate max-w-[200px]"
+                                >
+                                  <span className="truncate">{p.channelUrl}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              ) : (
+                                <p className="text-[11px] text-zinc-500">Sem link de canal</p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction) || idx === 0}
+                              onClick={() => void handleMovePartner(idx, -1)}
+                              aria-label={`Subir ${p.name}`}
+                              title="Subir na lista"
+                              className="p-2 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm disabled:opacity-30"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction) || idx === partners.length - 1}
+                              onClick={() => void handleMovePartner(idx, 1)}
+                              aria-label={`Descer ${p.name}`}
+                              title="Descer na lista"
+                              className="p-2 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm disabled:opacity-30"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => startEditPartner(p)}
+                              aria-label={`Editar parceiro ${p.name}`}
+                              title="Editar nome, foto ou canal"
+                              className="inline-flex items-center gap-1 px-2.5 py-2 text-zinc-200 hover:text-white border border-zinc-700 hover:border-zinc-500 rounded-sm"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void handleRemovePartner(p.id, p.name)}
+                              aria-label={`Remover parceiro ${p.name}`}
+                              className="p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm disabled:opacity-40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="border border-dashed border-zinc-800 bg-[#08080a] p-8 rounded-sm text-center text-xs text-zinc-500">
+                      Nenhum YouTuber parceiro adicionado ainda. Preencha acima para divulgar o
+                      rosto e o canal dos parceiros no topo da Página Inicial e no canto do site.
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* TAB 2B-ALT: ANNOUNCEMENTS MANAGER */}
           {activeTab === 'announcements' && (() => {
@@ -2142,291 +2950,31 @@ export function AdminPage({
                   )}
                 </div>
 
-                {/* Partner YouTubers Manager */}
-                {(() => {
-                  const partners = configDraft.partnerYoutubers || [];
-
-                  const resolvePartnerChannelInput = async (rawInput: string) => {
-                    const trimmed = rawInput.trim();
-                    if (!trimmed) return null;
-                    setPartnerLookupBusy(true);
-                    setPartnerLookupError(null);
-                    try {
-                      const normalizedInput = trimmed.startsWith('@')
-                        ? `https://www.youtube.com/${trimmed}`
-                        : trimmed;
-                      const res = await lookupYouTubeMetadata({ channelUrl: normalizedInput });
-                      if (res.channelName && !partnerNameInput.trim()) {
-                        setPartnerNameInput(res.channelName);
-                      }
-                      if (res.avatarUrl) {
-                        setPartnerAvatarInput(res.avatarUrl);
-                      }
-                      if (res.channelUrl) {
-                        setPartnerChannelInput(res.channelUrl);
-                      }
-                      return res;
-                    } catch (err) {
-                      setPartnerLookupError(
-                        err instanceof Error
-                          ? err.message
-                          : 'Não foi possível reconhecer o canal automaticamente.',
-                      );
-                      return null;
-                    } finally {
-                      setPartnerLookupBusy(false);
-                    }
-                  };
-
-                  const handleAddPartner = async (e: React.FormEvent) => {
-                    e.preventDefault();
-                    if (!partnerChannelInput.trim() && !partnerNameInput.trim()) return;
-
-                    let finalUrl = partnerChannelInput.trim();
-                    if (finalUrl.startsWith('@')) {
-                      finalUrl = `https://www.youtube.com/${finalUrl}`;
-                    }
-                    let finalName = partnerNameInput.trim();
-                    let finalAvatar = partnerAvatarInput.trim();
-
-                    if (finalUrl && (!finalName || !finalAvatar)) {
-                      const looked = await resolvePartnerChannelInput(finalUrl);
-                      if (looked) {
-                        finalName = finalName || looked.channelName || '';
-                        finalAvatar = finalAvatar || looked.avatarUrl || '';
-                        finalUrl = looked.channelUrl || finalUrl;
-                      }
-                    }
-
-                    const fallbackHandle = partnerChannelInput.trim().replace(/^@/, '');
-                    const resolvedName = finalName || fallbackHandle || 'YouTuber Parceiro';
-
-                    const newPartner: PartnerYouTuber = {
-                      id: `partner_${Date.now()}`,
-                      name: resolvedName,
-                      channelUrl: finalUrl,
-                      avatarUrl: finalAvatar,
-                      role: partnerRoleInput.trim() || 'Parceiro Oficial',
-                    };
-
-                    const nextList = [...partners, newPartner].slice(0, 16);
-                    const nextConfig: ChampionshipConfig = {
-                      ...configDraft,
-                      partnerYoutubers: nextList,
-                    };
-                    setConfigDraft(nextConfig);
-
-                    await runAction(
-                      'add-partner-youtuber',
-                      async () => {
-                        if (isPreviewDemo) {
-                          await ensureChampionshipInitialized(false);
-                        }
-                        await saveChampionshipConfig(nextConfig);
-                      },
-                      `YouTuber parceiro "${newPartner.name}" adicionado na página inicial! Nenhuma inscrição foi alterada.`,
-                    );
-
-                    setPartnerChannelInput('');
-                    setPartnerNameInput('');
-                    setPartnerAvatarInput('');
-                    setPartnerRoleInput('Parceiro Oficial');
-                    setPartnerLookupError(null);
-                  };
-
-                  const handleRemovePartner = async (partnerId: string, partnerName: string) => {
-                    const nextList = partners.filter((p) => p.id !== partnerId);
-                    const nextConfig: ChampionshipConfig = {
-                      ...configDraft,
-                      partnerYoutubers: nextList,
-                    };
-                    setConfigDraft(nextConfig);
-                    await runAction(
-                      `del-partner-${partnerId}`,
-                      async () => {
-                        if (isPreviewDemo) {
-                          await ensureChampionshipInitialized(false);
-                        }
-                        await saveChampionshipConfig(nextConfig);
-                      },
-                      `Parceiro "${partnerName}" removido da vitrine.`,
-                    );
-                  };
-
-                  return (
-                    <div className="border border-zinc-800/90 bg-[#0b0b0e] p-6 rounded-sm space-y-6">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
-                            <Youtube className="w-4 h-4" />
-                            <span>Vitrine na Página Inicial & Lista no Canto (PC) · Até 16 canais</span>
-                          </div>
-                          <h2 className="font-display text-xl font-bold text-white">
-                            YouTubers Parceiros do Camp
-                          </h2>
-                          <p className="text-xs text-zinc-400 max-w-2xl">
-                            Divulgue criadores e canais parceiros que ajudaram a divulgar o campeonato.
-                            Cole o link ou @ do canal para puxar nome e foto automaticamente.
-                          </p>
-                        </div>
-                        <div className="flex flex-col sm:items-end gap-2 shrink-0">
-                          <span className="font-mono-tabular text-xs text-zinc-400">
-                            {partners.length}/16 parceiros
-                          </span>
-                          <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              disabled={Boolean(busyAction)}
-                              checked={configDraft.showPartnersCorner !== false}
-                              onChange={(e) => {
-                                const nextConfig: ChampionshipConfig = {
-                                  ...configDraft,
-                                  showPartnersCorner: e.target.checked,
-                                };
-                                setConfigDraft(nextConfig);
-                                void runAction(
-                                  'toggle-partners-corner',
-                                  async () => {
-                                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
-                                    await saveChampionshipConfig(nextConfig);
-                                  },
-                                  e.target.checked
-                                    ? 'Lista fixa de parceiros ativada no canto da tela no computador.'
-                                    : 'Lista fixa de parceiros no canto ocultada (vitrine na página inicial mantida).',
-                                );
-                              }}
-                              className="accent-amber-400 w-3.5 h-3.5"
-                            />
-                            <span>Mostrar lista no canto (PC)</span>
-                          </label>
-                        </div>
-                      </div>
-
-                      <form onSubmit={(e) => void handleAddPartner(e)} className="space-y-4">
-                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
-                          <div className="md:col-span-5">
-                            <label className="block text-zinc-400 mb-1.5">
-                              Link ou @ do canal do YouTube *
-                            </label>
-                            <input
-                              type="text"
-                              value={partnerChannelInput}
-                              onChange={(e) => setPartnerChannelInput(e.target.value)}
-                              placeholder="Ex: https://www.youtube.com/@NomeDoCanal ou @Canal"
-                              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                            />
-                          </div>
-
-                          <div className="md:col-span-3">
-                            <label className="block text-zinc-400 mb-1.5">
-                              Nome do canal (automático)
-                            </label>
-                            <input
-                              type="text"
-                              maxLength={100}
-                              value={partnerNameInput}
-                              onChange={(e) => setPartnerNameInput(e.target.value)}
-                              placeholder="Reconhecido ao buscar"
-                              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                            />
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label className="block text-zinc-400 mb-1.5">Cargo / Etiqueta</label>
-                            <input
-                              type="text"
-                              maxLength={80}
-                              value={partnerRoleInput}
-                              onChange={(e) => setPartnerRoleInput(e.target.value)}
-                              placeholder="Parceiro Oficial"
-                              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                            />
-                          </div>
-
-                          <div className="md:col-span-2 flex gap-2">
-                            <button
-                              type="button"
-                              disabled={partnerLookupBusy || !partnerChannelInput.trim()}
-                              onClick={() => void resolvePartnerChannelInput(partnerChannelInput)}
-                              className="px-3 py-2.5 text-xs font-medium border border-zinc-700 hover:border-zinc-500 text-zinc-200 rounded-sm disabled:opacity-45 shrink-0"
-                              title="Buscar nome e foto do canal"
-                            >
-                              {partnerLookupBusy ? '...' : 'Buscar'}
-                            </button>
-                            <button
-                              type="submit"
-                              disabled={
-                                Boolean(busyAction) ||
-                                partnerLookupBusy ||
-                                partners.length >= 16 ||
-                                (!partnerChannelInput.trim() && !partnerNameInput.trim())
-                              }
-                              className="flex-1 px-3 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap"
-                            >
-                              Adicionar
-                            </button>
-                          </div>
-                        </div>
-
-                        {partnerLookupError && (
-                          <p className="text-xs text-amber-300">{partnerLookupError}</p>
-                        )}
-                      </form>
-
-                      {partners.length > 0 ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
-                          {partners.map((p) => (
-                            <div
-                              key={p.id}
-                              className="flex items-center justify-between gap-3 p-3.5 border border-zinc-800/80 bg-[#121216] rounded-sm text-xs"
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <ParticipantAvatar
-                                  name={p.name}
-                                  channelName={p.name}
-                                  avatarUrl={p.avatarUrl}
-                                  sizeClass="w-10 h-10"
-                                />
-                                <div className="min-w-0">
-                                  <p className="text-[10px] font-mono-tabular text-amber-400 uppercase truncate">
-                                    {p.role || 'Parceiro Oficial'}
-                                  </p>
-                                  <p className="font-semibold text-white truncate">{p.name}</p>
-                                  {p.channelUrl && (
-                                    <a
-                                      href={p.channelUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white underline underline-offset-2 truncate"
-                                    >
-                                      <span>Abrir canal</span>
-                                      <ExternalLink className="w-3 h-3" />
-                                    </a>
-                                  )}
-                                </div>
-                              </div>
-
-                              <button
-                                type="button"
-                                disabled={Boolean(busyAction)}
-                                onClick={() => void handleRemovePartner(p.id, p.name)}
-                                aria-label={`Remover parceiro ${p.name}`}
-                                className="p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm shrink-0 disabled:opacity-40"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="border border-dashed border-zinc-800 bg-[#08080a] p-6 rounded-sm text-center text-xs text-zinc-500">
-                          Nenhum YouTuber parceiro adicionado ainda. Quando você adicionar acima, eles
-                          aparecerão automaticamente na página inicial.
-                        </div>
-                      )}
+                {/* Shortcut to Dedicated Parceiros Tab */}
+                <div className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+                      <Youtube className="w-4 h-4" />
+                      <span>
+                        {(configDraft.partnerYoutubers || []).length}/16 parceiros cadastrados
+                      </span>
                     </div>
-                  );
-                })()}
+                    <p className="text-sm font-semibold text-white">
+                      YouTubers Parceiros agora têm uma aba dedicada no menu
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Edite nomes, troque ou puxe a foto/rosto do canal e reordene a lista de
+                      parceiros em um só lugar.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('partners')}
+                    className="px-4 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap shrink-0"
+                  >
+                    Abrir Aba Parceiros →
+                  </button>
+                </div>
               </div>
             );
           })()}

@@ -148,7 +148,14 @@ function AppShell() {
     }
 
     if (cleanPath === '/inscricao') {
-      return <RegistrationPage key="inscricao" config={config} />;
+      return (
+        <RegistrationPage
+          key="inscricao"
+          config={config}
+          groups={groups}
+          participants={participants}
+        />
+      );
     }
 
     if (cleanPath.startsWith('/grupos/')) {
