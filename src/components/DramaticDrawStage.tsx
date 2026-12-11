@@ -119,6 +119,8 @@ export function DramaticDrawStage({
     name: string;
     avatarUrl: string;
     channelHandle: string;
+    channelUrl?: string;
+    youtubeUrl?: string;
   } | null>(null);
   const [lastRevealed, setLastRevealed] = useState<DramaticDrawQueueItem | null>(null);
 
@@ -170,6 +172,8 @@ export function DramaticDrawStage({
           name: candidate.name,
           avatarUrl: candidate.avatarUrl,
           channelHandle: candidate.channelHandle,
+          channelUrl: candidate.reg?.channelUrl || candidate.participant?.channelUrl,
+          youtubeUrl: candidate.participant?.youtubeUrl,
         });
         playDrawSound('tick', muted);
       }, elapsed);
@@ -288,6 +292,8 @@ export function DramaticDrawStage({
                 name={rouletteDisplay?.name || 'CAMP JP'}
                 channelName={rouletteDisplay?.channelHandle}
                 avatarUrl={rouletteDisplay?.avatarUrl}
+                channelUrl={rouletteDisplay?.channelUrl}
+                youtubeUrl={rouletteDisplay?.youtubeUrl}
                 sizeClass="w-24 h-24"
               />
             </motion.div>
@@ -359,6 +365,8 @@ export function DramaticDrawStage({
                         name: last.name,
                         avatarUrl: last.avatarUrl,
                         channelHandle: last.channelHandle,
+                        channelUrl: last.reg?.channelUrl || last.participant?.channelUrl,
+                        youtubeUrl: last.participant?.youtubeUrl,
                       });
                       setLastRevealed(last);
                     }
@@ -448,6 +456,8 @@ export function DramaticDrawStage({
                           name={rev.name}
                           channelName={rev.channelHandle}
                           avatarUrl={rev.avatarUrl}
+                          channelUrl={rev.reg?.channelUrl || rev.participant?.channelUrl}
+                          youtubeUrl={rev.participant?.youtubeUrl}
                           sizeClass="w-6 h-6"
                         />
                         <span className="truncate font-semibold flex-1">{rev.name}</span>

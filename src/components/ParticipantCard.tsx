@@ -58,6 +58,8 @@ export function ParticipantCard({
               name={participant.name}
               channelName={channelTitle}
               avatarUrl={participant.avatarUrl}
+              channelUrl={participant.channelUrl}
+              youtubeUrl={participant.youtubeUrl}
               sizeClass={compact ? 'w-10 h-10' : 'w-11 h-11'}
             />
             <div className="min-w-0 flex-1">

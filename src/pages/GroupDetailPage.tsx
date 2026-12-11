@@ -342,6 +342,8 @@ export function GroupDetailPage({
                           name={participant.name}
                           channelName={channelTitle}
                           avatarUrl={participant.avatarUrl}
+                          channelUrl={participant.channelUrl}
+                          youtubeUrl={participant.youtubeUrl}
                           sizeClass="w-12 h-12"
                         />
                         <div className="min-w-0">

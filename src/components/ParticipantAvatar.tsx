@@ -1,10 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isSafeHttpUrl } from '../config/constants';
+import {
+  getCachedChannelPreview,
+  invalidateCachedChannelPreview,
+  lookupPublicChannelPreview,
+  normalizeYouTubeCacheKey,
+} from '../services/youtubeLookupService';
 
 interface ParticipantAvatarProps {
   name: string;
   channelName?: string;
   avatarUrl?: string;
+  channelUrl?: string;
+  youtubeUrl?: string;
   sizeClass?: string;
 }
 
@@ -19,27 +27,105 @@ export function ParticipantAvatar({
   name,
   channelName,
   avatarUrl = '',
+  channelUrl = '',
+  youtubeUrl = '',
   sizeClass = 'w-11 h-11',
 }: ParticipantAvatarProps) {
-  const [failed, setFailed] = useState(false);
+  const sourceKey = normalizeYouTubeCacheKey(channelUrl, youtubeUrl);
+  const [failedPrimary, setFailedPrimary] = useState(false);
+  const [failedResolved, setFailedResolved] = useState(false);
+  const [resolvedUrl, setResolvedUrl] = useState<string>(() => {
+    if (avatarUrl && isSafeHttpUrl(avatarUrl)) return '';
+    return getCachedChannelPreview(channelUrl, youtubeUrl)?.avatarUrl || '';
+  });
+
+  const attemptedKeyRef = useRef<string>('');
 
   useEffect(() => {
-    setFailed(false);
+    setFailedPrimary(false);
   }, [avatarUrl]);
 
-  const validSrc = avatarUrl && isSafeHttpUrl(avatarUrl) && !failed ? avatarUrl : '';
+  useEffect(() => {
+    setFailedResolved(false);
+    const cached = getCachedChannelPreview(channelUrl, youtubeUrl);
+    setResolvedUrl(cached?.avatarUrl || '');
+    attemptedKeyRef.current = '';
+  }, [sourceKey, channelUrl, youtubeUrl]);
+
+  const validPrimary = avatarUrl && isSafeHttpUrl(avatarUrl) && !failedPrimary ? avatarUrl : '';
+  const validResolved =
+    resolvedUrl && isSafeHttpUrl(resolvedUrl) && !failedResolved ? resolvedUrl : '';
+  const activeSrc = validPrimary || validResolved;
+
+  useEffect(() => {
+    if (activeSrc) return;
+    if (!channelUrl.trim() && !youtubeUrl.trim()) return;
+
+    const cached = getCachedChannelPreview(channelUrl, youtubeUrl);
+    if (cached?.avatarUrl && cached.avatarUrl !== avatarUrl && !failedResolved) {
+      setResolvedUrl(cached.avatarUrl);
+      return;
+    }
+
+    const attemptSignature = `${sourceKey}|${failedPrimary ? 'retry' : 'init'}`;
+    if (attemptedKeyRef.current === attemptSignature) return;
+
+    let cancelled = false;
+    // Slight delay when avatarUrl is empty so App-level batch resolver populates it in 1 call first;
+    // immediate recovery if an existing avatar URL errored out.
+    const delayMs = failedPrimary ? 30 : 280;
+
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      attemptedKeyRef.current = attemptSignature;
+      void lookupPublicChannelPreview(channelUrl, youtubeUrl, {
+        forceRefresh: failedPrimary,
+      })
+        .then((res) => {
+          if (cancelled || !res.avatarUrl) return;
+          if (res.avatarUrl !== avatarUrl) {
+            setFailedResolved(false);
+            setResolvedUrl(res.avatarUrl);
+          }
+        })
+        .catch(() => {
+          // Graceful fallback to initials
+        });
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeSrc, avatarUrl, channelUrl, youtubeUrl, sourceKey, failedPrimary, failedResolved]);
+
   const displayLabel = channelName?.trim() || name;
 
-  if (validSrc) {
+  const handleImageError = () => {
+    if (validPrimary) {
+      setFailedPrimary(true);
+      if (channelUrl || youtubeUrl) {
+        invalidateCachedChannelPreview(channelUrl, youtubeUrl);
+      }
+    } else if (validResolved) {
+      setFailedResolved(true);
+      if (channelUrl || youtubeUrl) {
+        invalidateCachedChannelPreview(channelUrl, youtubeUrl);
+      }
+    }
+  };
+
+  if (activeSrc) {
     return (
       <div
         className={`${sizeClass} shrink-0 overflow-hidden rounded-full border border-zinc-700/80 bg-[#121216]`}
       >
         <img
-          src={validSrc}
+          src={activeSrc}
           alt={`Foto do canal ${displayLabel}`}
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          loading="lazy"
+          onError={handleImageError}
           className="w-full h-full object-cover"
         />
       </div>

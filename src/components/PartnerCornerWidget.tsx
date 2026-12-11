@@ -44,6 +44,7 @@ export function PartnerCornerWidget({ partners, visible }: PartnerCornerWidgetPr
                     name={partner.name}
                     channelName={partner.name}
                     avatarUrl={partner.avatarUrl}
+                    channelUrl={partner.channelUrl}
                     sizeClass="w-9 h-9"
                   />
                   <div className="min-w-0">

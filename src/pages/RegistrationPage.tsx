@@ -270,16 +270,31 @@ export function RegistrationPage({
     [approvedMatch, groups],
   );
 
+  const resolveAvatarBeforeSubmit = async (): Promise<string> => {
+    if (previewMeta.avatarUrl) return previewMeta.avatarUrl;
+    if (!channelPreview.ok || !channelPreview.url) return '';
+    try {
+      const quick = await Promise.race([
+        lookupPublicChannelPreview(channelPreview.url),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 3000)),
+      ]);
+      return quick?.avatarUrl || '';
+    } catch {
+      return '';
+    }
+  };
+
   const handleSubmitCurrent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isRegistrationOpen || submitting) return;
     setErrorMsg(null);
     setSubmitting(true);
     try {
+      const resolvedAvatarUrl = await resolveAvatarBeforeSubmit();
       const saved = await submitRegistration({
         name,
         channelInput,
-        avatarUrl: previewMeta.avatarUrl || '',
+        avatarUrl: resolvedAvatarUrl,
         contactInfo: '',
         notes,
         editionTag: config.edition,
@@ -310,11 +325,12 @@ export function RegistrationPage({
     setAutoClosedBanner(false);
     setSubmitting(true);
     try {
+      const resolvedAvatarUrl = await resolveAvatarBeforeSubmit();
       const effectivePriority = hasCompetedHistory ? false : firstTimePriority;
       const saved = await submitPreRegistration({
         name,
         channelInput,
-        avatarUrl: previewMeta.avatarUrl || '',
+        avatarUrl: resolvedAvatarUrl,
         notes,
         firstTimePriority: effectivePriority,
         editionTag: 'Edição de Ano Novo',
@@ -376,6 +392,7 @@ export function RegistrationPage({
                     name={name || previewMeta.channelName || channelPreview.handle}
                     channelName={previewMeta.channelName || channelPreview.handle}
                     avatarUrl={previewMeta.avatarUrl || ''}
+                    channelUrl={previewMeta.channelUrl || channelPreview.url}
                     sizeClass="w-12 h-12"
                   />
                   <div className="min-w-0 space-y-0.5">
@@ -721,6 +738,7 @@ export function RegistrationPage({
                           name={partner.name}
                           channelName={partner.name}
                           avatarUrl={partner.avatarUrl}
+                          channelUrl={partner.channelUrl}
                           sizeClass="w-8 h-8"
                         />
                         <div className="min-w-0">
@@ -776,6 +794,7 @@ export function RegistrationPage({
                     name={preReceipt.name}
                     channelName={preReceipt.channelHandle}
                     avatarUrl={preReceipt.avatarUrl}
+                    channelUrl={preReceipt.channelUrl}
                     sizeClass="w-14 h-14"
                   />
                   <div className="space-y-1.5">
@@ -987,6 +1006,8 @@ export function RegistrationPage({
                     name={approvedMatch.name}
                     channelName={approvedMatch.channelName}
                     avatarUrl={approvedMatch.avatarUrl}
+                    channelUrl={approvedMatch.channelUrl}
+                    youtubeUrl={approvedMatch.youtubeUrl}
                     sizeClass="w-16 h-16"
                   />
                   <div className="space-y-1">
@@ -1082,6 +1103,7 @@ export function RegistrationPage({
                   name={receipt.name}
                   channelName={receipt.channelHandle}
                   avatarUrl={receipt.avatarUrl}
+                  channelUrl={receipt.channelUrl}
                   sizeClass="w-12 h-12"
                 />
                 <div className="space-y-1.5">
@@ -1246,6 +1268,8 @@ export function RegistrationPage({
                       name={p.name}
                       channelName={p.channelName}
                       avatarUrl={p.avatarUrl}
+                      channelUrl={p.channelUrl}
+                      youtubeUrl={p.youtubeUrl}
                       sizeClass="w-10 h-10"
                     />
                     <div className="min-w-0">

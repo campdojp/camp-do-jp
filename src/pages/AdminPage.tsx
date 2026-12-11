@@ -52,6 +52,7 @@ import {
   addAdminUser,
   advanceWinnerToNextMatchup,
   applyGroupDrawAssignments,
+  batchUpdateParticipantAvatars,
   bulkUpdateAllGroupsSchedule,
   bulkUpdateGroupsVotingStatus,
   bulkUpdateMatchupsScheduleByStage,
@@ -96,7 +97,10 @@ import {
   updatePreRegistrationStatus,
   updateRegistrationDetails,
 } from '../services/registrationService';
-import { lookupYouTubeMetadata } from '../services/youtubeLookupService';
+import {
+  lookupYouTubeMetadata,
+  resolveMissingChannelAvatarsBatch,
+} from '../services/youtubeLookupService';
 import type {
   AdminUser,
   AuthSessionState,
@@ -527,14 +531,20 @@ export function AdminPage({
     );
   }
 
-  const runAction = async (key: string, fn: () => Promise<void>, successMessage: string) => {
+  const runAction = async (
+    key: string,
+    fn: () => Promise<void>,
+    successMessage: string | (() => string),
+  ) => {
     setBusyAction(key);
     setFeedback(null);
     try {
       await fn();
       await onRefreshData();
       await loadAdminRecords();
-      setFeedback({ type: 'success', text: successMessage });
+      const resolvedText =
+        typeof successMessage === 'function' ? successMessage() : successMessage;
+      setFeedback({ type: 'success', text: resolvedText });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -543,6 +553,107 @@ export function AdminPage({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleSyncAllAvatars = async (scope: 'all' | 'partners' = 'all') => {
+    const partnerList = configDraft.partnerYoutubers || [];
+    const targetParticipants =
+      scope === 'partners'
+        ? []
+        : participants.filter(
+            (p) => !p.isDemo && (Boolean(p.channelUrl?.trim()) || Boolean(p.youtubeUrl?.trim())),
+          );
+    const targetPartners = partnerList.filter((partner) => Boolean(partner.channelUrl?.trim()));
+
+    const missingCount =
+      targetParticipants.filter((p) => !p.avatarUrl?.trim()).length +
+      targetPartners.filter((partner) => !partner.avatarUrl?.trim()).length;
+    const forceRefresh = missingCount === 0;
+
+    const batchItems = [
+      ...targetParticipants
+        .filter((p) => forceRefresh || !p.avatarUrl?.trim())
+        .map((p) => ({
+          key: `p:${p.id}`,
+          channelUrl: p.channelUrl,
+          youtubeUrl: p.youtubeUrl,
+        })),
+      ...targetPartners
+        .filter((partner) => forceRefresh || !partner.avatarUrl?.trim())
+        .map((partner) => ({
+          key: `partner:${partner.id}`,
+          channelUrl: partner.channelUrl,
+        })),
+    ];
+
+    if (batchItems.length === 0) {
+      setFeedback({
+        type: 'error',
+        text: 'Nenhum competidor real ou parceiro possui link/arroba de canal configurado para buscar foto.',
+      });
+      return;
+    }
+
+    let updatedParticipantsCount = 0;
+    let updatedPartnersCount = 0;
+
+    await runAction(
+      `sync-avatars-${scope}`,
+      async () => {
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(false);
+        }
+        const resolvedMap = await resolveMissingChannelAvatarsBatch(batchItems, {
+          forceRefresh,
+        });
+
+        const participantUpdates: Array<{
+          id: string;
+          avatarUrl: string;
+          channelName?: string;
+          channelUrl?: string;
+        }> = [];
+        for (const p of targetParticipants) {
+          const hit = resolvedMap[`p:${p.id}`];
+          if (!hit?.avatarUrl) continue;
+          if (hit.avatarUrl !== p.avatarUrl) {
+            participantUpdates.push({
+              id: p.id,
+              avatarUrl: hit.avatarUrl,
+              channelName: !p.channelName?.trim() ? hit.channelName || undefined : undefined,
+              channelUrl: !p.channelUrl?.trim() ? hit.channelUrl || undefined : undefined,
+            });
+          }
+        }
+        if (participantUpdates.length > 0) {
+          updatedParticipantsCount = await batchUpdateParticipantAvatars(participantUpdates);
+        }
+
+        let partnerChanged = false;
+        const nextPartners = partnerList.map((partner) => {
+          const hit = resolvedMap[`partner:${partner.id}`];
+          if (!hit?.avatarUrl || hit.avatarUrl === partner.avatarUrl) return partner;
+          partnerChanged = true;
+          updatedPartnersCount += 1;
+          return {
+            ...partner,
+            avatarUrl: hit.avatarUrl,
+          };
+        });
+        if (partnerChanged) {
+          const nextConfig: ChampionshipConfig = {
+            ...configDraft,
+            partnerYoutubers: nextPartners,
+          };
+          setConfigDraft(nextConfig);
+          await saveChampionshipConfig(nextConfig);
+        }
+      },
+      () =>
+        updatedParticipantsCount + updatedPartnersCount > 0
+          ? `Sincronização concluída: ${updatedParticipantsCount} competidor(es) e ${updatedPartnersCount} parceiro(s) atualizados com foto real do YouTube.`
+          : 'Fotos verificadas — todos os canais consultados já estavam com a foto oficial atualizada.',
+    );
   };
 
   const createEmptyParticipant = (groupId: string, slotOrder: number): Participant => ({
@@ -1505,6 +1616,22 @@ export function AdminPage({
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                   <button
                     type="button"
+                    disabled={isDrawing || Boolean(busyAction)}
+                    onClick={() => void handleSyncAllAvatars('all')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm whitespace-nowrap transition-colors disabled:opacity-45"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${busyAction === 'sync-avatars-all' ? 'animate-spin text-amber-400' : 'text-amber-400'}`}
+                    />
+                    <span>
+                      {busyAction === 'sync-avatars-all'
+                        ? 'Buscando fotos...'
+                        : 'Atualizar Fotos Reais'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     disabled={isDrawing || Boolean(busyAction) || participants.length === 0}
                     onClick={() => triggerFairDrawPreview('real_only', true)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap transition-colors"
@@ -1644,6 +1771,8 @@ export function AdminPage({
                                       name={p.name}
                                       channelName={p.channelName}
                                       avatarUrl={p.avatarUrl}
+                                      channelUrl={p.channelUrl}
+                                      youtubeUrl={p.youtubeUrl}
                                       sizeClass="w-8 h-8"
                                     />
                                     <div className="min-w-0">
@@ -1731,6 +1860,8 @@ export function AdminPage({
                                     name={p.name}
                                     channelName={p.channelName}
                                     avatarUrl={p.avatarUrl}
+                                    channelUrl={p.channelUrl}
+                                    youtubeUrl={p.youtubeUrl}
                                     sizeClass="w-8 h-8"
                                   />
                                   <div className="min-w-0">
@@ -2457,6 +2588,7 @@ export function AdminPage({
                                       name={reg.name}
                                       channelName={verified?.channelName || reg.channelHandle}
                                       avatarUrl={effectiveAvatar}
+                                      channelUrl={reg.channelUrl}
                                       sizeClass="w-12 h-12"
                                     />
                                     <div className="min-w-0 space-y-1">
@@ -3275,6 +3407,7 @@ export function AdminPage({
                                   name={pre.name}
                                   channelName={pre.channelHandle}
                                   avatarUrl={pre.avatarUrl}
+                                  channelUrl={pre.channelUrl}
                                   sizeClass="w-11 h-11"
                                 />
                                 <div className="min-w-0 space-y-1">
@@ -3549,7 +3682,24 @@ export function AdminPage({
                     </div>
 
                     <div className="flex flex-col sm:items-end gap-2 shrink-0">
-                      <div className="flex items-center gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-3 text-xs">
+                        {partners.some((partner) => Boolean(partner.channelUrl?.trim())) && (
+                          <button
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => void handleSyncAllAvatars('partners')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm whitespace-nowrap disabled:opacity-45"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 text-amber-400 ${busyAction === 'sync-avatars-partners' ? 'animate-spin' : ''}`}
+                            />
+                            <span>
+                              {busyAction === 'sync-avatars-partners'
+                                ? 'Atualizando fotos...'
+                                : 'Atualizar Fotos dos Parceiros'}
+                            </span>
+                          </button>
+                        )}
                         <span className="font-mono-tabular text-zinc-400">
                           {partners.length}/16 parceiros
                         </span>
@@ -3607,6 +3757,7 @@ export function AdminPage({
                           name={partnerNameInput || partnerChannelInput || 'Parceiro'}
                           channelName={partnerNameInput || partnerChannelInput || 'Parceiro'}
                           avatarUrl={partnerAvatarInput}
+                          channelUrl={partnerChannelInput}
                           sizeClass="w-16 h-16"
                         />
                         <div className="min-w-0 space-y-1">
@@ -3763,6 +3914,7 @@ export function AdminPage({
                               name={p.name}
                               channelName={p.name}
                               avatarUrl={p.avatarUrl}
+                              channelUrl={p.channelUrl}
                               sizeClass="w-14 h-14"
                             />
                             <div className="min-w-0 space-y-0.5">
@@ -4454,6 +4606,8 @@ export function AdminPage({
                               name={m.name}
                               channelName={m.channelName}
                               avatarUrl={m.avatarUrl}
+                              channelUrl={m.channelUrl}
+                              youtubeUrl={m.youtubeUrl}
                               sizeClass="w-6 h-6"
                             />
                             <span className="truncate flex-1">{m.name}</span>
@@ -4577,6 +4731,8 @@ export function AdminPage({
                                 name={m.name}
                                 channelName={m.channelName}
                                 avatarUrl={m.avatarUrl}
+                                channelUrl={m.channelUrl}
+                                youtubeUrl={m.youtubeUrl}
                                 sizeClass="w-6 h-6"
                               />
                               <span className="font-mono-tabular text-zinc-500">
@@ -6635,6 +6791,8 @@ export function AdminPage({
                     name={editingParticipant.name || editingParticipant.channelName || 'Canal'}
                     channelName={editingParticipant.channelName || undefined}
                     avatarUrl={editingParticipant.avatarUrl}
+                    channelUrl={editingParticipant.channelUrl}
+                    youtubeUrl={editingParticipant.youtubeUrl}
                     sizeClass="w-11 h-11"
                   />
                   <div className="min-w-0 text-xs">

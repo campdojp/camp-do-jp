@@ -359,6 +359,7 @@ export function HomePage({
                       name={partner.name}
                       channelName={partner.name}
                       avatarUrl={partner.avatarUrl}
+                      channelUrl={partner.channelUrl}
                       sizeClass="w-12 h-12"
                     />
                     <div className="min-w-0">
@@ -499,6 +500,8 @@ export function HomePage({
                                 name={member.name}
                                 channelName={channelTitle}
                                 avatarUrl={member.avatarUrl}
+                                channelUrl={member.channelUrl}
+                                youtubeUrl={member.youtubeUrl}
                                 sizeClass="w-8 h-8"
                               />
                               <div className="min-w-0">

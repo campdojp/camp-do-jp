@@ -321,6 +321,8 @@ export function BracketPage({
                       name={row.part.name}
                       channelName={row.part.channelName}
                       avatarUrl={row.part.avatarUrl}
+                      channelUrl={row.part.channelUrl}
+                      youtubeUrl={row.part.youtubeUrl}
                       sizeClass="w-5 h-5"
                     />
                   ) : (
@@ -396,6 +398,8 @@ export function BracketPage({
                   name={participant.name}
                   channelName={channelTitle}
                   avatarUrl={participant.avatarUrl}
+                  channelUrl={participant.channelUrl}
+                  youtubeUrl={participant.youtubeUrl}
                   sizeClass="w-10 h-10"
                 />
                 <div className="min-w-0">

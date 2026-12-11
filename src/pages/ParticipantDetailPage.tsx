@@ -111,6 +111,8 @@ export function ParticipantDetailPage({
               name={participant.name}
               channelName={channelTitle}
               avatarUrl={participant.avatarUrl}
+              channelUrl={participant.channelUrl}
+              youtubeUrl={participant.youtubeUrl}
               sizeClass="w-16 h-16"
             />
             <div className="space-y-1">

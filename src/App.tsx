@@ -21,6 +21,7 @@ import { RegulationPage } from './pages/RegulationPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { subscribeAuthSession } from './services/authService';
 import { fetchChampionshipBundle } from './services/championshipService';
+import { resolveMissingChannelAvatarsBatch } from './services/youtubeLookupService';
 import type {
   AuthSessionState,
   ChampionshipConfig,
@@ -128,6 +129,62 @@ function AppShell() {
       setMatchups(bundle.matchups);
       setParticipants(bundle.participants);
       setPublishedResults(bundle.publishedResults);
+
+      // Background auto-enrichment for participants/partners missing YouTube channel avatar
+      const missingItems: Array<{ key: string; channelUrl?: string; youtubeUrl?: string }> = [];
+      for (const p of bundle.participants) {
+        if (!p.isDemo && !p.avatarUrl?.trim() && (p.channelUrl?.trim() || p.youtubeUrl?.trim())) {
+          missingItems.push({
+            key: `p:${p.id}`,
+            channelUrl: p.channelUrl,
+            youtubeUrl: p.youtubeUrl,
+          });
+        }
+      }
+      for (const partner of bundle.config.partnerYoutubers || []) {
+        if (!partner.avatarUrl?.trim() && partner.channelUrl?.trim()) {
+          missingItems.push({
+            key: `partner:${partner.id}`,
+            channelUrl: partner.channelUrl,
+          });
+        }
+      }
+
+      if (missingItems.length > 0) {
+        void resolveMissingChannelAvatarsBatch(missingItems).then((resolvedMap) => {
+          const hasHits = Object.keys(resolvedMap).length > 0;
+          if (!hasHits) return;
+
+          setParticipants((prev) =>
+            prev.map((p) => {
+              const hit = resolvedMap[`p:${p.id}`];
+              if (!hit?.avatarUrl || p.avatarUrl?.trim()) return p;
+              return {
+                ...p,
+                avatarUrl: hit.avatarUrl,
+                channelName: p.channelName?.trim() || hit.channelName || p.channelName,
+                channelUrl: p.channelUrl?.trim() || hit.channelUrl || p.channelUrl,
+              };
+            }),
+          );
+
+          setConfig((prev) => {
+            const list = prev.partnerYoutubers;
+            if (!list || list.length === 0) return prev;
+            let changed = false;
+            const nextPartners = list.map((partner) => {
+              const hit = resolvedMap[`partner:${partner.id}`];
+              if (!hit?.avatarUrl || partner.avatarUrl?.trim()) return partner;
+              changed = true;
+              return {
+                ...partner,
+                avatarUrl: hit.avatarUrl,
+              };
+            });
+            return changed ? { ...prev, partnerYoutubers: nextPartners } : prev;
+          });
+        });
+      }
     } catch (err) {
       setLoadError(
         err instanceof Error ? err.message : 'Erro ao carregar os dados do campeonato.',

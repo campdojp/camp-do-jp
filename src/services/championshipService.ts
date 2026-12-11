@@ -425,6 +425,44 @@ export async function applyGroupDrawAssignments(
   }
 }
 
+export async function batchUpdateParticipantAvatars(
+  updates: Array<{
+    id: string;
+    avatarUrl: string;
+    channelName?: string;
+    channelUrl?: string;
+  }>,
+): Promise<number> {
+  const cleanUpdates = updates.filter((u) => u.id && cleanOptionalUrl(u.avatarUrl));
+  if (cleanUpdates.length === 0) return 0;
+
+  try {
+    let applied = 0;
+    for (let i = 0; i < cleanUpdates.length; i += 400) {
+      const chunk = cleanUpdates.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const u of chunk) {
+        const patch: Record<string, unknown> = {
+          avatarUrl: cleanOptionalUrl(u.avatarUrl),
+          updatedAt: serverTimestamp(),
+        };
+        if (u.channelName?.trim()) {
+          patch.channelName = u.channelName.trim().slice(0, 100);
+        }
+        if (u.channelUrl && cleanOptionalUrl(u.channelUrl)) {
+          patch.channelUrl = cleanOptionalUrl(u.channelUrl);
+        }
+        batch.update(doc(db, 'participants', u.id), patch);
+        applied += 1;
+      }
+      await batch.commit();
+    }
+    return applied;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'participants/*');
+  }
+}
+
 export async function fetchAllVotesForAdmin(): Promise<VoteRecord[]> {
   try {
     const snap = await getDocs(query(collection(db, 'votes'), limit(5000)));
