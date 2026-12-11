@@ -4,7 +4,7 @@ import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
-import { JpEditsEasterEgg } from './components/JpEditsEasterEgg';
+import { JpEditsEasterEgg, type EasterEggTab } from './components/JpEditsEasterEgg';
 import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
@@ -50,22 +50,57 @@ function AppShell() {
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
 
-  // @JPEdits00 Easter Egg: Secret Clapperboard (5x logo, footer 00:24:00, or typing jp00/jpedits)
+  // @JPEdits00 Easter Eggs: Secret Clapperboard, Konami Code, and 2026 / anonovo celebration
   const [easterEggOpen, setEasterEggOpen] = useState(false);
+  const [easterEggTab, setEasterEggTab] = useState<EasterEggTab>('claquete');
+  const [newYearEggToast, setNewYearEggToast] = useState(false);
 
   useEffect(() => {
     let buffer = '';
+    const konamiSequence = [
+      'ArrowUp',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowLeft',
+      'ArrowRight',
+      'b',
+      'a',
+    ];
+    let konamiIdx = 0;
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
+
+      const keyNormalized = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (keyNormalized === konamiSequence[konamiIdx]) {
+        konamiIdx += 1;
+        if (konamiIdx === konamiSequence.length) {
+          konamiIdx = 0;
+          setEasterEggTab('beatsync');
+          setEasterEggOpen(true);
+        }
+      } else {
+        konamiIdx = keyNormalized === konamiSequence[0] ? 1 : 0;
+      }
+
       if (e.key.length === 1) {
-        buffer = (buffer + e.key.toLowerCase()).slice(-8);
+        buffer = (buffer + e.key.toLowerCase()).slice(-10);
         if (buffer.endsWith('jp00') || buffer.endsWith('jpedits')) {
+          setEasterEggTab('claquete');
           setEasterEggOpen(true);
           buffer = '';
+        } else if (buffer.endsWith('2026') || buffer.endsWith('anonovo')) {
+          buffer = '';
+          document.documentElement.classList.add('newyear-gold-theme');
+          setNewYearEggToast(true);
+          window.setTimeout(() => setNewYearEggToast(false), 6000);
         }
       }
     };
@@ -107,6 +142,12 @@ function AppShell() {
     void refreshData();
   }, [refreshData]);
 
+  // Safety fallback so initial loading screen never hangs indefinitely on slow connections
+  useEffect(() => {
+    const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 6000);
+    return () => window.clearTimeout(safetyTimer);
+  }, []);
+
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
 
   const renderPage = () => {
@@ -119,6 +160,10 @@ function AppShell() {
           matchups={matchups}
           participants={participants}
           isPreviewDemo={isPreviewDemo}
+          onSecretTrigger={() => {
+            setEasterEggTab('claquete');
+            setEasterEggOpen(true);
+          }}
         />
       );
     }
@@ -141,6 +186,7 @@ function AppShell() {
         <BracketPage
           key="chaveamento"
           config={config}
+          groups={groups}
           matchups={matchups}
           participants={participants}
           publishedResults={publishedResults}
@@ -157,6 +203,7 @@ function AppShell() {
           config={config}
           groups={groups}
           participants={participants}
+          onRefreshData={refreshData}
         />
       );
     }
@@ -243,8 +290,32 @@ function AppShell() {
       className="min-h-screen flex flex-col bg-[#050506] studio-backdrop text-zinc-100"
       aria-busy={isBootLoading}
     >
-      <Navbar onSecretTrigger={() => setEasterEggOpen(true)} />
+      <Navbar
+        onSecretTrigger={() => {
+          setEasterEggTab('claquete');
+          setEasterEggOpen(true);
+        }}
+      />
       <main className="flex-1">
+        {newYearEggToast && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
+            <div className="border border-amber-400/60 bg-[#0b0b0e] px-4 py-3 rounded-sm text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3">
+              <span>
+                Modo Especial Ano Novo ativado (@JPEdits00 · Edição 2026)! Quem ainda não
+                participou desta edição tem prioridade na pré-inscrição.
+              </span>
+              {config.preRegistrationOpen && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/inscricao?anonovo=1')}
+                  className="px-3 py-1 bg-amber-400 text-zinc-950 font-semibold rounded-sm whitespace-nowrap"
+                >
+                  Ir para Pré-Inscrição →
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {loadError && (
           <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
             <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-sm text-xs text-red-200 flex items-center justify-between gap-4">
@@ -262,14 +333,29 @@ function AppShell() {
         {cleanPath !== '/admin' && (
           <AnnouncementBanner announcement={config.announcement} />
         )}
-        <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
+        {!isBootLoading ? (
+          <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
+        ) : (
+          <div className="min-h-[60vh]" aria-hidden="true" />
+        )}
       </main>
-      <Footer onSecretTrigger={() => setEasterEggOpen(true)} />
-      <PartnerCornerWidget
-        partners={config.partnerYoutubers}
-        visible={cleanPath !== '/admin' && config.showPartnersCorner !== false}
+      {cleanPath !== '/admin' && cleanPath !== '/' && cleanPath !== '/inscricao' && (
+        <PartnerCornerWidget
+          partners={config.partnerYoutubers}
+          visible={config.showPartnersCorner !== false}
+        />
+      )}
+      <Footer
+        onSecretTrigger={() => {
+          setEasterEggTab('claquete');
+          setEasterEggOpen(true);
+        }}
       />
-      <JpEditsEasterEgg open={easterEggOpen} onClose={() => setEasterEggOpen(false)} />
+      <JpEditsEasterEgg
+        open={easterEggOpen}
+        initialTab={easterEggTab}
+        onClose={() => setEasterEggOpen(false)}
+      />
       <AppLoadingScreen visible={isBootLoading} />
     </div>
   );

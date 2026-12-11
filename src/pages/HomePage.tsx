@@ -1,6 +1,6 @@
 import { ArrowRight, CheckCircle2, ExternalLink, Film, Play, Trophy, Vote, X, Youtube } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { YouTubePlayer } from '../components/YouTubePlayer';
@@ -8,7 +8,14 @@ import { isSafeHttpUrl } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import { fetchVoterReceipt, getDeviceVoterIdSync } from '../services/votingService';
 import type { ChampionshipConfig, Group, Matchup, Participant } from '../types/championship';
-import { getChampionshipStatusLabel, getVotingStatusInfo } from '../utils/votingRules';
+import {
+  getChampionshipStatusLabel,
+  getGroupPublicState,
+  getVotingStatusInfo,
+  isKnockoutStageUnlocked,
+  resolveRegistrationMode,
+  useNowTick,
+} from '../utils/votingRules';
 
 interface HomePageProps {
   config: ChampionshipConfig;
@@ -16,6 +23,7 @@ interface HomePageProps {
   matchups: Matchup[];
   participants: Participant[];
   isPreviewDemo: boolean;
+  onSecretTrigger?: () => void;
 }
 
 export function HomePage({
@@ -24,10 +32,26 @@ export function HomePage({
   matchups,
   participants,
   isPreviewDemo,
+  onSecretTrigger,
 }: HomePageProps) {
   const { navigate } = useRouter();
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [votedGroupIds, setVotedGroupIds] = useState<Record<string, boolean>>({});
+  const chronoClickCountRef = useRef(0);
+  const chronoTimerRef = useRef<number | null>(null);
+
+  const handleChronoHeaderClick = () => {
+    chronoClickCountRef.current += 1;
+    if (chronoTimerRef.current) window.clearTimeout(chronoTimerRef.current);
+    if (chronoClickCountRef.current >= 3) {
+      chronoClickCountRef.current = 0;
+      onSecretTrigger?.();
+      return;
+    }
+    chronoTimerRef.current = window.setTimeout(() => {
+      chronoClickCountRef.current = 0;
+    }, 900);
+  };
 
   useEffect(() => {
     if (!theaterParticipant) return;
@@ -60,15 +84,27 @@ export function HomePage({
     };
   }, [groups, isPreviewDemo]);
 
+  const nowMs = useNowTick(1000);
+
   const countdown = useMemo(
-    () => resolveActiveCountdown(config, groups, matchups),
-    [config, groups, matchups],
+    () => resolveActiveCountdown(config, groups, matchups, nowMs),
+    [config, groups, matchups, nowMs],
   );
 
-  const openGroups = groups.filter(
-    (g) => getVotingStatusInfo(g).effectiveStatus === 'open',
+  const registrationMode = resolveRegistrationMode(config, nowMs);
+  const knockoutUnlocked = isKnockoutStageUnlocked(
+    config,
+    groups,
+    matchups,
+    isPreviewDemo,
+    nowMs,
   );
-  const publishedCount = groups.filter((g) => g.resultsPublished).length;
+  const openGroups = groups.filter(
+    (g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'open',
+  );
+  const publishedCount = groups.filter(
+    (g) => getGroupPublicState(g, isPreviewDemo, nowMs).kind === 'published',
+  ).length;
   const votedCount = Object.values(votedGroupIds).filter(Boolean).length;
   const confirmedEditorsCount = participants.filter((p) => !p.isDemo).length;
   const exampleSlotsCount = participants.filter((p) => p.isDemo).length;
@@ -149,28 +185,38 @@ export function HomePage({
                 <ArrowRight className="w-4 h-4" />
               </button>
 
-              {config.registrationOpen !== false && (
+              {registrationMode === 'open' && (
                 <button
                   type="button"
                   onClick={() => navigate('/inscricao')}
-                  className="px-5 py-3 text-sm font-semibold text-zinc-950 bg-amber-400 hover:bg-amber-300 rounded-sm transition-colors whitespace-nowrap"
+                  className="px-5 py-3 text-sm font-semibold text-zinc-950 bg-amber-400 hover:bg-amber-300 rounded-sm transition-colors whitespace-nowrap shrink-0"
                 >
                   Inscrever meu Canal
+                </button>
+              )}
+
+              {config.preRegistrationOpen && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/inscricao?anonovo=1')}
+                  className="px-5 py-3 text-sm font-semibold text-amber-300 border border-amber-400/60 bg-amber-400/10 hover:bg-amber-400/20 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                >
+                  Pré-Inscrição · Ano Novo
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => navigate('/chaveamento')}
-                className="px-5 py-3 text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm transition-colors whitespace-nowrap"
+                className="px-5 py-3 text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm transition-colors whitespace-nowrap shrink-0"
               >
-                Chaveamento (1º × 2º)
+                {knockoutUnlocked ? 'Chaveamento (1º × 2º)' : 'Chaveamento (Após os Grupos)'}
               </button>
 
               <button
                 type="button"
                 onClick={() => navigate('/regulamento')}
-                className="px-4 py-3 text-sm font-medium text-zinc-300 border border-zinc-800/80 bg-[#0b0b0e] hover:border-amber-400/50 hover:text-amber-300 rounded-sm transition-colors whitespace-nowrap"
+                className="px-4 py-3 text-sm font-medium text-zinc-300 border border-zinc-800/80 bg-[#0b0b0e] hover:border-amber-400/50 hover:text-amber-300 rounded-sm transition-colors whitespace-nowrap shrink-0"
               >
                 Regulamento
               </button>
@@ -182,10 +228,14 @@ export function HomePage({
             <div className="h-full border border-zinc-800/90 bg-[#0b0b0e] rounded-sm p-6 flex flex-col justify-between gap-6">
               <div className="space-y-1.5 border-b border-zinc-800/80 pb-4">
                 <div className="flex items-center justify-between text-[11px] font-mono-tabular text-zinc-500">
-                  <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                  <button
+                    type="button"
+                    onClick={handleChronoHeaderClick}
+                    className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-amber-300 transition-colors cursor-default"
+                  >
                     <Film className="w-3.5 h-3.5 text-amber-400" />
                     <span>CRONÔMETRO OFICIAL</span>
-                  </span>
+                  </button>
                   <span>@JPEdits00</span>
                 </div>
                 <p className="text-xs text-zinc-400">
@@ -358,7 +408,11 @@ export function HomePage({
               onClick={() => navigate('/chaveamento')}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white transition-colors whitespace-nowrap"
             >
-              <span>Ver Chaveamento ({publishedCount}/{groups.length})</span>
+              <span>
+                {publishedCount > 0
+                  ? `Ver Chaveamento (${publishedCount}/${groups.length})`
+                  : 'Ver Chaveamento'}
+              </span>
             </button>
             <button
               type="button"
@@ -373,8 +427,9 @@ export function HomePage({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {groups.map((group, idx) => {
-            const status = getVotingStatusInfo(group);
-            const isOpen = status.effectiveStatus === 'open' && !isPreviewDemo;
+            const pubState = getGroupPublicState(group, isPreviewDemo, nowMs);
+            const isOpen = pubState.kind === 'open';
+            const isPublished = pubState.kind === 'published';
             const hasVoted = Boolean(votedGroupIds[group.id]);
             const groupMembers = participants
               .filter((p) => p.groupId === group.id)
@@ -413,18 +468,16 @@ export function HomePage({
                     ) : (
                       <span
                         className={`text-[11px] font-mono-tabular shrink-0 ${
-                          group.resultsPublished
+                          isPublished
                             ? 'text-amber-400 font-medium'
                             : isOpen
-                              ? 'text-zinc-200 font-medium'
-                              : 'text-zinc-500'
+                              ? 'text-emerald-400 font-medium'
+                              : pubState.kind === 'scheduled'
+                                ? 'text-zinc-300'
+                                : 'text-zinc-500'
                         }`}
                       >
-                        {isPreviewDemo
-                          ? 'Em preparação'
-                          : group.resultsPublished
-                            ? 'Apurado'
-                            : status.label}
+                        {pubState.label}
                       </span>
                     )}
                   </div>
@@ -514,7 +567,10 @@ export function HomePage({
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-zinc-800/80 pb-5">
             <div>
               <p className="text-xs text-zinc-500 mb-1">
-                {publishedCount}/{groups.length} grupos apurados · 1 voto por dispositivo
+                {publishedCount > 0
+                  ? `${publishedCount}/${groups.length} grupos apurados`
+                  : `${openGroups.length}/${groups.length} grupos abertos`}{' '}
+                · Voto secreto (1 por dispositivo)
               </p>
               <h2 className="font-display text-xl font-bold text-white">
                 Fases do Campeonato

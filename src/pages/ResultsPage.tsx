@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { SkeletonGrid } from '../components/SkeletonGrid';
 import { useRouter } from '../context/RouterContext';
 import type { ChampionshipConfig, Group, Matchup, PublishedResult } from '../types/championship';
-import { getKnockoutStageLabel } from '../utils/votingRules';
+import { getGroupPublicState, getKnockoutStageLabel, useNowTick } from '../utils/votingRules';
 
 interface ResultsPageProps {
   config: ChampionshipConfig;
@@ -21,10 +21,11 @@ export function ResultsPage({
   loading,
 }: ResultsPageProps) {
   const { navigate } = useRouter();
+  const nowMs = useNowTick(1000);
 
   const publishedGroups = groups.filter((g) => {
     const res = publishedResults.find((r) => r.groupId === g.id);
-    return g.resultsPublished && Boolean(res?.published);
+    return getGroupPublicState(g, false, nowMs).kind === 'published' && Boolean(res?.published);
   });
 
   const publishedMatchups = matchups.filter((m) => {
@@ -87,7 +88,8 @@ export function ResultsPage({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {groups.map((group) => {
               const result = publishedResults.find((r) => r.groupId === group.id && r.published);
-              const isPublic = group.resultsPublished && Boolean(result);
+              const pubState = getGroupPublicState(group, false, nowMs);
+              const isPublic = pubState.kind === 'published' && Boolean(result);
 
               return (
                 <section

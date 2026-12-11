@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Vote, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Lock, Vote, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
@@ -13,7 +13,7 @@ import {
   type VoterSession,
 } from '../services/votingService';
 import type { ChampionshipConfig, Group, Participant, VoterReceipt } from '../types/championship';
-import { getVotingStatusInfo } from '../utils/votingRules';
+import { getGroupPublicState, getVotingStatusInfo, useNowTick } from '../utils/votingRules';
 
 interface GroupsPageProps {
   config: ChampionshipConfig;
@@ -85,9 +85,23 @@ export function GroupsPage({
     void loadSessionAndReceipts();
   }, [groups, isPreviewDemo]);
 
+  const nowMs = useNowTick(1000);
+
+  const countByStatus = {
+    all: groups.length,
+    open: groups.filter((g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'open').length,
+    scheduled: groups.filter((g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'scheduled')
+      .length,
+    closed: groups.filter((g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'closed').length,
+  };
+
+  const nextUnvotedOpenGroup = groups.find(
+    (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g, nowMs).effectiveStatus === 'open',
+  );
+
   const filteredGroups = groups.filter((g) => {
     if (selectedGroupId !== 'all' && g.id !== selectedGroupId) return false;
-    const status = getVotingStatusInfo(g).effectiveStatus;
+    const status = getVotingStatusInfo(g, nowMs).effectiveStatus;
     if (statusFilter === 'all') return true;
     return status === statusFilter;
   });
@@ -127,7 +141,6 @@ export function GroupsPage({
                     ? groups.find((g) => g.id === selectedGroupId)
                     : undefined;
                 if (selectedGroupObj) {
-                  const nowMs = Date.now();
                   const opensMs = selectedGroupObj.votingOpensAt
                     ? Date.parse(selectedGroupObj.votingOpensAt)
                     : 0;
@@ -156,7 +169,7 @@ export function GroupsPage({
                     );
                   }
                 }
-                const activeTimer = resolveActiveCountdown(config, groups, []);
+                const activeTimer = resolveActiveCountdown(config, groups, [], nowMs);
                 return (
                   <CountdownTimer
                     targetIso={activeTimer.targetIso}
@@ -175,10 +188,10 @@ export function GroupsPage({
             className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm self-start lg:self-auto"
           >
             {[
-              { id: 'all', label: 'Todos' },
-              { id: 'open', label: 'Abertos' },
-              { id: 'scheduled', label: 'Agendados' },
-              { id: 'closed', label: 'Encerrados' },
+              { id: 'all', label: `Todos (${countByStatus.all})` },
+              { id: 'open', label: `Abertos (${countByStatus.open})` },
+              { id: 'scheduled', label: `Agendados (${countByStatus.scheduled})` },
+              { id: 'closed', label: `Encerrados (${countByStatus.closed})` },
             ].map((tab) => {
               const active = statusFilter === tab.id;
               return (
@@ -212,10 +225,27 @@ export function GroupsPage({
                     {votedTotal}/{groups.length} grupos votados ({pct}%)
                   </strong>
                 </span>
-                <span className="text-zinc-500">
-                  1 voto oficial por grupo · Clique para filtrar
+                <span className="inline-flex items-center gap-1.5 text-zinc-500">
+                  <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />
+                  <span>Voto secreto · Resultados só após liberação oficial</span>
                 </span>
               </div>
+              {nextUnvotedOpenGroup && !loadingReceipts && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-zinc-400">
+                    Ainda falta seu voto em{' '}
+                    <strong className="text-zinc-200">{nextUnvotedOpenGroup.name}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGroupId(nextUnvotedOpenGroup.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/40 rounded-sm transition-colors whitespace-nowrap"
+                  >
+                    <span>Ir para {nextUnvotedOpenGroup.name}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
               <div className="h-1 w-full bg-zinc-900 rounded-sm overflow-hidden">
                 <div
                   style={{ width: `${pct}%` }}
@@ -238,7 +268,7 @@ export function GroupsPage({
                 {groups.map((g) => {
                   const active = selectedGroupId === g.id;
                   const hasVoted = Boolean(receiptsByGroup[g.id]);
-                  const gStatus = getVotingStatusInfo(g);
+                  const gStatus = getVotingStatusInfo(g, nowMs);
                   const realCount = participants.filter((p) => p.groupId === g.id && !p.isDemo).length;
                   const totalCount = participants.filter((p) => p.groupId === g.id).length;
                   return (
@@ -293,7 +323,7 @@ export function GroupsPage({
 
       {justVotedBanner && (() => {
         const nextPendingGroup = groups.find(
-          (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g).effectiveStatus === 'open',
+          (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g, nowMs).effectiveStatus === 'open',
         );
         return (
           <div className="border border-amber-500/50 bg-[#0b0b0e] px-5 py-4 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-100">
@@ -351,8 +381,8 @@ export function GroupsPage({
       ) : (
         <div className="space-y-14">
           {filteredGroups.map((group) => {
-            const statusInfo = getVotingStatusInfo(group);
-            const votingOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
+            const pubState = getGroupPublicState(group, isPreviewDemo, nowMs);
+            const votingOpen = pubState.kind === 'open';
             const receipt = receiptsByGroup[group.id] || null;
             const groupParticipants = participants
               .filter((p) => p.groupId === group.id)
@@ -381,18 +411,26 @@ export function GroupsPage({
                       </span>
                       <span
                         className={`text-xs ${
-                          votingOpen ? 'text-zinc-100 font-medium' : 'text-zinc-500'
+                          votingOpen
+                            ? 'text-emerald-400 font-medium'
+                            : pubState.kind === 'published'
+                              ? 'text-amber-400 font-medium'
+                              : pubState.kind === 'scheduled'
+                                ? 'text-zinc-300'
+                                : 'text-zinc-500'
                         }`}
                       >
-                        {isPreviewDemo ? 'Aguardando ativação' : statusInfo.label}
+                        {pubState.label}
                       </span>
                     </div>
                     <p className="text-xs text-zinc-400">
                       {votedEditor
-                        ? `Seu voto neste grupo foi registrado para ${votedEditor.name}.`
+                        ? `Seu voto secreto neste grupo foi registrado para ${votedEditor.name}.`
                         : votingOpen
-                          ? 'Escolha 1 participante abaixo para registrar o voto do seu dispositivo.'
-                          : `${groupParticipants.length} participantes`}
+                          ? 'Assista às edições e escolha 1 participante para votar · Contagem oculta até liberação.'
+                          : pubState.kind === 'scheduled'
+                            ? `${pubState.detail} · Você já pode assistir às edições`
+                            : `${groupParticipants.length} participantes · ${pubState.detail}`}
                     </p>
                   </div>
 
@@ -441,7 +479,9 @@ export function GroupsPage({
                                   {isPreviewDemo
                                     ? 'Ativar no Admin'
                                     : !votingOpen
-                                      ? 'Fechado'
+                                      ? pubState.kind === 'scheduled'
+                                        ? 'Abre em breve'
+                                        : 'Encerrado'
                                       : receipt && !group.allowVoteChange
                                         ? 'Já votou'
                                         : receipt && group.allowVoteChange

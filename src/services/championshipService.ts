@@ -29,6 +29,7 @@ import type {
   Matchup,
   Participant,
   PublishedResult,
+  RegistrationMode,
   StandingEntry,
   VoteRecord,
   VotingStatus,
@@ -146,30 +147,90 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
 }
 
 export async function saveChampionshipConfig(config: ChampionshipConfig): Promise<void> {
+  const reg = config.regulation || DEFAULT_CHAMPIONSHIP_CONFIG.regulation;
+  const registrationStatus: RegistrationMode =
+    config.registrationStatus === 'open' ||
+    config.registrationStatus === 'paused' ||
+    config.registrationStatus === 'finished'
+      ? config.registrationStatus
+      : config.registrationOpen === false
+        ? 'paused'
+        : 'open';
+
+  const rawOpensAt = (config.registrationOpensAt || '').trim().slice(0, 40);
+  const parsedOpensMs = parseIsoMs(rawOpensAt);
+  // If admin explicitly set paused/finished and the scheduled timestamp is already in the past,
+  // clear the stale schedule so finalizing/pausing always sticks immediately.
+  const keepSchedule =
+    parsedOpensMs > 0 && (registrationStatus === 'open' || parsedOpensMs > Date.now());
+  const registrationOpensAt = keepSchedule ? rawOpensAt : '';
+  const registrationOpensAtMs = keepSchedule ? parsedOpensMs : 0;
+
+  const preRegistrationLimit = Math.max(
+    0,
+    Math.min(5000, Math.floor(Number(config.preRegistrationLimit) || 0)),
+  );
+  const preRegistrationCount = Math.max(
+    0,
+    Math.min(10000, Math.floor(Number(config.preRegistrationCount) || 0)),
+  );
+  const preRegistrationOpen =
+    preRegistrationLimit > 0 && preRegistrationCount >= preRegistrationLimit
+      ? false
+      : Boolean(config.preRegistrationOpen);
+
+  const safeStatus =
+    config.status === 'draft' ||
+    config.status === 'open' ||
+    config.status === 'evaluating' ||
+    config.status === 'finished'
+      ? config.status
+      : 'open';
+
   const payload = {
-    title: config.title.trim().slice(0, 80) || 'CAMP JP',
-    organizer: config.organizer.trim().slice(0, 80) || 'JP Edits',
-    edition: config.edition.trim().slice(0, 80) || 'Temporada Oficial',
+    title: (config.title || '').trim().slice(0, 80) || 'CAMP JP',
+    organizer: (config.organizer || '').trim().slice(0, 80) || 'JP Edits (@JPEdits00)',
+    edition: (config.edition || '').trim().slice(0, 80) || 'Temporada Oficial',
     description:
-      config.description.trim().slice(0, 1000) ||
+      (config.description || '').trim().slice(0, 1000) ||
       'Campeonato oficial de edição de vídeos CAMP JP.',
-    status: config.status,
-    totalGroups: Number(config.totalGroups) || 8,
-    totalParticipants: Number(config.totalParticipants) || 32,
+    status: safeStatus,
+    totalGroups: Math.max(1, Math.min(32, Math.floor(Number(config.totalGroups) || 8))),
+    totalParticipants: Math.max(
+      0,
+      Math.min(256, Math.floor(Number(config.totalParticipants) || 32)),
+    ),
     regulation: {
-      generalRules: config.regulation.generalRules.slice(0, 5000),
-      participationRules: config.regulation.participationRules.slice(0, 5000),
-      evaluationCriteria: config.regulation.evaluationCriteria.slice(0, 5000),
-      groupFormat: config.regulation.groupFormat.slice(0, 5000),
-      votingFormat: config.regulation.votingFormat.slice(0, 5000),
-      tiebreakers: config.regulation.tiebreakers.slice(0, 5000),
-      schedule: config.regulation.schedule.slice(0, 5000),
-      disqualificationRules: config.regulation.disqualificationRules.slice(0, 5000),
+      generalRules: (reg.generalRules || '').slice(0, 5000),
+      participationRules: (reg.participationRules || '').slice(0, 5000),
+      evaluationCriteria: (reg.evaluationCriteria || '').slice(0, 5000),
+      groupFormat: (reg.groupFormat || '').slice(0, 5000),
+      votingFormat: (reg.votingFormat || '').slice(0, 5000),
+      tiebreakers: (reg.tiebreakers || '').slice(0, 5000),
+      schedule: (reg.schedule || '').slice(0, 5000),
+      disqualificationRules: (reg.disqualificationRules || '').slice(0, 5000),
     },
-    stageHistory: config.stageHistory.slice(0, 20),
+    stageHistory: Array.isArray(config.stageHistory) ? config.stageHistory.slice(0, 20) : [],
     countdownEndsAt: (config.countdownEndsAt || '').trim().slice(0, 40),
     countdownLabel: (config.countdownLabel || '').trim().slice(0, 80),
-    registrationOpen: config.registrationOpen !== false,
+    registrationStatus,
+    registrationOpen: registrationStatus === 'open',
+    registrationOpensAt,
+    registrationOpensAtMs,
+    preRegistrationOpen,
+    preRegistrationLimit,
+    preRegistrationCount,
+    preRegistrationTitle:
+      (config.preRegistrationTitle || 'Pré-Inscrição · Edição de Ano Novo')
+        .trim()
+        .slice(0, 100) || 'Pré-Inscrição · Edição de Ano Novo',
+    preRegistrationDescription: (
+      config.preRegistrationDescription ||
+      'Garanta sua vaga antecipada na Edição de Ano Novo do CAMP JP. Editores que ainda não competiram nesta edição recebem prioridade na lista!'
+    )
+      .trim()
+      .slice(0, 400),
+    knockoutUnlocked: Boolean(config.knockoutUnlocked),
     ...(config.announcement
       ? {
           announcement: {
@@ -189,7 +250,9 @@ export async function saveChampionshipConfig(config: ChampionshipConfig): Promis
             .slice(0, 16)
             .filter((p) => p && typeof p.name === 'string' && p.name.trim().length > 0)
             .map((p, idx) => ({
-              id: (p.id || `partner_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `partner_${idx + 1}`,
+              id:
+                (p.id || `partner_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) ||
+                `partner_${idx + 1}`,
               name: p.name.trim().slice(0, 100),
               channelUrl: cleanOptionalUrl(p.channelUrl),
               avatarUrl: cleanOptionalUrl(p.avatarUrl),
@@ -612,6 +675,13 @@ export async function bulkUpdateGroupsVotingStatus(
         votingClosesAt: nextClosesAt.slice(0, 40),
         votingOpensAtMs: parseIsoMs(nextOpensAt),
         votingClosesAtMs: parseIsoMs(nextClosesAt),
+        resultsPublished: false,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (votingStatus === 'scheduled') {
+      batch.update(doc(db, 'groups', g.id), {
+        votingStatus: 'scheduled',
+        resultsPublished: false,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -643,6 +713,7 @@ export async function bulkUpdateAllGroupsSchedule(
   const cleanClosesAt = (schedule.votingClosesAt || '').slice(0, 40);
   const opensAtMs = parseIsoMs(cleanOpensAt);
   const closesAtMs = parseIsoMs(cleanClosesAt);
+  const clearPublished = schedule.votingStatus === 'open' || schedule.votingStatus === 'scheduled';
   for (const g of groups) {
     batch.update(doc(db, 'groups', g.id), {
       votingStatus: schedule.votingStatus,
@@ -651,6 +722,7 @@ export async function bulkUpdateAllGroupsSchedule(
       votingOpensAtMs: opensAtMs,
       votingClosesAtMs: closesAtMs,
       allowVoteChange: Boolean(schedule.allowVoteChange),
+      ...(clearPublished ? { resultsPublished: false } : {}),
       updatedAt: serverTimestamp(),
     });
   }
@@ -658,6 +730,36 @@ export async function bulkUpdateAllGroupsSchedule(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'groups/*');
+  }
+}
+
+export async function unpublishAllGroupResults(
+  groups: Group[],
+  participants: Participant[],
+): Promise<void> {
+  if (groups.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const g of groups) {
+      if (g.resultsPublished) {
+        batch.update(doc(db, 'groups', g.id), {
+          resultsPublished: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.delete(doc(db, 'publishedResults', g.id));
+    }
+    for (const p of participants) {
+      if (p.qualified) {
+        batch.update(doc(db, 'participants', p.id), {
+          qualified: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'publishedResults/*');
   }
 }
 

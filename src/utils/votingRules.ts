@@ -1,9 +1,94 @@
+import { useEffect, useState } from 'react';
 import type {
+  ChampionshipConfig,
   ChampionshipStatus,
   ContestTarget,
+  Group,
   KnockoutStage,
+  Matchup,
+  RegistrationMode,
   VotingStatus,
 } from '../types/championship';
+
+export function useNowTick(intervalMs = 1000): number {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [intervalMs]);
+  return nowMs;
+}
+
+export function resolveRegistrationMode(
+  config: Pick<
+    ChampionshipConfig,
+    'registrationOpen' | 'registrationStatus' | 'registrationOpensAt' | 'registrationOpensAtMs' | 'status'
+  >,
+  nowMs: number = Date.now(),
+): RegistrationMode {
+  const scheduledMs =
+    typeof config.registrationOpensAtMs === 'number' && config.registrationOpensAtMs > 0
+      ? config.registrationOpensAtMs
+      : config.registrationOpensAt
+        ? Date.parse(config.registrationOpensAt)
+        : 0;
+  if (Number.isFinite(scheduledMs) && scheduledMs > 0 && nowMs >= scheduledMs) {
+    return 'open';
+  }
+  if (
+    config.registrationStatus === 'open' ||
+    config.registrationStatus === 'paused' ||
+    config.registrationStatus === 'finished'
+  ) {
+    return config.registrationStatus;
+  }
+  if (config.registrationOpen === false) {
+    return config.status === 'finished' ? 'finished' : 'paused';
+  }
+  return 'open';
+}
+
+export function resolvePreRegistrationSlots(
+  config: Pick<ChampionshipConfig, 'preRegistrationOpen' | 'preRegistrationLimit' | 'preRegistrationCount'>,
+): {
+  open: boolean;
+  limit: number;
+  count: number;
+  remaining: number | null;
+  isFull: boolean;
+  percentUsed: number;
+} {
+  const limit = Math.max(0, Number(config.preRegistrationLimit) || 0);
+  const count = Math.max(0, Number(config.preRegistrationCount) || 0);
+  const isFull = limit > 0 && count >= limit;
+  const remaining = limit > 0 ? Math.max(0, limit - count) : null;
+  const open = Boolean(config.preRegistrationOpen) && !isFull;
+  const percentUsed = limit > 0 ? Math.min(100, Math.round((count / limit) * 100)) : 0;
+  return { open, limit, count, remaining, isFull, percentUsed };
+}
+
+export function isKnockoutStageUnlocked(
+  config: Pick<ChampionshipConfig, 'knockoutUnlocked' | 'status'>,
+  groups: Array<Pick<Group, 'votingStatus' | 'votingOpensAt' | 'votingClosesAt' | 'resultsPublished'>>,
+  matchups: Array<Pick<Matchup, 'votingStatus' | 'votingOpensAt' | 'votingClosesAt' | 'resultsPublished' | 'winnerId'>>,
+  isPreviewDemo: boolean,
+  nowMs: number = Date.now(),
+): boolean {
+  if (isPreviewDemo) return false;
+  if (config.knockoutUnlocked) return true;
+  const allGroupsFinishedAndPublished =
+    groups.length > 0 &&
+    groups.every((g) => getGroupPublicState(g, false, nowMs).kind === 'published');
+  if (allGroupsFinishedAndPublished) return true;
+  return matchups.some(
+    (m) =>
+      Boolean(m.resultsPublished) ||
+      Boolean(m.winnerId) ||
+      getVotingStatusInfo(m, nowMs).effectiveStatus === 'open',
+  );
+}
 
 export function getChampionshipStatusLabel(status: ChampionshipStatus): string {
   switch (status) {
@@ -68,7 +153,7 @@ export function getVotingStatusInfo(
       }
       return { effectiveStatus: 'open', label: 'Votação aberta' };
     }
-    return { effectiveStatus: 'scheduled', label: 'Fechado até o dia' };
+    return { effectiveStatus: 'scheduled', label: 'Abertura em breve' };
   }
 
   // Contest status is 'open' — also verify optional start/end bounds
@@ -89,6 +174,71 @@ export function getVotingStatusInfo(
   }
 
   return { effectiveStatus: 'open', label: 'Votação aberta' };
+}
+
+export type GroupPublicStateKind =
+  | 'preview'
+  | 'scheduled'
+  | 'open'
+  | 'awaiting_results'
+  | 'published';
+
+export function getGroupPublicState(
+  group: Pick<Group, 'votingStatus' | 'votingOpensAt' | 'votingClosesAt' | 'resultsPublished'>,
+  isPreviewDemo: boolean,
+  nowMs: number = Date.now(),
+): {
+  kind: GroupPublicStateKind;
+  effectiveStatus: VotingStatus;
+  label: string;
+  detail: string;
+} {
+  const status = getVotingStatusInfo(group, nowMs);
+
+  if (isPreviewDemo) {
+    return {
+      kind: 'preview',
+      effectiveStatus: status.effectiveStatus,
+      label: 'Prévia',
+      detail: 'Aguardando inicialização oficial da edição',
+    };
+  }
+
+  if (status.effectiveStatus === 'scheduled') {
+    return {
+      kind: 'scheduled',
+      effectiveStatus: 'scheduled',
+      label: status.label,
+      detail: status.reason || 'Abertura programada pela organização',
+    };
+  }
+
+  if (status.effectiveStatus === 'open') {
+    return {
+      kind: 'open',
+      effectiveStatus: 'open',
+      label: 'Votação aberta',
+      detail: group.votingClosesAt
+        ? `Encerra ${formatDateTimeBR(group.votingClosesAt)}`
+        : 'Voto secreto · 1 por dispositivo',
+    };
+  }
+
+  if (group.resultsPublished) {
+    return {
+      kind: 'published',
+      effectiveStatus: 'closed',
+      label: 'Resultado liberado',
+      detail: 'Classificação oficial publicada pelo organizador',
+    };
+  }
+
+  return {
+    kind: 'awaiting_results',
+    effectiveStatus: 'closed',
+    label: 'Em apuração',
+    detail: 'Votação encerrada · Aguardando liberação do organizador',
+  };
 }
 
 export function formatDateTimeBR(iso: string): string {

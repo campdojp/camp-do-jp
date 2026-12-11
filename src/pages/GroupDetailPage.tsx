@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   ExternalLink,
   Lock,
@@ -29,7 +30,12 @@ import type {
   PublishedResult,
   VoterReceipt,
 } from '../types/championship';
-import { formatDateTimeBR, getVotingStatusInfo } from '../utils/votingRules';
+import {
+  formatDateTimeBR,
+  getGroupPublicState,
+  getVotingStatusInfo,
+  useNowTick,
+} from '../utils/votingRules';
 
 interface GroupDetailPageProps {
   groupId: string;
@@ -49,6 +55,7 @@ export function GroupDetailPage({
   isPreviewDemo,
 }: GroupDetailPageProps) {
   const { navigate } = useRouter();
+  const nowMs = useNowTick(1000);
   const group = groups.find((g) => g.id.toLowerCase() === groupId.toLowerCase());
 
   const [voterSession, setVoterSession] = useState<VoterSession | null>(null);
@@ -122,9 +129,17 @@ export function GroupDetailPage({
     .filter((p) => p.groupId === group.id)
     .sort((a, b) => a.slotOrder - b.slotOrder);
 
-  const statusInfo = getVotingStatusInfo(group);
+  const statusInfo = getVotingStatusInfo(group, nowMs);
+  const pubState = getGroupPublicState(group, isPreviewDemo, nowMs);
   const votingOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
-  const publishedResult = publishedResults.find((r) => r.groupId === group.id && r.published);
+  const rawPublishedResult = publishedResults.find((r) => r.groupId === group.id && r.published);
+  const publishedResult = pubState.kind === 'published' ? rawPublishedResult : undefined;
+  const currentGroupIndex = groups.findIndex((g) => g.id === group.id);
+  const prevGroup = currentGroupIndex > 0 ? groups[currentGroupIndex - 1] : null;
+  const nextGroup =
+    currentGroupIndex >= 0 && currentGroupIndex < groups.length - 1
+      ? groups[currentGroupIndex + 1]
+      : null;
 
   const votedParticipant = receipt
     ? groupParticipants.find((p) => p.id === receipt.participantId)
@@ -199,7 +214,6 @@ export function GroupDetailPage({
           <div className="space-y-2.5 self-start lg:self-end">
             <div className="flex justify-start lg:justify-end">
               {(() => {
-                const nowMs = Date.now();
                 const opensMs = group.votingOpensAt ? Date.parse(group.votingOpensAt) : 0;
                 if (group.votingStatus !== 'closed' && !Number.isNaN(opensMs) && opensMs > nowMs) {
                   return (
@@ -221,7 +235,7 @@ export function GroupDetailPage({
                     />
                   );
                 }
-                const activeTimer = resolveActiveCountdown(config, groups, []);
+                const activeTimer = resolveActiveCountdown(config, groups, [], nowMs);
                 return (
                   <CountdownTimer
                     targetIso={activeTimer.targetIso}
@@ -497,15 +511,46 @@ export function GroupDetailPage({
           </div>
         ) : (
           <div className="py-6 text-center space-y-1.5">
-            <p className="text-sm text-zinc-300">
-              Os números deste grupo permanecem ocultos.
+            <p className="text-sm text-zinc-200 font-medium">
+              {pubState.kind === 'open'
+                ? 'Voto secreto em andamento — os números não aparecem ao vivo.'
+                : pubState.kind === 'scheduled'
+                  ? 'Votação ainda não iniciada neste grupo.'
+                  : 'Votação encerrada — aguardando liberação do organizador.'}
             </p>
             <p className="text-xs text-zinc-500">
-              A classificação será exibida aqui após a publicação oficial no painel administrativo.
+              A apuração fica visível apenas para o organizador até o momento da publicação oficial no painel administrativo.
             </p>
           </div>
         )}
       </section>
+
+      {(prevGroup || nextGroup) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          {prevGroup ? (
+            <button
+              type="button"
+              onClick={() => navigate(`/grupos/${prevGroup.id}`)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-zinc-300 hover:text-white border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{prevGroup.name}</span>
+            </button>
+          ) : (
+            <span />
+          )}
+          {nextGroup && (
+            <button
+              type="button"
+              onClick={() => navigate(`/grupos/${nextGroup.id}`)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-zinc-200 hover:text-white border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm transition-colors"
+            >
+              <span>Próximo: {nextGroup.name}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Theater Modal */}
       {theaterParticipant && (

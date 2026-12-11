@@ -47,6 +47,29 @@
   text-wrap: balance;
 }
 
+html.studio-grid-overlay body::after {
+  content: 'REC · 24FPS · 16:9 SAFE FRAME · @JPEdits00';
+  position: fixed;
+  bottom: 12px;
+  left: 16px;
+  z-index: 40;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: rgba(251, 191, 36, 0.72);
+  background: rgba(5, 5, 6, 0.78);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  padding: 4px 8px;
+  border-radius: 2px;
+}
+
+html.newyear-gold-theme .studio-backdrop {
+  background-image:
+    radial-gradient(ellipse 85% 50% at 50% -8%, rgba(251, 191, 36, 0.16), transparent 72%),
+    radial-gradient(ellipse 55% 40% at 88% 0%, rgba(245, 158, 11, 0.12), transparent 70%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

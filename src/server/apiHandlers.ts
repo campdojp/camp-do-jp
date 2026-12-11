@@ -527,6 +527,361 @@ export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
   }
 }
 
+function decodeHtmlAndJsonEscapes(str: string): string {
+  return str
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\\//g, '/')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+function normalizeYouTubeAvatarUrl(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  let cleaned = decodeHtmlAndJsonEscapes(raw).trim();
+  if (cleaned.startsWith('//')) {
+    cleaned = `https:${cleaned}`;
+  }
+  try {
+    const u = new URL(cleaned);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    if (u.protocol === 'http:') u.protocol = 'https:';
+    const host = u.hostname.toLowerCase();
+    // Normalize yt3 profile avatars to crisp 400x400 under 500 chars
+    if (host.includes('yt3.googleusercontent.com') || host.includes('yt3.ggpht.com')) {
+      const normalized = u.toString().replace(/=s\d+[^"'&\s]*/i, '=s400-c-k-c0x00ffffff-no-rj');
+      if (normalized.length <= 490) return normalized;
+    }
+    const finalStr = u.toString();
+    return finalStr.length <= 490 ? finalStr : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseSafeYouTubeInputUrl(raw: unknown): URL | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let candidate = raw.trim();
+  if (candidate.startsWith('@') && /^@[a-zA-Z0-9_.-]{2,60}$/.test(candidate)) {
+    candidate = `https://www.youtube.com/${candidate}`;
+  } else if (/^(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const allowedHosts = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']);
+    if (!allowedHosts.has(host)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function extractYouTubeVideoId(urlObj: URL): string | null {
+  const host = urlObj.hostname.toLowerCase();
+  if (host === 'youtu.be') {
+    const id = urlObj.pathname.slice(1).split('/')[0];
+    return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+  }
+  if (urlObj.pathname === '/watch') {
+    const v = urlObj.searchParams.get('v');
+    return v && /^[a-zA-Z0-9_-]{11}$/.test(v) ? v : null;
+  }
+  const match = urlObj.pathname.match(/^\/(embed|shorts|live)\/([a-zA-Z0-9_-]{11})/);
+  return match ? match[2] : null;
+}
+
+function extractMetaTag(html: string, key: string): string | null {
+  const p1 = new RegExp(`<meta[^>]+(?:property|name)=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i');
+  const p2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${key}["']`, 'i');
+  return html.match(p1)?.[1] || html.match(p2)?.[1] || null;
+}
+
+function extractChannelFromHtml(html: string): {
+  channelName: string | null;
+  avatarUrl: string | null;
+  channelId: string | null;
+  canonicalUrl: string | null;
+} {
+  const ogTitle = extractMetaTag(html, 'og:title');
+  const metadataTitle = html.match(/"channelMetadataRenderer"\s*:\s*\{[^}]*?"title"\s*:\s*"([^"]+)"/)?.[1];
+  const channelNameRaw = metadataTitle || ogTitle;
+  const channelName = channelNameRaw
+    ? decodeHtmlAndJsonEscapes(channelNameRaw).replace(/\s*-\s*YouTube$/i, '').trim()
+    : null;
+
+  const channelId =
+    html.match(/"externalId"\s*:\s*"(UC[a-zA-Z0-9_-]{20,})"/)?.[1] ||
+    html.match(/<meta[^>]+itemprop=["']channelId["'][^>]+content=["'](UC[a-zA-Z0-9_-]{20,})["']/i)?.[1] ||
+    null;
+
+  const canonicalRaw =
+    html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1] ||
+    html.match(/"vanityChannelUrl"\s*:\s*"([^"]+)"/)?.[1] ||
+    null;
+
+  // Prefer explicit channel avatar JSON blocks before og:image so we pick true yt3 channel photo
+  const candidateImageUrls: Array<string | undefined | null> = [];
+
+  const decoratedBlock = html.match(
+    /"decoratedAvatarViewModel"[\s\S]{0,600}?"sources"\s*:\s*\[\s*([\s\S]{0,500}?)\]/,
+  )?.[1];
+  if (decoratedBlock) {
+    const urls = [...decoratedBlock.matchAll(/"url"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+    if (urls.length > 0) candidateImageUrls.push(urls[urls.length - 1]);
+  }
+
+  const avatarThumbBlock = html.match(
+    /"avatar"\s*:\s*\{\s*"thumbnails"\s*:\s*\[([\s\S]{0,700}?)\]/,
+  )?.[1];
+  if (avatarThumbBlock) {
+    const urls = [...avatarThumbBlock.matchAll(/"url"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+    if (urls.length > 0) candidateImageUrls.push(urls[urls.length - 1]);
+  }
+
+  candidateImageUrls.push(
+    extractMetaTag(html, 'og:image'),
+    html.match(/<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i)?.[1],
+    extractMetaTag(html, 'twitter:image'),
+  );
+
+  let avatarUrl: string | null = null;
+  for (const cand of candidateImageUrls) {
+    const norm = normalizeYouTubeAvatarUrl(cand);
+    if (norm) {
+      avatarUrl = norm;
+      break;
+    }
+  }
+
+  return {
+    channelName: channelName || null,
+    avatarUrl,
+    channelId,
+    canonicalUrl: canonicalRaw ? decodeHtmlAndJsonEscapes(canonicalRaw) : null,
+  };
+}
+
+async function resolveYouTubeChannelAndVideo(params: {
+  channelUrlInput?: unknown;
+  videoUrlInput?: unknown;
+}) {
+  const safeVideoUrl = parseSafeYouTubeInputUrl(params.videoUrlInput);
+  const safeChannelUrl = parseSafeYouTubeInputUrl(params.channelUrlInput);
+
+  const videoId = safeVideoUrl ? extractYouTubeVideoId(safeVideoUrl) : null;
+  const apiKey = process.env['YOUTUBE_API_KEY']?.trim() || '';
+  const warnings: string[] = [];
+
+  let outChannelName: string | null = null;
+  let outChannelUrl: string | null = safeChannelUrl ? safeChannelUrl.toString() : null;
+  let outAvatarUrl: string | null = null;
+  let outVideoTitle: string | null = null;
+  let outThumbnailUrl: string | null = videoId
+    ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+    : null;
+  let resolvedChannelId: string | null = null;
+  let source: 'youtube_api' | 'oembed_metadata' = apiKey ? 'youtube_api' : 'oembed_metadata';
+
+  if (apiKey) {
+    if (videoId) {
+      try {
+        const vRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${encodeURIComponent(videoId)}&key=${encodeURIComponent(apiKey)}`,
+          { signal: AbortSignal.timeout(8000) },
+        );
+        if (vRes.ok) {
+          const vJson = (await vRes.json()) as {
+            items?: Array<{
+              snippet?: {
+                title?: string;
+                channelId?: string;
+                channelTitle?: string;
+                thumbnails?: {
+                  maxres?: { url?: string };
+                  high?: { url?: string };
+                  medium?: { url?: string };
+                };
+              };
+            }>;
+          };
+          const snip = vJson.items?.[0]?.snippet;
+          if (snip) {
+            outVideoTitle = snip.title || null;
+            outChannelName = snip.channelTitle || null;
+            resolvedChannelId = snip.channelId || null;
+            outThumbnailUrl =
+              normalizeYouTubeAvatarUrl(snip.thumbnails?.maxres?.url) ||
+              normalizeYouTubeAvatarUrl(snip.thumbnails?.high?.url) ||
+              normalizeYouTubeAvatarUrl(snip.thumbnails?.medium?.url) ||
+              outThumbnailUrl;
+          }
+        }
+      } catch {
+        warnings.push('Falha temporária ao consultar vídeo pela API do YouTube.');
+      }
+    }
+
+    let channelQueryParam = resolvedChannelId ? `id=${encodeURIComponent(resolvedChannelId)}` : '';
+    if (!channelQueryParam && safeChannelUrl) {
+      const pathParts = safeChannelUrl.pathname.split('/').filter(Boolean);
+      if (pathParts[0] === 'channel' && pathParts[1]) {
+        channelQueryParam = `id=${encodeURIComponent(pathParts[1])}`;
+      } else if (pathParts[0]?.startsWith('@')) {
+        channelQueryParam = `forHandle=${encodeURIComponent(pathParts[0])}`;
+      } else if (pathParts[0] === 'user' && pathParts[1]) {
+        channelQueryParam = `forUsername=${encodeURIComponent(pathParts[1])}`;
+      }
+    }
+
+    if (channelQueryParam) {
+      try {
+        const cRes = await fetch(
+          `https://www.googleapis.com/youtube/v3/channels?part=snippet&${channelQueryParam}&key=${encodeURIComponent(apiKey)}`,
+          { signal: AbortSignal.timeout(8000) },
+        );
+        if (cRes.ok) {
+          const cJson = (await cRes.json()) as {
+            items?: Array<{
+              id?: string;
+              snippet?: {
+                title?: string;
+                customUrl?: string;
+                thumbnails?: {
+                  high?: { url?: string };
+                  medium?: { url?: string };
+                  default?: { url?: string };
+                };
+              };
+            }>;
+          };
+          const ch = cJson.items?.[0];
+          if (ch) {
+            outChannelName = ch.snippet?.title || outChannelName;
+            outAvatarUrl =
+              normalizeYouTubeAvatarUrl(ch.snippet?.thumbnails?.high?.url) ||
+              normalizeYouTubeAvatarUrl(ch.snippet?.thumbnails?.medium?.url) ||
+              normalizeYouTubeAvatarUrl(ch.snippet?.thumbnails?.default?.url) ||
+              outAvatarUrl;
+            if (ch.id) {
+              resolvedChannelId = ch.id;
+              if (!outChannelUrl) {
+                outChannelUrl = ch.snippet?.customUrl
+                  ? `https://www.youtube.com/${ch.snippet.customUrl}`
+                  : `https://www.youtube.com/channel/${ch.id}`;
+              }
+            }
+          }
+        }
+      } catch {
+        warnings.push('Falha temporária ao consultar canal pela API do YouTube.');
+      }
+    }
+  }
+
+  // oEmbed fallback/supplement for video details & author channel URL
+  if (videoId && (!outVideoTitle || !outChannelUrl || !outChannelName)) {
+    try {
+      const oembedTarget = `https://www.youtube.com/watch?v=${videoId}`;
+      const oeRes = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(oembedTarget)}&format=json`,
+        { signal: AbortSignal.timeout(7000) },
+      );
+      if (oeRes.ok) {
+        const oe = (await oeRes.json()) as {
+          title?: string;
+          author_name?: string;
+          author_url?: string;
+          thumbnail_url?: string;
+        };
+        outVideoTitle = outVideoTitle || oe.title || null;
+        outChannelName = outChannelName || oe.author_name || null;
+        outChannelUrl = outChannelUrl || parseSafeYouTubeInputUrl(oe.author_url)?.toString() || null;
+        outThumbnailUrl = outThumbnailUrl || normalizeYouTubeAvatarUrl(oe.thumbnail_url);
+      }
+    } catch {
+      // Ignore oEmbed failure and proceed to channel page fetch
+    }
+  }
+
+  // Channel HTML scrape (used when YOUTUBE_API_KEY is absent OR /c/ slug couldn't be queried via API)
+  const channelFetchTarget = parseSafeYouTubeInputUrl(outChannelUrl);
+  if (channelFetchTarget && (!outAvatarUrl || !outChannelName)) {
+    try {
+      const chPageRes = await fetch(channelFetchTarget.toString(), {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(8500),
+      });
+      if (chPageRes.ok) {
+        const html = await chPageRes.text();
+        const extracted = extractChannelFromHtml(html);
+        outChannelName = outChannelName || extracted.channelName;
+        outAvatarUrl = outAvatarUrl || extracted.avatarUrl;
+        if (!resolvedChannelId && extracted.channelId) {
+          resolvedChannelId = extracted.channelId;
+        }
+        if (extracted.canonicalUrl && parseSafeYouTubeInputUrl(extracted.canonicalUrl)) {
+          outChannelUrl = extracted.canonicalUrl;
+        }
+
+        // If HTML returned channelId and apiKey is configured, enrich with crisp Data API avatar
+        if (apiKey && resolvedChannelId && !outAvatarUrl) {
+          const cRes = await fetch(
+            `https://www.googleapis.com/youtube/v3/channels?part=snippet&id=${encodeURIComponent(resolvedChannelId)}&key=${encodeURIComponent(apiKey)}`,
+            { signal: AbortSignal.timeout(6000) },
+          );
+          if (cRes.ok) {
+            const cJson = (await cRes.json()) as {
+              items?: Array<{
+                snippet?: {
+                  title?: string;
+                  thumbnails?: { high?: { url?: string }; medium?: { url?: string } };
+                };
+              }>;
+            };
+            const snip = cJson.items?.[0]?.snippet;
+            if (snip) {
+              outChannelName = snip.title || outChannelName;
+              outAvatarUrl =
+                normalizeYouTubeAvatarUrl(snip.thumbnails?.high?.url) ||
+                normalizeYouTubeAvatarUrl(snip.thumbnails?.medium?.url) ||
+                outAvatarUrl;
+              source = 'youtube_api';
+            }
+          }
+        }
+      }
+    } catch {
+      warnings.push('Não foi possível ler os dados públicos do canal automaticamente.');
+    }
+  }
+
+  if (!outAvatarUrl) {
+    warnings.push('Foto do canal não retornada automaticamente; você pode colar a URL da imagem manualmente.');
+  }
+
+  return {
+    source,
+    channelName: outChannelName,
+    channelUrl: outChannelUrl,
+    avatarUrl: outAvatarUrl,
+    bannerUrl: null,
+    videoTitle: outVideoTitle,
+    thumbnailUrl: outThumbnailUrl,
+    warnings,
+  };
+}
+
 export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'POST') {
     sendJson(res, 405, { error: 'Método não permitido.' });
@@ -566,250 +921,19 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
     videoUrl?: unknown;
   };
 
-  const parseSafeYouTubeUrl = (raw: unknown): URL | null => {
-    if (typeof raw !== 'string' || !raw.trim()) return null;
-    let candidate = raw.trim();
-    if (candidate.startsWith('@') && /^@[a-zA-Z0-9_.-]{2,60}$/.test(candidate)) {
-      candidate = `https://www.youtube.com/${candidate}`;
-    } else if (/^(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(candidate)) {
-      candidate = `https://${candidate}`;
-    }
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-      const host = parsed.hostname.toLowerCase();
-      const allowedHosts = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']);
-      if (!allowedHosts.has(host)) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
-  };
-
-  const isSafeHttpsImageUrl = (raw: string | undefined | null): string | null => {
-    if (!raw) return null;
-    try {
-      const u = new URL(raw.trim());
-      return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const decodeHtmlEntities = (str: string): string =>
-    str
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>');
-
-  const extractMetaContent = (html: string, key: string): string | null => {
-    const p1 = new RegExp(`<meta[^>]+(?:property|name)=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i');
-    const p2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${key}["']`, 'i');
-    return html.match(p1)?.[1] || html.match(p2)?.[1] || null;
-  };
-
-  const extractVideoId = (urlObj: URL): string | null => {
-    const host = urlObj.hostname.toLowerCase();
-    if (host === 'youtu.be') {
-      const id = urlObj.pathname.slice(1).split('/')[0];
-      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
-    }
-    if (urlObj.pathname === '/watch') {
-      const v = urlObj.searchParams.get('v');
-      return v && /^[a-zA-Z0-9_-]{11}$/.test(v) ? v : null;
-    }
-    const match = urlObj.pathname.match(/^\/(embed|shorts|live)\/([a-zA-Z0-9_-]{11})/);
-    return match ? match[2] : null;
-  };
-
-  const safeVideoUrl = parseSafeYouTubeUrl(videoUrl);
-  const safeChannelUrl = parseSafeYouTubeUrl(channelUrl);
-
-  if (!safeVideoUrl && !safeChannelUrl) {
+  if (!parseSafeYouTubeInputUrl(channelUrl) && !parseSafeYouTubeInputUrl(videoUrl)) {
     sendJson(res, 400, {
       error: 'Informe um link ou @handle válido do YouTube.',
     });
     return;
   }
 
-  const videoId = safeVideoUrl ? extractVideoId(safeVideoUrl) : null;
-  const apiKey = process.env['YOUTUBE_API_KEY']?.trim() || '';
-  const warnings: string[] = [];
-
-  let outChannelName: string | null = null;
-  let outChannelUrl: string | null = safeChannelUrl ? safeChannelUrl.toString() : null;
-  let outAvatarUrl: string | null = null;
-  let outVideoTitle: string | null = null;
-  let outThumbnailUrl: string | null = videoId
-    ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
-    : null;
-  let resolvedChannelId: string | null = null;
-
   try {
-    if (apiKey) {
-      if (videoId) {
-        const vRes = await fetch(
-          `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${encodeURIComponent(videoId)}&key=${encodeURIComponent(apiKey)}`,
-          { signal: AbortSignal.timeout(8000) },
-        );
-        if (vRes.ok) {
-          const vJson = (await vRes.json()) as {
-            items?: Array<{
-              snippet?: {
-                title?: string;
-                channelId?: string;
-                channelTitle?: string;
-                thumbnails?: {
-                  maxres?: { url?: string };
-                  high?: { url?: string };
-                  medium?: { url?: string };
-                };
-              };
-            }>;
-          };
-          const snip = vJson.items?.[0]?.snippet;
-          if (snip) {
-            outVideoTitle = snip.title || null;
-            outChannelName = snip.channelTitle || null;
-            resolvedChannelId = snip.channelId || null;
-            outThumbnailUrl =
-              isSafeHttpsImageUrl(snip.thumbnails?.maxres?.url) ||
-              isSafeHttpsImageUrl(snip.thumbnails?.high?.url) ||
-              isSafeHttpsImageUrl(snip.thumbnails?.medium?.url) ||
-              outThumbnailUrl;
-          }
-        }
-      }
-
-      let channelQueryParam = resolvedChannelId
-        ? `id=${encodeURIComponent(resolvedChannelId)}`
-        : '';
-      if (!channelQueryParam && safeChannelUrl) {
-        const pathParts = safeChannelUrl.pathname.split('/').filter(Boolean);
-        if (pathParts[0] === 'channel' && pathParts[1]) {
-          channelQueryParam = `id=${encodeURIComponent(pathParts[1])}`;
-        } else if (pathParts[0]?.startsWith('@')) {
-          channelQueryParam = `forHandle=${encodeURIComponent(pathParts[0])}`;
-        }
-      }
-
-      if (channelQueryParam) {
-        const cRes = await fetch(
-          `https://www.googleapis.com/youtube/v3/channels?part=snippet&${channelQueryParam}&key=${encodeURIComponent(apiKey)}`,
-          { signal: AbortSignal.timeout(8000) },
-        );
-        if (cRes.ok) {
-          const cJson = (await cRes.json()) as {
-            items?: Array<{
-              id?: string;
-              snippet?: {
-                title?: string;
-                customUrl?: string;
-                thumbnails?: {
-                  high?: { url?: string };
-                  medium?: { url?: string };
-                  default?: { url?: string };
-                };
-              };
-            }>;
-          };
-          const ch = cJson.items?.[0];
-          if (ch) {
-            outChannelName = ch.snippet?.title || outChannelName;
-            outAvatarUrl =
-              isSafeHttpsImageUrl(ch.snippet?.thumbnails?.high?.url) ||
-              isSafeHttpsImageUrl(ch.snippet?.thumbnails?.medium?.url) ||
-              isSafeHttpsImageUrl(ch.snippet?.thumbnails?.default?.url) ||
-              outAvatarUrl;
-            if (!outChannelUrl && ch.id) {
-              outChannelUrl = ch.snippet?.customUrl
-                ? `https://www.youtube.com/${ch.snippet.customUrl}`
-                : `https://www.youtube.com/channel/${ch.id}`;
-            }
-          }
-        }
-      }
-
-      sendJson(res, 200, {
-        source: 'youtube_api',
-        channelName: outChannelName,
-        channelUrl: outChannelUrl,
-        avatarUrl: outAvatarUrl,
-        bannerUrl: null,
-        videoTitle: outVideoTitle,
-        thumbnailUrl: outThumbnailUrl,
-        warnings,
-      });
-      return;
-    }
-
-    if (videoId) {
-      const oembedTarget = `https://www.youtube.com/watch?v=${videoId}`;
-      const oeRes = await fetch(
-        `https://www.youtube.com/oembed?url=${encodeURIComponent(oembedTarget)}&format=json`,
-        { signal: AbortSignal.timeout(8000) },
-      );
-      if (oeRes.ok) {
-        const oe = (await oeRes.json()) as {
-          title?: string;
-          author_name?: string;
-          author_url?: string;
-          thumbnail_url?: string;
-        };
-        outVideoTitle = oe.title || null;
-        outChannelName = oe.author_name || null;
-        outChannelUrl = outChannelUrl || parseSafeYouTubeUrl(oe.author_url)?.toString() || null;
-        outThumbnailUrl = isSafeHttpsImageUrl(oe.thumbnail_url) || outThumbnailUrl;
-      }
-    }
-
-    const channelFetchTarget = parseSafeYouTubeUrl(outChannelUrl);
-    if (channelFetchTarget) {
-      try {
-        const chPageRes = await fetch(channelFetchTarget.toString(), {
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-            'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-          },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (chPageRes.ok) {
-          const html = await chPageRes.text();
-          const ogTitle = extractMetaContent(html, 'og:title');
-          const ogImage = extractMetaContent(html, 'og:image');
-          const linkImage = html.match(/<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i)?.[1];
-          const twImage = extractMetaContent(html, 'twitter:image');
-
-          if (ogTitle && !outChannelName) {
-            outChannelName = decodeHtmlEntities(ogTitle);
-          }
-          const rawImg = ogImage || linkImage || twImage;
-          if (rawImg) {
-            outAvatarUrl = isSafeHttpsImageUrl(decodeHtmlEntities(rawImg));
-          }
-        }
-      } catch {
-        warnings.push('Não foi possível ler os dados públicos do canal automaticamente.');
-      }
-    }
-
-    if (!outAvatarUrl) {
-      warnings.push('Foto do canal não retornada; você pode colar a URL da imagem manualmente.');
-    }
-
-    sendJson(res, 200, {
-      source: 'oembed_metadata',
-      channelName: outChannelName,
-      channelUrl: outChannelUrl,
-      avatarUrl: outAvatarUrl,
-      bannerUrl: null,
-      videoTitle: outVideoTitle,
-      thumbnailUrl: outThumbnailUrl,
-      warnings,
+    const result = await resolveYouTubeChannelAndVideo({
+      channelUrlInput: channelUrl,
+      videoUrlInput: videoUrl,
     });
+    sendJson(res, 200, result);
   } catch (err) {
     console.error('Erro ao consultar metadados do YouTube:', err);
     sendJson(res, 502, {
@@ -826,7 +950,7 @@ export async function handlePublicYouTubeChannelPreview(req: ApiRequest, res: Ap
   if (!verifySameOriginRequest(req, res)) return;
 
   const ip = getClientIp(req);
-  if (!checkRateLimit(ipRateMap, `ytpub:${ip}`, 15, 60_000)) {
+  if (!checkRateLimit(ipRateMap, `ytpub:${ip}`, 20, 60_000)) {
     sendJson(res, 429, {
       error: 'Muitas consultas em sequência. Aguarde alguns segundos.',
     });
@@ -836,132 +960,40 @@ export async function handlePublicYouTubeChannelPreview(req: ApiRequest, res: Ap
   const body = await readJsonBody(req);
   const { channelUrl = '' } = body as { channelUrl?: unknown };
 
-  if (typeof channelUrl !== 'string' || !channelUrl.trim()) {
-    sendJson(res, 400, { error: 'Informe o link ou @ do canal do YouTube.' });
-    return;
-  }
-
-  let candidate = channelUrl.trim();
-  if (candidate.startsWith('@') && /^@[a-zA-Z0-9_.-]{2,60}$/.test(candidate)) {
-    candidate = `https://www.youtube.com/${candidate}`;
-  } else if (/^(www\.|m\.)?youtube\.com\//i.test(candidate)) {
-    candidate = `https://${candidate}`;
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(candidate);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error('Protocolo inválido.');
-    }
-    const host = parsed.hostname.toLowerCase();
-    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)) {
-      throw new Error('Domínio inválido.');
-    }
-    const pathLower = parsed.pathname.toLowerCase();
-    if (
-      pathLower === '/' ||
-      pathLower === '/watch' ||
-      pathLower.startsWith('/shorts/') ||
-      pathLower.startsWith('/live/') ||
-      pathLower.startsWith('/embed/') ||
-      pathLower.startsWith('/playlist')
-    ) {
-      throw new Error('Link não é de canal.');
-    }
-  } catch {
+  const parsed = parseSafeYouTubeInputUrl(channelUrl);
+  if (!parsed) {
     sendJson(res, 400, { error: 'Informe um link ou @ válido de canal do YouTube.' });
     return;
   }
 
-  const decodeEntities = (str: string): string =>
-    str
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>');
-
-  const extractMeta = (html: string, key: string): string | null => {
-    const p1 = new RegExp(`<meta[^>]+(?:property|name)=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i');
-    const p2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${key}["']`, 'i');
-    return html.match(p1)?.[1] || html.match(p2)?.[1] || null;
-  };
-
-  let outChannelName: string | null = null;
-  const outChannelUrl = parsed.toString();
-  let outAvatarUrl: string | null = null;
+  const pathLower = parsed.pathname.toLowerCase();
+  if (
+    parsed.hostname.toLowerCase() === 'youtu.be' ||
+    pathLower === '/' ||
+    pathLower === '/watch' ||
+    pathLower.startsWith('/shorts/') ||
+    pathLower.startsWith('/live/') ||
+    pathLower.startsWith('/embed/') ||
+    pathLower.startsWith('/playlist')
+  ) {
+    sendJson(res, 400, { error: 'Informe um link de CANAL do YouTube (não de vídeo ou playlist).' });
+    return;
+  }
 
   try {
-    const apiKey = process.env['YOUTUBE_API_KEY']?.trim() || '';
-    if (apiKey) {
-      const pathParts = parsed.pathname.split('/').filter(Boolean);
-      let queryParam = '';
-      if (pathParts[0] === 'channel' && pathParts[1]) {
-        queryParam = `id=${encodeURIComponent(pathParts[1])}`;
-      } else if (pathParts[0]?.startsWith('@')) {
-        queryParam = `forHandle=${encodeURIComponent(pathParts[0])}`;
-      }
-      if (queryParam) {
-        const cRes = await fetch(
-          `https://www.googleapis.com/youtube/v3/channels?part=snippet&${queryParam}&key=${encodeURIComponent(apiKey)}`,
-          { signal: AbortSignal.timeout(6000) },
-        );
-        if (cRes.ok) {
-          const cJson = (await cRes.json()) as {
-            items?: Array<{
-              snippet?: {
-                title?: string;
-                thumbnails?: { high?: { url?: string }; medium?: { url?: string } };
-              };
-            }>;
-          };
-          const ch = cJson.items?.[0];
-          if (ch?.snippet) {
-            outChannelName = ch.snippet.title || null;
-            outAvatarUrl =
-              ch.snippet.thumbnails?.high?.url || ch.snippet.thumbnails?.medium?.url || null;
-          }
-        }
-      }
-    }
-
-    if (!outAvatarUrl || !outChannelName) {
-      const chPageRes = await fetch(outChannelUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-        },
-        signal: AbortSignal.timeout(7000),
-      });
-      if (chPageRes.ok) {
-        const html = await chPageRes.text();
-        const ogTitle = extractMeta(html, 'og:title');
-        const ogImage = extractMeta(html, 'og:image');
-        const linkImg = html.match(/<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i)?.[1];
-        const twImage = extractMeta(html, 'twitter:image');
-        if (ogTitle && !outChannelName) {
-          outChannelName = decodeEntities(ogTitle);
-        }
-        const rawImg = ogImage || linkImg || twImage;
-        if (rawImg && /^https?:\/\//i.test(rawImg)) {
-          outAvatarUrl = decodeEntities(rawImg);
-        }
-      }
-    }
-
+    const result = await resolveYouTubeChannelAndVideo({ channelUrlInput: parsed.toString() });
     sendJson(res, 200, {
-      channelName: outChannelName,
-      channelUrl: outChannelUrl,
-      avatarUrl: outAvatarUrl,
+      channelName: result.channelName,
+      channelUrl: result.channelUrl,
+      avatarUrl: result.avatarUrl,
     });
   } catch {
     sendJson(res, 200, {
-      channelName: outChannelName,
-      channelUrl: outChannelUrl,
-      avatarUrl: outAvatarUrl,
+      channelName: null,
+      channelUrl: parsed.toString(),
+      avatarUrl: null,
     });
   }
 }
+
 

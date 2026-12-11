@@ -123,6 +123,16 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   countdownEndsAt: '',
   countdownLabel: '',
   registrationOpen: true,
+  registrationStatus: 'open',
+  registrationOpensAt: '',
+  registrationOpensAtMs: 0,
+  preRegistrationOpen: false,
+  preRegistrationLimit: 32,
+  preRegistrationCount: 0,
+  preRegistrationTitle: 'Pré-Inscrição · Edição de Ano Novo',
+  preRegistrationDescription:
+    'Garanta seu lugar na fila de prioridade da Edição de Ano Novo do CAMP JP. Editores que ainda não competiram nesta edição têm prioridade!',
+  knockoutUnlocked: false,
   announcement: {
     enabled: false,
     badge: 'Novidade Oficial',

@@ -30,8 +30,9 @@ export function resolveActiveCountdown(
   config: ChampionshipConfig,
   groups: Group[],
   matchups: Matchup[] = [],
+  nowMs: number = Date.now(),
 ): ActiveCountdownInfo {
-  const now = Date.now();
+  const now = nowMs;
 
   if (config.countdownEndsAt && !Number.isNaN(Date.parse(config.countdownEndsAt))) {
     const manualMs = Date.parse(config.countdownEndsAt);

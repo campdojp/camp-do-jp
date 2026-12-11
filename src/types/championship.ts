@@ -2,18 +2,35 @@ export type ChampionshipStatus = 'draft' | 'open' | 'evaluating' | 'finished';
 export type VotingStatus = 'scheduled' | 'open' | 'closed';
 export type KnockoutStage = 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
+export type RegistrationMode = 'open' | 'paused' | 'finished';
+export type PreRegistrationStatus = 'waiting' | 'prioritized' | 'invited' | 'archived';
 
 export interface RegistrationRecord {
   id: string;
   name: string;
   channelUrl: string;
   channelHandle: string;
+  avatarUrl?: string;
   contactInfo: string;
   notes: string;
   status: RegistrationStatus;
   assignedGroupId: string;
   assignedParticipantId: string;
   reviewedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PreRegistrationRecord {
+  id: string;
+  name: string;
+  channelUrl: string;
+  channelHandle: string;
+  avatarUrl: string;
+  notes: string;
+  firstTimePriority: boolean;
+  editionTag: string;
+  status: PreRegistrationStatus;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -66,6 +83,20 @@ export interface PartnerYouTuber {
   role: string;
 }
 
+export interface ChannelRegistryRecord {
+  id: string;
+  channelKey: string;
+  channelUrl: string;
+  channelHandle: string;
+  editorName: string;
+  avatarUrl: string;
+  editions: string[];
+  hasCompeted: boolean;
+  registeredCount: number;
+  firstRegisteredAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface ChampionshipConfig {
   id?: string;
   title: string;
@@ -80,6 +111,15 @@ export interface ChampionshipConfig {
   countdownEndsAt?: string;
   countdownLabel?: string;
   registrationOpen?: boolean;
+  registrationStatus?: RegistrationMode;
+  registrationOpensAt?: string;
+  registrationOpensAtMs?: number;
+  preRegistrationOpen?: boolean;
+  preRegistrationLimit?: number;
+  preRegistrationCount?: number;
+  preRegistrationTitle?: string;
+  preRegistrationDescription?: string;
+  knockoutUnlocked?: boolean;
   announcement?: ChampionshipAnnouncement;
   partnerYoutubers?: PartnerYouTuber[];
   showPartnersCorner?: boolean;

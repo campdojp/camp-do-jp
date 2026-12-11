@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   BarChart2,
+  Camera,
   CheckCircle2,
   Clock,
   Database,
@@ -24,6 +25,7 @@ import {
   Shield,
   Shuffle,
   Sliders,
+  Sparkles,
   Trash2,
   Trophy,
   UserPlus,
@@ -34,6 +36,10 @@ import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnnouncementBanner } from '../components/AnnouncementBanner';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
+import {
+  DramaticDrawStage,
+  type DramaticDrawQueueItem,
+} from '../components/DramaticDrawStage';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import {
   KNOCKOUT_STAGES,
@@ -67,17 +73,27 @@ import {
   removeExampleParticipants,
   resetParticipantsToExamples,
   saveChampionshipConfig,
+  unpublishAllGroupResults,
   upsertGroup,
   upsertMatchup,
   upsertParticipant,
 } from '../services/championshipService';
 import {
+  approveRegistrationOnly,
   approveRegistrationToGroup,
+  archiveClosedRegistrationsToRegistry,
+  batchAssignApprovedDrawToGroups,
+  deletePreRegistration,
   deleteRegistration,
+  fetchChannelRegistryForAdmin,
+  fetchPreRegistrationsForAdmin,
   fetchRegistrationsForAdmin,
   pickRandomAvailableGroupId,
   rejectRegistration,
   reopenRegistrationAsPending,
+  syncChannelRegistryFromCurrentData,
+  toChannelRegistryKey,
+  updatePreRegistrationStatus,
   updateRegistrationDetails,
 } from '../services/registrationService';
 import { lookupYouTubeMetadata } from '../services/youtubeLookupService';
@@ -86,17 +102,29 @@ import type {
   AuthSessionState,
   ChampionshipConfig,
   ChampionshipStatus,
+  ChannelRegistryRecord,
   Group,
   KnockoutStage,
   Matchup,
   Participant,
   PartnerYouTuber,
+  PreRegistrationRecord,
+  PreRegistrationStatus,
+  RegistrationMode,
   RegistrationRecord,
   RegistrationStatus,
   VoteRecord,
   VotingStatus,
   YouTubeLookupResult,
 } from '../types/championship';
+import { exportFullBracketPng, exportMatchupCardPng } from '../utils/bracketImageExporter';
+import {
+  formatDateTimeBR,
+  isKnockoutStageUnlocked,
+  resolvePreRegistrationSlots,
+  resolveRegistrationMode,
+  useNowTick,
+} from '../utils/votingRules';
 
 interface AdminPageProps {
   authSession: AuthSessionState;
@@ -249,12 +277,19 @@ export function AdminPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [koBatchStage, matchups.length]);
 
-  // 2-step confirmation for Vote Cleanup (Reset Test Votes)
+  // 2-step confirmation for Vote Cleanup & Announcement Delete
+  const nowMs = useNowTick(1000);
   const [confirmVoteResetScope, setConfirmVoteResetScope] = useState<string | null>(null);
+  const [confirmDeleteAnnouncement, setConfirmDeleteAnnouncement] = useState(false);
 
-  // Registrations Queue State
+  // Registrations Queue + New Year Pre-Registrations + Persistent Channel Registry State
   const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
-  const [regFilter, setRegFilter] = useState<RegistrationStatus | 'all'>('pending');
+  const [preRegistrations, setPreRegistrations] = useState<PreRegistrationRecord[]>([]);
+  const [channelRegistry, setChannelRegistry] = useState<ChannelRegistryRecord[]>([]);
+  const [confirmArchiveOldRegs, setConfirmArchiveOldRegs] = useState(false);
+  const [regSubView, setRegSubView] = useState<'current' | 'new_year'>('current');
+  const [regFilter, setRegFilter] = useState<RegistrationStatus | 'approved_waiting' | 'all'>('pending');
+  const [preRegPriorityFilter, setPreRegPriorityFilter] = useState<'all' | 'priority_only'>('all');
   const [regSearchTerm, setRegSearchTerm] = useState('');
   const [regBulkVerifying, setRegBulkVerifying] = useState(false);
   const [regVerifyMap, setRegVerifyMap] = useState<Record<string, YouTubeLookupResult>>({});
@@ -267,15 +302,29 @@ export function AdminPage({
   const [editingRegChannel, setEditingRegChannel] = useState('');
   const [editingRegNotes, setEditingRegNotes] = useState('');
 
-  // Reset to Example Placeholders Confirmation & Fair Group Draw State
+  // Reset to Example Placeholders Confirmation & Fair / Dramatic Group Draw State
   const [confirmResetExamples, setConfirmResetExamples] = useState(false);
   const [drawMode, setDrawMode] = useState<'real_only' | 'all'>('real_only');
+  const [drawSource, setDrawSource] = useState<'participants' | 'approved_waiting'>('participants');
   const [drawDraft, setDrawDraft] = useState<Array<{ group: Group; members: Participant[] }> | null>(
     null,
   );
   const [drawRemovedIds, setDrawRemovedIds] = useState<string[]>([]);
   const [drawSeed, setDrawSeed] = useState<string>('');
   const [isDrawing, setIsDrawing] = useState(false);
+
+  // Dramatic Broadcast Draw Stage State
+  const [dramaticDrawOpen, setDramaticDrawOpen] = useState(false);
+  const [dramaticQueue, setDramaticQueue] = useState<DramaticDrawQueueItem[]>([]);
+  const [dramaticStaticBuckets, setDramaticStaticBuckets] = useState<
+    Record<string, Array<{ id: string; name: string; avatarUrl?: string; isDemo?: boolean }>>
+  >({});
+  const [dramaticSeed, setDramaticSeed] = useState('');
+  const [dramaticSourceUsed, setDramaticSourceUsed] = useState<'participants' | 'approved_waiting'>(
+    'participants',
+  );
+  const [dramaticReplaceDemoIds, setDramaticReplaceDemoIds] = useState<string[]>([]);
+  const [exportingBracketId, setExportingBracketId] = useState<string | null>(null);
 
   // Partner YouTubers Form State
   const [editingPartnerId, setEditingPartnerId] = useState<string | null>(null);
@@ -295,14 +344,18 @@ export function AdminPage({
     if (!authSession.isAdmin) return;
     setLoadingVotes(true);
     try {
-      const [vList, aList, rList] = await Promise.all([
+      const [vList, aList, rList, preList, regDbList] = await Promise.all([
         fetchAllVotesForAdmin(),
         fetchAdmins().catch(() => []),
         fetchRegistrationsForAdmin().catch(() => []),
+        fetchPreRegistrationsForAdmin().catch(() => []),
+        fetchChannelRegistryForAdmin().catch(() => []),
       ]);
       setVotes(vList);
       setAdmins(aList);
       setRegistrations(rList);
+      setPreRegistrations(preList);
+      setChannelRegistry(regDbList);
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -714,6 +767,195 @@ export function AdminPage({
       setDrawDraft(result);
       setIsDrawing(false);
     }, 450);
+  };
+
+  const openDramaticDrawStage = (sourceOverride?: 'participants' | 'approved_waiting') => {
+    const approvedWaiting = registrations.filter(
+      (r) => r.status === 'approved' && !r.assignedGroupId,
+    );
+    const chosenSource =
+      sourceOverride ||
+      (drawSource === 'approved_waiting' && approvedWaiting.length > 0
+        ? 'approved_waiting'
+        : drawSource === 'participants'
+          ? 'participants'
+          : approvedWaiting.length > 0
+            ? 'approved_waiting'
+            : 'participants');
+
+    const orderedGroups = [...groups].sort((a, b) => a.order - b.order);
+    if (orderedGroups.length === 0) return;
+
+    const randBytes = new Uint32Array(2);
+    crypto.getRandomValues(randBytes);
+    const seedLabel = `CAMPJP-${randBytes[0].toString(16).slice(0, 4).toUpperCase()}-${randBytes[1].toString(16).slice(0, 4).toUpperCase()}`;
+
+    const staticBuckets: Record<
+      string,
+      Array<{ id: string; name: string; avatarUrl?: string; isDemo?: boolean }>
+    > = {};
+    for (const g of orderedGroups) staticBuckets[g.id] = [];
+
+    const queue: DramaticDrawQueueItem[] = [];
+    const replaceDemoIds: string[] = [];
+
+    if (chosenSource === 'approved_waiting' && approvedWaiting.length > 0) {
+      const shuffledWaiting = secureShuffle(approvedWaiting);
+      const groupRealCounts = new Map<string, number>();
+      const availableDemosByGroup = new Map<string, Participant[]>();
+
+      for (const g of orderedGroups) {
+        const reals = participants.filter((p) => p.groupId === g.id && !p.isDemo);
+        const demos = participants
+          .filter((p) => p.groupId === g.id && p.isDemo)
+          .sort((a, b) => a.slotOrder - b.slotOrder);
+        groupRealCounts.set(g.id, reals.length);
+        availableDemosByGroup.set(g.id, [...demos]);
+        staticBuckets[g.id] = reals.map((r) => ({
+          id: r.id,
+          name: r.name,
+          avatarUrl: r.avatarUrl,
+          isDemo: false,
+        }));
+      }
+
+      const rotatedGroups = secureShuffle(orderedGroups);
+      shuffledWaiting.forEach((reg) => {
+        const sortedTargets = [...rotatedGroups].sort(
+          (a, b) => (groupRealCounts.get(a.id) || 0) - (groupRealCounts.get(b.id) || 0),
+        );
+        const target = sortedTargets[0];
+        const nextCount = (groupRealCounts.get(target.id) || 0) + 1;
+        groupRealCounts.set(target.id, nextCount);
+
+        const demos = availableDemosByGroup.get(target.id) || [];
+        const demoToReplace = demos.shift();
+        if (demoToReplace) replaceDemoIds.push(demoToReplace.id);
+
+        const verified = regVerifyMap[reg.id];
+        const chosenAvatar =
+          (regCustomAvatarMap[reg.id] || '').trim() || verified?.avatarUrl || reg.avatarUrl || '';
+
+        queue.push({
+          itemId: reg.id,
+          name: reg.name,
+          avatarUrl: chosenAvatar,
+          channelHandle: verified?.channelName || reg.channelHandle || reg.name,
+          groupId: target.id,
+          slotOrder: demoToReplace?.slotOrder || nextCount,
+          reg,
+        });
+      });
+
+      // Remaining example slots stay only in completely empty groups
+      for (const g of orderedGroups) {
+        if ((groupRealCounts.get(g.id) || 0) === 0) {
+          const remainingDemos = availableDemosByGroup.get(g.id) || [];
+          staticBuckets[g.id].push(
+            ...remainingDemos.map((d) => ({
+              id: d.id,
+              name: d.name,
+              avatarUrl: d.avatarUrl,
+              isDemo: true,
+            })),
+          );
+        } else {
+          const unused = availableDemosByGroup.get(g.id) || [];
+          unused.forEach((d) => replaceDemoIds.push(d.id));
+        }
+      }
+    } else {
+      const realEditors = participants.filter((p) => !p.isDemo);
+      const exampleSlots = participants.filter((p) => p.isDemo);
+      const pool = drawMode === 'real_only' && realEditors.length > 0 ? realEditors : participants;
+      const shuffled = secureShuffle(pool);
+      const groupSlotCounters = new Map<string, number>();
+
+      shuffled.forEach((p, idx) => {
+        const target = orderedGroups[idx % orderedGroups.length];
+        const nextSlot = (groupSlotCounters.get(target.id) || 0) + 1;
+        groupSlotCounters.set(target.id, nextSlot);
+        queue.push({
+          itemId: p.id,
+          name: p.name,
+          avatarUrl: p.avatarUrl,
+          channelHandle: p.channelName || p.name,
+          groupId: target.id,
+          slotOrder: nextSlot,
+          participant: p,
+        });
+      });
+
+      if (drawMode === 'real_only' && realEditors.length > 0) {
+        let exIdx = 0;
+        const shuffledExamples = secureShuffle(exampleSlots);
+        for (const g of orderedGroups) {
+          if ((groupSlotCounters.get(g.id) || 0) === 0) {
+            while (staticBuckets[g.id].length < 4 && exIdx < shuffledExamples.length) {
+              const ex = shuffledExamples[exIdx++];
+              staticBuckets[g.id].push({
+                id: ex.id,
+                name: ex.name,
+                avatarUrl: ex.avatarUrl,
+                isDemo: true,
+              });
+            }
+          }
+        }
+        while (exIdx < shuffledExamples.length) {
+          replaceDemoIds.push(shuffledExamples[exIdx++].id);
+        }
+      }
+    }
+
+    setDramaticSourceUsed(chosenSource);
+    setDramaticSeed(seedLabel);
+    setDramaticStaticBuckets(staticBuckets);
+    setDramaticQueue(queue);
+    setDramaticReplaceDemoIds(replaceDemoIds);
+    setDramaticDrawOpen(true);
+  };
+
+  const handleConfirmDramaticSave = async () => {
+    await runAction(
+      'save-dramatic-draw',
+      async () => {
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(dramaticSourceUsed !== 'approved_waiting');
+        }
+        if (dramaticSourceUsed === 'approved_waiting') {
+          await batchAssignApprovedDrawToGroups({
+            assignments: dramaticQueue
+              .filter((item) => item.reg)
+              .map((item) => ({
+                reg: item.reg!,
+                groupId: item.groupId,
+                slotOrder: item.slotOrder,
+                avatarUrl: item.avatarUrl,
+                channelName: item.channelHandle,
+              })),
+            replaceDemoParticipantIds: dramaticReplaceDemoIds,
+            adminEmail: authSession.user?.email || 'admin',
+          });
+        } else {
+          await applyGroupDrawAssignments(
+            dramaticQueue.map((item) => ({
+              participantId: item.itemId,
+              groupId: item.groupId,
+              slotOrder: item.slotOrder,
+            })),
+          );
+          if (dramaticReplaceDemoIds.length > 0) {
+            const toRemove = participants.filter((p) => dramaticReplaceDemoIds.includes(p.id));
+            if (toRemove.length > 0) {
+              await removeExampleParticipants(toRemove);
+            }
+          }
+        }
+        setDramaticDrawOpen(false);
+      },
+      `Sorteio (${dramaticSeed}) salvo e anunciado oficialmente nos 8 grupos!`,
+    );
   };
 
   const saveParticipantInternal = async (
@@ -1554,644 +1796,1579 @@ export function AdminPage({
             </div>
           )}
 
-          {/* TAB 2B: PUBLIC REGISTRATIONS & CHANNEL VERIFICATION */}
-          {activeTab === 'registrations' && (
-            <div className="space-y-6">
-              {/* Open / Close Public Registrations Bar */}
-              <div className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <h2 className="font-display text-lg font-semibold text-white">
-                    Gestão de Inscritos (/inscricao)
-                  </h2>
-                  <p className="text-xs text-zinc-400">
-                    Confira o canal no YouTube, ajuste nome ou foto/rosto do inscrito e aprove sua
-                    entrada em um dos grupos (A–H). Inscritos aprovados podem ter o vídeo ou foto
-                    editados em 1 clique.
-                  </p>
-                </div>
+          {/* TAB 2B: PUBLIC REGISTRATIONS, SPLIT APPROVAL & NEW YEAR PRE-REGISTRATION */}
+          {activeTab === 'registrations' && (() => {
+            const approvedWaitingCount = registrations.filter(
+              (r) => r.status === 'approved' && !r.assignedGroupId,
+            ).length;
+            const pendingCount = registrations.filter((r) => r.status === 'pending').length;
+            const effectiveRegMode = resolveRegistrationMode(configDraft, nowMs);
+            const preRegSlots = resolvePreRegistrationSlots(configDraft);
 
-                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => {
-                      const nextOpen = !(configDraft.registrationOpen !== false);
-                      const nextConfig = { ...configDraft, registrationOpen: nextOpen };
-                      setConfigDraft(nextConfig);
-                      void runAction(
-                        'toggle-reg-open',
-                        async () => {
-                          if (isPreviewDemo) await ensureChampionshipInitialized(false);
-                          await saveChampionshipConfig(nextConfig);
-                        },
-                        nextOpen
-                          ? 'Inscrições públicas abertas no site.'
-                          : 'Inscrições públicas encerradas.',
-                      );
-                    }}
-                    className={`px-3.5 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
-                      configDraft.registrationOpen !== false
-                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
-                        : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
-                    }`}
-                  >
-                    {configDraft.registrationOpen !== false
-                      ? 'Inscrições: Abertas (clique p/ pausar)'
-                      : 'Inscrições: Pausadas (clique p/ abrir)'}
-                  </button>
+            // Cross-check pre-registrations against persisted channelRegistry + current participants + approved editors
+            const existingKeys = new Set<string>();
+            const existingHandles = new Set<string>();
+            const existingNames = new Set<string>();
 
-                  <button
-                    type="button"
-                    onClick={() => navigate('/inscricao')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm whitespace-nowrap"
-                  >
-                    <span>Ver página /inscricao</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+            channelRegistry.forEach((rec) => {
+              if (rec.hasCompeted) {
+                existingKeys.add(rec.channelKey);
+                if (rec.channelHandle) existingHandles.add(rec.channelHandle.trim().toLowerCase());
+                if (rec.channelUrl) existingHandles.add(rec.channelUrl.trim().toLowerCase());
+              }
+            });
 
-              {/* Filter Strip + Search + Bulk Verify */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs">
-                  {(
-                    [
-                      ['pending', `Pendentes (${registrations.filter((r) => r.status === 'pending').length})`],
-                      ['approved', `Aprovados (${registrations.filter((r) => r.status === 'approved').length})`],
-                      ['rejected', `Recusados (${registrations.filter((r) => r.status === 'rejected').length})`],
-                      ['all', `Todos (${registrations.length})`],
-                    ] as const
-                  ).map(([st, lbl]) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setRegFilter(st)}
-                      className={`px-3.5 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
-                        regFilter === st
-                          ? 'bg-zinc-100 text-zinc-950'
-                          : 'text-zinc-400 hover:text-white'
+            participants
+              .filter((p) => !p.isDemo)
+              .forEach((p) => {
+                if (p.name) existingNames.add(p.name.trim().toLowerCase());
+                if (p.channelName) existingNames.add(p.channelName.trim().toLowerCase());
+                if (p.channelUrl) {
+                  existingHandles.add(p.channelUrl.trim().toLowerCase());
+                  existingKeys.add(toChannelRegistryKey(p.channelUrl));
+                }
+              });
+            registrations
+              .filter((r) => r.status === 'approved')
+              .forEach((r) => {
+                if (r.name) existingNames.add(r.name.trim().toLowerCase());
+                if (r.channelHandle) existingHandles.add(r.channelHandle.trim().toLowerCase());
+                if (r.channelUrl) {
+                  existingHandles.add(r.channelUrl.trim().toLowerCase());
+                  existingKeys.add(toChannelRegistryKey(r.channelUrl));
+                }
+              });
+
+            const checkAlreadyParticipated = (pre: PreRegistrationRecord): boolean => {
+              const nm = pre.name.trim().toLowerCase();
+              const hd = pre.channelHandle.trim().toLowerCase();
+              const ur = pre.channelUrl.trim().toLowerCase();
+              const key = toChannelRegistryKey(pre.channelUrl || pre.channelHandle);
+              return (
+                existingKeys.has(key) ||
+                existingNames.has(nm) ||
+                existingHandles.has(hd) ||
+                existingHandles.has(ur)
+              );
+            };
+
+            const setPresetReopenNewYear = () => {
+              const now = new Date();
+              const year = now.getMonth() === 11 && now.getDate() > 28 ? now.getFullYear() + 1 : now.getFullYear();
+              const target = new Date(year, 11, 28, 19, 0, 0);
+              const targetIso = target.getTime() > Date.now() ? target.toISOString() : new Date(Date.now() + 7 * 86400000).toISOString();
+              setConfigDraft({ ...configDraft, registrationOpensAt: targetIso });
+            };
+
+            return (
+              <div className="space-y-6">
+                {/* Header & Toggles Bar */}
+                <div className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm space-y-5">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <h2 className="font-display text-lg font-semibold text-white">
+                        Inscrições & Pré-Inscrição de Ano Novo
+                      </h2>
+                      <p className="text-xs text-zinc-400">
+                        Finalize ou agende a reabertura da edição atual, controle o limite de vagas
+                        da pré-inscrição e mantenha o histórico de canais salvo no banco.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                      <div
+                        role="group"
+                        aria-label="Status das inscrições atuais"
+                        className="inline-flex items-center p-0.5 border border-zinc-800 bg-[#050506] rounded-sm"
+                      >
+                        {(
+                          [
+                            { id: 'open', label: 'Abertas' },
+                            { id: 'paused', label: 'Pausadas' },
+                            { id: 'finished', label: 'Finalizadas' },
+                          ] as Array<{ id: RegistrationMode; label: string }>
+                        ).map((opt) => {
+                          const active = effectiveRegMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => {
+                                const shouldClearPastSchedule =
+                                  opt.id !== 'open' &&
+                                  Boolean(configDraft.registrationOpensAt) &&
+                                  Date.parse(configDraft.registrationOpensAt || '') <= Date.now();
+                                const nextOpensAt =
+                                  opt.id === 'open' || shouldClearPastSchedule
+                                    ? ''
+                                    : configDraft.registrationOpensAt || '';
+                                const nextConfig: ChampionshipConfig = {
+                                  ...configDraft,
+                                  registrationStatus: opt.id,
+                                  registrationOpen: opt.id === 'open',
+                                  registrationOpensAt: nextOpensAt,
+                                  registrationOpensAtMs: nextOpensAt ? Date.parse(nextOpensAt) || 0 : 0,
+                                };
+                                setConfigDraft(nextConfig);
+                                void runAction(
+                                  `set-reg-mode-${opt.id}`,
+                                  async () => {
+                                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                    await saveChampionshipConfig(nextConfig);
+                                  },
+                                  opt.id === 'open'
+                                    ? 'Inscrições da edição atual ABERTAS no site.'
+                                    : opt.id === 'paused'
+                                      ? 'Inscrições da edição atual PAUSADAS temporariamente.'
+                                      : 'Inscrições da edição atual FINALIZADAS com sucesso!',
+                                );
+                              }}
+                              className={`px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap ${
+                                active
+                                  ? opt.id === 'open'
+                                    ? 'bg-emerald-400 text-zinc-950'
+                                    : opt.id === 'paused'
+                                      ? 'bg-amber-400 text-zinc-950'
+                                      : 'bg-zinc-200 text-zinc-950'
+                                  : 'text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => {
+                          const nextPreOpen = !configDraft.preRegistrationOpen;
+                          const nextLimit =
+                            nextPreOpen && preRegSlots.isFull && preRegSlots.limit > 0
+                              ? preRegSlots.count + 5
+                              : Number(configDraft.preRegistrationLimit) || 0;
+                          const nextConfig: ChampionshipConfig = {
+                            ...configDraft,
+                            preRegistrationOpen: nextPreOpen,
+                            preRegistrationLimit: nextLimit,
+                          };
+                          setConfigDraft(nextConfig);
+                          void runAction(
+                            'toggle-prereg-open',
+                            async () => {
+                              if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                              await saveChampionshipConfig(nextConfig);
+                            },
+                            nextPreOpen
+                              ? preRegSlots.isFull && preRegSlots.limit > 0
+                                ? `Pré-Inscrição REABERTA com +5 vagas (novo limite: ${nextLimit}).`
+                                : 'Pré-Inscrição de Ano Novo ABERTA para o público!'
+                              : 'Pré-Inscrição de Ano Novo fechada/pausada.',
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
+                          preRegSlots.open
+                            ? 'bg-amber-400/20 border-amber-400 text-amber-300 hover:bg-amber-400/30'
+                            : preRegSlots.isFull
+                              ? 'bg-red-950/30 border-red-800 text-red-300 hover:border-amber-400'
+                              : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-amber-400/50'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>
+                          {preRegSlots.open
+                            ? 'Pré-Inscrição: Aberta'
+                            : preRegSlots.isFull
+                              ? 'Pré-Inscrição: Lotada (Reabrir)'
+                              : 'Pré-Inscrição: Fechada'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => navigate('/inscricao')}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm whitespace-nowrap"
+                      >
+                        <span>Ver /inscricao</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Scheduled Reopen & Channel Registry Database Row */}
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 pt-3 border-t border-zinc-800/80 text-xs">
+                    <div className="xl:col-span-7 border border-zinc-800/80 bg-[#08080a] p-3.5 rounded-sm space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-zinc-200 flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-amber-400" />
+                          <span>Agendar Reabertura Automática (Nova Edição / Ano Novo)</span>
+                        </span>
+                        {configDraft.registrationOpensAt && (
+                          <span className="font-mono-tabular text-[11px] text-amber-300">
+                            Programada: {formatDateTimeBR(configDraft.registrationOpensAt)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="datetime-local"
+                          aria-label="Data de reabertura automática das inscrições"
+                          value={toDatetimeLocalValue(configDraft.registrationOpensAt || '')}
+                          onChange={(e) =>
+                            setConfigDraft({
+                              ...configDraft,
+                              registrationOpensAt: e.target.value
+                                ? new Date(e.target.value).toISOString()
+                                : '',
+                            })
+                          }
+                          className="px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white text-xs"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={setPresetReopenNewYear}
+                          className="px-2.5 py-1.5 border border-zinc-800 hover:border-zinc-600 text-zinc-300 rounded-sm"
+                        >
+                          Sugerir Fim de Ano
+                        </button>
+
+                        {configDraft.registrationOpensAt && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfigDraft({
+                                ...configDraft,
+                                registrationOpensAt: '',
+                                registrationOpensAtMs: 0,
+                              })
+                            }
+                            className="px-2.5 py-1.5 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm"
+                          >
+                            Limpar
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() =>
+                            void runAction(
+                              'save-reg-schedule',
+                              async () => {
+                                if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                await saveChampionshipConfig(configDraft);
+                              },
+                              configDraft.registrationOpensAt
+                                ? `Reabertura programada para ${formatDateTimeBR(configDraft.registrationOpensAt)}!`
+                                : 'Agendamento de reabertura limpo e salvo.',
+                            )
+                          }
+                          className="px-3.5 py-1.5 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                        >
+                          Salvar Agendamento
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="xl:col-span-5 border border-zinc-800/80 bg-[#08080a] p-3.5 rounded-sm flex flex-col justify-between gap-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-zinc-200 flex items-center gap-1.5">
+                          <Database className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Banco Permanente de Canais</span>
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-emerald-300">
+                          {channelRegistry.length} canais salvos
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-500 leading-relaxed">
+                        Guarda todo canal que já se inscreveu ou competiu, garantindo detecção de
+                        prioridade mesmo após limpar a fila de edições anteriores.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() =>
+                            void runAction(
+                              'sync-channel-registry',
+                              async () => {
+                                if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                await syncChannelRegistryFromCurrentData({
+                                  participants,
+                                  registrations,
+                                  preRegistrations,
+                                  edition: config.edition,
+                                });
+                              },
+                              'Todos os participantes, inscritos e pré-inscritos atuais foram gravados no Banco Permanente de Canais!',
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-emerald-400/15 hover:bg-emerald-400/25 text-emerald-200 border border-emerald-500/40 rounded-sm"
+                        >
+                          <Database className="w-3.5 h-3.5" />
+                          <span>Sincronizar Canais no Banco</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Inline feedback inside Registrations tab so admin sees save confirmation immediately */}
+                  {feedback && (
+                    <div
+                      role="status"
+                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-sm border text-xs ${
+                        feedback.type === 'success'
+                          ? 'border-emerald-700/60 bg-emerald-950/20 text-emerald-200'
+                          : 'border-red-900/50 bg-red-950/20 text-red-200'
                       }`}
                     >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 text-xs">
-                  <input
-                    type="search"
-                    value={regSearchTerm}
-                    onChange={(e) => setRegSearchTerm(e.target.value)}
-                    placeholder="Buscar inscrito por nome, @ ou estilo..."
-                    className="w-full sm:w-64 px-3.5 py-2 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white focus:border-zinc-500"
-                  />
-
-                  {registrations.some((r) => r.status === 'pending') && (
-                    <button
-                      type="button"
-                      disabled={regBulkVerifying}
-                      onClick={() => {
-                        const pendingList = registrations.filter(
-                          (r) => r.status === 'pending' && !regVerifyMap[r.id],
-                        );
-                        if (pendingList.length === 0) {
-                          setFeedback({
-                            type: 'success',
-                            text: 'Todos os canais pendentes já foram verificados nesta sessão.',
-                          });
-                          return;
-                        }
-                        void (async () => {
-                          setRegBulkVerifying(true);
-                          let okCount = 0;
-                          for (const r of pendingList) {
-                            setRegVerifyBusy((prev) => ({ ...prev, [r.id]: true }));
-                            try {
-                              const meta = await lookupYouTubeMetadata({ channelUrl: r.channelUrl });
-                              setRegVerifyMap((prev) => ({ ...prev, [r.id]: meta }));
-                              const verifiedAvatar = meta.avatarUrl;
-                              if (verifiedAvatar) {
-                                setRegCustomAvatarMap((prev) =>
-                                  prev[r.id] ? prev : { ...prev, [r.id]: verifiedAvatar },
-                                );
-                              }
-                              okCount += 1;
-                            } catch (err) {
-                              setRegVerifyErr((prev) => ({
-                                ...prev,
-                                [r.id]:
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Não foi possível validar este canal.',
-                              }));
-                            } finally {
-                              setRegVerifyBusy((prev) => ({ ...prev, [r.id]: false }));
-                            }
-                          }
-                          setRegBulkVerifying(false);
-                          setFeedback({
-                            type: 'success',
-                            text: `Verificação em lote concluída: ${okCount}/${pendingList.length} canais reconhecidos no YouTube.`,
-                          });
-                        })();
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm disabled:opacity-45 whitespace-nowrap"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${regBulkVerifying ? 'animate-spin' : ''}`} />
-                      <span>
-                        {regBulkVerifying ? 'Verificando pendentes...' : 'Verificar Todos Pendentes'}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* List */}
-              {(() => {
-                const q = regSearchTerm.trim().toLowerCase();
-                const visibleRegs = registrations.filter((r) => {
-                  if (regFilter !== 'all' && r.status !== regFilter) return false;
-                  if (!q) return true;
-                  return (
-                    r.name.toLowerCase().includes(q) ||
-                    r.channelUrl.toLowerCase().includes(q) ||
-                    r.channelHandle.toLowerCase().includes(q) ||
-                    (r.notes || '').toLowerCase().includes(q)
-                  );
-                });
-
-                if (visibleRegs.length === 0) {
-                  return (
-                    <div className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-10 text-center text-xs text-zinc-500">
-                      Nenhum inscrito encontrado com esse filtro.
+                      <span>{feedback.text}</span>
+                      <button
+                        type="button"
+                        onClick={() => setFeedback(null)}
+                        className="text-zinc-400 hover:text-white shrink-0"
+                      >
+                        OK
+                      </button>
                     </div>
-                  );
-                }
+                  )}
 
-                // Suggest group with fewest real (non-demo) members as default target
-                const fewestGroup =
-                  [...groups].sort((a, b) => {
-                    const countA = participants.filter((p) => p.groupId === a.id && !p.isDemo).length;
-                    const countB = participants.filter((p) => p.groupId === b.id && !p.isDemo).length;
-                    return countA - countB || a.order - b.order;
-                  })[0]?.id || 'a';
+                  {/* Sub-Switcher: Current Edition vs New Year Pre-Registration */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800/80">
+                    <div className="inline-flex flex-wrap items-center gap-1.5 p-1 border border-zinc-800 bg-[#08080a] rounded-sm text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setRegSubView('current')}
+                        className={`px-3.5 py-1.5 rounded-sm font-semibold transition-colors whitespace-nowrap ${
+                          regSubView === 'current'
+                            ? 'bg-zinc-100 text-zinc-950'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        Edição Atual ({registrations.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRegSubView('new_year')}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-sm font-semibold transition-colors whitespace-nowrap ${
+                          regSubView === 'new_year'
+                            ? 'bg-amber-400 text-zinc-950'
+                            : 'text-amber-300/80 hover:text-amber-200'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>
+                          Pré-Inscrição · Ano Novo (
+                          {preRegSlots.limit > 0
+                            ? `${preRegSlots.count}/${preRegSlots.limit}`
+                            : preRegistrations.length}
+                          )
+                        </span>
+                      </button>
+                    </div>
 
-                return (
-                  <div className="space-y-4">
-                    {visibleRegs.map((reg) => {
-                      const verified = regVerifyMap[reg.id];
-                      const verifyErr = regVerifyErr[reg.id];
-                      const verifying = Boolean(regVerifyBusy[reg.id]);
-                      const selectedGroupId = regTargetGroupMap[reg.id] || '__random__';
-                      const assignedGroup = groups.find((g) => g.id === reg.assignedGroupId);
-                      const linkedParticipant = reg.assignedParticipantId
-                        ? participants.find((p) => p.id === reg.assignedParticipantId)
-                        : undefined;
-                      const customAvatar = regCustomAvatarMap[reg.id];
-                      const effectiveAvatar =
-                        (customAvatar !== undefined ? customAvatar : verified?.avatarUrl) ||
-                        linkedParticipant?.avatarUrl ||
-                        '';
-                      const isEditingThis = editingRegId === reg.id;
+                    <div className="flex flex-wrap items-center gap-2">
+                      {approvedWaitingCount > 0 && regSubView === 'current' && (
+                        <button
+                          type="button"
+                          onClick={() => openDramaticDrawStage('approved_waiting')}
+                          className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap"
+                        >
+                          <Dices className="w-3.5 h-3.5" />
+                          <span>
+                            Sortear {approvedWaitingCount} Aprovado
+                            {approvedWaitingCount > 1 ? 's' : ''} no Palco ao Vivo →
+                          </span>
+                        </button>
+                      )}
 
-                      const handleVerifyRegChannel = async () => {
-                        setRegVerifyBusy((prev) => ({ ...prev, [reg.id]: true }));
-                        setRegVerifyErr((prev) => {
-                          const next = { ...prev };
-                          delete next[reg.id];
-                          return next;
-                        });
-                        try {
-                          const meta = await lookupYouTubeMetadata({ channelUrl: reg.channelUrl });
-                          setRegVerifyMap((prev) => ({ ...prev, [reg.id]: meta }));
-                          const verifiedAvatar = meta.avatarUrl;
-                          if (verifiedAvatar && !regCustomAvatarMap[reg.id]) {
-                            setRegCustomAvatarMap((prev) => ({ ...prev, [reg.id]: verifiedAvatar }));
-                          }
-                        } catch (err) {
-                          setRegVerifyErr((prev) => ({
-                            ...prev,
-                            [reg.id]:
-                              err instanceof Error
-                                ? err.message
-                                : 'Não foi possível validar este canal no YouTube.',
-                          }));
-                        } finally {
-                          setRegVerifyBusy((prev) => ({ ...prev, [reg.id]: false }));
+                      {registrations.length > 0 &&
+                        regSubView === 'current' &&
+                        (confirmArchiveOldRegs ? (
+                          <div className="inline-flex items-center gap-1.5 border border-amber-500/60 bg-amber-950/20 px-2.5 py-1 rounded-sm text-xs">
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => {
+                                setConfirmArchiveOldRegs(false);
+                                void runAction(
+                                  'archive-old-regs',
+                                  async () => {
+                                    await archiveClosedRegistrationsToRegistry({
+                                      registrations,
+                                      edition: config.edition,
+                                    });
+                                  },
+                                  'Fila da edição antiga limpa! Todos os canais ficaram salvos no Banco Permanente.',
+                                );
+                              }}
+                              className="px-2.5 py-1 font-semibold bg-amber-400 text-zinc-950 rounded-sm"
+                            >
+                              Confirmar Limpeza ({registrations.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmArchiveOldRegs(false)}
+                              className="px-2 py-1 text-zinc-400 hover:text-white"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => setConfirmArchiveOldRegs(true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-800 hover:border-amber-400/50 rounded-sm whitespace-nowrap"
+                          >
+                            <Database className="w-3.5 h-3.5 text-zinc-400" />
+                            <span>Arquivar & Limpar Fila Passada</span>
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                </div>
+
+                {regSubView === 'current' ? (
+                  <>
+                    {/* Filter Strip + Search + Bulk Verify */}
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                      <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs">
+                        {(
+                          [
+                            ['pending', `Pendentes (${pendingCount})`],
+                            ['approved_waiting', `Aprovados s/ Grupo (${approvedWaitingCount})`],
+                            [
+                              'approved',
+                              `Aprovados (${registrations.filter((r) => r.status === 'approved').length})`,
+                            ],
+                            [
+                              'rejected',
+                              `Recusados (${registrations.filter((r) => r.status === 'rejected').length})`,
+                            ],
+                            ['all', `Todos (${registrations.length})`],
+                          ] as const
+                        ).map(([st, lbl]) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setRegFilter(st)}
+                            className={`px-3.5 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
+                              regFilter === st
+                                ? 'bg-zinc-100 text-zinc-950'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                        <input
+                          type="search"
+                          value={regSearchTerm}
+                          onChange={(e) => setRegSearchTerm(e.target.value)}
+                          placeholder="Buscar inscrito por nome, @ ou estilo..."
+                          className="w-full sm:w-64 px-3.5 py-2 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white focus:border-zinc-500"
+                        />
+
+                        {registrations.some((r) => r.status === 'pending') && (
+                          <button
+                            type="button"
+                            disabled={regBulkVerifying}
+                            onClick={() => {
+                              const pendingList = registrations.filter(
+                                (r) => r.status === 'pending' && !regVerifyMap[r.id],
+                              );
+                              if (pendingList.length === 0) {
+                                setFeedback({
+                                  type: 'success',
+                                  text: 'Todos os canais pendentes já foram verificados nesta sessão.',
+                                });
+                                return;
+                              }
+                              void (async () => {
+                                setRegBulkVerifying(true);
+                                let okCount = 0;
+                                for (const r of pendingList) {
+                                  setRegVerifyBusy((prev) => ({ ...prev, [r.id]: true }));
+                                  try {
+                                    const meta = await lookupYouTubeMetadata({
+                                      channelUrl: r.channelUrl,
+                                    });
+                                    setRegVerifyMap((prev) => ({ ...prev, [r.id]: meta }));
+                                    const verifiedAvatar = meta.avatarUrl;
+                                    if (verifiedAvatar) {
+                                      setRegCustomAvatarMap((prev) =>
+                                        prev[r.id] ? prev : { ...prev, [r.id]: verifiedAvatar },
+                                      );
+                                    }
+                                    okCount += 1;
+                                  } catch (err) {
+                                    setRegVerifyErr((prev) => ({
+                                      ...prev,
+                                      [r.id]:
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Não foi possível validar este canal.',
+                                    }));
+                                  } finally {
+                                    setRegVerifyBusy((prev) => ({ ...prev, [r.id]: false }));
+                                  }
+                                }
+                                setRegBulkVerifying(false);
+                                setFeedback({
+                                  type: 'success',
+                                  text: `Verificação em lote concluída: ${okCount}/${pendingList.length} canais reconhecidos no YouTube.`,
+                                });
+                              })();
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm disabled:opacity-45 whitespace-nowrap"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${regBulkVerifying ? 'animate-spin' : ''}`}
+                            />
+                            <span>
+                              {regBulkVerifying
+                                ? 'Verificando pendentes...'
+                                : 'Verificar Todos Pendentes'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Current Registrations List */}
+                    {(() => {
+                      const q = regSearchTerm.trim().toLowerCase();
+                      const visibleRegs = registrations.filter((r) => {
+                        if (regFilter === 'approved_waiting') {
+                          if (!(r.status === 'approved' && !r.assignedGroupId)) return false;
+                        } else if (regFilter !== 'all' && r.status !== regFilter) {
+                          return false;
                         }
-                      };
+                        if (!q) return true;
+                        return (
+                          r.name.toLowerCase().includes(q) ||
+                          r.channelUrl.toLowerCase().includes(q) ||
+                          r.channelHandle.toLowerCase().includes(q) ||
+                          (r.notes || '').toLowerCase().includes(q)
+                        );
+                      });
 
-                      const startEditReg = () => {
-                        setEditingRegId(reg.id);
-                        setEditingRegName(reg.name);
-                        setEditingRegChannel(reg.channelUrl);
-                        setEditingRegNotes(reg.notes || '');
-                      };
+                      if (visibleRegs.length === 0) {
+                        return (
+                          <div className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-10 text-center text-xs text-zinc-500">
+                            Nenhum inscrito encontrado com esse filtro.
+                          </div>
+                        );
+                      }
+
+                      const fewestGroup =
+                        [...groups].sort((a, b) => {
+                          const countA = participants.filter(
+                            (p) => p.groupId === a.id && !p.isDemo,
+                          ).length;
+                          const countB = participants.filter(
+                            (p) => p.groupId === b.id && !p.isDemo,
+                          ).length;
+                          return countA - countB || a.order - b.order;
+                        })[0]?.id || 'a';
 
                       return (
-                        <div
-                          key={reg.id}
-                          className="border border-zinc-800/90 bg-[#0b0b0e] rounded-sm p-5 space-y-4"
-                        >
-                          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-zinc-800/80 pb-4">
-                            <div className="flex items-start gap-3.5 min-w-0">
-                              <ParticipantAvatar
-                                name={reg.name}
-                                channelName={verified?.channelName || reg.channelHandle}
-                                avatarUrl={effectiveAvatar}
-                                sizeClass="w-12 h-12"
-                              />
-                              <div className="min-w-0 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <h3 className="font-display text-base font-bold text-white">
-                                    {reg.name}
-                                  </h3>
-                                  <span
-                                    className={`text-[11px] font-mono-tabular ${
-                                      reg.status === 'approved'
-                                        ? 'text-emerald-400'
-                                        : reg.status === 'rejected'
-                                          ? 'text-red-400'
-                                          : 'text-amber-400'
-                                    }`}
-                                  >
-                                    {reg.status === 'approved'
-                                      ? `Aprovado (${assignedGroup?.name || reg.assignedGroupId.toUpperCase()})`
-                                      : reg.status === 'rejected'
-                                        ? 'Recusado'
-                                        : 'Aguardando verificação'}
-                                  </span>
+                        <div className="space-y-4">
+                          {visibleRegs.map((reg) => {
+                            const verified = regVerifyMap[reg.id];
+                            const verifyErr = regVerifyErr[reg.id];
+                            const verifying = Boolean(regVerifyBusy[reg.id]);
+                            const selectedGroupId = regTargetGroupMap[reg.id] || '__random__';
+                            const assignedGroup = groups.find(
+                              (g) => g.id === reg.assignedGroupId,
+                            );
+                            const linkedParticipant = reg.assignedParticipantId
+                              ? participants.find((p) => p.id === reg.assignedParticipantId)
+                              : undefined;
+                            const customAvatar = regCustomAvatarMap[reg.id];
+                            const effectiveAvatar =
+                              (customAvatar !== undefined ? customAvatar : verified?.avatarUrl) ||
+                              linkedParticipant?.avatarUrl ||
+                              reg.avatarUrl ||
+                              '';
+                            const isEditingThis = editingRegId === reg.id;
+                            const isWaitingGroupAnnouncement =
+                              reg.status === 'approved' && !reg.assignedGroupId;
+
+                            const handleVerifyRegChannel = async () => {
+                              setRegVerifyBusy((prev) => ({ ...prev, [reg.id]: true }));
+                              setRegVerifyErr((prev) => {
+                                const next = { ...prev };
+                                delete next[reg.id];
+                                return next;
+                              });
+                              try {
+                                const meta = await lookupYouTubeMetadata({
+                                  channelUrl: reg.channelUrl,
+                                });
+                                setRegVerifyMap((prev) => ({ ...prev, [reg.id]: meta }));
+                                const verifiedAvatar = meta.avatarUrl;
+                                if (verifiedAvatar && !regCustomAvatarMap[reg.id]) {
+                                  setRegCustomAvatarMap((prev) => ({
+                                    ...prev,
+                                    [reg.id]: verifiedAvatar,
+                                  }));
+                                }
+                              } catch (err) {
+                                setRegVerifyErr((prev) => ({
+                                  ...prev,
+                                  [reg.id]:
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Não foi possível validar este canal no YouTube.',
+                                }));
+                              } finally {
+                                setRegVerifyBusy((prev) => ({ ...prev, [reg.id]: false }));
+                              }
+                            };
+
+                            const startEditReg = () => {
+                              setEditingRegId(reg.id);
+                              setEditingRegName(reg.name);
+                              setEditingRegChannel(reg.channelUrl);
+                              setEditingRegNotes(reg.notes || '');
+                            };
+
+                            return (
+                              <div
+                                key={reg.id}
+                                className={`border bg-[#0b0b0e] rounded-sm p-5 space-y-4 ${
+                                  isWaitingGroupAnnouncement
+                                    ? 'border-amber-400/50'
+                                    : 'border-zinc-800/90'
+                                }`}
+                              >
+                                <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-zinc-800/80 pb-4">
+                                  <div className="flex items-start gap-3.5 min-w-0">
+                                    <ParticipantAvatar
+                                      name={reg.name}
+                                      channelName={verified?.channelName || reg.channelHandle}
+                                      avatarUrl={effectiveAvatar}
+                                      sizeClass="w-12 h-12"
+                                    />
+                                    <div className="min-w-0 space-y-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <h3 className="font-display text-base font-bold text-white">
+                                          {reg.name}
+                                        </h3>
+                                        <span
+                                          className={`text-[11px] font-mono-tabular ${
+                                            isWaitingGroupAnnouncement
+                                              ? 'text-amber-300'
+                                              : reg.status === 'approved'
+                                                ? 'text-emerald-400'
+                                                : reg.status === 'rejected'
+                                                  ? 'text-red-400'
+                                                  : 'text-amber-400'
+                                          }`}
+                                        >
+                                          {isWaitingGroupAnnouncement
+                                            ? 'Aprovado · Aguardando Anúncio / Sorteio'
+                                            : reg.status === 'approved'
+                                              ? `Aprovado (${assignedGroup?.name || reg.assignedGroupId.toUpperCase()})`
+                                              : reg.status === 'rejected'
+                                                ? 'Recusado'
+                                                : 'Aguardando verificação'}
+                                        </span>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+                                        <a
+                                          href={reg.channelUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-amber-400 underline underline-offset-4"
+                                        >
+                                          <Youtube className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                                          <span className="truncate max-w-xs">{reg.channelUrl}</span>
+                                          <ExternalLink className="w-3 h-3 shrink-0" />
+                                        </a>
+                                        <span className="font-mono-tabular text-[11px] text-zinc-500">
+                                          {formatTimestamp(reg.createdAt)}
+                                        </span>
+                                      </div>
+
+                                      {reg.notes && (
+                                        <p className="text-xs text-zinc-400 pt-1 leading-relaxed">
+                                          &ldquo;{reg.notes}&rdquo;
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={verifying}
+                                      onClick={() => void handleVerifyRegChannel()}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-700 hover:border-zinc-500 bg-[#121216] text-zinc-100 rounded-sm disabled:opacity-45"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      <span>
+                                        {verifying ? 'Verificando...' : 'Verificar Canal (YouTube)'}
+                                      </span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        isEditingThis ? setEditingRegId(null) : startEditReg()
+                                      }
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-800 hover:border-zinc-600 text-zinc-200 rounded-sm"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                      <span>{isEditingThis ? 'Fechar' : 'Editar'}</span>
+                                    </button>
+
+                                    {reg.status !== 'pending' && (
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyAction)}
+                                        onClick={() =>
+                                          void runAction(
+                                            `del-reg-${reg.id}`,
+                                            () => deleteRegistration(reg.id),
+                                            `Registro de inscrição de "${reg.name}" apagado.`,
+                                          )
+                                        }
+                                        aria-label={`Apagar inscrição de ${reg.name}`}
+                                        className="p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
-                                  <a
-                                    href={reg.channelUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-amber-400 underline underline-offset-4"
+                                {/* Inline Registration Edit Form */}
+                                {isEditingThis && (
+                                  <form
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      void runAction(
+                                        `edit-reg-${reg.id}`,
+                                        async () => {
+                                          await updateRegistrationDetails({
+                                            regId: reg.id,
+                                            name: editingRegName,
+                                            channelInput: editingRegChannel,
+                                            notes: editingRegNotes,
+                                            avatarUrl: effectiveAvatar,
+                                            linkedParticipant,
+                                          });
+                                          setEditingRegId(null);
+                                        },
+                                        `Dados da inscrição de "${editingRegName}" atualizados.`,
+                                      );
+                                    }}
+                                    className="border border-zinc-800 bg-[#121216] p-4 rounded-sm space-y-3 text-xs"
                                   >
-                                    <Youtube className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                                    <span className="truncate max-w-xs">{reg.channelUrl}</span>
-                                    <ExternalLink className="w-3 h-3 shrink-0" />
-                                  </a>
-                                  <span className="font-mono-tabular text-[11px] text-zinc-500">
-                                    {formatTimestamp(reg.createdAt)}
-                                  </span>
-                                </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                      <div>
+                                        <label className="block text-zinc-400 mb-1">
+                                          Nome / Vulgo do Editor *
+                                        </label>
+                                        <input
+                                          type="text"
+                                          required
+                                          maxLength={80}
+                                          value={editingRegName}
+                                          onChange={(e) => setEditingRegName(e.target.value)}
+                                          className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-zinc-400 mb-1">
+                                          Canal do YouTube *
+                                        </label>
+                                        <input
+                                          type="text"
+                                          required
+                                          value={editingRegChannel}
+                                          onChange={(e) => setEditingRegChannel(e.target.value)}
+                                          className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
+                                        />
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1">
+                                        Observação / Estilo
+                                      </label>
+                                      <input
+                                        type="text"
+                                        maxLength={300}
+                                        value={editingRegNotes}
+                                        onChange={(e) => setEditingRegNotes(e.target.value)}
+                                        className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
+                                      />
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-end gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingRegId(null)}
+                                        className="px-3 py-1.5 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm"
+                                      >
+                                        Cancelar
+                                      </button>
+                                      <button
+                                        type="submit"
+                                        disabled={Boolean(busyAction)}
+                                        className="px-4 py-1.5 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm"
+                                      >
+                                        Salvar Alterações
+                                      </button>
+                                    </div>
+                                  </form>
+                                )}
 
-                                {reg.notes && (
-                                  <p className="text-xs text-zinc-400 pt-1 leading-relaxed">
-                                    &ldquo;{reg.notes}&rdquo;
+                                {verified && (
+                                  <div className="border border-emerald-900/50 bg-emerald-950/15 px-3.5 py-2.5 rounded-sm text-xs flex flex-wrap items-center justify-between gap-3">
+                                    <span className="text-emerald-300">
+                                      Canal real encontrado:{' '}
+                                      <strong className="text-white">
+                                        {verified.channelName || reg.channelHandle}
+                                      </strong>
+                                      {verified.avatarUrl ? ' · Foto oficial carregada ✓' : ''}
+                                    </span>
+                                    {verified.channelUrl && (
+                                      <a
+                                        href={verified.channelUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-emerald-200 underline underline-offset-4 hover:text-white"
+                                      >
+                                        Conferir canal no YouTube
+                                      </a>
+                                    )}
+                                  </div>
+                                )}
+
+                                {verifyErr && (
+                                  <p className="text-xs text-red-300 border border-red-900/50 bg-red-950/20 px-3 py-2 rounded-sm">
+                                    {verifyErr}
                                   </p>
                                 )}
+
+                                {reg.status === 'pending' && (
+                                  <div className="space-y-3 pt-1 text-xs">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                      <div>
+                                        <label
+                                          className="block text-zinc-400 mb-1"
+                                          htmlFor={`grp-${reg.id}`}
+                                        >
+                                          Grupo (caso queira já alocar agora):
+                                        </label>
+                                        <select
+                                          id={`grp-${reg.id}`}
+                                          value={selectedGroupId}
+                                          onChange={(e) =>
+                                            setRegTargetGroupMap((prev) => ({
+                                              ...prev,
+                                              [reg.id]: e.target.value,
+                                            }))
+                                          }
+                                          className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                                        >
+                                          <option value="__random__">
+                                            Aleatório (sortear grupo disponível) · Sugerido:{' '}
+                                            {groups.find((g) => g.id === fewestGroup)?.name ||
+                                              fewestGroup.toUpperCase()}
+                                          </option>
+                                          {groups.map((g) => {
+                                            const exampleCount = participants.filter(
+                                              (p) => p.groupId === g.id && p.isDemo,
+                                            ).length;
+                                            const realCount = participants.filter(
+                                              (p) => p.groupId === g.id && !p.isDemo,
+                                            ).length;
+                                            return (
+                                              <option key={g.id} value={g.id}>
+                                                {g.name} (
+                                                {exampleCount > 0
+                                                  ? `${exampleCount} exemplo${exampleCount > 1 ? 's' : ''}`
+                                                  : `${realCount} reais`}
+                                                )
+                                              </option>
+                                            );
+                                          })}
+                                        </select>
+                                      </div>
+
+                                      <div>
+                                        <label
+                                          className="block text-zinc-400 mb-1"
+                                          htmlFor={`avatar-${reg.id}`}
+                                        >
+                                          URL da Foto / Rosto (puxa do YouTube ou cole outra URL):
+                                        </label>
+                                        <input
+                                          id={`avatar-${reg.id}`}
+                                          type="url"
+                                          value={effectiveAvatar}
+                                          onChange={(e) =>
+                                            setRegCustomAvatarMap((prev) => ({
+                                              ...prev,
+                                              [reg.id]: e.target.value,
+                                            }))
+                                          }
+                                          placeholder="https://... (opcional)"
+                                          className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-end gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyAction)}
+                                        onClick={() =>
+                                          void runAction(
+                                            `reject-${reg.id}`,
+                                            () =>
+                                              rejectRegistration(
+                                                reg.id,
+                                                authSession.user?.email || 'admin',
+                                              ),
+                                            `Inscrição de "${reg.name}" recusada.`,
+                                          )
+                                        }
+                                        className="px-3.5 py-2 text-xs font-medium text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-40"
+                                      >
+                                        Recusar
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyAction)}
+                                        onClick={() =>
+                                          void runAction(
+                                            `approve-wait-${reg.id}`,
+                                            async () => {
+                                              if (isPreviewDemo) {
+                                                await ensureChampionshipInitialized(false);
+                                              }
+                                              let lookup = regVerifyMap[reg.id];
+                                              if (!lookup) {
+                                                lookup = await lookupYouTubeMetadata({
+                                                  channelUrl: reg.channelUrl,
+                                                }).catch(
+                                                  () => undefined as unknown as YouTubeLookupResult,
+                                                );
+                                              }
+                                              const chosenAvatar =
+                                                (regCustomAvatarMap[reg.id] || '').trim() ||
+                                                lookup?.avatarUrl ||
+                                                reg.avatarUrl;
+                                              await approveRegistrationOnly({
+                                                reg,
+                                                adminEmail: authSession.user?.email || 'admin',
+                                                verifiedChannelName: lookup?.channelName,
+                                                verifiedAvatarUrl: chosenAvatar,
+                                                verifiedChannelUrl: lookup?.channelUrl,
+                                              });
+                                            },
+                                            `"${reg.name}" aprovado! Ficou na lista de Aprovados s/ Grupo para você anunciar e sortear no dia.`,
+                                          )
+                                        }
+                                        className="px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
+                                      >
+                                        Aprovar (Aguardar Sorteio/Anúncio)
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyAction)}
+                                        onClick={() => {
+                                          const resolvedGroupId =
+                                            selectedGroupId === '__random__'
+                                              ? pickRandomAvailableGroupId(groups, participants)
+                                              : selectedGroupId;
+                                          const resolvedGroupName =
+                                            groups.find((g) => g.id === resolvedGroupId)?.name ||
+                                            resolvedGroupId;
+                                          void runAction(
+                                            `approve-${reg.id}`,
+                                            async () => {
+                                              if (isPreviewDemo) {
+                                                await ensureChampionshipInitialized(false);
+                                              }
+                                              let lookup = regVerifyMap[reg.id];
+                                              if (!lookup) {
+                                                lookup = await lookupYouTubeMetadata({
+                                                  channelUrl: reg.channelUrl,
+                                                }).catch(
+                                                  () => undefined as unknown as YouTubeLookupResult,
+                                                );
+                                              }
+                                              const chosenAvatar =
+                                                (regCustomAvatarMap[reg.id] || '').trim() ||
+                                                lookup?.avatarUrl ||
+                                                reg.avatarUrl;
+                                              await approveRegistrationToGroup({
+                                                reg,
+                                                groupId: resolvedGroupId,
+                                                participants,
+                                                adminEmail: authSession.user?.email || 'admin',
+                                                verifiedChannelName: lookup?.channelName,
+                                                verifiedAvatarUrl: chosenAvatar,
+                                                verifiedChannelUrl: lookup?.channelUrl,
+                                              });
+                                            },
+                                            `"${reg.name}" aprovado e colocado imediatamente no ${resolvedGroupName}!`,
+                                          );
+                                        }}
+                                        className="px-4 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-40"
+                                      >
+                                        Aprovar + Colocar no Grupo
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {reg.status === 'approved' && isWaitingGroupAnnouncement && (
+                                  <div className="border-t border-zinc-800/80 pt-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                                    <div className="flex flex-wrap items-center gap-2 flex-1">
+                                      <select
+                                        value={selectedGroupId}
+                                        onChange={(e) =>
+                                          setRegTargetGroupMap((prev) => ({
+                                            ...prev,
+                                            [reg.id]: e.target.value,
+                                          }))
+                                        }
+                                        className="px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                                      >
+                                        <option value="__random__">
+                                          Aleatório (Sugerido:{' '}
+                                          {groups.find((g) => g.id === fewestGroup)?.name ||
+                                            fewestGroup.toUpperCase()}
+                                          )
+                                        </option>
+                                        {groups.map((g) => (
+                                          <option key={g.id} value={g.id}>
+                                            {g.name}
+                                          </option>
+                                        ))}
+                                      </select>
+
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(busyAction)}
+                                        onClick={() => {
+                                          const resolvedGroupId =
+                                            selectedGroupId === '__random__'
+                                              ? pickRandomAvailableGroupId(groups, participants)
+                                              : selectedGroupId;
+                                          const resolvedGroupName =
+                                            groups.find((g) => g.id === resolvedGroupId)?.name ||
+                                            resolvedGroupId;
+                                          void runAction(
+                                            `assign-wait-${reg.id}`,
+                                            async () => {
+                                              if (isPreviewDemo) {
+                                                await ensureChampionshipInitialized(false);
+                                              }
+                                              await approveRegistrationToGroup({
+                                                reg,
+                                                groupId: resolvedGroupId,
+                                                participants,
+                                                adminEmail: authSession.user?.email || 'admin',
+                                                verifiedChannelName: verified?.channelName,
+                                                verifiedAvatarUrl: effectiveAvatar,
+                                                verifiedChannelUrl: verified?.channelUrl,
+                                              });
+                                            },
+                                            `"${reg.name}" colocado oficialmente no ${resolvedGroupName}!`,
+                                          );
+                                        }}
+                                        className="px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                                      >
+                                        Colocar no Grupo Agora
+                                      </button>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => openDramaticDrawStage('approved_waiting')}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold text-amber-300 border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 rounded-sm whitespace-nowrap"
+                                    >
+                                      <Dices className="w-3.5 h-3.5" />
+                                      <span>Sortear no Palco ao Vivo →</span>
+                                    </button>
+                                  </div>
+                                )}
+
+                                {reg.status === 'approved' && !isWaitingGroupAnnouncement && (
+                                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+                                    <span className="text-zinc-400">
+                                      {linkedParticipant
+                                        ? linkedParticipant.youtubeUrl
+                                          ? `Edit anexada: ${linkedParticipant.editTitle || 'Vídeo configurado ✓'}`
+                                          : 'Sem vídeo da edit anexado ainda.'
+                                        : 'Participante alocado no grupo.'}
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {linkedParticipant && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openParticipantEditor(linkedParticipant)}
+                                          className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                                        >
+                                          <Edit2 className="w-3.5 h-3.5" />
+                                          <span>Editar Participante / Vídeo & Foto</span>
+                                        </button>
+                                      )}
+                                      {reg.assignedGroupId && (
+                                        <button
+                                          type="button"
+                                          onClick={() => navigate(`/grupos/${reg.assignedGroupId}`)}
+                                          className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+                                        >
+                                          <span>Ver no {assignedGroup?.name || 'Grupo'}</span>
+                                          <ExternalLink className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {reg.status === 'rejected' && (
+                                  <div className="flex justify-end pt-1 text-xs">
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busyAction)}
+                                      onClick={() =>
+                                        void runAction(
+                                          `reopen-reg-${reg.id}`,
+                                          () => reopenRegistrationAsPending(reg.id),
+                                          `"${reg.name}" movido de volta para Pendentes.`,
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                      <span>Mover p/ Pendentes</span>
+                                    </button>
+                                  </div>
+                                )}
                               </div>
-                            </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+                  </>
+                ) : (
+                  /* NEW YEAR PRE-REGISTRATION TAB VIEW */
+                  <div className="space-y-5">
+                    <div className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm space-y-4 text-xs">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div className="space-y-1">
+                          <h3 className="font-display text-base font-semibold text-white">
+                            Vagas, Limite Automático e Textos (Ano Novo)
+                          </h3>
+                          <p className="text-zinc-400">
+                            Defina quantas vagas abrem na pré-inscrição. Ao atingir o limite, a
+                            pré-inscrição fecha automaticamente — e você pode reabrir ou aumentar as
+                            vagas a qualquer momento.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() =>
+                            void runAction(
+                              'save-prereg-copy',
+                              async () => {
+                                if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                await saveChampionshipConfig(configDraft);
+                              },
+                              'Configurações e limite de vagas da Pré-Inscrição salvos!',
+                            )
+                          }
+                          className="px-4 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm shrink-0"
+                        >
+                          Salvar Configurações da Pré-Inscrição
+                        </button>
+                      </div>
 
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                disabled={verifying}
-                                onClick={() => void handleVerifyRegChannel()}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-700 hover:border-zinc-500 bg-[#121216] text-zinc-100 rounded-sm disabled:opacity-45"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                <span>
-                                  {verifying ? 'Verificando...' : 'Verificar Canal (YouTube)'}
-                                </span>
-                              </button>
+                      {/* Slot Capacity Controls */}
+                      <div className="border border-zinc-800 bg-[#08080a] p-4 rounded-sm space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium text-zinc-200">
+                            Controle de Vagas ({preRegSlots.count} preenchidas
+                            {preRegSlots.limit > 0 ? ` de ${preRegSlots.limit}` : ' · Ilimitado'})
+                          </span>
+                          <span
+                            className={`font-mono-tabular text-[11px] font-semibold ${
+                              preRegSlots.isFull
+                                ? 'text-red-400'
+                                : preRegSlots.open
+                                  ? 'text-emerald-400'
+                                  : 'text-zinc-400'
+                            }`}
+                          >
+                            {preRegSlots.isFull
+                              ? 'Vagas esgotadas (Fechada automaticamente)'
+                              : preRegSlots.open
+                                ? preRegSlots.remaining !== null
+                                  ? `${preRegSlots.remaining} vagas restantes`
+                                  : 'Recebendo pré-inscrições'
+                                : 'Fechada pelo organizador'}
+                          </span>
+                        </div>
 
+                        {preRegSlots.limit > 0 && (
+                          <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                            <div
+                              style={{ width: `${preRegSlots.percentUsed}%` }}
+                              className={`h-full transition-all duration-300 ${
+                                preRegSlots.isFull ? 'bg-red-400' : 'bg-amber-400'
+                              }`}
+                            />
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                          <div className="md:col-span-3">
+                            <label className="block text-zinc-400 mb-1">
+                              Limite de Vagas (0 = ilimitado)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={5000}
+                              value={configDraft.preRegistrationLimit ?? 32}
+                              onChange={(e) =>
+                                setConfigDraft({
+                                  ...configDraft,
+                                  preRegistrationLimit: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white font-mono-tabular"
+                            />
+                          </div>
+
+                          <div className="md:col-span-3">
+                            <label className="block text-zinc-400 mb-1">
+                              Contador Atual de Vagas
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={10000}
+                              value={configDraft.preRegistrationCount ?? 0}
+                              onChange={(e) =>
+                                setConfigDraft({
+                                  ...configDraft,
+                                  preRegistrationCount: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white font-mono-tabular"
+                            />
+                          </div>
+
+                          <div className="md:col-span-6 flex flex-wrap items-center gap-2">
+                            {[16, 24, 32, 0].map((preset) => (
                               <button
+                                key={preset}
                                 type="button"
                                 onClick={() =>
-                                  isEditingThis ? setEditingRegId(null) : startEditReg()
+                                  setConfigDraft({ ...configDraft, preRegistrationLimit: preset })
                                 }
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-800 hover:border-zinc-600 text-zinc-200 rounded-sm"
+                                className="px-2.5 py-2 border border-zinc-800 hover:border-zinc-600 text-zinc-300 rounded-sm"
                               >
-                                <Edit2 className="w-3.5 h-3.5" />
-                                <span>{isEditingThis ? 'Fechar' : 'Editar'}</span>
+                                {preset === 0 ? 'Ilimitado' : `${preset} vagas`}
                               </button>
+                            ))}
 
-                              {reg.status !== 'pending' && (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => {
+                                const realActiveCount = preRegistrations.filter(
+                                  (p) => p.status !== 'archived',
+                                ).length;
+                                const nextConfig: ChampionshipConfig = {
+                                  ...configDraft,
+                                  preRegistrationCount: realActiveCount,
+                                };
+                                setConfigDraft(nextConfig);
+                                void runAction(
+                                  'sync-prereg-count',
+                                  async () => {
+                                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                    await saveChampionshipConfig(nextConfig);
+                                  },
+                                  `Contador sincronizado com a lista atual: ${realActiveCount} vaga(s) preenchida(s).`,
+                                );
+                              }}
+                              className="px-2.5 py-2 border border-zinc-700 hover:border-zinc-500 text-zinc-200 rounded-sm"
+                            >
+                              Sincronizar Contador ({preRegistrations.filter((p) => p.status !== 'archived').length})
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => {
+                                const currentCount = Math.max(
+                                  0,
+                                  Number(configDraft.preRegistrationCount) || 0,
+                                );
+                                const currentLim = Math.max(
+                                  0,
+                                  Number(configDraft.preRegistrationLimit) || 0,
+                                );
+                                const nextLimit =
+                                  currentLim > 0 && currentCount >= currentLim
+                                    ? currentCount + 5
+                                    : currentLim;
+                                const nextConfig: ChampionshipConfig = {
+                                  ...configDraft,
+                                  preRegistrationOpen: true,
+                                  preRegistrationLimit: nextLimit,
+                                };
+                                setConfigDraft(nextConfig);
+                                void runAction(
+                                  'reopen-prereg-slots',
+                                  async () => {
+                                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                    await saveChampionshipConfig(nextConfig);
+                                  },
+                                  nextLimit > currentLim
+                                    ? `Pré-inscrição reaberta com +5 vagas (limite ajustado para ${nextLimit}).`
+                                    : 'Pré-inscrição reaberta manualmente para novas entradas!',
+                                );
+                              }}
+                              className="px-3 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm"
+                            >
+                              {preRegSlots.isFull ? 'Reabrir +5 Vagas Agora' : 'Reabrir Lista'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-zinc-400 mb-1">Título da Pré-Inscrição</label>
+                          <input
+                            type="text"
+                            value={configDraft.preRegistrationTitle || ''}
+                            onChange={(e) =>
+                              setConfigDraft({
+                                ...configDraft,
+                                preRegistrationTitle: e.target.value,
+                              })
+                            }
+                            placeholder="Pré-Inscrição · Edição de Ano Novo"
+                            className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-zinc-400 mb-1">Descrição / Aviso de Prioridade</label>
+                          <input
+                            type="text"
+                            value={configDraft.preRegistrationDescription || ''}
+                            onChange={(e) =>
+                              setConfigDraft({
+                                ...configDraft,
+                                preRegistrationDescription: e.target.value,
+                              })
+                            }
+                            placeholder="Prioridade garantida para quem não participou desta edição!"
+                            className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="inline-flex items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm">
+                        <button
+                          type="button"
+                          onClick={() => setPreRegPriorityFilter('all')}
+                          className={`px-3 py-1.5 rounded-sm font-medium ${
+                            preRegPriorityFilter === 'all'
+                              ? 'bg-zinc-100 text-zinc-950'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          Todos ({preRegistrations.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreRegPriorityFilter('priority_only')}
+                          className={`px-3 py-1.5 rounded-sm font-medium ${
+                            preRegPriorityFilter === 'priority_only'
+                              ? 'bg-amber-400 text-zinc-950 font-semibold'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          Somente Prioridade (Não foram nesta edição)
+                        </button>
+                      </div>
+
+                      <input
+                        type="search"
+                        value={regSearchTerm}
+                        onChange={(e) => setRegSearchTerm(e.target.value)}
+                        placeholder="Buscar pré-inscrito..."
+                        className="w-full sm:w-64 px-3.5 py-2 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white"
+                      />
+                    </div>
+
+                    {(() => {
+                      const q = regSearchTerm.trim().toLowerCase();
+                      const enriched = preRegistrations
+                        .map((pre) => {
+                          const alreadyParticipated = checkAlreadyParticipated(pre);
+                          const effectivePriority = pre.firstTimePriority && !alreadyParticipated;
+                          return { pre, alreadyParticipated, effectivePriority };
+                        })
+                        .filter(({ pre, effectivePriority }) => {
+                          if (preRegPriorityFilter === 'priority_only' && !effectivePriority) {
+                            return false;
+                          }
+                          if (!q) return true;
+                          return (
+                            pre.name.toLowerCase().includes(q) ||
+                            pre.channelHandle.toLowerCase().includes(q) ||
+                            pre.channelUrl.toLowerCase().includes(q)
+                          );
+                        })
+                        .sort((a, b) => Number(b.effectivePriority) - Number(a.effectivePriority));
+
+                      if (enriched.length === 0) {
+                        return (
+                          <div className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-10 text-center text-xs text-zinc-500">
+                            Nenhuma pré-inscrição recebida para a Edição de Ano Novo ainda.
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="space-y-3">
+                          {enriched.map(({ pre, alreadyParticipated, effectivePriority }) => (
+                            <div
+                              key={pre.id}
+                              className={`border rounded-sm p-4 bg-[#0b0b0e] flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                                effectivePriority ? 'border-emerald-500/45' : 'border-zinc-800/80'
+                              }`}
+                            >
+                              <div className="flex items-start gap-3.5 min-w-0">
+                                <ParticipantAvatar
+                                  name={pre.name}
+                                  channelName={pre.channelHandle}
+                                  avatarUrl={pre.avatarUrl}
+                                  sizeClass="w-11 h-11"
+                                />
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <h4 className="font-display text-sm font-bold text-white">
+                                      {pre.name}
+                                    </h4>
+                                    {effectivePriority ? (
+                                      <span className="px-2 py-0.5 text-[10px] font-mono-tabular font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 rounded-sm">
+                                        PRIORIDADE · Não participou desta edição
+                                      </span>
+                                    ) : (
+                                      <span className="px-2 py-0.5 text-[10px] font-mono-tabular text-zinc-400 border border-zinc-800 rounded-sm">
+                                        {alreadyParticipated
+                                          ? 'Já participou desta edição'
+                                          : 'Lista geral'}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+                                    <a
+                                      href={pre.channelUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-zinc-200 hover:text-amber-400 underline underline-offset-4"
+                                    >
+                                      <Youtube className="w-3.5 h-3.5 text-red-400" />
+                                      <span>{pre.channelHandle}</span>
+                                    </a>
+                                    <span className="font-mono-tabular text-[11px] text-zinc-500">
+                                      {formatTimestamp(pre.createdAt)}
+                                    </span>
+                                  </div>
+                                  {pre.notes && (
+                                    <p className="text-xs text-zinc-400">&ldquo;{pre.notes}&rdquo;</p>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs shrink-0">
+                                {(
+                                  [
+                                    ['waiting', 'Aguardando'],
+                                    ['prioritized', 'Priorizado'],
+                                    ['invited', 'Convidado'],
+                                    ['archived', 'Arquivar'],
+                                  ] as [PreRegistrationStatus, string][]
+                                ).map(([st, lbl]) => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    disabled={Boolean(busyAction)}
+                                    onClick={() =>
+                                      void runAction(
+                                        `prereg-st-${pre.id}-${st}`,
+                                        () => updatePreRegistrationStatus(pre.id, st),
+                                        `Status de "${pre.name}" atualizado para ${lbl}.`,
+                                      )
+                                    }
+                                    className={`px-2.5 py-1.5 rounded-sm border transition-colors ${
+                                      pre.status === st
+                                        ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
+                                        : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {lbl}
+                                  </button>
+                                ))}
                                 <button
                                   type="button"
                                   disabled={Boolean(busyAction)}
                                   onClick={() =>
                                     void runAction(
-                                      `del-reg-${reg.id}`,
-                                      () => deleteRegistration(reg.id),
-                                      `Registro de inscrição de "${reg.name}" apagado.`,
+                                      `del-prereg-${pre.id}`,
+                                      () => deletePreRegistration(pre.id),
+                                      `Pré-inscrição de "${pre.name}" removida.`,
                                     )
                                   }
-                                  aria-label={`Apagar inscrição de ${reg.name}`}
-                                  className="p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm"
+                                  aria-label={`Excluir pré-inscrição de ${pre.name}`}
+                                  className="p-1.5 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Inline Registration Edit Form */}
-                          {isEditingThis && (
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void runAction(
-                                  `edit-reg-${reg.id}`,
-                                  async () => {
-                                    await updateRegistrationDetails({
-                                      regId: reg.id,
-                                      name: editingRegName,
-                                      channelInput: editingRegChannel,
-                                      notes: editingRegNotes,
-                                      linkedParticipant,
-                                    });
-                                    setEditingRegId(null);
-                                  },
-                                  `Dados da inscrição de "${editingRegName}" atualizados.`,
-                                );
-                              }}
-                              className="border border-zinc-800 bg-[#121216] p-4 rounded-sm space-y-3 text-xs"
-                            >
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                  <label className="block text-zinc-400 mb-1">
-                                    Nome / Vulgo do Editor *
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    maxLength={80}
-                                    value={editingRegName}
-                                    onChange={(e) => setEditingRegName(e.target.value)}
-                                    className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-zinc-400 mb-1">
-                                    Canal do YouTube *
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    value={editingRegChannel}
-                                    onChange={(e) => setEditingRegChannel(e.target.value)}
-                                    className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
-                                  />
-                                </div>
-                              </div>
-                              <div>
-                                <label className="block text-zinc-400 mb-1">
-                                  Observação / Estilo
-                                </label>
-                                <input
-                                  type="text"
-                                  maxLength={300}
-                                  value={editingRegNotes}
-                                  onChange={(e) => setEditingRegNotes(e.target.value)}
-                                  className="w-full px-3 py-2 bg-[#08080a] border border-zinc-800 rounded-sm text-white"
-                                />
-                              </div>
-                              <div className="flex flex-wrap items-center justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingRegId(null)}
-                                  className="px-3 py-1.5 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm"
-                                >
-                                  Cancelar
-                                </button>
-                                <button
-                                  type="submit"
-                                  disabled={Boolean(busyAction)}
-                                  className="px-4 py-1.5 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm"
-                                >
-                                  Salvar Alterações
-                                </button>
-                              </div>
-                            </form>
-                          )}
-
-                          {verified && (
-                            <div className="border border-emerald-900/50 bg-emerald-950/15 px-3.5 py-2.5 rounded-sm text-xs flex flex-wrap items-center justify-between gap-3">
-                              <span className="text-emerald-300">
-                                Canal real encontrado:{' '}
-                                <strong className="text-white">
-                                  {verified.channelName || reg.channelHandle}
-                                </strong>
-                                {verified.avatarUrl ? ' · Foto oficial carregada ✓' : ''}
-                              </span>
-                              {verified.channelUrl && (
-                                <a
-                                  href={verified.channelUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-emerald-200 underline underline-offset-4 hover:text-white"
-                                >
-                                  Conferir canal no YouTube
-                                </a>
-                              )}
-                            </div>
-                          )}
-
-                          {verifyErr && (
-                            <p className="text-xs text-red-300 border border-red-900/50 bg-red-950/20 px-3 py-2 rounded-sm">
-                              {verifyErr}
-                            </p>
-                          )}
-
-                          {reg.status === 'pending' && (
-                            <div className="space-y-3 pt-1 text-xs">
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                <div>
-                                  <label className="block text-zinc-400 mb-1" htmlFor={`grp-${reg.id}`}>
-                                    Colocar no grupo:
-                                  </label>
-                                  <select
-                                    id={`grp-${reg.id}`}
-                                    value={selectedGroupId}
-                                    onChange={(e) =>
-                                      setRegTargetGroupMap((prev) => ({
-                                        ...prev,
-                                        [reg.id]: e.target.value,
-                                      }))
-                                    }
-                                    className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                                  >
-                                    <option value="__random__">
-                                      Aleatório (sortear grupo disponível) · Sugerido:{' '}
-                                      {groups.find((g) => g.id === fewestGroup)?.name ||
-                                        fewestGroup.toUpperCase()}
-                                    </option>
-                                    {groups.map((g) => {
-                                      const exampleCount = participants.filter(
-                                        (p) => p.groupId === g.id && p.isDemo,
-                                      ).length;
-                                      const realCount = participants.filter(
-                                        (p) => p.groupId === g.id && !p.isDemo,
-                                      ).length;
-                                      return (
-                                        <option key={g.id} value={g.id}>
-                                          {g.name} (
-                                          {exampleCount > 0
-                                            ? `${exampleCount} exemplo${exampleCount > 1 ? 's' : ''}`
-                                            : `${realCount} reais`}
-                                          )
-                                        </option>
-                                      );
-                                    })}
-                                  </select>
-                                </div>
-
-                                <div>
-                                  <label
-                                    className="block text-zinc-400 mb-1"
-                                    htmlFor={`avatar-${reg.id}`}
-                                  >
-                                    URL da Foto / Rosto (puxa do YouTube ou cole outra URL):
-                                  </label>
-                                  <input
-                                    id={`avatar-${reg.id}`}
-                                    type="url"
-                                    value={effectiveAvatar}
-                                    onChange={(e) =>
-                                      setRegCustomAvatarMap((prev) => ({
-                                        ...prev,
-                                        [reg.id]: e.target.value,
-                                      }))
-                                    }
-                                    placeholder="https://... (opcional)"
-                                    className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-end gap-2">
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyAction)}
-                                  onClick={() =>
-                                    void runAction(
-                                      `reject-${reg.id}`,
-                                      () =>
-                                        rejectRegistration(
-                                          reg.id,
-                                          authSession.user?.email || 'admin',
-                                        ),
-                                      `Inscrição de "${reg.name}" recusada.`,
-                                    )
-                                  }
-                                  className="px-3.5 py-2 text-xs font-medium text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-40"
-                                >
-                                  Recusar
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyAction)}
-                                  onClick={() => {
-                                    const resolvedGroupId =
-                                      selectedGroupId === '__random__'
-                                        ? pickRandomAvailableGroupId(groups, participants)
-                                        : selectedGroupId;
-                                    const resolvedGroupName =
-                                      groups.find((g) => g.id === resolvedGroupId)?.name ||
-                                      resolvedGroupId;
-                                    void runAction(
-                                      `approve-${reg.id}`,
-                                      async () => {
-                                        if (isPreviewDemo) {
-                                          await ensureChampionshipInitialized(false);
-                                        }
-                                        let lookup = regVerifyMap[reg.id];
-                                        if (!lookup) {
-                                          lookup = await lookupYouTubeMetadata({
-                                            channelUrl: reg.channelUrl,
-                                          }).catch(() => undefined as unknown as YouTubeLookupResult);
-                                        }
-                                        const chosenAvatar =
-                                          (regCustomAvatarMap[reg.id] || '').trim() ||
-                                          lookup?.avatarUrl;
-                                        await approveRegistrationToGroup({
-                                          reg,
-                                          groupId: resolvedGroupId,
-                                          participants,
-                                          adminEmail: authSession.user?.email || 'admin',
-                                          verifiedChannelName: lookup?.channelName,
-                                          verifiedAvatarUrl: chosenAvatar,
-                                          verifiedChannelUrl: lookup?.channelUrl,
-                                        });
-                                      },
-                                      `"${reg.name}" aprovado e colocado no ${resolvedGroupName} (substituindo 1 espaço de exemplo)!`,
-                                    );
-                                  }}
-                                  className="px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
-                                >
-                                  Aprovar e Colocar no Grupo
-                                </button>
                               </div>
                             </div>
-                          )}
-
-                          {reg.status === 'approved' && (
-                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
-                              <span className="text-zinc-400">
-                                {linkedParticipant
-                                  ? linkedParticipant.youtubeUrl
-                                    ? `Edit anexada: ${linkedParticipant.editTitle || 'Vídeo configurado ✓'}`
-                                    : 'Sem vídeo da edit anexado ainda.'
-                                  : 'Participante alocado no grupo.'}
-                              </span>
-                              <div className="flex flex-wrap items-center gap-2">
-                                {linkedParticipant && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openParticipantEditor(linkedParticipant)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
-                                  >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                    <span>Editar Participante / Vídeo & Foto</span>
-                                  </button>
-                                )}
-                                {reg.assignedGroupId && (
-                                  <button
-                                    type="button"
-                                    onClick={() => navigate(`/grupos/${reg.assignedGroupId}`)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
-                                  >
-                                    <span>Ver no {assignedGroup?.name || 'Grupo'}</span>
-                                    <ExternalLink className="w-3 h-3" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          )}
-
-                          {reg.status === 'rejected' && (
-                            <div className="flex justify-end pt-1 text-xs">
-                              <button
-                                type="button"
-                                disabled={Boolean(busyAction)}
-                                onClick={() =>
-                                  void runAction(
-                                    `reopen-reg-${reg.id}`,
-                                    () => reopenRegistrationAsPending(reg.id),
-                                    `"${reg.name}" movido de volta para Pendentes.`,
-                                  )
-                                }
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span>Mover p/ Pendentes</span>
-                              </button>
-                            </div>
-                          )}
+                          ))}
                         </div>
                       );
-                    })}
+                    })()}
                   </div>
-                );
-              })()}
-            </div>
-          )}
+                )}
+              </div>
+            );
+          })()}
 
           {/* TAB 2B-2: DEDICATED PARTNER YOUTUBERS MANAGER */}
           {activeTab === 'partners' && (() => {
@@ -2359,7 +3536,7 @@ export function AdminPage({
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
                         <Youtube className="w-4 h-4" />
-                        <span>Vitrine no Topo da Home + Lista no Canto (PC) · Até 16 canais</span>
+                        <span>Vitrine Integrada na Home & Faixa de Rodapé · Até 16 canais</span>
                       </div>
                       <h2 className="font-display text-xl font-bold text-white">
                         YouTubers Parceiros do Camp
@@ -2367,7 +3544,7 @@ export function AdminPage({
                       <p className="text-xs text-zinc-400 max-w-2xl">
                         Adicione ou edite canais parceiros que divulgaram o campeonato, definindo o
                         rosto/foto (automático pelo YouTube ou URL personalizada) e a ordem de
-                        exibição.
+                        exibição sem tampar conteúdo da tela.
                       </p>
                     </div>
 
@@ -2404,13 +3581,13 @@ export function AdminPage({
                                 await saveChampionshipConfig(nextConfig);
                               },
                               e.target.checked
-                                ? 'Lista fixa de parceiros ativada no canto da tela no computador.'
-                                : 'Lista fixa de parceiros no canto ocultada (vitrine na página inicial mantida).',
+                                ? 'Faixa de parceiros ativada no rodapé das páginas.'
+                                : 'Faixa de parceiros no rodapé ocultada (vitrine da Home mantida).',
                             );
                           }}
                           className="accent-amber-400 w-3.5 h-3.5"
                         />
-                        <span>Mostrar lista no canto (PC)</span>
+                        <span>Exibir faixa de parceiros nas páginas</span>
                       </label>
                     </div>
                   </div>
@@ -2733,6 +3910,38 @@ export function AdminPage({
               );
             };
 
+            const deleteAnnouncement = async () => {
+              const emptyAnn = {
+                enabled: false,
+                badge: 'Novidade Oficial',
+                title: '',
+                message: '',
+                ctaLabel: '',
+                ctaRoute: '/grupos',
+                updatedAtIso: '',
+              };
+              const nextConfig: ChampionshipConfig = {
+                ...configDraft,
+                announcement: emptyAnn,
+              };
+              setConfigDraft(nextConfig);
+              setConfirmDeleteAnnouncement(false);
+              await runAction(
+                'delete-announcement',
+                async () => {
+                  if (isPreviewDemo) {
+                    await ensureChampionshipInitialized(false);
+                  }
+                  await saveChampionshipConfig(nextConfig);
+                },
+                'Anúncio excluído e removido do site público.',
+              );
+            };
+
+            const hasAnnouncementContent = Boolean(
+              ann.enabled || ann.title.trim() || ann.message.trim() || ann.ctaLabel.trim(),
+            );
+
             return (
               <div className="space-y-6">
                 <div className="border border-zinc-800/90 bg-[#0b0b0e] p-6 rounded-sm space-y-6">
@@ -2746,8 +3955,9 @@ export function AdminPage({
                         Central de Anúncios
                       </h2>
                       <p className="text-xs text-zinc-400 max-w-2xl">
-                        Publique avisos em destaque para todos os visitantes (ex: sorteio dos grupos,
-                        abertura de votação ou novidades). Totalmente seguro: não altera inscrições nem participantes.
+                        Publique, oculte ou exclua avisos em destaque para todos os visitantes (ex:
+                        sorteio dos grupos, abertura de votação ou novidades). Totalmente seguro: não
+                        altera inscrições nem participantes.
                       </p>
                     </div>
 
@@ -2763,6 +3973,36 @@ export function AdminPage({
                           <span>Ocultar do Site</span>
                         </button>
                       )}
+                      {hasAnnouncementContent &&
+                        (confirmDeleteAnnouncement ? (
+                          <div className="inline-flex items-center gap-1.5 border border-red-800/70 bg-red-950/30 px-2.5 py-1.5 rounded-sm text-xs">
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void deleteAnnouncement()}
+                              className="px-2.5 py-1 font-semibold bg-red-500 hover:bg-red-400 text-white rounded-sm"
+                            >
+                              Confirmar Exclusão
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteAnnouncement(false)}
+                              className="px-2 py-1 text-zinc-300 hover:text-white"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => setConfirmDeleteAnnouncement(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-45"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Excluir Anúncio</span>
+                          </button>
+                        ))}
                       <button
                         type="button"
                         disabled={
@@ -2848,6 +4088,22 @@ export function AdminPage({
                         className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
                       >
                         Chaveamento Atualizado
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyPreset({
+                            badge: 'Edição Ano Novo',
+                            title: 'Pré-inscrição da Edição de Ano Novo aberta!',
+                            message:
+                              'Quem ainda não participou desta temporada recebe prioridade na fila da próxima edição. Garanta seu lugar!',
+                            ctaLabel: 'Fazer Pré-Inscrição',
+                            ctaRoute: '/inscricao',
+                          })
+                        }
+                        className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+                      >
+                        Pré-Inscrição Ano Novo
                       </button>
                     </div>
                   </div>
@@ -2979,10 +4235,13 @@ export function AdminPage({
             );
           })()}
 
-          {/* TAB 2C: FAIR & RANDOM GROUP DRAW (SORTEIO DE GRUPOS) */}
+          {/* TAB 2C: FAIR & DRAMATIC GROUP DRAW (SORTEIO DE GRUPOS) */}
           {activeTab === 'draw' && (() => {
             const realEditors = participants.filter((p) => !p.isDemo);
             const exampleSlots = participants.filter((p) => p.isDemo);
+            const approvedWaiting = registrations.filter(
+              (r) => r.status === 'approved' && !r.assignedGroupId,
+            );
 
             return (
               <div className="space-y-6">
@@ -2991,36 +4250,53 @@ export function AdminPage({
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
                         <Dices className="w-4 h-4" />
-                        <span>Sorteio Aleatório & Justo · Fisher-Yates Criptográfico</span>
+                        <span>Sorteio Aleatório & Justo · Palco ao Vivo p/ Anúncio no Canal</span>
                       </div>
                       <h2 className="font-display text-xl font-bold text-white">
                         Sorteio Oficial dos Grupos (A–H)
                       </h2>
                       <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
-                        Distribui os editores reais de forma aleatória e equilibrada pelos 8 grupos usando{' '}
-                        <span className="text-zinc-200">crypto.getRandomValues()</span>. Espaços de exemplo
-                        ficam apenas nos grupos que ainda não têm competidores.
+                        Use o <span className="text-amber-300 font-medium">Palco Dramático</span> para
+                        revelar 1 por 1 com roleta e som para anunciar no canal @JPEdits00, ou gere o
+                        sorteio instantâneo usando <span className="text-zinc-200">crypto.getRandomValues()</span>.
                       </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                       <button
                         type="button"
-                        disabled={isDrawing || Boolean(busyAction) || participants.length === 0}
-                        onClick={() => triggerFairDrawPreview()}
+                        disabled={
+                          Boolean(busyAction) ||
+                          (drawSource === 'approved_waiting'
+                            ? approvedWaiting.length === 0
+                            : participants.length === 0)
+                        }
+                        onClick={() => openDramaticDrawStage(drawSource)}
                         className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm transition-colors"
                       >
-                        <Shuffle className={`w-4 h-4 ${isDrawing ? 'animate-spin' : ''}`} />
-                        <span>
-                          {isDrawing
-                            ? 'Sorteando chaves...'
-                            : drawDraft
-                              ? 'Sortear Novamente'
-                              : 'Sortear Todos Agora'}
-                        </span>
+                        <Sparkles className="w-4 h-4" />
+                        <span>Abrir Palco de Sorteio Dramático (Live)</span>
                       </button>
 
-                      {drawDraft && (
+                      {drawSource === 'participants' && (
+                        <button
+                          type="button"
+                          disabled={isDrawing || Boolean(busyAction) || participants.length === 0}
+                          onClick={() => triggerFairDrawPreview()}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border border-zinc-700 hover:border-zinc-500 bg-[#121216] disabled:opacity-45 text-zinc-100 rounded-sm transition-colors"
+                        >
+                          <Shuffle className={`w-4 h-4 ${isDrawing ? 'animate-spin' : ''}`} />
+                          <span>
+                            {isDrawing
+                              ? 'Sorteando...'
+                              : drawDraft
+                                ? 'Prévia Instantânea Novamente'
+                                : 'Prévia Instantânea'}
+                          </span>
+                        </button>
+                      )}
+
+                      {drawDraft && drawSource === 'participants' && (
                         <button
                           type="button"
                           disabled={isDrawing || Boolean(busyAction)}
@@ -3071,36 +4347,67 @@ export function AdminPage({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-4 text-xs">
+                  {/* Draw Source Selector (Approved Waiting Announcement vs Existing Participants) */}
+                  <div className="space-y-3 text-xs">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-zinc-400">Modo do sorteio:</span>
+                      <span className="text-zinc-400">Quem será sorteado:</span>
                       <button
                         type="button"
-                        onClick={() => setDrawMode('real_only')}
+                        onClick={() => setDrawSource('approved_waiting')}
                         className={`px-3 py-1.5 rounded-sm border transition-colors ${
-                          drawMode === 'real_only'
-                            ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
-                            : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-white'
+                          drawSource === 'approved_waiting'
+                            ? 'bg-amber-400 border-amber-400 text-zinc-950 font-semibold'
+                            : 'border-zinc-800 bg-[#121216] text-zinc-300 hover:text-white'
                         }`}
                       >
-                        Sortear editores reais ({realEditors.length}) · Exemplos só nos grupos vazios ({exampleSlots.length})
+                        Aprovados s/ Grupo (Anúncio) · {approvedWaiting.length}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDrawMode('all')}
+                        onClick={() => setDrawSource('participants')}
                         className={`px-3 py-1.5 rounded-sm border transition-colors ${
-                          drawMode === 'all'
+                          drawSource === 'participants'
                             ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
                             : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-white'
                         }`}
                       >
-                        Embaralhar tudo ({participants.length})
+                        Participantes Atuais dos Grupos ({realEditors.length} reais)
                       </button>
                     </div>
 
-                    {drawSeed && (
-                      <div className="font-mono-tabular text-[11px] text-amber-400 border border-amber-500/40 bg-[#121216] px-3 py-1.5 rounded-sm">
-                        Semente de auditoria: {drawSeed}
+                    {drawSource === 'participants' && (
+                      <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-zinc-400">Modo:</span>
+                          <button
+                            type="button"
+                            onClick={() => setDrawMode('real_only')}
+                            className={`px-3 py-1.5 rounded-sm border transition-colors ${
+                              drawMode === 'real_only'
+                                ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
+                                : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            Sortear editores reais ({realEditors.length}) · Exemplos só nos vazios ({exampleSlots.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDrawMode('all')}
+                            className={`px-3 py-1.5 rounded-sm border transition-colors ${
+                              drawMode === 'all'
+                                ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
+                                : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            Embaralhar tudo ({participants.length})
+                          </button>
+                        </div>
+
+                        {drawSeed && (
+                          <div className="font-mono-tabular text-[11px] text-amber-400 border border-amber-500/40 bg-[#121216] px-3 py-1.5 rounded-sm">
+                            Semente de auditoria: {drawSeed}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -3314,6 +4621,49 @@ export function AdminPage({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => {
+                      const nextUnlocked = !configDraft.knockoutUnlocked;
+                      const nextConfig: ChampionshipConfig = {
+                        ...configDraft,
+                        knockoutUnlocked: nextUnlocked,
+                      };
+                      setConfigDraft(nextConfig);
+                      void runAction(
+                        'toggle-ko-unlock',
+                        async () => {
+                          if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                          await saveChampionshipConfig(nextConfig);
+                        },
+                        nextUnlocked
+                          ? 'Página pública /chaveamento LIBERADA manualmente para os visitantes!'
+                          : 'Página pública /chaveamento voltará a abrir somente após todos os 8 grupos finalizarem.',
+                      );
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
+                      isKnockoutStageUnlocked(configDraft, groups, matchups, isPreviewDemo, nowMs)
+                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                        : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-amber-400/60'
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>
+                      {configDraft.knockoutUnlocked
+                        ? 'Mata-Mata Liberado (Manual)'
+                        : isKnockoutStageUnlocked(
+                              configDraft,
+                              groups,
+                              matchups,
+                              isPreviewDemo,
+                              nowMs,
+                            )
+                          ? 'Mata-Mata Liberado (Automático)'
+                          : 'Liberar Mata-Mata ao Público'}
+                    </span>
+                  </button>
+
                   {!matchupsPersisted && !isPreviewDemo && (
                     <button
                       type="button"
@@ -3352,6 +4702,23 @@ export function AdminPage({
                   >
                     <Trophy className="w-3.5 h-3.5" />
                     <span>Puxar 16 Classificados para Oitavas</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={exportingBracketId === 'full'}
+                    onClick={() => {
+                      setExportingBracketId('full');
+                      void exportFullBracketPng({ config, matchups, participants }).finally(() =>
+                        setExportingBracketId(null),
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>
+                      {exportingBracketId === 'full' ? 'Gerando PNG...' : 'Baixar Foto (PNG)'}
+                    </span>
                   </button>
 
                   <button
@@ -3495,6 +4862,30 @@ export function AdminPage({
                                   <span>Publicar</span>
                                 </>
                               )}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={exportingBracketId === m.id}
+                              onClick={() => {
+                                setExportingBracketId(m.id);
+                                const seeds = ROUND_OF_16_SEEDS[m.id] || {
+                                  seedA: 'Lado A',
+                                  seedB: 'Lado B',
+                                };
+                                void exportMatchupCardPng({
+                                  config,
+                                  matchup: m,
+                                  participantA: partA,
+                                  participantB: partB,
+                                  seedA: seeds.seedA,
+                                  seedB: seeds.seedB,
+                                }).finally(() => setExportingBracketId(null));
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm border border-zinc-700 bg-[#121216] text-amber-300 hover:border-amber-400/60"
+                            >
+                              <Camera className="w-3.5 h-3.5" />
+                              <span>{exportingBracketId === m.id ? 'Gerando...' : 'Foto (PNG)'}</span>
                             </button>
                           </div>
                         </div>
@@ -3782,7 +5173,7 @@ export function AdminPage({
                   </div>
 
                   {(() => {
-                    const activeTimer = resolveActiveCountdown(configDraft, groups, matchups);
+                    const activeTimer = resolveActiveCountdown(configDraft, groups, matchups, nowMs);
                     return (
                       <CountdownTimer
                         targetIso={activeTimer.targetIso}
@@ -3793,6 +5184,37 @@ export function AdminPage({
                     );
                   })()}
                 </div>
+
+                {/* Alert if any group still has resultsPublished=true */}
+                {groups.some((g) => g.resultsPublished) && (
+                  <div className="border border-amber-500/45 bg-amber-500/10 px-4 py-3 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <p className="text-amber-300 font-semibold">
+                        Há grupos marcados com resultados publicados no banco ({groups.filter((g) => g.resultsPublished).length}/{groups.length})
+                      </p>
+                      <p className="text-zinc-300">
+                        Para ocultar resultados antigos/de teste na página Resultados e preparar a nova votação, clique ao lado (seus votos no Admin continuam salvos).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          'unpublish-all-groups',
+                          async () => {
+                            await unpublishAllGroupResults(groups, participants);
+                          },
+                          'Resultados publicados foram ocultados do site público. Voto secreto ativo novamente!',
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap shrink-0 disabled:opacity-45"
+                    >
+                      <EyeOff className="w-3.5 h-3.5" />
+                      <span>Ocultar Todos os Resultados</span>
+                    </button>
+                  </div>
+                )}
 
                 {/* Single Batch Schedule for All 8 Groups */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
@@ -3842,9 +5264,8 @@ export function AdminPage({
                               allowVoteChange: batchAllowChange,
                             });
                             if (batchSyncCountdown) {
-                              const nowMs = Date.now();
                               const opensMs = batchOpensAt ? Date.parse(batchOpensAt) : 0;
-                              const isFutureStart = !Number.isNaN(opensMs) && opensMs > nowMs;
+                              const isFutureStart = !Number.isNaN(opensMs) && opensMs > Date.now();
                               const targetIso = isFutureStart ? batchOpensAt : batchClosesAt;
                               const targetLabel = isFutureStart
                                 ? 'Início da Votação · Todos os Grupos'
@@ -3860,7 +5281,7 @@ export function AdminPage({
                               await saveChampionshipConfig(nextConfig);
                             }
                           },
-                          'Todos os 8 grupos foram fechados em sincronia e abrirão automaticamente no dia/hora marcados!',
+                          'Todos os 8 grupos foram agendados em sincronia e abrirão automaticamente no horário marcado!',
                         )
                       }
                       className="flex-1 px-3.5 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40 whitespace-nowrap"
@@ -3885,9 +5306,8 @@ export function AdminPage({
                               allowVoteChange: batchAllowChange,
                             });
                             if (batchSyncCountdown) {
-                              const nowMs = Date.now();
                               const opensMs = batchOpensAt ? Date.parse(batchOpensAt) : 0;
-                              const isFutureStart = !Number.isNaN(opensMs) && opensMs > nowMs;
+                              const isFutureStart = !Number.isNaN(opensMs) && opensMs > Date.now();
                               const targetIso = isFutureStart ? batchOpensAt : batchClosesAt;
                               const targetLabel = isFutureStart
                                 ? 'Início da Votação · Todos os Grupos'
@@ -3903,7 +5323,7 @@ export function AdminPage({
                               await saveChampionshipConfig(nextConfig);
                             }
                           },
-                          'Horários e abertura imediata aplicados nos 8 grupos (A–H)!',
+                          'Horários aplicados nos 8 grupos (A–H)!',
                         )
                       }
                       className="px-3.5 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-40 whitespace-nowrap"
@@ -3912,6 +5332,39 @@ export function AdminPage({
                     </button>
                   </div>
                 </div>
+
+                {/* Live Schedule Interpretation Summary */}
+                {(batchOpensAt || batchClosesAt) && (() => {
+                  const opensMs = batchOpensAt ? Date.parse(batchOpensAt) : NaN;
+                  const closesMs = batchClosesAt ? Date.parse(batchClosesAt) : NaN;
+                  const invalidRange =
+                    !Number.isNaN(opensMs) && !Number.isNaN(closesMs) && closesMs <= opensMs;
+                  const startsInFuture = !Number.isNaN(opensMs) && opensMs > nowMs;
+                  return (
+                    <div
+                      className={`px-3.5 py-2.5 rounded-sm border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                        invalidRange
+                          ? 'border-red-900/60 bg-red-950/20 text-red-200'
+                          : 'border-zinc-800 bg-[#08080a] text-zinc-300'
+                      }`}
+                    >
+                      <span>
+                        {invalidRange
+                          ? 'Atenção: o horário de fim precisa ser depois do horário de início.'
+                          : startsInFuture
+                            ? `Agendado para abrir automaticamente em ${formatDateTimeBR(batchOpensAt)}${
+                                batchClosesAt ? ` e encerrar em ${formatDateTimeBR(batchClosesAt)}` : ''
+                              }.`
+                            : `Janela ativa imediata${
+                                batchClosesAt ? ` com encerramento em ${formatDateTimeBR(batchClosesAt)}` : ' (sem prazo final definido)'
+                              }.`}
+                      </span>
+                      <span className="text-[11px] text-zinc-500">
+                        Clique em “Fechar e Abrir no Dia” ou “Aplicar & Abrir Agora” para salvar
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="flex flex-wrap items-center gap-4">
@@ -3936,6 +5389,25 @@ export function AdminPage({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-zinc-500">Começa jaja:</span>
+                    {[
+                      { label: '+5 min', mins: 5 },
+                      { label: '+15 min', mins: 15 },
+                      { label: '+30 min', mins: 30 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          const startMs = Date.now() + preset.mins * 60 * 1000;
+                          setBatchOpensAt(new Date(startMs).toISOString());
+                          setBatchClosesAt(new Date(startMs + 48 * 3600 * 1000).toISOString());
+                        }}
+                        className="px-2.5 py-1 border border-amber-500/40 bg-amber-400/10 hover:border-amber-400 text-amber-300 rounded-sm font-mono-tabular"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
                     <button
                       type="button"
                       onClick={() => {
@@ -4437,6 +5909,16 @@ export function AdminPage({
                 </div>
               </div>
 
+              <div className="border border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 rounded-sm flex items-center gap-2.5 text-xs text-zinc-300">
+                <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  <strong className="text-white">Apuração Privada (Voto Secreto):</strong> a contagem
+                  em tempo real abaixo fica visível exclusivamente aqui no Painel Admin. O público só
+                  enxerga os votos quando você clicar em{' '}
+                  <span className="text-amber-300 font-medium">Publicar & Atualizar Chaveamento</span>.
+                </span>
+              </div>
+
               <div className="space-y-4">
                 {groups.map((g) => {
                   const { totalVotes, standings } = computeGroupStandings(g, participants, votes);
@@ -4781,17 +6263,28 @@ export function AdminPage({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-6 text-xs pt-1">
-                  <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={configDraft.registrationOpen !== false}
-                      onChange={(e) =>
-                        setConfigDraft({ ...configDraft, registrationOpen: e.target.checked })
-                      }
-                      className="accent-amber-400 w-4 h-4"
-                    />
-                    <span>Permitir novas inscrições em /inscricao</span>
-                  </label>
+                  <div className="flex items-center gap-2.5">
+                    <label htmlFor="settings-reg-mode" className="text-zinc-300 font-medium">
+                      Inscrições em /inscricao:
+                    </label>
+                    <select
+                      id="settings-reg-mode"
+                      value={resolveRegistrationMode(configDraft)}
+                      onChange={(e) => {
+                        const mode = e.target.value as RegistrationMode;
+                        setConfigDraft({
+                          ...configDraft,
+                          registrationStatus: mode,
+                          registrationOpen: mode === 'open',
+                        });
+                      }}
+                      className="px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                    >
+                      <option value="open">Abertas</option>
+                      <option value="paused">Pausadas</option>
+                      <option value="finished">Finalizadas</option>
+                    </select>
+                  </div>
 
                   <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
                     <input
@@ -4802,7 +6295,7 @@ export function AdminPage({
                       }
                       className="accent-amber-400 w-4 h-4"
                     />
-                    <span>Exibir lista fixa de Parceiros no canto no computador</span>
+                    <span>Exibir faixa de Parceiros no rodapé das páginas</span>
                   </label>
                 </div>
 
@@ -5053,6 +6546,24 @@ export function AdminPage({
           )}
         </div>
       </div>
+
+      {/* Live Broadcast Dramatic Draw Stage */}
+      <DramaticDrawStage
+        open={dramaticDrawOpen}
+        onClose={() => setDramaticDrawOpen(false)}
+        seedLabel={dramaticSeed}
+        sourceLabel={
+          dramaticSourceUsed === 'approved_waiting'
+            ? 'Aprovados Aguardando Grupo'
+            : 'Participantes dos Grupos'
+        }
+        groups={groups}
+        queue={dramaticQueue}
+        staticBuckets={dramaticStaticBuckets}
+        saving={busyAction === 'save-dramatic-draw'}
+        onConfirmSave={handleConfirmDramaticSave}
+        onReshuffle={() => openDramaticDrawStage(dramaticSourceUsed)}
+      />
 
       {/* Simplified Participant & Channel Modal with Automatic YouTube Channel + Photo Recognition */}
       {isParticipantModalOpen && editingParticipant && (
