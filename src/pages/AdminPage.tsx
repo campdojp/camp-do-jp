@@ -2001,108 +2001,35 @@ export function AdminPage({
                           )}
 
                           {reg.status === 'pending' && (
-                            <div className="space-y-3 pt-1 text-xs">
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                <div>
-                                  <label className="block text-zinc-400 mb-1" htmlFor={`grp-${reg.id}`}>
-                                    Colocar no grupo:
-                                  </label>
-                                  <select
-                                    id={`grp-${reg.id}`}
-                                    value={selectedGroupId}
-                                    onChange={(e) =>
-                                      setRegTargetGroupMap((prev) => ({
-                                        ...prev,
-                                        [reg.id]: e.target.value,
-                                      }))
-                                    }
-                                    className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                                  >
-                                    <option value="__random__">
-                                      Aleatório (sortear grupo disponível) · Sugerido:{' '}
-                                      {groups.find((g) => g.id === fewestGroup)?.name ||
-                                        fewestGroup.toUpperCase()}
-                                    </option>
-                                    {groups.map((g) => {
-                                      const exampleCount = participants.filter(
-                                        (p) => p.groupId === g.id && p.isDemo,
-                                      ).length;
-                                      const realCount = participants.filter(
-                                        (p) => p.groupId === g.id && !p.isDemo,
-                                      ).length;
-                                      return (
-                                        <option key={g.id} value={g.id}>
-                                          {g.name} (
-                                          {exampleCount > 0
-                                            ? `${exampleCount} exemplo${exampleCount > 1 ? 's' : ''}`
-                                            : `${realCount} reais`}
-                                          )
-                                        </option>
-                                      );
-                                    })}
-                                  </select>
-                                </div>
-
-                                <div>
-                                  <label
-                                    className="block text-zinc-400 mb-1"
-                                    htmlFor={`avatar-${reg.id}`}
-                                  >
-                                    URL da Foto / Rosto (puxa do YouTube ou cole outra URL):
-                                  </label>
-                                  <input
-                                    id={`avatar-${reg.id}`}
-                                    type="url"
-                                    value={effectiveAvatar}
-                                    onChange={(e) =>
-                                      setRegCustomAvatarMap((prev) => ({
-                                        ...prev,
-                                        [reg.id]: e.target.value,
-                                      }))
-                                    }
-                                    placeholder="https://... (opcional)"
-                                    className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-end gap-2">
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyAction)}
-                                  onClick={() =>
-                                    void runAction(
-                                      `reject-${reg.id}`,
-                                      () =>
-                                        rejectRegistration(
-                                          reg.id,
-                                          authSession.user?.email || 'admin',
-                                        ),
-                                      `Inscrição de "${reg.name}" recusada.`,
-                                    )
-                                  }
-                                  className="px-3.5 py-2 text-xs font-medium text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-40"
-                                >
-                                  Recusar
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyAction)}
-                                  onClick={() =>
-                                    void runAction(
-                                      `approve-reg-${reg.id}`,
-                                      () => approveRegistrationOnly(
-                                        reg.id,
-                                        authSession.user?.email || 'admin',
-                                      ),
-                                      `"${reg.name}" aprovado. Ele ainda não foi colocado em grupo nem incluído no sorteio.`,
-                                    )
-                                  }
-                                  className="px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
-                                >
-                                  Aprovar inscrição
-                                </button>
-                              </div>
+                            <div className="flex flex-wrap items-center justify-end gap-2 pt-1 text-xs">
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction)}
+                                onClick={() =>
+                                  void runAction(
+                                    `reject-${reg.id}`,
+                                    () => rejectRegistration(reg.id, authSession.user?.email || 'admin'),
+                                    `Inscrição de "${reg.name}" recusada.`,
+                                  )
+                                }
+                                className="px-3.5 py-2 text-xs font-medium text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-40"
+                              >
+                                Recusar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction)}
+                                onClick={() =>
+                                  void runAction(
+                                    `approve-reg-${reg.id}`,
+                                    () => approveRegistrationOnly(reg.id, authSession.user?.email || 'admin'),
+                                    `"${reg.name}" aprovado. Ele ainda não foi colocado em grupo nem incluído no sorteio.`,
+                                  )
+                                }
+                                className="px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
+                              >
+                                Aprovar inscrição
+                              </button>
                             </div>
                           )}
 
