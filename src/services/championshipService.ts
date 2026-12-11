@@ -51,21 +51,15 @@ export interface LoadedChampionshipBundle {
 }
 
 export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedChampionshipBundle> {
-  let configSnap;
-  try {
-    configSnap = await getDoc(doc(db, 'championshipConfig', 'main'));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, 'championshipConfig/main');
-  }
-
-  let groupsSnap;
-  try {
-    groupsSnap = await getDocs(
-      query(collection(db, 'groups'), orderBy('order', 'asc'), limit(32)),
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'groups');
-  }
+  // Load the two bootstrap documents concurrently; neither depends on the other.
+  const [configSnap, groupsSnap] = await Promise.all([
+    getDoc(doc(db, 'championshipConfig', 'main')).catch((error) => {
+      handleFirestoreError(error, OperationType.GET, 'championshipConfig/main');
+    }),
+    getDocs(query(collection(db, 'groups'), orderBy('order', 'asc'), limit(32))).catch((error) => {
+      handleFirestoreError(error, OperationType.LIST, 'groups');
+    }),
+  ]);
 
   if (!configSnap.exists() && groupsSnap.empty) {
     return {
@@ -79,37 +73,24 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
     };
   }
 
-  let participantsSnap;
-  try {
-    participantsSnap = await getDocs(
-      query(collection(db, 'participants'), orderBy('slotOrder', 'asc'), limit(128)),
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'participants');
-  }
-
-  let matchupsSnap;
-  try {
-    matchupsSnap = await getDocs(
-      query(collection(db, 'matchups'), orderBy('matchOrder', 'asc'), limit(32)),
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'matchups');
-  }
-
-  let resultsSnap;
-  try {
-    const resultsQuery = isAdmin
-      ? query(collection(db, 'publishedResults'), limit(64))
-      : query(
-          collection(db, 'publishedResults'),
-          where('published', '==', true),
-          limit(64),
-        );
-    resultsSnap = await getDocs(resultsQuery);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'publishedResults');
-  }
+  // These collections are independent after the bootstrap check. Keep the
+  // public results query constrained to published documents; Firestore rules
+  // enforce the same visibility boundary for non-admin clients.
+  const [participantsSnap, matchupsSnap, resultsSnap] = await Promise.all([
+    getDocs(query(collection(db, 'participants'), orderBy('slotOrder', 'asc'), limit(128))).catch((error) => {
+      handleFirestoreError(error, OperationType.LIST, 'participants');
+    }),
+    getDocs(query(collection(db, 'matchups'), orderBy('matchOrder', 'asc'), limit(32))).catch((error) => {
+      handleFirestoreError(error, OperationType.LIST, 'matchups');
+    }),
+    getDocs(
+      isAdmin
+        ? query(collection(db, 'publishedResults'), limit(64))
+        : query(collection(db, 'publishedResults'), where('published', '==', true), limit(64)),
+    ).catch((error) => {
+      handleFirestoreError(error, OperationType.LIST, 'publishedResults');
+    }),
+  ]);
 
   const config: ChampionshipConfig = configSnap.exists()
     ? ({ id: configSnap.id, ...configSnap.data() } as ChampionshipConfig)
