@@ -1,6 +1,7 @@
 import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
+import { AppLoadingScreen } from './components/AppLoadingScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { JpEditsEasterEgg } from './components/JpEditsEasterEgg';
@@ -39,6 +40,7 @@ function AppShell() {
   });
 
   const [loadingData, setLoadingData] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isPreviewDemo, setIsPreviewDemo] = useState(false);
   const [matchupsPersisted, setMatchupsPersisted] = useState(false);
@@ -97,6 +99,7 @@ function AppShell() {
       );
     } finally {
       setLoadingData(false);
+      setHasLoadedOnce(true);
     }
   }, [authSession.ready, authSession.isAdmin]);
 
@@ -233,8 +236,13 @@ function AppShell() {
     );
   };
 
+  const isBootLoading = !authSession.ready || !hasLoadedOnce;
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#050506] studio-backdrop text-zinc-100">
+    <div
+      className="min-h-screen flex flex-col bg-[#050506] studio-backdrop text-zinc-100"
+      aria-busy={isBootLoading}
+    >
       <Navbar onSecretTrigger={() => setEasterEggOpen(true)} />
       <main className="flex-1">
         {loadError && (
@@ -262,6 +270,7 @@ function AppShell() {
         visible={cleanPath !== '/admin' && config.showPartnersCorner !== false}
       />
       <JpEditsEasterEgg open={easterEggOpen} onClose={() => setEasterEggOpen(false)} />
+      <AppLoadingScreen visible={isBootLoading} />
     </div>
   );
 }
