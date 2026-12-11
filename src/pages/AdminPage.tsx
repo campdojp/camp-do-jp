@@ -72,7 +72,8 @@ import {
   upsertParticipant,
 } from '../services/championshipService';
 import {
-  approveRegistrationToGroup,
+  approveRegistrationOnly,
+  placeApprovedRegistrationInGroup,
   deleteRegistration,
   fetchRegistrationsForAdmin,
   pickRandomAvailableGroupId,
@@ -2087,83 +2088,144 @@ export function AdminPage({
                                 <button
                                   type="button"
                                   disabled={Boolean(busyAction)}
-                                  onClick={() => {
-                                    const resolvedGroupId =
-                                      selectedGroupId === '__random__'
-                                        ? pickRandomAvailableGroupId(groups, participants)
-                                        : selectedGroupId;
-                                    const resolvedGroupName =
-                                      groups.find((g) => g.id === resolvedGroupId)?.name ||
-                                      resolvedGroupId;
+                                  onClick={() =>
                                     void runAction(
-                                      `approve-${reg.id}`,
-                                      async () => {
-                                        if (isPreviewDemo) {
-                                          await ensureChampionshipInitialized(false);
-                                        }
-                                        let lookup = regVerifyMap[reg.id];
-                                        if (!lookup) {
-                                          lookup = await lookupYouTubeMetadata({
-                                            channelUrl: reg.channelUrl,
-                                          }).catch(() => undefined as unknown as YouTubeLookupResult);
-                                        }
-                                        const chosenAvatar =
-                                          (regCustomAvatarMap[reg.id] || '').trim() ||
-                                          lookup?.avatarUrl;
-                                        await approveRegistrationToGroup({
-                                          reg,
-                                          groupId: resolvedGroupId,
-                                          participants,
-                                          adminEmail: authSession.user?.email || 'admin',
-                                          verifiedChannelName: lookup?.channelName,
-                                          verifiedAvatarUrl: chosenAvatar,
-                                          verifiedChannelUrl: lookup?.channelUrl,
-                                        });
-                                      },
-                                      `"${reg.name}" aprovado e colocado no ${resolvedGroupName} (substituindo 1 espaço de exemplo)!`,
-                                    );
-                                  }}
+                                      `approve-reg-${reg.id}`,
+                                      () => approveRegistrationOnly(
+                                        reg.id,
+                                        authSession.user?.email || 'admin',
+                                      ),
+                                      `"${reg.name}" aprovado. Ele ainda não foi colocado em grupo nem incluído no sorteio.`,
+                                    )
+                                  }
                                   className="px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
                                 >
-                                  Aprovar e Colocar no Grupo
+                                  Aprovar inscrição
                                 </button>
                               </div>
                             </div>
                           )}
 
                           {reg.status === 'approved' && (
-                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
-                              <span className="text-zinc-400">
-                                {linkedParticipant
-                                  ? linkedParticipant.youtubeUrl
-                                    ? `Edit anexada: ${linkedParticipant.editTitle || 'Vídeo configurado ✓'}`
-                                    : 'Sem vídeo da edit anexado ainda.'
-                                  : 'Participante alocado no grupo.'}
-                              </span>
-                              <div className="flex flex-wrap items-center gap-2">
-                                {linkedParticipant && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openParticipantEditor(linkedParticipant)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
-                                  >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                    <span>Editar Participante / Vídeo & Foto</span>
-                                  </button>
-                                )}
-                                {reg.assignedGroupId && (
-                                  <button
-                                    type="button"
-                                    onClick={() => navigate(`/grupos/${reg.assignedGroupId}`)}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
-                                  >
-                                    <span>Ver no {assignedGroup?.name || 'Grupo'}</span>
-                                    <ExternalLink className="w-3 h-3" />
-                                  </button>
-                                )}
+                            <div className="space-y-3 pt-1 text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <span className="text-zinc-400">
+                                  {reg.assignedParticipantId
+                                    ? linkedParticipant?.youtubeUrl
+                                      ? `Edit anexada: ${linkedParticipant.editTitle || 'Vídeo configurado ✓'}`
+                                      : 'Participante já incluído no campeonato.'
+                                    : 'Inscrição aprovada. Aguardando inclusão no sorteio/grupo.'}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {linkedParticipant && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openParticipantEditor(linkedParticipant)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                      <span>Editar Participante / Vídeo & Foto</span>
+                                    </button>
+                                  )}
+                                  {reg.assignedGroupId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => navigate(`/grupos/${reg.assignedGroupId}`)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+                                    >
+                                      <span>Ver no {assignedGroup?.name || 'Grupo'}</span>
+                                      <ExternalLink className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
+                              {!reg.assignedParticipantId && (
+                                <div className="border border-amber-500/20 bg-amber-500/5 rounded-sm p-4 space-y-3">
+                                  <p className="text-zinc-300">
+                                    Esta pessoa já está aprovada, mas ainda não foi adicionada ao sorteio.
+                                    Você pode fazer isso separadamente, quando chegar o momento do anúncio.
+                                  </p>
+                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1" htmlFor={`grp-${reg.id}`}>
+                                        Grupo de destino:
+                                      </label>
+                                      <select
+                                        id={`grp-${reg.id}`}
+                                        value={selectedGroupId}
+                                        onChange={(e) =>
+                                          setRegTargetGroupMap((prev) => ({ ...prev, [reg.id]: e.target.value }))
+                                        }
+                                        className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                                      >
+                                        <option value="__random__">
+                                          Sortear grupo disponível · Sugerido: {groups.find((g) => g.id === fewestGroup)?.name || fewestGroup.toUpperCase()}
+                                        </option>
+                                        {groups.map((g) => {
+                                          const exampleCount = participants.filter((p) => p.groupId === g.id && p.isDemo).length;
+                                          const realCount = participants.filter((p) => p.groupId === g.id && !p.isDemo).length;
+                                          return (
+                                            <option key={g.id} value={g.id}>
+                                              {g.name} ({exampleCount > 0 ? `${exampleCount} exemplo${exampleCount > 1 ? 's' : ''}` : `${realCount} reais`})
+                                            </option>
+                                          );
+                                        })}
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-zinc-400 mb-1" htmlFor={`avatar-approved-${reg.id}`}>
+                                        URL da Foto / Rosto (opcional):
+                                      </label>
+                                      <input
+                                        id={`avatar-approved-${reg.id}`}
+                                        type="url"
+                                        value={effectiveAvatar}
+                                        onChange={(e) => setRegCustomAvatarMap((prev) => ({ ...prev, [reg.id]: e.target.value }))}
+                                        placeholder="https://..."
+                                        className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="flex justify-end">
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busyAction)}
+                                      onClick={() => {
+                                        const resolvedGroupId =
+                                          selectedGroupId === '__random__'
+                                            ? pickRandomAvailableGroupId(groups, participants)
+                                            : selectedGroupId;
+                                        const resolvedGroupName = groups.find((g) => g.id === resolvedGroupId)?.name || resolvedGroupId;
+                                        void runAction(
+                                          `place-approved-${reg.id}`,
+                                          async () => {
+                                            if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                                            let lookup = regVerifyMap[reg.id];
+                                            if (!lookup) {
+                                              lookup = await lookupYouTubeMetadata({ channelUrl: reg.channelUrl }).catch(() => undefined as unknown as YouTubeLookupResult);
+                                            }
+                                            const chosenAvatar = (regCustomAvatarMap[reg.id] || '').trim() || lookup?.avatarUrl;
+                                            await placeApprovedRegistrationInGroup({
+                                              reg,
+                                              groupId: resolvedGroupId,
+                                              participants,
+                                              adminEmail: authSession.user?.email || 'admin',
+                                              verifiedChannelName: lookup?.channelName,
+                                              verifiedAvatarUrl: chosenAvatar,
+                                              verifiedChannelUrl: lookup?.channelUrl,
+                                            });
+                                          },
+                                          `"${reg.name}" incluído no ${resolvedGroupName}; agora faz parte dos participantes para o sorteio.`,
+                                        );
+                                      }}
+                                      className="px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
+                                    >
+                                      Incluir no sorteio / grupo
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                          )}
 
                           {reg.status === 'rejected' && (
                             <div className="flex justify-end pt-1 text-xs">
