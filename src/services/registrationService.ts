@@ -245,7 +245,21 @@ export function pickRandomAvailableGroupId(
   return candidatePool[idx].id;
 }
 
-export async function approveRegistrationToGroup(params: {
+export async function approveRegistrationOnly(regId: string, adminEmail: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'registrations', regId), {
+      status: 'approved',
+      assignedGroupId: '',
+      assignedParticipantId: '',
+      reviewedBy: adminEmail.slice(0, 200),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `registrations/${regId}`);
+  }
+}
+
+export async function placeApprovedRegistrationInGroup(params: {
   reg: RegistrationRecord;
   groupId: string;
   participants: Participant[];
@@ -254,6 +268,13 @@ export async function approveRegistrationToGroup(params: {
   verifiedAvatarUrl?: string | null;
   verifiedChannelUrl?: string | null;
 }): Promise<Participant> {
+  if (params.reg.status !== 'approved') {
+    throw new Error('A inscrição precisa estar aprovada antes de entrar no sorteio.');
+  }
+  if (params.reg.assignedParticipantId || params.reg.assignedGroupId) {
+    throw new Error('Esta inscrição já foi incluída nos participantes do campeonato.');
+  }
+
   const cleanGroupId = params.groupId.trim().toLowerCase();
   if (!cleanGroupId) {
     throw new Error('Selecione o grupo de destino.');
@@ -316,7 +337,6 @@ export async function approveRegistrationToGroup(params: {
     }
     batch.set(doc(db, 'participants', participantId), participantPayload);
     batch.update(doc(db, 'registrations', params.reg.id), {
-      status: 'approved',
       assignedGroupId: cleanGroupId,
       assignedParticipantId: participantId,
       reviewedBy: params.adminEmail.slice(0, 200),
