@@ -55,3 +55,88 @@
     scroll-behavior: auto !important;
   }
 }
+
+
+/* CAMP JP initial loading screen */
+.camp-loading-screen {
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 70% 48% at 50% 42%, rgba(251, 191, 36, 0.075), transparent 72%),
+    #050506;
+}
+
+.camp-loading-glow {
+  position: absolute;
+  width: min(70vw, 34rem);
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  pointer-events: none;
+  filter: blur(70px);
+  opacity: 0.16;
+}
+
+.camp-loading-glow-one {
+  top: -22rem;
+  left: -14rem;
+  background: #f59e0b;
+}
+
+.camp-loading-glow-two {
+  right: -18rem;
+  bottom: -24rem;
+  background: #a16207;
+}
+
+.camp-loading-orbit {
+  position: relative;
+  display: grid;
+  width: 5.25rem;
+  height: 5.25rem;
+  place-items: center;
+}
+
+.camp-loading-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(255, 255, 255, 0.09);
+  border-top-color: #fbbf24;
+  border-right-color: rgba(251, 191, 36, 0.38);
+  border-radius: 9999px;
+  animation: camp-loading-spin 1.15s linear infinite;
+}
+
+.camp-loading-core {
+  display: grid;
+  width: 3.35rem;
+  height: 3.35rem;
+  place-items: center;
+  border: 1px solid rgba(251, 191, 36, 0.2);
+  border-radius: 9999px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015));
+  box-shadow: 0 0 28px rgba(251, 191, 36, 0.08), inset 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.camp-loading-progress {
+  transform-origin: left center;
+  animation: camp-loading-progress 1.6s ease-in-out infinite;
+}
+
+@keyframes camp-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes camp-loading-progress {
+  0% { transform: translateX(-110%) scaleX(0.55); }
+  50% { transform: translateX(95%) scaleX(1); }
+  100% { transform: translateX(260%) scaleX(0.55); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .camp-loading-ring,
+  .camp-loading-progress {
+    animation: none;
+  }
+  .camp-loading-ring {
+    border-top-color: #fbbf24;
+  }
+}
