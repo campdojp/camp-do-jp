@@ -171,6 +171,17 @@ export function invalidateCachedChannelPreview(channelUrl?: string, youtubeUrl?:
   }
 }
 
+export function clearAvatarCache() {
+  memoryCache.clear();
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(AVATAR_CACHE_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
 export async function lookupYouTubeMetadata(params: {
   channelUrl?: string;
   videoUrl?: string;
@@ -204,6 +215,77 @@ export async function lookupYouTubeMetadata(params: {
   return result;
 }
 
+export function extractYouTubeChannelSlug(channelUrl?: string): string | null {
+  const raw = (channelUrl || '').trim();
+  if (!raw) return null;
+  const normalized = raw.startsWith('@') ? `https://www.youtube.com/${raw}` : raw;
+  try {
+    const parsed = new URL(normalized);
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts[0]?.startsWith('@') && parts[0].length > 1) {
+      return parts[0].slice(1);
+    }
+    if ((parts[0] === 'c' || parts[0] === 'user') && parts[1]) {
+      return parts[1];
+    }
+    if (
+      parts[0] &&
+      /^[a-zA-Z0-9._-]{2,80}$/.test(parts[0]) &&
+      !['channel', 'watch', 'shorts', 'live', 'embed', 'playlist', 'feed', 'results'].includes(
+        parts[0].toLowerCase(),
+      )
+    ) {
+      return parts[0];
+    }
+  } catch {
+    if (/^@[a-zA-Z0-9._-]{2,60}$/.test(raw)) {
+      return raw.slice(1);
+    }
+  }
+  return null;
+}
+
+export function buildUnavatarYouTubeUrl(channelUrl?: string): string | null {
+  const slug = extractYouTubeChannelSlug(channelUrl);
+  if (!slug || !/^[a-zA-Z0-9._-]{2,80}$/.test(slug)) return null;
+  return `https://unavatar.io/youtube/${encodeURIComponent(slug)}?fallback=false`;
+}
+
+async function clientFallbackResolveChannel(
+  channelUrl: string,
+  videoUrl: string,
+): Promise<ResolvedChannelPreview> {
+  let channelName: string | null = null;
+  let resolvedChannelUrl: string | null = channelUrl || null;
+  let avatarUrl: string | null = buildUnavatarYouTubeUrl(channelUrl);
+
+  const vid = videoUrl ? extractVideoIdQuick(videoUrl) : null;
+  if (vid && (!resolvedChannelUrl || !avatarUrl)) {
+    try {
+      const target = `https://www.youtube.com/watch?v=${vid}`;
+      const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(target)}`, {
+        signal: AbortSignal.timeout(5500),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { author_name?: string; author_url?: string };
+        channelName = data.author_name || null;
+        if (data.author_url && isSafeHttpUrl(data.author_url)) {
+          resolvedChannelUrl = data.author_url;
+          avatarUrl = avatarUrl || buildUnavatarYouTubeUrl(data.author_url);
+        }
+      }
+    } catch {
+      // Continue with handle-derived avatar if available
+    }
+  }
+
+  return {
+    channelName,
+    channelUrl: resolvedChannelUrl,
+    avatarUrl,
+  };
+}
+
 export async function lookupPublicChannelPreview(
   channelUrl: string,
   videoUrl?: string,
@@ -227,25 +309,49 @@ export async function lookupPublicChannelPreview(
   }
 
   const requestPromise = (async () => {
-    const res = await fetch('/api/youtube/channel-preview', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        channelUrl: cleanChannel,
-        videoUrl: cleanVideo,
-      }),
-    });
+    let result: ResolvedChannelPreview = {
+      channelName: null,
+      channelUrl: cleanChannel || null,
+      avatarUrl: null,
+    };
 
-    const payload = await res.json();
-    if (!res.ok) {
-      throw new Error(payload.error || 'Não foi possível carregar o preview do canal.');
+    try {
+      const res = await fetch('/api/youtube/channel-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channelUrl: cleanChannel,
+          videoUrl: cleanVideo,
+        }),
+      });
+
+      if (res.ok) {
+        const payload = (await res.json()) as {
+          channelName?: string | null;
+          channelUrl?: string | null;
+          avatarUrl?: string | null;
+        };
+        result = {
+          channelName: payload.channelName || null,
+          channelUrl: payload.channelUrl || cleanChannel || null,
+          avatarUrl: payload.avatarUrl && isSafeHttpUrl(payload.avatarUrl) ? payload.avatarUrl : null,
+        };
+      }
+    } catch {
+      // Fallback below handles static CDN / serverless unavailability independently
     }
 
-    const result: ResolvedChannelPreview = {
-      channelName: payload.channelName || null,
-      channelUrl: payload.channelUrl || null,
-      avatarUrl: payload.avatarUrl && isSafeHttpUrl(payload.avatarUrl) ? payload.avatarUrl : null,
-    };
+    if (!result.avatarUrl) {
+      const clientFallback = await clientFallbackResolveChannel(
+        result.channelUrl || cleanChannel,
+        cleanVideo,
+      );
+      result = {
+        channelName: result.channelName || clientFallback.channelName,
+        channelUrl: result.channelUrl || clientFallback.channelUrl,
+        avatarUrl: clientFallback.avatarUrl,
+      };
+    }
 
     if (cacheKey) {
       writeCacheEntry(cacheKey, result);
@@ -283,6 +389,10 @@ export async function resolveMissingChannelAvatarsBatch(
     string,
     { item: BatchAvatarLookupItem; keys: string[] }
   >();
+
+  if (options?.forceRefresh) {
+    clearAvatarCache();
+  }
 
   for (const item of items) {
     const hasChannel = Boolean(item.channelUrl?.trim());
@@ -324,31 +434,51 @@ export async function resolveMissingChannelAvatarsBatch(
           })),
         }),
       });
-      if (!res.ok) continue;
-      const payload = (await res.json()) as {
-        results?: Record<
-          string,
-          { channelName?: string | null; channelUrl?: string | null; avatarUrl?: string | null }
-        >;
-      };
-      const resolvedMap = payload.results || {};
-      for (const [cacheKey, group] of chunk) {
-        const hit = resolvedMap[cacheKey];
-        if (!hit) continue;
-        const normalized: ResolvedChannelPreview = {
-          channelName: hit.channelName || null,
-          channelUrl: hit.channelUrl || null,
-          avatarUrl: hit.avatarUrl && isSafeHttpUrl(hit.avatarUrl) ? hit.avatarUrl : null,
+      if (res.ok) {
+        const payload = (await res.json()) as {
+          results?: Record<
+            string,
+            { channelName?: string | null; channelUrl?: string | null; avatarUrl?: string | null }
+          >;
         };
-        writeCacheEntry(cacheKey, normalized);
-        if (normalized.avatarUrl) {
-          for (const targetKey of group.keys) {
-            results[targetKey] = normalized;
+        const resolvedMap = payload.results || {};
+        for (const [cacheKey, group] of chunk) {
+          const hit = resolvedMap[cacheKey];
+          if (!hit) continue;
+          const normalized: ResolvedChannelPreview = {
+            channelName: hit.channelName || null,
+            channelUrl: hit.channelUrl || null,
+            avatarUrl: hit.avatarUrl && isSafeHttpUrl(hit.avatarUrl) ? hit.avatarUrl : null,
+          };
+          if (normalized.avatarUrl) {
+            writeCacheEntry(cacheKey, normalized);
+            for (const targetKey of group.keys) {
+              results[targetKey] = normalized;
+            }
           }
         }
       }
     } catch {
-      // Keep UI resilient even if network/batch lookup fails
+      // Independent client fallback fills unresolved items below
+    }
+  }
+
+  // Independent client fallback for any unresolved items (works even if /api/* is unreachable)
+  for (const [cacheKey, group] of misses) {
+    if (group.keys.every((k) => Boolean(results[k]?.avatarUrl))) continue;
+    const fallbackUrl = buildUnavatarYouTubeUrl(group.item.channelUrl);
+    if (fallbackUrl) {
+      const fallbackEntry: ResolvedChannelPreview = {
+        channelName: null,
+        channelUrl: group.item.channelUrl || null,
+        avatarUrl: fallbackUrl,
+      };
+      writeCacheEntry(cacheKey, fallbackEntry);
+      for (const targetKey of group.keys) {
+        if (!results[targetKey]?.avatarUrl) {
+          results[targetKey] = fallbackEntry;
+        }
+      }
     }
   }
 

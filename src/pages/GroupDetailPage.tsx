@@ -161,17 +161,17 @@ export function GroupDetailPage({
     >
       {/* Editorial Group Header */}
       <div className="space-y-5 border-b border-zinc-800/80 pb-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => navigate('/grupos')}
-            className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition-colors"
+            className="min-h-[44px] inline-flex items-center gap-2 text-xs text-zinc-300 hover:text-white transition-colors self-start"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Todos os grupos</span>
           </button>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular">
+          <div className="flex flex-nowrap overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap items-center gap-1.5 text-xs font-mono-tabular">
             {groups.map((g) => {
               const isCurrent = g.id === group.id;
               return (
@@ -179,9 +179,9 @@ export function GroupDetailPage({
                   key={g.id}
                   type="button"
                   onClick={() => navigate(`/grupos/${g.id}`)}
-                  className={`px-2.5 py-1 border rounded-sm transition-colors ${
+                  className={`min-w-[44px] min-h-[44px] px-3 py-2 border rounded-sm transition-colors whitespace-nowrap shrink-0 ${
                     isCurrent
-                      ? 'border-amber-400 bg-amber-400 text-zinc-950 font-semibold'
+                      ? 'border-amber-400 bg-amber-400 text-zinc-950 font-bold'
                       : 'border-zinc-800 bg-[#0b0b0e] text-zinc-400 hover:text-white hover:border-zinc-600'
                   }`}
                 >
@@ -195,19 +195,21 @@ export function GroupDetailPage({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-              <span>Chave {group.letter}</span>
+              <span className="font-mono-tabular text-amber-400 font-semibold">
+                Chave {group.letter}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>{groupParticipants.length} participantes</span>
+              <span>{groupParticipants.length} competidores</span>
               <span aria-hidden="true">·</span>
-              <span className={statusInfo.effectiveStatus === 'open' ? 'text-zinc-100 font-medium' : ''}>
+              <span className={statusInfo.effectiveStatus === 'open' ? 'text-emerald-400 font-semibold' : ''}>
                 {statusInfo.label}
               </span>
             </div>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
               {group.name}
             </h1>
-            <p className="text-sm text-zinc-400 max-w-2xl">
-              Assista às quatro edições enviadas e conheça os canais antes de registrar sua escolha.
+            <p className="text-sm text-zinc-300 max-w-2xl">
+              Assista às edições no player embutido e escolha 1 editor. Os votos são secretos até a apuração oficial.
             </p>
           </div>
 

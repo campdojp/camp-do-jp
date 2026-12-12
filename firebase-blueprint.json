@@ -23,6 +23,9 @@
         "preRegistrationOpen": { "type": "boolean" },
         "preRegistrationLimit": { "type": "number" },
         "preRegistrationCount": { "type": "number" },
+        "preRegistrationOpensAt": { "type": "string", "maxLength": 40 },
+        "preRegistrationOpensAtMs": { "type": "number" },
+        "preRegistrationHidden": { "type": "boolean" },
         "preRegistrationTitle": { "type": "string", "maxLength": 100 },
         "preRegistrationDescription": { "type": "string", "maxLength": 400 },
         "knockoutUnlocked": { "type": "boolean" },
@@ -152,7 +155,7 @@
         "notes": { "type": "string", "maxLength": 400 },
         "firstTimePriority": { "type": "boolean" },
         "editionTag": { "type": "string", "minLength": 1, "maxLength": 60 },
-        "status": { "type": "string", "enum": ["waiting", "prioritized", "invited", "archived"] },
+        "status": { "type": "string", "enum": ["waiting", "prioritized", "confirmed", "invited", "archived"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -286,7 +289,7 @@
   "firestore": {
     "/championshipConfig/{configId}": {
       "schema": { "$ref": "#/entities/ChampionshipConfig" },
-      "description": "Public championship configuration and editable regulation (writable by admins, plus strict atomic preRegistrationCount increment on pre-reg)."
+      "description": "Public championship configuration and editable regulation writable only by admins."
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "#/entities/Group" },

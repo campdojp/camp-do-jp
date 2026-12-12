@@ -1,0 +1,54 @@
+import { GitBranch, Home, ScrollText, UserPlus, Vote } from 'lucide-react';
+import { useRouter } from '../context/RouterContext';
+
+const MOBILE_TABS = [
+  { label: 'Início', path: '/', icon: Home },
+  { label: 'Votar', path: '/grupos', icon: Vote },
+  { label: 'Chave', path: '/chaveamento', icon: GitBranch },
+  { label: 'Inscrição', path: '/inscricao', icon: UserPlus },
+  { label: 'Regras', path: '/regulamento', icon: ScrollText },
+] as const;
+
+export function MobileBottomNav() {
+  const { pathname, navigate } = useRouter();
+
+  const isActive = (path: string) => {
+    if (path === '/') return pathname === '/';
+    return pathname === path || pathname.startsWith(`${path}/`);
+  };
+
+  return (
+    <nav
+      aria-label="Navegação rápida mobile"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800/90 bg-[#070709]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+    >
+      <div className="grid grid-cols-5 h-[54px]">
+        {MOBILE_TABS.map((item) => {
+          const Icon = item.icon;
+          const active = isActive(item.path);
+          return (
+            <button
+              key={item.path}
+              type="button"
+              onClick={() => navigate(item.path)}
+              className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 transition-colors whitespace-nowrap shrink-0 ${
+                active ? 'text-amber-400 bg-amber-400/[0.04]' : 'text-zinc-400 hover:text-zinc-100'
+              }`}
+            >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 inset-x-3 h-[2px] bg-amber-400 rounded-b-sm"
+                />
+              )}
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="text-[10px] font-semibold leading-none tracking-tight">
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+}

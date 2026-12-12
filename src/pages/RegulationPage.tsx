@@ -173,13 +173,50 @@ export function RegulationPage({ config }: RegulationPageProps) {
         </dl>
       </header>
 
+      {/* Mobile Horizontal Quick-Jump Chapter Strip */}
+      <div className="lg:hidden space-y-2">
+        <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-zinc-400">
+          Ir para capítulo
+        </p>
+        <div className="flex flex-nowrap overflow-x-auto pb-1 gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedSection('all')}
+            className={`px-3.5 py-2 min-h-[44px] text-xs font-semibold border rounded-sm whitespace-nowrap shrink-0 transition-colors ${
+              selectedSection === 'all'
+                ? 'bg-amber-400 border-amber-400 text-zinc-950'
+                : 'bg-[#0b0b0e] border-zinc-800 text-zinc-300'
+            }`}
+          >
+            Todos (01–08)
+          </button>
+          {SECTIONS.map((sec) => {
+            const active = selectedSection === sec.key;
+            return (
+              <button
+                key={sec.key}
+                type="button"
+                onClick={() => setSelectedSection(sec.key)}
+                className={`px-3.5 py-2 min-h-[44px] text-xs font-medium border rounded-sm whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
+                    : 'bg-[#0b0b0e] border-zinc-800 text-zinc-300'
+                }`}
+              >
+                {sec.num}. {sec.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Asymmetric 2-Column Editorial Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
         {/* Sticky Chapter Index & Knockout Key */}
         <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-6">
           <nav
             aria-label="Índice dos capítulos do regulamento"
-            className="border border-zinc-800/90 bg-[#0b0b0e] rounded-sm overflow-hidden"
+            className="hidden lg:block studio-panel rounded-sm overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-zinc-800/80 flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-200">
@@ -195,7 +232,7 @@ export function RegulationPage({ config }: RegulationPageProps) {
               <button
                 type="button"
                 onClick={() => setSelectedSection('all')}
-                className={`w-full flex items-center justify-between px-3 py-2 text-xs rounded-sm transition-colors text-left whitespace-nowrap ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 min-h-[40px] text-xs rounded-sm transition-colors text-left whitespace-nowrap ${
                   selectedSection === 'all'
                     ? 'bg-amber-400 text-zinc-950 font-semibold'
                     : 'text-zinc-300 hover:bg-[#121216] hover:text-white'
@@ -216,7 +253,7 @@ export function RegulationPage({ config }: RegulationPageProps) {
                     key={sec.key}
                     type="button"
                     onClick={() => setSelectedSection(sec.key)}
-                    className={`w-full flex items-center gap-3 px-3 py-2 text-xs rounded-sm transition-colors text-left ${
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[40px] text-xs rounded-sm transition-colors text-left ${
                       active
                         ? 'bg-zinc-100 text-zinc-950 font-semibold'
                         : matchesSearch

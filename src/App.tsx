@@ -1,10 +1,11 @@
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { JpEditsEasterEgg, type EasterEggTab } from './components/JpEditsEasterEgg';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
@@ -344,7 +345,7 @@ function AppShell() {
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-[#050506] studio-backdrop text-zinc-100"
+      className="min-h-screen flex flex-col bg-[#050506] studio-backdrop text-zinc-100 pb-16 md:pb-0"
       aria-busy={isBootLoading}
     >
       <Navbar
@@ -356,16 +357,16 @@ function AppShell() {
       <main className="flex-1">
         {newYearEggToast && (
           <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
-            <div className="border border-amber-400/60 bg-[#0b0b0e] px-4 py-3 rounded-sm text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="studio-panel-accent px-4 py-3 rounded-sm text-xs text-amber-200 flex flex-wrap items-center justify-between gap-3">
               <span>
                 Modo Especial Ano Novo ativado (@JPEdits00 · Edição 2026)! Quem ainda não
                 participou desta edição tem prioridade na pré-inscrição.
               </span>
-              {config.preRegistrationOpen && (
+              {config.preRegistrationOpen && !config.preRegistrationHidden && (
                 <button
                   type="button"
                   onClick={() => navigate('/inscricao?anonovo=1')}
-                  className="px-3 py-1 bg-amber-400 text-zinc-950 font-semibold rounded-sm whitespace-nowrap"
+                  className="px-3 py-1.5 min-h-[36px] bg-amber-400 text-zinc-950 font-semibold rounded-sm whitespace-nowrap shrink-0"
                 >
                   Ir para Pré-Inscrição →
                 </button>
@@ -380,7 +381,7 @@ function AppShell() {
               <button
                 type="button"
                 onClick={() => void refreshData()}
-                className="underline underline-offset-4 whitespace-nowrap"
+                className="underline underline-offset-4 whitespace-nowrap shrink-0"
               >
                 Tentar novamente
               </button>
@@ -390,11 +391,31 @@ function AppShell() {
         {cleanPath !== '/admin' && (
           <AnnouncementBanner announcement={config.announcement} />
         )}
-        {!isBootLoading ? (
-          <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
-        ) : (
-          <div className="min-h-[60vh]" aria-hidden="true" />
-        )}
+        <motion.div
+          initial={false}
+          animate={
+            isBootLoading
+              ? { opacity: 0.25, y: 12, scale: 0.992 }
+              : { opacity: 1, y: 0, scale: 1 }
+          }
+          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {!isBootLoading ? (
+            <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
+          ) : (
+            <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-8" aria-hidden="true">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-7 h-56 rounded-sm bg-[#0b0b0e] border border-zinc-800/60" />
+                <div className="lg:col-span-5 h-56 rounded-sm bg-[#0b0b0e] border border-zinc-800/60" />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="h-24 rounded-sm bg-[#0b0b0e] border border-zinc-800/60" />
+                <div className="h-24 rounded-sm bg-[#0b0b0e] border border-zinc-800/60" />
+                <div className="h-24 rounded-sm bg-[#0b0b0e] border border-zinc-800/60" />
+              </div>
+            </div>
+          )}
+        </motion.div>
       </main>
       {cleanPath !== '/admin' && cleanPath !== '/' && cleanPath !== '/inscricao' && (
         <PartnerCornerWidget
@@ -408,6 +429,7 @@ function AppShell() {
           setEasterEggOpen(true);
         }}
       />
+      <MobileBottomNav />
       <JpEditsEasterEgg
         open={easterEggOpen}
         initialTab={easterEggTab}

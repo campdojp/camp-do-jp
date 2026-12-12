@@ -3,6 +3,7 @@ import {
   ArrowRight,
   CalendarClock,
   CheckCircle2,
+  Crown,
   Database,
   ExternalLink,
   Send,
@@ -65,11 +66,12 @@ export function RegistrationPage({
   participants,
   onRefreshData,
 }: RegistrationPageProps) {
-  const { navigate } = useRouter();
+  const { search, navigate } = useRouter();
   const nowMs = useNowTick(1000);
   const registrationMode = resolveRegistrationMode(config, nowMs);
   const isRegistrationOpen = registrationMode === 'open';
-  const preRegSlots = useMemo(() => resolvePreRegistrationSlots(config), [config]);
+  const preRegSlots = useMemo(() => resolvePreRegistrationSlots(config, nowMs), [config, nowMs]);
+  const isPreRegHidden = preRegSlots.hidden;
   const isPreRegOpen = preRegSlots.open;
 
   const scheduledOpenMs = useMemo(() => {
@@ -85,17 +87,23 @@ export function RegistrationPage({
 
   const hasFutureReopen = scheduledOpenMs > nowMs && !isRegistrationOpen && Boolean(config.registrationOpensAt);
 
-  const [mode, setMode] = useState<'current' | 'new_year'>(() =>
-    isPreRegOpen && !isRegistrationOpen ? 'new_year' : 'current',
-  );
+  const [mode, setMode] = useState<'current' | 'new_year'>(() => {
+    if (isPreRegHidden) return 'current';
+    if (search.includes('anonovo')) return 'new_year';
+    return isPreRegOpen && !isRegistrationOpen ? 'new_year' : 'current';
+  });
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.search.includes('anonovo')) {
+    if (isPreRegHidden) {
+      setMode('current');
+      return;
+    }
+    if (search.includes('anonovo')) {
       setMode('new_year');
     } else if (isPreRegOpen && !isRegistrationOpen) {
       setMode('new_year');
     }
-  }, [isPreRegOpen, isRegistrationOpen]);
+  }, [isPreRegHidden, isPreRegOpen, isRegistrationOpen, search]);
 
   const [receipt, setReceipt] = useState<LocalRegistrationReceipt | null>(() =>
     getLocalRegistrationReceipt(),
@@ -474,9 +482,9 @@ export function RegistrationPage({
             Inscrição Oficial · {config.edition} · {realParticipants.length}/{totalCapacity} confirmados
           </p>
           <p className="font-mono-tabular text-zinc-300">
-            {isPreRegOpen
+            {!isPreRegHidden && isPreRegOpen
               ? preRegSlots.limit > 0
-                ? `Pré-Inscrição Ano Novo · ${preRegSlots.count}/${preRegSlots.limit} vagas`
+                ? `Pré-Inscrição Ano Novo · ${preRegSlots.count}/${preRegSlots.limit} confirmados`
                 : 'Pré-Inscrição Ano Novo Aberta'
               : registrationMode === 'open'
                 ? exampleSlotsLeft > 0
@@ -491,12 +499,12 @@ export function RegistrationPage({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2.5 max-w-2xl">
             <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white [text-wrap:balance]">
-              {mode === 'new_year'
+              {mode === 'new_year' && !isPreRegHidden
                 ? config.preRegistrationTitle || 'Pré-Inscrição · Edição de Ano Novo'
                 : `Inscreva seu canal no ${config.title}`}
             </h1>
             <p className="text-sm sm:text-base text-zinc-400 leading-relaxed">
-              {mode === 'new_year'
+              {mode === 'new_year' && !isPreRegHidden
                 ? config.preRegistrationDescription ||
                   'Garanta sua vaga antecipada na Edição de Ano Novo. Editores que ainda não competiram entram na fila de prioridade automática.'
                 : (
@@ -510,60 +518,69 @@ export function RegistrationPage({
             </p>
           </div>
 
-          {/* Mode Segmented Control */}
-          <div
-            role="tablist"
-            aria-label="Escolher modalidade de inscrição"
-            className="inline-flex items-center p-1 bg-[#0b0b0e] border border-zinc-800/90 rounded-sm self-start lg:self-end shrink-0"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'current'}
-              onClick={() => {
-                setErrorMsg(null);
-                setMode('current');
-              }}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'current'
-                  ? 'bg-zinc-100 text-zinc-950'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
+          {/* Mode Segmented Control (hidden when Admin enables Focus on Voting) */}
+          {!isPreRegHidden && (
+            <div
+              role="tablist"
+              aria-label="Escolher modalidade de inscrição"
+              className="inline-flex flex-wrap items-center p-1 bg-[#0b0b0e] border border-zinc-800/90 rounded-sm self-start lg:self-end shrink-0"
             >
-              <Users className="w-3.5 h-3.5" />
-              <span>
-                Edição Atual (
-                {registrationMode === 'open'
-                  ? 'Aberta'
-                  : registrationMode === 'paused'
-                    ? 'Pausada'
-                    : 'Finalizada'}
-                )
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'new_year'}
-              onClick={() => {
-                setErrorMsg(null);
-                setMode('new_year');
-              }}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'new_year'
-                  ? 'bg-amber-400 text-zinc-950'
-                  : isPreRegOpen
-                    ? 'text-amber-300 hover:text-amber-200'
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'current'}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setMode('current');
+                }}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'current'
+                    ? 'bg-zinc-100 text-zinc-950'
                     : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>
-                Ano Novo {isPreRegOpen ? '(Vagas Abertas)' : preRegSlots.isFull ? '(Lotado)' : '(Em Breve)'}
-              </span>
-            </button>
-          </div>
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>
+                  Edição Atual (
+                  {registrationMode === 'open'
+                    ? 'Aberta'
+                    : registrationMode === 'paused'
+                      ? 'Pausada'
+                      : 'Finalizada'}
+                  )
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'new_year'}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setMode('new_year');
+                }}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'new_year'
+                    ? 'bg-amber-400 text-zinc-950'
+                    : isPreRegOpen
+                      ? 'text-amber-300 hover:text-amber-200'
+                      : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  Ano Novo{' '}
+                  {isPreRegOpen
+                    ? '(Vagas Abertas)'
+                    : preRegSlots.isFull
+                      ? '(Lotado)'
+                      : preRegSlots.hasFutureSchedule
+                        ? '(Agendada)'
+                        : '(Em Breve)'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -572,16 +589,16 @@ export function RegistrationPage({
         {/* Left Context & Capacity Desk */}
         <aside className="lg:col-span-5 space-y-6">
           {/* Live Capacity / Slot Limit Meter */}
-          {mode === 'new_year' ? (
-            <section className="border border-amber-500/35 bg-[#0b0b0e] p-5 rounded-sm space-y-4">
+          {mode === 'new_year' && !isPreRegHidden ? (
+            <section className="studio-panel-accent p-5 rounded-sm space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="font-mono-tabular text-xs text-amber-400">
-                  Controle de Vagas · Ano Novo
+                  Confirmados na Pré · Ano Novo
                 </p>
                 <span className="font-mono-tabular text-xs font-semibold text-white">
                   {preRegSlots.limit > 0
-                    ? `${preRegSlots.count}/${preRegSlots.limit} preenchidas`
-                    : `${preRegSlots.count} na fila`}
+                    ? `${preRegSlots.count}/${preRegSlots.limit} confirmados`
+                    : `${preRegSlots.count} confirmados`}
                 </span>
               </div>
 
@@ -595,12 +612,14 @@ export function RegistrationPage({
                       style={{ width: `${preRegSlots.percentUsed}%` }}
                     />
                   </div>
-                  <p className="text-[11px] text-zinc-400">
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
                     {preRegSlots.isFull
-                      ? 'Limite atingido — lista fechada automaticamente pela organização.'
+                      ? 'Todas as vagas confirmadas atingiram o limite — pré-inscrição encerrada automaticamente.'
                       : preRegSlots.open
-                        ? `Restam ${preRegSlots.remaining} vagas antes do fechamento automático.`
-                        : 'Lista fechada manualmente pelo organizador.'}
+                        ? `Restam ${preRegSlots.remaining} vagas. A barra avança conforme o organizador confirma cada pré-inscrição enviada.`
+                        : preRegSlots.hasFutureSchedule
+                          ? `Abertura programada automaticamente para ${formatDateTimeBR(preRegSlots.scheduledOpenIso)}.`
+                          : 'Lista aguardando abertura pelo organizador.'}
                   </p>
                 </div>
               )}
@@ -608,13 +627,26 @@ export function RegistrationPage({
               {preRegSlots.limit === 0 && (
                 <p className="text-xs text-zinc-400">
                   {preRegSlots.open
-                    ? 'Pré-inscrição aberta sem limite fixo de vagas no momento.'
-                    : 'A pré-inscrição será liberada quando o organizador abrir as vagas.'}
+                    ? 'Pré-inscrição aberta sem limite fixo. A confirmação oficial é validada pelo organizador.'
+                    : preRegSlots.hasFutureSchedule
+                      ? `Abertura programada para ${formatDateTimeBR(preRegSlots.scheduledOpenIso)}.`
+                      : 'A pré-inscrição será liberada quando o organizador abrir as vagas.'}
                 </p>
+              )}
+
+              {preRegSlots.hasFutureSchedule && preRegSlots.scheduledOpenIso && (
+                <div className="pt-2 border-t border-zinc-800/80">
+                  <CountdownTimer
+                    targetIso={preRegSlots.scheduledOpenIso}
+                    label="Abertura Automática · Pré-Inscrição"
+                    phase="until_start"
+                    variant="inline"
+                  />
+                </div>
               )}
             </section>
           ) : (
-            <section className="border border-zinc-800/90 bg-[#0b0b0e] p-5 rounded-sm space-y-4">
+            <section className="studio-panel p-5 rounded-sm space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="font-mono-tabular text-xs text-amber-400">
                   Ocupação da Edição Atual
@@ -710,17 +742,17 @@ export function RegistrationPage({
             ))}
           </section>
 
-          {/* Integrated Partner Creators Block (zero floating overlap) */}
+          {/* Integrated Partner Creators + Organizer Highlight Block */}
           {partnerList.length > 0 && (
             <section
-              aria-label="YouTubers parceiros que divulgaram o Camp"
+              aria-label="Organização e YouTubers parceiros"
               className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-5 space-y-3.5"
             >
               <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
                 <div className="flex items-center gap-2">
                   <Youtube className="w-4 h-4 text-red-400 shrink-0" />
                   <h2 className="font-display text-xs font-semibold text-white">
-                    Parceiros que Apoiam o Camp ({partnerList.length})
+                    Organização & Parceiros ({partnerList.length})
                   </h2>
                 </div>
                 <span className="font-mono-tabular text-[11px] text-amber-400 shrink-0">
@@ -728,50 +760,64 @@ export function RegistrationPage({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
-                {partnerList.map((partner) => {
-                  const safeUrl = isSafeHttpUrl(partner.channelUrl) ? partner.channelUrl : '';
-                  const inner = (
-                    <>
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <ParticipantAvatar
-                          name={partner.name}
-                          channelName={partner.name}
-                          avatarUrl={partner.avatarUrl}
-                          channelUrl={partner.channelUrl}
-                          sizeClass="w-8 h-8"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-zinc-100 truncate">
-                            {partner.name}
-                          </p>
-                          <p className="text-[11px] text-zinc-500 truncate">
-                            {partner.role || 'Parceiro Oficial'}
-                          </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+                {[...partnerList]
+                  .sort((a, b) => Number(Boolean(b.isOrganizer)) - Number(Boolean(a.isOrganizer)))
+                  .map((partner) => {
+                    const safeUrl = isSafeHttpUrl(partner.channelUrl) ? partner.channelUrl : '';
+                    const isOrg = Boolean(partner.isOrganizer);
+                    const inner = (
+                      <>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className={isOrg ? 'ring-2 ring-amber-400/75 rounded-full shrink-0' : 'shrink-0'}>
+                            <ParticipantAvatar
+                              name={partner.name}
+                              channelName={partner.name}
+                              avatarUrl={partner.avatarUrl}
+                              channelUrl={partner.channelUrl}
+                              sizeClass={isOrg ? 'w-10 h-10' : 'w-8 h-8'}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            {isOrg && (
+                              <p className="inline-flex items-center gap-1 text-[10px] font-mono-tabular uppercase text-amber-300 font-semibold">
+                                <Crown className="w-3 h-3 shrink-0" />
+                                <span>{partner.role || 'Organizador Oficial'}</span>
+                              </p>
+                            )}
+                            <p className="text-xs font-semibold text-zinc-100 truncate">
+                              {partner.name}
+                            </p>
+                            {!isOrg && (
+                              <p className="text-[11px] text-zinc-500 truncate">
+                                {partner.role || 'Parceiro Oficial'}
+                              </p>
+                            )}
+                          </div>
                         </div>
+                        {safeUrl && <ExternalLink className="w-3.5 h-3.5 text-zinc-500 shrink-0" />}
+                      </>
+                    );
+                    const baseCls = isOrg
+                      ? 'flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-sm border border-amber-400/45 bg-amber-500/[0.08] hover:border-amber-400 transition-colors'
+                      : 'flex items-center justify-between gap-2 px-3 py-2 rounded-sm border border-zinc-800/80 bg-[#08080a] hover:border-amber-400/50 hover:bg-[#121216] transition-colors';
+
+                    return safeUrl ? (
+                      <a
+                        key={partner.id}
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={baseCls}
+                      >
+                        {inner}
+                      </a>
+                    ) : (
+                      <div key={partner.id} className={baseCls}>
+                        {inner}
                       </div>
-                      {safeUrl && <ExternalLink className="w-3.5 h-3.5 text-zinc-500 shrink-0" />}
-                    </>
-                  );
-                  return safeUrl ? (
-                    <a
-                      key={partner.id}
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-sm border border-zinc-800/80 bg-[#08080a] hover:border-amber-400/50 hover:bg-[#121216] transition-colors"
-                    >
-                      {inner}
-                    </a>
-                  ) : (
-                    <div
-                      key={partner.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-sm border border-zinc-800/80 bg-[#08080a]"
-                    >
-                      {inner}
-                    </div>
-                  );
-                })}
+                    );
+                  })}
               </div>
             </section>
           )}
@@ -1159,7 +1205,7 @@ export function RegistrationPage({
               </div>
             </section>
           ) : (
-            <section className="border border-zinc-800/90 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm">
+            <section className="studio-panel p-6 sm:p-8 rounded-sm">
               <form onSubmit={(e) => void handleSubmitCurrent(e)} className="space-y-6">
                 <div className="border-b border-zinc-800/80 pb-4">
                   <p className="font-mono-tabular text-[11px] text-amber-400">
@@ -1182,7 +1228,7 @@ export function RegistrationPage({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Ex: JP Edits"
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
                   />
                 </div>
 
@@ -1217,7 +1263,7 @@ export function RegistrationPage({
                   <button
                     type="submit"
                     disabled={submitting || !channelPreview.ok}
-                    className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] text-sm font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
                     <Send className="w-4 h-4" />
                     <span>{submitting ? 'Enviando inscrição...' : 'Enviar inscrição'}</span>

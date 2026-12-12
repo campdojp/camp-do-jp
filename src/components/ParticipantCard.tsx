@@ -43,8 +43,8 @@ export function ParticipantCard({
         isExample
           ? 'border border-dashed border-zinc-800/80 bg-[#08080a] hover:border-zinc-700'
           : participant.qualified
-            ? 'border border-amber-500/45 bg-[#0b0b0e] hover:border-amber-400/80'
-            : 'border border-zinc-800/90 bg-[#0b0b0e] hover:border-zinc-600'
+            ? 'studio-panel-accent hover:border-amber-400/80'
+            : 'studio-panel hover:border-zinc-500'
       }`}
     >
       <div>
@@ -64,27 +64,27 @@ export function ParticipantCard({
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-mono-tabular text-zinc-500 truncate">
+                <p className="text-[11px] font-mono-tabular text-zinc-400 truncate">
                   {groupLabel} · #{participant.slotOrder}
                 </p>
                 {isExample ? (
-                  <span className="text-[10px] font-mono-tabular text-zinc-500 border border-zinc-800 px-1.5 py-0.5 rounded-sm shrink-0">
-                    Exemplo
+                  <span className="text-[10px] font-mono-tabular text-zinc-500 shrink-0">
+                    Vaga de exemplo
                   </span>
                 ) : participant.qualified ? (
-                  <span className="text-[10px] font-mono-tabular text-amber-400 font-medium shrink-0">
+                  <span className="text-[10px] font-mono-tabular text-amber-400 font-semibold shrink-0">
                     Classificado
                   </span>
                 ) : null}
               </div>
               <h3
-                className={`font-display text-sm sm:text-base font-semibold truncate mt-0.5 ${
+                className={`font-display text-sm sm:text-base font-bold truncate mt-0.5 ${
                   isExample ? 'text-zinc-400' : 'text-white'
                 }`}
               >
                 {participant.name}
               </h3>
-              <p className="text-xs text-zinc-500 truncate">{channelTitle}</p>
+              <p className="text-xs text-zinc-400 truncate">{channelTitle}</p>
             </div>
           </div>
 
@@ -97,7 +97,7 @@ export function ParticipantCard({
               {participant.editTitle}
             </p>
             {!compact && participant.description && (
-              <p className="text-xs text-zinc-500 leading-relaxed line-clamp-2">
+              <p className="text-xs text-zinc-400 leading-relaxed line-clamp-2">
                 {participant.description}
               </p>
             )}
@@ -105,14 +105,14 @@ export function ParticipantCard({
         </div>
       </div>
 
-      {/* 3. Clean Action Row */}
+      {/* 3. Clean Touch-Friendly Action Row */}
       <div className="px-4 py-3 border-t border-zinc-800/80 bg-[#070709] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           {isExample ? (
             <button
               type="button"
               onClick={() => navigate('/inscricao')}
-              className="text-xs text-amber-400/90 hover:text-amber-300 font-medium transition-colors whitespace-nowrap"
+              className="min-h-[40px] inline-flex items-center text-xs text-amber-400 hover:text-amber-300 font-medium transition-colors whitespace-nowrap"
             >
               Inscrever-se nesta vaga →
             </button>
@@ -121,10 +121,10 @@ export function ParticipantCard({
               <button
                 type="button"
                 onClick={handleOpenVideo}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white transition-colors whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white transition-colors whitespace-nowrap"
               >
-                <Play className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Assistir edição</span>
+                <Play className="w-3.5 h-3.5 text-amber-400" />
+                <span>Assistir</span>
               </button>
 
               {hasChannelUrl ? (
@@ -132,7 +132,7 @@ export function ParticipantCard({
                   href={participant.channelUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap"
+                  className="min-h-[40px] inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-100 transition-colors whitespace-nowrap"
                 >
                   <span>Canal</span>
                   <ExternalLink className="w-3 h-3" />
@@ -141,7 +141,7 @@ export function ParticipantCard({
                 <button
                   type="button"
                   onClick={() => navigate(`/participantes/${participant.id}`)}
-                  className="text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap"
+                  className="min-h-[40px] inline-flex items-center text-xs text-zinc-400 hover:text-zinc-100 transition-colors whitespace-nowrap"
                 >
                   Detalhes
                 </button>

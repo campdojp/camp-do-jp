@@ -49,33 +49,32 @@ export function ResultsPage({
       className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-12"
     >
       <div className="space-y-2 border-b border-zinc-800/80 pb-6">
-        <p className="text-xs text-zinc-500">Apuração Oficial · {config.edition}</p>
-        <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+        <p className="text-xs font-mono-tabular text-amber-400">Apuração Oficial · {config.edition}</p>
+        <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
           Resultados e Classificação
         </h1>
-        <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-          Contagem oficial apurada no servidor e exibida publicamente apenas após a liberação de
-          cada grupo ou confronto eliminatório pela organização.
+        <p className="text-sm text-zinc-300 max-w-2xl leading-relaxed">
+          Contagem oficial apurada no servidor e liberada ao público apenas quando o organizador publica cada grupo ou confronto do mata-mata.
         </p>
       </div>
 
-      {/* Monochrome KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 border border-zinc-800/80 bg-[#0b0b0e] rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80">
-        <div className="p-6">
-          <p className="text-xs text-zinc-500 mb-1">Grupos Liberados</p>
-          <p className="font-mono-tabular text-3xl font-semibold text-white">
+      {/* Studio KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 studio-panel rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80">
+        <div className="p-5 sm:p-6">
+          <p className="text-xs text-zinc-400 mb-1">Grupos Liberados</p>
+          <p className="font-mono-tabular text-3xl font-bold text-white">
             {publishedGroups.length} / {groups.length}
           </p>
         </div>
-        <div className="p-6">
-          <p className="text-xs text-zinc-500 mb-1">Votos Publicados</p>
-          <p className="font-mono-tabular text-3xl font-semibold text-white">
+        <div className="p-5 sm:p-6">
+          <p className="text-xs text-zinc-400 mb-1">Votos Publicados</p>
+          <p className="font-mono-tabular text-3xl font-bold text-amber-400">
             {totalPublishedVotes}
           </p>
         </div>
-        <div className="p-6">
-          <p className="text-xs text-zinc-500 mb-1">Classificados Confirmados</p>
-          <p className="font-mono-tabular text-3xl font-semibold text-white">
+        <div className="p-5 sm:p-6">
+          <p className="text-xs text-zinc-400 mb-1">Classificados Confirmados</p>
+          <p className="font-mono-tabular text-3xl font-bold text-white">
             {totalQualified}
           </p>
         </div>
@@ -94,14 +93,14 @@ export function ResultsPage({
               return (
                 <section
                   key={group.id}
-                  className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm overflow-hidden flex flex-col justify-between"
+                  className="studio-panel rounded-sm overflow-hidden flex flex-col justify-between"
                 >
                   <div className="px-6 py-4 border-b border-zinc-800/80 flex items-center justify-between gap-4">
                     <div>
-                      <h2 className="font-display text-lg font-semibold text-white">
+                      <h2 className="font-display text-lg font-bold text-white">
                         {group.name}
                       </h2>
-                      <p className="text-xs text-zinc-500">
+                      <p className="text-xs text-zinc-400">
                         {isPublic
                           ? `${result!.totalVotes} votos válidos apurados`
                           : 'Resultados ocultos até publicação oficial'}
@@ -110,7 +109,7 @@ export function ResultsPage({
                     <button
                       type="button"
                       onClick={() => navigate(`/grupos/${group.id}`)}
-                      className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white transition-colors"
+                      className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white transition-colors whitespace-nowrap"
                     >
                       <span>Ver chave</span>
                       <ArrowRight className="w-3.5 h-3.5" />

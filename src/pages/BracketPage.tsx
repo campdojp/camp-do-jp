@@ -656,8 +656,30 @@ export function BracketPage({
           </div>
         </div>
 
-        {/* Full Balanced 16-Slot Tournament Bracket Tree (Structural Seed Slots Only) */}
-        <section className="border border-zinc-800/90 bg-[#0b0b0e] rounded-sm p-5 sm:p-6 space-y-5">
+        {/* Mobile Vertical Crossover Guide (zero awkward horizontal pinching on phones) */}
+        <section className="md:hidden space-y-4">
+          <div className="studio-panel p-4 rounded-sm space-y-1.5">
+            <p className="font-mono-tabular text-[11px] text-amber-400 uppercase font-semibold">
+              Oitavas · Cruzamento 1º × 2º
+            </p>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              Veja quem enfrenta quem assim que os grupos forem apurados. O 1º e o 2º do mesmo grupo só se reencontram na Grande Final.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o8'].map((id) =>
+              renderLockedSeedNode(id, false),
+            )}
+          </div>
+          <div className="grid grid-cols-1 gap-3 pt-1">
+            {['q1', 'q2', 'q3', 'q4', 's1', 's2', 'f1'].map((id) =>
+              renderLockedSeedNode(id, false),
+            )}
+          </div>
+        </section>
+
+        {/* Desktop Full Balanced 16-Slot Tournament Bracket Tree (Structural Seed Slots Only) */}
+        <section className="hidden md:block studio-panel rounded-sm p-5 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
             <div className="flex items-center gap-2.5">
               <GitBranch className="w-4 h-4 text-amber-400 shrink-0" />
@@ -875,8 +897,30 @@ export function BracketPage({
         </div>
       )}
 
-      {/* Full Balanced 16-Team Tournament Bracket Tree */}
-      <section className="border border-zinc-800/90 bg-[#0b0b0e] rounded-sm p-5 sm:p-6 space-y-5">
+      {/* Mobile Quick Tree List (tap any card to jump to vote panel) */}
+      <section className="md:hidden studio-panel rounded-sm p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+          <div className="flex items-center gap-2">
+            <GitBranch className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="text-xs font-semibold text-white">Resumo rápido das chaves</span>
+          </div>
+          <button
+            type="button"
+            disabled={exportingImage === 'full'}
+            onClick={() => void handleDownloadFullBracket()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] text-[11px] font-semibold border border-amber-400/50 bg-amber-400/10 text-amber-300 rounded-sm whitespace-nowrap"
+          >
+            <Download className="w-3 h-3" />
+            <span>{exportingImage === 'full' ? 'Gerando...' : 'PNG'}</span>
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {stageMatchups.map((m) => renderTreeMatchNode(m.id, false))}
+        </div>
+      </section>
+
+      {/* Desktop Full Balanced 16-Team Tournament Bracket Tree */}
+      <section className="hidden md:block studio-panel rounded-sm p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
           <div className="flex items-center gap-2.5">
             <GitBranch className="w-4 h-4 text-amber-400 shrink-0" />

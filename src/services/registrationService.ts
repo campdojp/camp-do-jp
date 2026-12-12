@@ -11,8 +11,12 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { isSafeHttpUrl } from '../config/constants';
+import {
+  DEFAULT_CHAMPIONSHIP_CONFIG,
+  isSafeHttpUrl,
+} from '../config/constants';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import { saveChampionshipConfig } from './championshipService';
 import type {
   ChampionshipConfig,
   ChannelRegistryRecord,
@@ -955,14 +959,26 @@ export async function submitPreRegistration(input: {
     throw new Error('A pré-inscrição ainda não foi ativada pela organização.');
   }
   const cfg = configSnap.data() as ChampionshipConfig;
-  if (!cfg.preRegistrationOpen) {
+  if (cfg.preRegistrationHidden) {
+    throw new Error('A pré-inscrição está temporariamente oculta enquanto o foco está na votação.');
+  }
+
+  const opensAtMs =
+    typeof cfg.preRegistrationOpensAtMs === 'number' && cfg.preRegistrationOpensAtMs > 0
+      ? cfg.preRegistrationOpensAtMs
+      : cfg.preRegistrationOpensAt
+        ? Date.parse(cfg.preRegistrationOpensAt)
+        : 0;
+  const isOpenBySchedule = Number.isFinite(opensAtMs) && opensAtMs > 0 && Date.now() >= opensAtMs;
+
+  if (!cfg.preRegistrationOpen && !isOpenBySchedule) {
     throw new Error('A pré-inscrição já atingiu o limite ou foi encerrada pelo organizador.');
   }
 
   const limitCount = Math.max(0, Number(cfg.preRegistrationLimit) || 0);
-  const currentCount = Math.max(0, Number(cfg.preRegistrationCount) || 0);
-  if (limitCount > 0 && currentCount >= limitCount) {
-    throw new Error('As vagas disponíveis para esta pré-inscrição já foram todas preenchidas.');
+  const confirmedCount = Math.max(0, Number(cfg.preRegistrationCount) || 0);
+  if (limitCount > 0 && confirmedCount >= limitCount) {
+    throw new Error('As vagas confirmadas para esta pré-inscrição já atingiram o limite.');
   }
 
   const existingRegistry = existingRegSnap?.exists()
@@ -971,10 +987,6 @@ export async function submitPreRegistration(input: {
   const computedFirstTimePriority = existingRegistry?.hasCompeted
     ? false
     : Boolean(input.firstTimePriority);
-
-  const nextCount = currentCount + 1;
-  const autoClosedNow = limitCount > 0 && nextCount >= limitCount;
-  const nextOpen = autoClosedNow ? false : Boolean(cfg.preRegistrationOpen);
 
   const randSuffix = Math.random().toString(36).slice(2, 8);
   const preRegId = `pre_${Date.now().toString(36)}_${randSuffix}`;
@@ -1028,12 +1040,6 @@ export async function submitPreRegistration(input: {
       });
     }
 
-    batch.update(doc(db, 'championshipConfig', 'main'), {
-      preRegistrationCount: nextCount,
-      preRegistrationOpen: nextOpen,
-      updatedAt: serverTimestamp(),
-    });
-
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `preRegistrations/${preRegId}`);
@@ -1065,8 +1071,8 @@ export async function submitPreRegistration(input: {
     firstTimePriority: computedFirstTimePriority,
     editionTag,
     status: 'waiting',
-    autoClosedNow,
-    preRegistrationCount: nextCount,
+    autoClosedNow: false,
+    preRegistrationCount: confirmedCount,
     preRegistrationLimit: limitCount,
   };
 }
@@ -1096,11 +1102,111 @@ export async function updatePreRegistrationStatus(
   }
 }
 
-export async function deletePreRegistration(preRegId: string): Promise<void> {
+export async function setPreRegistrationConfirmationAndSyncCount(params: {
+  preRegId: string;
+  status: PreRegistrationStatus;
+  allPreRegistrations: PreRegistrationRecord[];
+  config: ChampionshipConfig;
+}): Promise<{ confirmedCount: number; autoClosedNow: boolean }> {
+  await updatePreRegistrationStatus(params.preRegId, params.status);
+
+  const updatedList = params.allPreRegistrations.map((item) =>
+    item.id === params.preRegId ? { ...item, status: params.status } : item,
+  );
+  const confirmedCount = updatedList.filter((item) => item.status === 'confirmed').length;
+  const limitCount = Math.max(0, Number(params.config.preRegistrationLimit) || 0);
+  const autoClosedNow = limitCount > 0 && confirmedCount >= limitCount;
+  const nextOpen = autoClosedNow ? false : Boolean(params.config.preRegistrationOpen);
+
+  await saveChampionshipConfig({
+    ...DEFAULT_CHAMPIONSHIP_CONFIG,
+    ...params.config,
+    preRegistrationCount: confirmedCount,
+    preRegistrationOpen: nextOpen,
+  });
+
+  return { confirmedCount, autoClosedNow };
+}
+
+export async function deletePreRegistration(
+  preRegId: string,
+  options?: { allPreRegistrations?: PreRegistrationRecord[]; config?: ChampionshipConfig },
+): Promise<void> {
+  const deletedItem = options?.allPreRegistrations?.find((p) => p.id === preRegId);
   try {
     await deleteDoc(doc(db, 'preRegistrations', preRegId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `preRegistrations/${preRegId}`);
   }
+
+  if (options?.allPreRegistrations && options?.config && deletedItem?.status === 'confirmed') {
+    const remaining = options.allPreRegistrations.filter((p) => p.id !== preRegId);
+    const confirmedCount = remaining.filter((p) => p.status === 'confirmed').length;
+    await saveChampionshipConfig({
+      ...DEFAULT_CHAMPIONSHIP_CONFIG,
+      ...options.config,
+      preRegistrationCount: confirmedCount,
+    });
+  }
+}
+
+export async function batchUpdateRegistrationAvatars(
+  updates: Array<{ id: string; avatarUrl: string; channelHandle?: string; channelUrl?: string }>,
+): Promise<number> {
+  const clean = updates.filter((u) => u.id && u.avatarUrl && isSafeHttpUrl(u.avatarUrl));
+  if (clean.length === 0) return 0;
+  let updated = 0;
+  for (let i = 0; i < clean.length; i += 8) {
+    const chunk = clean.slice(i, i + 8);
+    await Promise.all(
+      chunk.map(async (u) => {
+        try {
+          const patch: Record<string, unknown> = {
+            avatarUrl: u.avatarUrl.trim().slice(0, 500),
+            updatedAt: serverTimestamp(),
+          };
+          if (u.channelHandle?.trim()) patch.channelHandle = u.channelHandle.trim().slice(0, 100);
+          if (u.channelUrl && isSafeHttpUrl(u.channelUrl)) {
+            patch.channelUrl = u.channelUrl.trim().slice(0, 500);
+          }
+          await updateDoc(doc(db, 'registrations', u.id), patch);
+          updated += 1;
+        } catch (err) {
+          console.warn(`Falha pontual ao atualizar avatar da inscrição ${u.id}:`, err);
+        }
+      }),
+    );
+  }
+  return updated;
+}
+
+export async function batchUpdatePreRegistrationAvatars(
+  updates: Array<{ id: string; avatarUrl: string; channelHandle?: string; channelUrl?: string }>,
+): Promise<number> {
+  const clean = updates.filter((u) => u.id && u.avatarUrl && isSafeHttpUrl(u.avatarUrl));
+  if (clean.length === 0) return 0;
+  let updated = 0;
+  for (let i = 0; i < clean.length; i += 8) {
+    const chunk = clean.slice(i, i + 8);
+    await Promise.all(
+      chunk.map(async (u) => {
+        try {
+          const patch: Record<string, unknown> = {
+            avatarUrl: u.avatarUrl.trim().slice(0, 500),
+            updatedAt: serverTimestamp(),
+          };
+          if (u.channelHandle?.trim()) patch.channelHandle = u.channelHandle.trim().slice(0, 100);
+          if (u.channelUrl && isSafeHttpUrl(u.channelUrl)) {
+            patch.channelUrl = u.channelUrl.trim().slice(0, 500);
+          }
+          await updateDoc(doc(db, 'preRegistrations', u.id), patch);
+          updated += 1;
+        } catch (err) {
+          console.warn(`Falha pontual ao atualizar avatar da pré-inscrição ${u.id}:`, err);
+        }
+      }),
+    );
+  }
+  return updated;
 }
 

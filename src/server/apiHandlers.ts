@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { adminAuth } from '../lib/firebase-admin.js';
 
 export interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -622,6 +622,32 @@ function extractYouTubeVideoId(urlObj: URL): string | null {
   return match ? match[2] : null;
 }
 
+function extractYouTubeSlug(rawUrl: string | null): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.startsWith('@') ? `https://www.youtube.com/${rawUrl}` : rawUrl);
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts[0]?.startsWith('@') && parts[0].length > 1) {
+      return parts[0].slice(1);
+    }
+    if ((parts[0] === 'c' || parts[0] === 'user') && parts[1]) {
+      return parts[1];
+    }
+    if (
+      parts[0] &&
+      /^[a-zA-Z0-9._-]{2,80}$/.test(parts[0]) &&
+      !['channel', 'watch', 'shorts', 'live', 'embed', 'playlist', 'feed', 'results'].includes(
+        parts[0].toLowerCase(),
+      )
+    ) {
+      return parts[0];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function extractMetaTag(html: string, key: string): string | null {
   const p1 = new RegExp(`<meta[^>]+(?:property|name)=["']${key}["'][^>]+content=["']([^"']+)["']`, 'i');
   const p2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${key}["']`, 'i');
@@ -922,7 +948,33 @@ async function resolveYouTubeChannelAndVideo(params: {
     }
   }
 
-  // Independent channel HTML scrape with consent-bypass cookies
+  // Tier 2b: Public noembed.com proxy fallback when YouTube oEmbed fails or is blocked
+  if (videoId && (!outVideoTitle || !outChannelUrl || !outChannelName)) {
+    try {
+      const noembedTarget = `https://www.youtube.com/watch?v=${videoId}`;
+      const neRes = await fetch(
+        `https://noembed.com/embed?url=${encodeURIComponent(noembedTarget)}`,
+        { signal: AbortSignal.timeout(6000) },
+      );
+      if (neRes.ok) {
+        const ne = (await neRes.json()) as {
+          title?: string;
+          author_name?: string;
+          author_url?: string;
+          thumbnail_url?: string;
+        };
+        outVideoTitle = outVideoTitle || ne.title || null;
+        outChannelName = outChannelName || ne.author_name || null;
+        const parsedAuthorUrl = parseSafeYouTubeInputUrl(ne.author_url);
+        outChannelUrl = outChannelUrl || (parsedAuthorUrl ? normalizeChannelPageTarget(parsedAuthorUrl) : null);
+        outThumbnailUrl = outThumbnailUrl || normalizeYouTubeAvatarUrl(ne.thumbnail_url);
+      }
+    } catch {
+      // Proceed to channel page & independent avatar resolvers
+    }
+  }
+
+  // Tier 3: Independent channel HTML scrape with consent-bypass cookies
   const tryFetchChannelPage = async (targetUrl: string) => {
     const chPageRes = await fetch(targetUrl, {
       headers: YOUTUBE_FETCH_HEADERS,
@@ -981,6 +1033,69 @@ async function resolveYouTubeChannelAndVideo(params: {
       }
     } catch {
       warnings.push('Não foi possível ler os dados públicos do canal automaticamente.');
+    }
+  }
+
+  // Tier 4: Public YouTube Atom RSS Feed fallback for UC... channel IDs (never blocked by consent wall)
+  if (!resolvedChannelId && outChannelUrl) {
+    const cidMatch = outChannelUrl.match(/\/channel\/(UC[a-zA-Z0-9_-]{20,})/);
+    if (cidMatch) resolvedChannelId = cidMatch[1];
+  }
+  if (resolvedChannelId && (!outChannelName || !outChannelUrl)) {
+    try {
+      const feedRes = await fetch(
+        `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(resolvedChannelId)}`,
+        { signal: AbortSignal.timeout(5000) },
+      );
+      if (feedRes.ok) {
+        const xml = await feedRes.text();
+        const feedAuthor =
+          xml.match(/<author>\s*<name>([^<]+)<\/name>/i)?.[1] ||
+          xml.match(/<title>([^<]+)<\/title>/i)?.[1];
+        if (feedAuthor && !outChannelName) {
+          outChannelName = decodeHtmlAndJsonEscapes(feedAuthor).trim();
+        }
+        if (!outChannelUrl) {
+          outChannelUrl = `https://www.youtube.com/channel/${resolvedChannelId}`;
+        }
+      }
+    } catch {
+      // Ignore RSS fallback failure
+    }
+  }
+
+  // Tier 5: Independent unavatar.io/youtube resolver (bypasses datacenter IP HTML bot blocks)
+  const slugCandidate = extractYouTubeSlug(outChannelUrl);
+  if (!outAvatarUrl && slugCandidate && /^[a-zA-Z0-9._-]{2,80}$/.test(slugCandidate)) {
+    try {
+      const unavatarJsonRes = await fetch(
+        `https://unavatar.io/youtube/${encodeURIComponent(slugCandidate)}?json`,
+        { signal: AbortSignal.timeout(5500) },
+      );
+      if (unavatarJsonRes.ok) {
+        const uJson = (await unavatarJsonRes.json()) as { url?: string };
+        const normUnavatar = normalizeYouTubeAvatarUrl(uJson?.url);
+        if (normUnavatar && !normUnavatar.includes('fallback.png')) {
+          outAvatarUrl = normUnavatar;
+        }
+      }
+    } catch {
+      // Fallback to verified fallback=false image endpoint check
+    }
+    if (!outAvatarUrl) {
+      try {
+        const directEndpoint = `https://unavatar.io/youtube/${encodeURIComponent(slugCandidate)}?fallback=false`;
+        const headRes = await fetch(directEndpoint, {
+          method: 'HEAD',
+          redirect: 'follow',
+          signal: AbortSignal.timeout(4500),
+        });
+        if (headRes.ok) {
+          outAvatarUrl = normalizeYouTubeAvatarUrl(headRes.url) || directEndpoint;
+        }
+      } catch {
+        // Leave null if unresolvable
+      }
     }
   }
 

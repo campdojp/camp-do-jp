@@ -51,22 +51,60 @@ export function resolveRegistrationMode(
 }
 
 export function resolvePreRegistrationSlots(
-  config: Pick<ChampionshipConfig, 'preRegistrationOpen' | 'preRegistrationLimit' | 'preRegistrationCount'>,
+  config: Pick<
+    ChampionshipConfig,
+    | 'preRegistrationOpen'
+    | 'preRegistrationLimit'
+    | 'preRegistrationCount'
+    | 'preRegistrationOpensAt'
+    | 'preRegistrationOpensAtMs'
+    | 'preRegistrationHidden'
+  >,
+  nowMs: number = Date.now(),
 ): {
   open: boolean;
+  hidden: boolean;
   limit: number;
   count: number;
   remaining: number | null;
   isFull: boolean;
   percentUsed: number;
+  isScheduledActive: boolean;
+  hasFutureSchedule: boolean;
+  scheduledOpenIso: string;
 } {
+  const hidden = Boolean(config.preRegistrationHidden);
   const limit = Math.max(0, Number(config.preRegistrationLimit) || 0);
   const count = Math.max(0, Number(config.preRegistrationCount) || 0);
   const isFull = limit > 0 && count >= limit;
   const remaining = limit > 0 ? Math.max(0, limit - count) : null;
-  const open = Boolean(config.preRegistrationOpen) && !isFull;
+
+  const rawIso = (config.preRegistrationOpensAt || '').trim();
+  const scheduledMs =
+    typeof config.preRegistrationOpensAtMs === 'number' && config.preRegistrationOpensAtMs > 0
+      ? config.preRegistrationOpensAtMs
+      : rawIso
+        ? Date.parse(rawIso)
+        : 0;
+  const validScheduledMs = Number.isFinite(scheduledMs) && scheduledMs > 0 ? scheduledMs : 0;
+  const isScheduledActive = validScheduledMs > 0 && nowMs >= validScheduledMs;
+  const hasFutureSchedule =
+    validScheduledMs > nowMs && !Boolean(config.preRegistrationOpen) && !hidden;
+
+  const open = !hidden && (Boolean(config.preRegistrationOpen) || isScheduledActive) && !isFull;
   const percentUsed = limit > 0 ? Math.min(100, Math.round((count / limit) * 100)) : 0;
-  return { open, limit, count, remaining, isFull, percentUsed };
+  return {
+    open,
+    hidden,
+    limit,
+    count,
+    remaining,
+    isFull,
+    percentUsed,
+    isScheduledActive,
+    hasFutureSchedule,
+    scheduledOpenIso: validScheduledMs > 0 ? rawIso || new Date(validScheduledMs).toISOString() : '',
+  };
 }
 
 export function isKnockoutStageUnlocked(

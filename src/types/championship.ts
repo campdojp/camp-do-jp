@@ -3,7 +3,12 @@ export type VotingStatus = 'scheduled' | 'open' | 'closed';
 export type KnockoutStage = 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
 export type RegistrationMode = 'open' | 'paused' | 'finished';
-export type PreRegistrationStatus = 'waiting' | 'prioritized' | 'invited' | 'archived';
+export type PreRegistrationStatus =
+  | 'waiting'
+  | 'prioritized'
+  | 'confirmed'
+  | 'invited'
+  | 'archived';
 
 export interface RegistrationRecord {
   id: string;
@@ -81,6 +86,8 @@ export interface PartnerYouTuber {
   channelUrl: string;
   avatarUrl: string;
   role: string;
+  isOrganizer?: boolean;
+  highlightNote?: string;
 }
 
 export interface ChannelRegistryRecord {
@@ -117,6 +124,9 @@ export interface ChampionshipConfig {
   preRegistrationOpen?: boolean;
   preRegistrationLimit?: number;
   preRegistrationCount?: number;
+  preRegistrationOpensAt?: string;
+  preRegistrationOpensAtMs?: number;
+  preRegistrationHidden?: boolean;
   preRegistrationTitle?: string;
   preRegistrationDescription?: string;
   knockoutUnlocked?: boolean;

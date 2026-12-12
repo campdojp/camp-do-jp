@@ -25,13 +25,17 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isSignedIn()
-        && request.auth.token.email == 'eujotapelima@gmail.com'
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'eujotapelima@gmail.com'
+        && ('email_verified' in request.auth.token)
         && request.auth.token.email_verified == true;
     }
 
     function isAdmin() {
       return isBootstrappedAdmin() || (
         isSignedIn()
+        && ('email_verified' in request.auth.token)
         && request.auth.token.email_verified == true
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -99,6 +103,7 @@ service cloud.firestore {
         'countdownEndsAt', 'countdownLabel', 'registrationOpen', 'registrationStatus',
         'registrationOpensAt', 'registrationOpensAtMs',
         'preRegistrationOpen', 'preRegistrationLimit', 'preRegistrationCount',
+        'preRegistrationOpensAt', 'preRegistrationOpensAtMs', 'preRegistrationHidden',
         'preRegistrationTitle', 'preRegistrationDescription', 'knockoutUnlocked',
         'announcement', 'partnerYoutubers', 'showPartnersCorner', 'updatedAt'
       ])
@@ -136,6 +141,9 @@ service cloud.firestore {
       && (!('preRegistrationOpen' in data) || data.preRegistrationOpen is bool)
       && (!('preRegistrationLimit' in data) || (data.preRegistrationLimit is number && data.preRegistrationLimit >= 0 && data.preRegistrationLimit <= 5000))
       && (!('preRegistrationCount' in data) || (data.preRegistrationCount is number && data.preRegistrationCount >= 0 && data.preRegistrationCount <= 10000))
+      && (!('preRegistrationOpensAt' in data) || (data.preRegistrationOpensAt is string && data.preRegistrationOpensAt.size() <= 40))
+      && (!('preRegistrationOpensAtMs' in data) || (data.preRegistrationOpensAtMs is number && data.preRegistrationOpensAtMs >= 0))
+      && (!('preRegistrationHidden' in data) || data.preRegistrationHidden is bool)
       && (!('preRegistrationTitle' in data) || (data.preRegistrationTitle is string && data.preRegistrationTitle.size() <= 100))
       && (!('preRegistrationDescription' in data) || (data.preRegistrationDescription is string && data.preRegistrationDescription.size() <= 400))
       && (!('knockoutUnlocked' in data) || data.knockoutUnlocked is bool)
@@ -157,12 +165,14 @@ service cloud.firestore {
         && (data.partnerYoutubers.size() == 0 || (
           data.partnerYoutubers[0] is map
           && data.partnerYoutubers[0].keys().hasAll(['id', 'name', 'channelUrl', 'avatarUrl', 'role'])
-          && data.partnerYoutubers[0].keys().hasOnly(['id', 'name', 'channelUrl', 'avatarUrl', 'role'])
+          && data.partnerYoutubers[0].keys().hasOnly(['id', 'name', 'channelUrl', 'avatarUrl', 'role', 'isOrganizer', 'highlightNote'])
           && data.partnerYoutubers[0].id is string && data.partnerYoutubers[0].id.size() >= 1 && data.partnerYoutubers[0].id.size() <= 64
           && data.partnerYoutubers[0].name is string && data.partnerYoutubers[0].name.size() >= 1 && data.partnerYoutubers[0].name.size() <= 100
           && data.partnerYoutubers[0].channelUrl is string && data.partnerYoutubers[0].channelUrl.size() <= 500
           && data.partnerYoutubers[0].avatarUrl is string && data.partnerYoutubers[0].avatarUrl.size() <= 500
           && data.partnerYoutubers[0].role is string && data.partnerYoutubers[0].role.size() <= 80
+          && (!('isOrganizer' in data.partnerYoutubers[0]) || data.partnerYoutubers[0].isOrganizer is bool)
+          && (!('highlightNote' in data.partnerYoutubers[0]) || (data.partnerYoutubers[0].highlightNote is string && data.partnerYoutubers[0].highlightNote.size() <= 120))
         ))
       ))
       && (!('showPartnersCorner' in data) || data.showPartnersCorner is bool)
@@ -330,7 +340,7 @@ service cloud.firestore {
       && data.notes is string && data.notes.size() <= 400
       && data.firstTimePriority is bool
       && data.editionTag is string && data.editionTag.size() >= 1 && data.editionTag.size() <= 60
-      && data.status in ['waiting', 'prioritized', 'invited', 'archived']
+      && data.status in ['waiting', 'prioritized', 'confirmed', 'invited', 'archived']
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -373,8 +383,15 @@ service cloud.firestore {
 
     function isPreRegistrationOpenInConfig() {
       return exists(/databases/$(database)/documents/championshipConfig/main)
-        && 'preRegistrationOpen' in get(/databases/$(database)/documents/championshipConfig/main).data
-        && get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationOpen == true
+        && (!('preRegistrationHidden' in get(/databases/$(database)/documents/championshipConfig/main).data)
+            || get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationHidden == false)
+        && (
+          ('preRegistrationOpen' in get(/databases/$(database)/documents/championshipConfig/main).data
+            && get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationOpen == true)
+          || ('preRegistrationOpensAtMs' in get(/databases/$(database)/documents/championshipConfig/main).data
+            && get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationOpensAtMs > 0
+            && request.time.toMillis() >= get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationOpensAtMs)
+        )
         && (
           !('preRegistrationLimit' in get(/databases/$(database)/documents/championshipConfig/main).data)
           || get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationLimit == 0
@@ -387,29 +404,7 @@ service cloud.firestore {
     match /championshipConfig/{configId} {
       allow get: if isValidId(configId);
       allow list: if true;
-      allow create: if isAdmin() && isValidId(configId) && isValidChampionshipConfig(incoming()) && incoming().updatedAt == request.time;
-      allow update: if (
-        isAdmin() && isValidId(configId) && isValidChampionshipConfig(incoming()) && incoming().updatedAt == request.time
-      ) || (
-        configId == 'main'
-        && isPreRegistrationOpenInConfig()
-        && incoming().diff(existing()).affectedKeys().hasOnly(['preRegistrationCount', 'preRegistrationOpen', 'updatedAt'])
-        && incoming().updatedAt == request.time
-        && incoming().preRegistrationCount is number
-        && (
-          ('preRegistrationCount' in existing() && incoming().preRegistrationCount == existing().preRegistrationCount + 1)
-          || (!('preRegistrationCount' in existing()) && incoming().preRegistrationCount == 1)
-        )
-        && (
-          (!('preRegistrationLimit' in existing()) || existing().preRegistrationLimit == 0)
-            ? incoming().preRegistrationOpen == existing().preRegistrationOpen
-            : (
-              incoming().preRegistrationCount >= existing().preRegistrationLimit
-                ? incoming().preRegistrationOpen == false
-                : incoming().preRegistrationOpen == true
-            )
-        )
-      );
+      allow create, update: if isAdmin() && isValidId(configId) && isValidChampionshipConfig(incoming()) && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(configId);
     }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isSafeHttpUrl } from '../config/constants';
 import {
+  buildUnavatarYouTubeUrl,
   getCachedChannelPreview,
   invalidateCachedChannelPreview,
   lookupPublicChannelPreview,
@@ -32,8 +33,11 @@ export function ParticipantAvatar({
   sizeClass = 'w-11 h-11',
 }: ParticipantAvatarProps) {
   const sourceKey = normalizeYouTubeCacheKey(channelUrl, youtubeUrl);
+  const directUnavatarUrl = buildUnavatarYouTubeUrl(channelUrl);
+
   const [failedPrimary, setFailedPrimary] = useState(false);
   const [failedResolved, setFailedResolved] = useState(false);
+  const [failedUnavatar, setFailedUnavatar] = useState(false);
   const [resolvedUrl, setResolvedUrl] = useState<string>(() => {
     if (avatarUrl && isSafeHttpUrl(avatarUrl)) return '';
     return getCachedChannelPreview(channelUrl, youtubeUrl)?.avatarUrl || '';
@@ -47,6 +51,7 @@ export function ParticipantAvatar({
 
   useEffect(() => {
     setFailedResolved(false);
+    setFailedUnavatar(false);
     const cached = getCachedChannelPreview(channelUrl, youtubeUrl);
     setResolvedUrl(cached?.avatarUrl || '');
     attemptedKeyRef.current = '';
@@ -55,10 +60,19 @@ export function ParticipantAvatar({
   const validPrimary = avatarUrl && isSafeHttpUrl(avatarUrl) && !failedPrimary ? avatarUrl : '';
   const validResolved =
     resolvedUrl && isSafeHttpUrl(resolvedUrl) && !failedResolved ? resolvedUrl : '';
-  const activeSrc = validPrimary || validResolved;
+  const validUnavatar =
+    directUnavatarUrl &&
+    isSafeHttpUrl(directUnavatarUrl) &&
+    !failedUnavatar &&
+    directUnavatarUrl !== validPrimary &&
+    directUnavatarUrl !== validResolved
+      ? directUnavatarUrl
+      : '';
+
+  const activeSrc = validPrimary || validResolved || validUnavatar;
 
   useEffect(() => {
-    if (activeSrc) return;
+    if (validPrimary || validResolved) return;
     if (!channelUrl.trim() && !youtubeUrl.trim()) return;
 
     const cached = getCachedChannelPreview(channelUrl, youtubeUrl);
@@ -71,9 +85,7 @@ export function ParticipantAvatar({
     if (attemptedKeyRef.current === attemptSignature) return;
 
     let cancelled = false;
-    // Slight delay when avatarUrl is empty so App-level batch resolver populates it in 1 call first;
-    // immediate recovery if an existing avatar URL errored out.
-    const delayMs = failedPrimary ? 30 : 280;
+    const delayMs = failedPrimary ? 30 : 200;
 
     const timer = window.setTimeout(() => {
       if (cancelled) return;
@@ -89,7 +101,7 @@ export function ParticipantAvatar({
           }
         })
         .catch(() => {
-          // Graceful fallback to initials
+          // Independent directUnavatarUrl or initials remain active cleanly
         });
     }, delayMs);
 
@@ -97,7 +109,16 @@ export function ParticipantAvatar({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeSrc, avatarUrl, channelUrl, youtubeUrl, sourceKey, failedPrimary, failedResolved]);
+  }, [
+    validPrimary,
+    validResolved,
+    avatarUrl,
+    channelUrl,
+    youtubeUrl,
+    sourceKey,
+    failedPrimary,
+    failedResolved,
+  ]);
 
   const displayLabel = channelName?.trim() || name;
 
@@ -112,6 +133,8 @@ export function ParticipantAvatar({
       if (channelUrl || youtubeUrl) {
         invalidateCachedChannelPreview(channelUrl, youtubeUrl);
       }
+    } else if (validUnavatar) {
+      setFailedUnavatar(true);
     }
   };
 

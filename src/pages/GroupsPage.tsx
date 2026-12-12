@@ -117,22 +117,22 @@ export function GroupsPage({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-10"
+      className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 space-y-8 sm:space-y-10"
     >
       {/* Header & Group Selector */}
       <div className="space-y-6 border-b border-zinc-800/80 pb-6">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="space-y-2">
-            <p className="text-xs text-zinc-500">
-              {groups.length} grupos · 1 voto por dispositivo em cada grupo
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+          <div className="space-y-2.5">
+            <p className="text-xs font-mono-tabular text-amber-400">
+              {groups.length} chaves · 1 voto secreto por dispositivo em cada grupo
             </p>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
               Votação nos Grupos
             </h1>
-            <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-              Escolha um grupo abaixo para visualizar os competidores, assistir às edições e clicar
-              em <span className="text-zinc-200 font-medium">Votar</span>. Todos os 8 grupos abrem
-              simultaneamente.
+            <p className="text-sm text-zinc-300 max-w-2xl leading-relaxed">
+              1. Assista às edições direto pelo player · 2. Clique em{' '}
+              <span className="text-white font-semibold">Votar</span> no seu favorito · 3. Os totais
+              ficam em sigilo até a apuração oficial.
             </p>
             <div className="pt-1">
               {(() => {
@@ -185,7 +185,7 @@ export function GroupsPage({
           <div
             role="tablist"
             aria-label="Filtrar grupos por status"
-            className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm self-start lg:self-auto"
+            className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm w-full sm:w-auto self-start lg:self-auto"
           >
             {[
               { id: 'all', label: `Todos (${countByStatus.all})` },
@@ -201,8 +201,8 @@ export function GroupsPage({
                   aria-selected={active}
                   type="button"
                   onClick={() => setStatusFilter(tab.id as GroupFilter)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
-                    active ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
+                  className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                    active ? 'bg-zinc-100 text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
                   {tab.label}
@@ -217,52 +217,52 @@ export function GroupsPage({
           const votedTotal = Object.values(receiptsByGroup).filter(Boolean).length;
           const pct = Math.round((votedTotal / Math.max(1, groups.length)) * 100);
           return (
-            <div className="border border-zinc-800/80 bg-[#0b0b0e] p-4 sm:p-5 rounded-sm space-y-3.5">
+            <div className="studio-panel p-4 sm:p-5 rounded-sm space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-zinc-300 font-medium">
+                <span className="text-zinc-200 font-medium">
                   Seu progresso neste dispositivo:{' '}
                   <strong className="font-mono-tabular text-amber-400">
                     {votedTotal}/{groups.length} grupos votados ({pct}%)
                   </strong>
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-zinc-500">
-                  <Lock className="w-3 h-3 text-amber-400/80 shrink-0" />
+                <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <span>Voto secreto · Resultados só após liberação oficial</span>
                 </span>
               </div>
               {nextUnvotedOpenGroup && !loadingReceipts && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-zinc-400">
-                    Ainda falta seu voto em{' '}
-                    <strong className="text-zinc-200">{nextUnvotedOpenGroup.name}</strong>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#08080a] border border-amber-400/25 px-3.5 py-2.5 rounded-sm">
+                  <span className="text-zinc-300">
+                    Próxima chave pendente:{' '}
+                    <strong className="text-white">{nextUnvotedOpenGroup.name}</strong>
                   </span>
                   <button
                     type="button"
                     onClick={() => setSelectedGroupId(nextUnvotedOpenGroup.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/40 rounded-sm transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0"
                   >
                     <span>Ir para {nextUnvotedOpenGroup.name}</span>
-                    <ArrowRight className="w-3 h-3" />
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               )}
-              <div className="h-1 w-full bg-zinc-900 rounded-sm overflow-hidden">
+              <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
                 <div
                   style={{ width: `${pct}%` }}
                   className="h-full bg-amber-400 transition-all duration-300"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-nowrap overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible items-center gap-2 text-xs">
                 <button
                   type="button"
                   onClick={() => setSelectedGroupId('all')}
-                  className={`px-3.5 py-2 border rounded-sm font-medium transition-colors whitespace-nowrap ${
+                  className={`px-3.5 py-2.5 min-h-[44px] border rounded-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                     selectedGroupId === 'all'
                       ? 'border-zinc-100 bg-zinc-100 text-zinc-950'
                       : 'border-zinc-800/80 bg-[#050506] text-zinc-300 hover:text-white hover:border-zinc-600'
                   }`}
                 >
-                  Todos os Grupos (A–H)
+                  Todos (A–H)
                 </button>
 
                 {groups.map((g) => {
@@ -276,7 +276,7 @@ export function GroupsPage({
                       key={g.id}
                       type="button"
                       onClick={() => setSelectedGroupId(g.id)}
-                      className={`px-3 py-2 border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                      className={`px-3.5 py-2.5 min-h-[44px] border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                         active
                           ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
                           : hasVoted
@@ -292,7 +292,7 @@ export function GroupsPage({
                       </span>
                       {hasVoted && (
                         <CheckCircle2
-                          className={`w-3 h-3 shrink-0 ${active ? 'text-zinc-900' : 'text-amber-400'}`}
+                          className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-zinc-900' : 'text-amber-400'}`}
                         />
                       )}
                     </button>
