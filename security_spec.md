@@ -6,6 +6,7 @@
 3. **Result Confidentiality**: `/votes` is readable exclusively by verified administrators. Public `/publishedResults` documents are readable only when `resource.data.published == true`.
 4. **Server-Side Tallies**: Clients never submit vote totals; vote counts are tallied from individual `/votes` documents by the admin/server layer before publishing to `/publishedResults`.
 5. **Verified Admin RBAC**: Administrative mutations require Firebase Auth with `email_verified == true` and presence in `/admins/{uid}` or the bootstrapped organizer email (`eujotapelima@gmail.com`).
+6. **Public Registration & Pre-Registration Privacy**: `/registrations` and `/preRegistrations` are strictly write-only for public visitors (`create` allowed only when `registrationOpen` or `preRegistrationOpen == true` respectively, with forced initial status and strict schema limits) and readable/updatable/deletable exclusively by verified admins.
 
 ## 2. Adversarial Test Matrix ("Dirty Dozen")
 1. Unauthenticated visitor attempts `list` on `/votes` -> `PERMISSION_DENIED`.
@@ -20,3 +21,5 @@
 10. Unverified email token matching admin email attempts to write `/groups/a` -> `PERMISSION_DENIED`.
 11. Non-admin authenticated user attempts to grant themselves admin in `/admins/{uid}` -> `PERMISSION_DENIED`.
 12. Oversized 10KB ID injected into `/participants/{id}` -> `PERMISSION_DENIED`.
+13. Visitor attempts `list` on `/preRegistrations` or `create` on `/preRegistrations` when `preRegistrationOpen == false` or with `status: 'prioritized'` -> `PERMISSION_DENIED`.
+

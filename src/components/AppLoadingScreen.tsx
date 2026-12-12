@@ -1,81 +1,58 @@
-import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 
 interface AppLoadingScreenProps {
   visible: boolean;
 }
 
 export function AppLoadingScreen({ visible }: AppLoadingScreenProps) {
-  const [showRecovery, setShowRecovery] = useState(false);
-
-  useEffect(() => {
-    if (!visible) {
-      setShowRecovery(false);
-      return;
-    }
-
-    const timeoutId = window.setTimeout(() => setShowRecovery(true), 18000);
-    return () => window.clearTimeout(timeoutId);
-  }, [visible]);
-
-  if (!visible) return null;
-
   return (
-    <div
-      className="camp-loading-screen fixed inset-0 z-[100] flex min-h-[100svh] items-center justify-center overflow-hidden px-6"
-      role="status"
-      aria-live="polite"
-      aria-label="Carregando o CAMP JP"
-    >
-      <div className="camp-loading-glow camp-loading-glow-one" aria-hidden="true" />
-      <div className="camp-loading-glow camp-loading-glow-two" aria-hidden="true" />
+    <AnimatePresence>
+      {visible && (
+        <motion.div
+          key="camp-app-loading"
+          initial={{ opacity: 1 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, scale: 1.02 }}
+          transition={{ duration: 0.56, ease: [0.22, 1, 0.36, 1] }}
+          role="status"
+          aria-live="polite"
+          aria-label="Carregando CAMP JP"
+          className="camp-loading-screen fixed inset-0 z-[80] flex flex-col items-center justify-center overflow-hidden px-6 select-none"
+        >
+          <div aria-hidden="true" className="camp-loading-glow camp-loading-glow-one" />
+          <div aria-hidden="true" className="camp-loading-glow camp-loading-glow-two" />
 
-      <div className="relative z-10 flex w-full max-w-sm flex-col items-center text-center">
-        <div className="mb-9 flex items-center gap-2">
-          <span className="font-display text-2xl font-extrabold tracking-[-0.07em] text-white">
-            CAMP <span className="text-amber-400">JP</span>
-          </span>
-          <span className="mt-1 h-1.5 w-1.5 rounded-full bg-amber-400 shadow-[0_0_14px_rgba(251,191,36,0.8)]" />
-        </div>
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+            className="relative flex flex-col items-center gap-6 text-center"
+          >
+            <div className="camp-loading-orbit">
+              <div className="camp-loading-ring" />
+              <div className="camp-loading-core">
+                <span className="font-display text-sm font-extrabold tracking-wider text-amber-300">
+                  JP
+                </span>
+              </div>
+            </div>
 
-        <div className="camp-loading-orbit mb-7" aria-hidden="true">
-          <div className="camp-loading-ring" />
-          <div className="camp-loading-core">
-            <span className="font-display text-lg font-extrabold tracking-[-0.08em] text-white">
-              JP
-            </span>
-          </div>
-        </div>
+            <div className="space-y-1.5">
+              <p className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+                CAMP JP
+              </p>
+              <p className="font-mono-tabular text-[11px] uppercase tracking-[0.18em] text-zinc-400">
+                Preparando grupos e edições · @JPEdits00
+              </p>
+            </div>
 
-        <p className="font-display text-lg font-semibold tracking-tight text-white">
-          Preparando o campeonato
-        </p>
-        <p className="mt-2 text-xs leading-relaxed text-zinc-500">
-          Carregando os dados e organizando tudo para você.
-        </p>
-
-        <div className="mt-7 h-px w-40 overflow-hidden bg-zinc-800">
-          <div className="camp-loading-progress h-full w-2/5 bg-amber-400" />
-        </div>
-
-        {showRecovery && (
-          <div className="mt-7 space-y-3" aria-live="polite">
-            <p className="text-xs text-zinc-400">
-              Está demorando mais que o normal. Sua conexão pode estar instável.
-            </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="rounded-sm border border-zinc-700 px-4 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-amber-400/60 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-            >
-              Recarregar página
-            </button>
-          </div>
-        )}
-      </div>
-
-      <span className="absolute bottom-7 text-[9px] font-medium uppercase tracking-[0.28em] text-zinc-700">
-        JP Edits · Campeonato oficial
-      </span>
-    </div>
+            <div className="w-52 h-1 bg-zinc-900/90 border border-zinc-800/80 rounded-full overflow-hidden">
+              <div className="camp-loading-progress h-full w-24 bg-gradient-to-r from-amber-500/40 via-amber-400 to-amber-200 rounded-full" />
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

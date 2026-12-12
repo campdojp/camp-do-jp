@@ -45,15 +45,20 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#050506]/95 backdrop-blur-md">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-6">
         {/* Zone 1: Brand wordmark (5 rapid clicks unlocks @JPEdits00 Director's Cut) */}
         <motion.a
           href="/"
           whileTap={{ scale: 0.97 }}
           onClick={handleBrandClick}
-          className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm select-none"
+          className="inline-flex items-baseline gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm select-none"
         >
-          CAMP JP
+          <span className="font-display text-base font-extrabold tracking-tight text-white">
+            CAMP JP
+          </span>
+          <span className="hidden lg:inline text-[11px] font-mono-tabular text-zinc-500">
+            · @JPEdits00
+          </span>
         </motion.a>
 
         {/* Zone 2: Public navigation (6 focused single-line links) */}
@@ -94,9 +99,9 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
               e.preventDefault();
               handleNav('/admin');
             }}
-            className={`hidden md:inline-flex items-center justify-center px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
+            className={`hidden md:inline-flex items-center justify-center px-3.5 py-1.5 text-xs font-medium rounded-sm border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
               isActive('/admin')
-                ? 'border-zinc-500 bg-zinc-900 text-white'
+                ? 'border-amber-400/70 bg-amber-400/10 text-amber-200'
                 : 'border-zinc-800/90 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
             }`}
           >
@@ -108,7 +113,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
             aria-label={mobileOpen ? 'Fechar menu' : 'Abrir menu'}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="md:hidden inline-flex items-center justify-center w-11 h-11 text-zinc-300 hover:text-white border border-zinc-800/90 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            className="md:hidden inline-flex items-center justify-center w-11 h-11 text-zinc-200 hover:text-white border border-zinc-800/90 bg-[#0b0b0e] rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -121,7 +126,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.15 }}
-          className="md:hidden border-t border-zinc-800/80 bg-[#0b0b0e] px-4 py-4 space-y-1"
+          className="md:hidden border-t border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 space-y-1.5"
         >
           {NAV_ITEMS.map((item) => {
             const active = isActive(item.path);
@@ -130,13 +135,14 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
                 key={item.path}
                 type="button"
                 onClick={() => handleNav(item.path)}
-                className={`w-full text-left px-3.5 py-3 text-sm font-medium rounded-sm transition-colors ${
+                className={`w-full min-h-[44px] text-left px-3.5 py-2.5 text-sm font-medium rounded-sm transition-colors flex items-center justify-between ${
                   active
-                    ? 'bg-[#121216] text-white border border-zinc-800'
-                    : 'text-zinc-400 hover:text-white hover:bg-[#121216]/60'
+                    ? 'bg-[#121216] text-white border border-amber-400/50'
+                    : 'text-zinc-300 hover:text-white hover:bg-[#121216]/60'
                 }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {active && <span className="text-[11px] font-mono-tabular text-amber-400">Atual</span>}
               </button>
             );
           })}
@@ -144,9 +150,9 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
             <button
               type="button"
               onClick={() => handleNav('/admin')}
-              className="w-full text-left px-3.5 py-3 text-xs font-medium text-zinc-400 hover:text-white rounded-sm"
+              className="w-full min-h-[44px] text-left px-3.5 py-2.5 text-xs font-medium text-zinc-400 hover:text-white rounded-sm"
             >
-              Acesso administrativo
+              Painel Administrativo
             </button>
           </div>
         </motion.div>

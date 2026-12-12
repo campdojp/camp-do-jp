@@ -25,13 +25,17 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isSignedIn()
-        && request.auth.token.email == 'eujotapelima@gmail.com'
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'eujotapelima@gmail.com'
+        && ('email_verified' in request.auth.token)
         && request.auth.token.email_verified == true;
     }
 
     function isAdmin() {
       return isBootstrappedAdmin() || (
         isSignedIn()
+        && ('email_verified' in request.auth.token)
         && request.auth.token.email_verified == true
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -96,8 +100,12 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'title', 'organizer', 'edition', 'description', 'status',
         'totalGroups', 'totalParticipants', 'regulation', 'stageHistory',
-        'countdownEndsAt', 'countdownLabel', 'registrationOpen', 'announcement',
-        'partnerYoutubers', 'showPartnersCorner', 'updatedAt'
+        'countdownEndsAt', 'countdownLabel', 'registrationOpen', 'registrationStatus',
+        'registrationOpensAt', 'registrationOpensAtMs',
+        'preRegistrationOpen', 'preRegistrationLimit', 'preRegistrationCount',
+        'preRegistrationOpensAt', 'preRegistrationOpensAtMs', 'preRegistrationHidden',
+        'preRegistrationTitle', 'preRegistrationDescription', 'knockoutUnlocked',
+        'announcement', 'partnerYoutubers', 'showPartnersCorner', 'updatedAt'
       ])
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
       && data.organizer is string && data.organizer.size() >= 1 && data.organizer.size() <= 80
@@ -127,6 +135,18 @@ service cloud.firestore {
       && (!('countdownEndsAt' in data) || (data.countdownEndsAt is string && data.countdownEndsAt.size() <= 40))
       && (!('countdownLabel' in data) || (data.countdownLabel is string && data.countdownLabel.size() <= 80))
       && (!('registrationOpen' in data) || data.registrationOpen is bool)
+      && (!('registrationStatus' in data) || data.registrationStatus in ['open', 'paused', 'finished'])
+      && (!('registrationOpensAt' in data) || (data.registrationOpensAt is string && data.registrationOpensAt.size() <= 40))
+      && (!('registrationOpensAtMs' in data) || (data.registrationOpensAtMs is number && data.registrationOpensAtMs >= 0))
+      && (!('preRegistrationOpen' in data) || data.preRegistrationOpen is bool)
+      && (!('preRegistrationLimit' in data) || (data.preRegistrationLimit is number && data.preRegistrationLimit >= 0 && data.preRegistrationLimit <= 5000))
+      && (!('preRegistrationCount' in data) || (data.preRegistrationCount is number && data.preRegistrationCount >= 0 && data.preRegistrationCount <= 10000))
+      && (!('preRegistrationOpensAt' in data) || (data.preRegistrationOpensAt is string && data.preRegistrationOpensAt.size() <= 40))
+      && (!('preRegistrationOpensAtMs' in data) || (data.preRegistrationOpensAtMs is number && data.preRegistrationOpensAtMs >= 0))
+      && (!('preRegistrationHidden' in data) || data.preRegistrationHidden is bool)
+      && (!('preRegistrationTitle' in data) || (data.preRegistrationTitle is string && data.preRegistrationTitle.size() <= 100))
+      && (!('preRegistrationDescription' in data) || (data.preRegistrationDescription is string && data.preRegistrationDescription.size() <= 400))
+      && (!('knockoutUnlocked' in data) || data.knockoutUnlocked is bool)
       && (!('announcement' in data) || (
         data.announcement is map
         && data.announcement.keys().hasAll(['enabled', 'badge', 'title', 'message', 'ctaLabel', 'ctaRoute'])
@@ -145,12 +165,14 @@ service cloud.firestore {
         && (data.partnerYoutubers.size() == 0 || (
           data.partnerYoutubers[0] is map
           && data.partnerYoutubers[0].keys().hasAll(['id', 'name', 'channelUrl', 'avatarUrl', 'role'])
-          && data.partnerYoutubers[0].keys().hasOnly(['id', 'name', 'channelUrl', 'avatarUrl', 'role'])
+          && data.partnerYoutubers[0].keys().hasOnly(['id', 'name', 'channelUrl', 'avatarUrl', 'role', 'isOrganizer', 'highlightNote'])
           && data.partnerYoutubers[0].id is string && data.partnerYoutubers[0].id.size() >= 1 && data.partnerYoutubers[0].id.size() <= 64
           && data.partnerYoutubers[0].name is string && data.partnerYoutubers[0].name.size() >= 1 && data.partnerYoutubers[0].name.size() <= 100
           && data.partnerYoutubers[0].channelUrl is string && data.partnerYoutubers[0].channelUrl.size() <= 500
           && data.partnerYoutubers[0].avatarUrl is string && data.partnerYoutubers[0].avatarUrl.size() <= 500
           && data.partnerYoutubers[0].role is string && data.partnerYoutubers[0].role.size() <= 80
+          && (!('isOrganizer' in data.partnerYoutubers[0]) || data.partnerYoutubers[0].isOrganizer is bool)
+          && (!('highlightNote' in data.partnerYoutubers[0]) || (data.partnerYoutubers[0].highlightNote is string && data.partnerYoutubers[0].highlightNote.size() <= 120))
         ))
       ))
       && (!('showPartnersCorner' in data) || data.showPartnersCorner is bool)
@@ -284,13 +306,14 @@ service cloud.firestore {
         'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'name', 'channelUrl', 'channelHandle', 'contactInfo', 'notes',
+        'name', 'channelUrl', 'channelHandle', 'avatarUrl', 'contactInfo', 'notes',
         'status', 'assignedGroupId', 'assignedParticipantId', 'reviewedBy',
         'createdAt', 'updatedAt'
       ])
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
       && data.channelUrl is string && data.channelUrl.size() >= 5 && data.channelUrl.size() <= 500
       && data.channelHandle is string && data.channelHandle.size() <= 100
+      && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
       && data.contactInfo is string && data.contactInfo.size() <= 120
       && data.notes is string && data.notes.size() <= 400
       && data.status in ['pending', 'approved', 'rejected']
@@ -301,10 +324,80 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidPreRegistration(data) {
+      return data.keys().hasAll([
+        'name', 'channelUrl', 'channelHandle', 'avatarUrl', 'notes',
+        'firstTimePriority', 'editionTag', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'name', 'channelUrl', 'channelHandle', 'avatarUrl', 'notes',
+        'firstTimePriority', 'editionTag', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+      && data.channelUrl is string && data.channelUrl.size() >= 5 && data.channelUrl.size() <= 500
+      && data.channelHandle is string && data.channelHandle.size() <= 100
+      && data.avatarUrl is string && data.avatarUrl.size() <= 500
+      && data.notes is string && data.notes.size() <= 400
+      && data.firstTimePriority is bool
+      && data.editionTag is string && data.editionTag.size() >= 1 && data.editionTag.size() <= 60
+      && data.status in ['waiting', 'prioritized', 'confirmed', 'invited', 'archived']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidChannelRegistry(data) {
+      return data.keys().hasAll([
+        'channelKey', 'channelUrl', 'channelHandle', 'editorName', 'avatarUrl',
+        'editions', 'hasCompeted', 'registeredCount', 'firstRegisteredAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'channelKey', 'channelUrl', 'channelHandle', 'editorName', 'avatarUrl',
+        'editions', 'hasCompeted', 'registeredCount', 'firstRegisteredAt', 'updatedAt'
+      ])
+      && data.channelKey is string && data.channelKey.size() >= 3 && data.channelKey.size() <= 96
+      && data.channelUrl is string && data.channelUrl.size() >= 5 && data.channelUrl.size() <= 500
+      && data.channelHandle is string && data.channelHandle.size() <= 100
+      && data.editorName is string && data.editorName.size() >= 1 && data.editorName.size() <= 100
+      && data.avatarUrl is string && data.avatarUrl.size() <= 500
+      && data.editions is list && data.editions.size() <= 30
+      && data.hasCompeted is bool
+      && data.registeredCount is number && data.registeredCount >= 1 && data.registeredCount <= 1000
+      && data.firstRegisteredAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
     function isRegistrationOpenInConfig() {
       return !exists(/databases/$(database)/documents/championshipConfig/main)
-        || !('registrationOpen' in get(/databases/$(database)/documents/championshipConfig/main).data)
-        || get(/databases/$(database)/documents/championshipConfig/main).data.registrationOpen == true;
+        || (
+          (!('registrationStatus' in get(/databases/$(database)/documents/championshipConfig/main).data)
+            || get(/databases/$(database)/documents/championshipConfig/main).data.registrationStatus == 'open')
+          && (!('registrationOpen' in get(/databases/$(database)/documents/championshipConfig/main).data)
+            || get(/databases/$(database)/documents/championshipConfig/main).data.registrationOpen == true)
+        )
+        || (
+          'registrationOpensAtMs' in get(/databases/$(database)/documents/championshipConfig/main).data
+          && get(/databases/$(database)/documents/championshipConfig/main).data.registrationOpensAtMs > 0
+          && request.time.toMillis() >= get(/databases/$(database)/documents/championshipConfig/main).data.registrationOpensAtMs
+        );
+    }
+
+    function isPreRegistrationOpenInConfig() {
+      return exists(/databases/$(database)/documents/championshipConfig/main)
+        && (!('preRegistrationHidden' in get(/databases/$(database)/documents/championshipConfig/main).data)
+            || get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationHidden == false)
+        && (
+          ('preRegistrationOpen' in get(/databases/$(database)/documents/championshipConfig/main).data
+            && get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationOpen == true)
+          || ('preRegistrationOpensAtMs' in get(/databases/$(database)/documents/championshipConfig/main).data
+            && get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationOpensAtMs > 0
+            && request.time.toMillis() >= get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationOpensAtMs)
+        )
+        && (
+          !('preRegistrationLimit' in get(/databases/$(database)/documents/championshipConfig/main).data)
+          || get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationLimit == 0
+          || !('preRegistrationCount' in get(/databases/$(database)/documents/championshipConfig/main).data)
+          || get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationCount < get(/databases/$(database)/documents/championshipConfig/main).data.preRegistrationLimit
+        );
     }
 
     // Collection match blocks
@@ -356,6 +449,54 @@ service cloud.firestore {
         && isValidRegistration(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
+    }
+
+    match /preRegistrations/{preRegId} {
+      allow get, list, delete: if isAdmin();
+      allow create: if isValidId(preRegId)
+        && isPreRegistrationOpenInConfig()
+        && isValidPreRegistration(incoming())
+        && incoming().status == 'waiting'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(preRegId)
+        && isValidPreRegistration(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    match /channelRegistry/{channelKey} {
+      allow get: if isValidId(channelKey);
+      allow list, delete: if isAdmin();
+      allow create: if isValidId(channelKey)
+        && isValidChannelRegistry(incoming())
+        && incoming().channelKey == channelKey
+        && incoming().firstRegisteredAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isRegistrationOpenInConfig() || isPreRegistrationOpenInConfig())
+            && incoming().hasCompeted == false
+            && incoming().registeredCount == 1
+          )
+        );
+      allow update: if isValidId(channelKey)
+        && isValidChannelRegistry(incoming())
+        && incoming().channelKey == existing().channelKey
+        && incoming().firstRegisteredAt == existing().firstRegisteredAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            (isRegistrationOpenInConfig() || isPreRegistrationOpenInConfig())
+            && incoming().channelUrl == existing().channelUrl
+            && incoming().hasCompeted == existing().hasCompeted
+            && incoming().registeredCount == existing().registeredCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['editorName', 'avatarUrl', 'editions', 'registeredCount', 'updatedAt'])
+          )
+        );
     }
 
     match /votes/{voteId} {

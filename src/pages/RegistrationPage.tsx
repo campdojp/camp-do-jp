@@ -1,33 +1,55 @@
 import {
   AlertCircle,
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
+  Crown,
+  Database,
   ExternalLink,
   Send,
   ShieldCheck,
+  Sparkles,
   UserPlus,
   Users,
   Youtube,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
+import { CountdownTimer } from '../components/CountdownTimer';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { isSafeHttpUrl } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import {
+  checkChannelInRegistry,
+  clearLocalPreRegistrationReceipt,
   clearLocalRegistrationReceipt,
+  getLocalPreRegistrationReceipt,
   getLocalRegistrationReceipt,
   normalizeYouTubeChannelInput,
+  submitPreRegistration,
   submitRegistration,
+  type LocalPreRegistrationReceipt,
   type LocalRegistrationReceipt,
 } from '../services/registrationService';
 import { lookupPublicChannelPreview } from '../services/youtubeLookupService';
-import type { ChampionshipConfig, Group, Participant } from '../types/championship';
+import type {
+  ChampionshipConfig,
+  ChannelRegistryRecord,
+  Group,
+  Participant,
+} from '../types/championship';
+import {
+  formatDateTimeBR,
+  resolvePreRegistrationSlots,
+  resolveRegistrationMode,
+  useNowTick,
+} from '../utils/votingRules';
 
 interface RegistrationPageProps {
   config: ChampionshipConfig;
   groups: Group[];
   participants: Participant[];
+  onRefreshData?: () => Promise<void>;
 }
 
 function normalizeHandleForMatch(urlOrHandle: string | undefined): string {
@@ -38,18 +60,65 @@ function normalizeHandleForMatch(urlOrHandle: string | undefined): string {
     .replace(/\/+$/, '');
 }
 
-export function RegistrationPage({ config, groups, participants }: RegistrationPageProps) {
-  const { navigate } = useRouter();
-  const isRegistrationOpen = config.registrationOpen !== false;
+export function RegistrationPage({
+  config,
+  groups,
+  participants,
+  onRefreshData,
+}: RegistrationPageProps) {
+  const { search, navigate } = useRouter();
+  const nowMs = useNowTick(1000);
+  const registrationMode = resolveRegistrationMode(config, nowMs);
+  const isRegistrationOpen = registrationMode === 'open';
+  const preRegSlots = useMemo(() => resolvePreRegistrationSlots(config, nowMs), [config, nowMs]);
+  const isPreRegHidden = preRegSlots.hidden;
+  const isPreRegOpen = preRegSlots.open;
+
+  const scheduledOpenMs = useMemo(() => {
+    if (typeof config.registrationOpensAtMs === 'number' && config.registrationOpensAtMs > 0) {
+      return config.registrationOpensAtMs;
+    }
+    if (config.registrationOpensAt) {
+      const parsed = Date.parse(config.registrationOpensAt);
+      return Number.isNaN(parsed) ? 0 : parsed;
+    }
+    return 0;
+  }, [config.registrationOpensAt, config.registrationOpensAtMs]);
+
+  const hasFutureReopen = scheduledOpenMs > nowMs && !isRegistrationOpen && Boolean(config.registrationOpensAt);
+
+  const [mode, setMode] = useState<'current' | 'new_year'>(() => {
+    if (isPreRegHidden) return 'current';
+    if (search.includes('anonovo')) return 'new_year';
+    return isPreRegOpen && !isRegistrationOpen ? 'new_year' : 'current';
+  });
+
+  useEffect(() => {
+    if (isPreRegHidden) {
+      setMode('current');
+      return;
+    }
+    if (search.includes('anonovo')) {
+      setMode('new_year');
+    } else if (isPreRegOpen && !isRegistrationOpen) {
+      setMode('new_year');
+    }
+  }, [isPreRegHidden, isPreRegOpen, isRegistrationOpen, search]);
 
   const [receipt, setReceipt] = useState<LocalRegistrationReceipt | null>(() =>
     getLocalRegistrationReceipt(),
   );
+  const [preReceipt, setPreReceipt] = useState<LocalPreRegistrationReceipt | null>(() =>
+    getLocalPreRegistrationReceipt(),
+  );
+
   const [name, setName] = useState('');
   const [channelInput, setChannelInput] = useState('');
   const [notes, setNotes] = useState('');
+  const [firstTimePriority, setFirstTimePriority] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [autoClosedBanner, setAutoClosedBanner] = useState(false);
 
   const [previewMeta, setPreviewMeta] = useState<{
     channelUrl: string;
@@ -60,6 +129,16 @@ export function RegistrationPage({ config, groups, participants }: RegistrationP
     channelUrl: '',
     channelName: null,
     avatarUrl: null,
+    loading: false,
+  });
+
+  const [registryState, setRegistryState] = useState<{
+    checkedUrl: string;
+    record: ChannelRegistryRecord | null;
+    loading: boolean;
+  }>({
+    checkedUrl: '',
+    record: null,
     loading: false,
   });
 
@@ -83,10 +162,11 @@ export function RegistrationPage({ config, groups, participants }: RegistrationP
     }
   }, [channelInput]);
 
-  // Automatic debounced preview of the channel's YouTube name and face avatar
+  // Automatic debounced preview of the YouTube channel + permanent ChannelRegistry lookup
   useEffect(() => {
     if (!channelPreview.ok || !channelPreview.url) {
       setPreviewMeta({ channelUrl: '', channelName: null, avatarUrl: null, loading: false });
+      setRegistryState({ checkedUrl: '', record: null, loading: false });
       return;
     }
 
@@ -96,6 +176,11 @@ export function RegistrationPage({ config, groups, participants }: RegistrationP
       channelUrl: channelPreview.url,
       loading: true,
     }));
+    setRegistryState({
+      checkedUrl: channelPreview.url,
+      record: null,
+      loading: true,
+    });
 
     const timer = window.setTimeout(() => {
       void lookupPublicChannelPreview(channelPreview.url)
@@ -117,7 +202,25 @@ export function RegistrationPage({ config, groups, participants }: RegistrationP
             loading: false,
           });
         });
-    }, 550);
+
+      void checkChannelInRegistry(channelPreview.url)
+        .then((rec) => {
+          if (cancelled) return;
+          setRegistryState({
+            checkedUrl: channelPreview.url,
+            record: rec,
+            loading: false,
+          });
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setRegistryState({
+            checkedUrl: channelPreview.url,
+            record: null,
+            loading: false,
+          });
+        });
+    }, 450);
 
     return () => {
       cancelled = true;
@@ -134,8 +237,28 @@ export function RegistrationPage({ config, groups, participants }: RegistrationP
     [participants],
   );
   const totalCapacity = Math.max(config.totalParticipants || 32, realParticipants.length);
+  const currentPercent = totalCapacity > 0 ? Math.min(100, Math.round((realParticipants.length / totalCapacity) * 100)) : 0;
 
-  // Check if local receipt already became an approved participant
+  // Detect if typed channel or name already competed (live participants OR permanent ChannelRegistry)
+  const alreadyParticipatedMatch = useMemo(() => {
+    const typedUrl = channelPreview.ok ? normalizeHandleForMatch(channelPreview.url) : '';
+    const typedHandle = channelPreview.ok ? normalizeHandleForMatch(channelPreview.handle) : '';
+    const typedName = name.trim().toLowerCase();
+    if (!typedUrl && !typedHandle && typedName.length < 3) return null;
+
+    return (
+      realParticipants.find((p) => {
+        const pCh = normalizeHandleForMatch(p.channelUrl);
+        if (typedUrl && pCh && pCh === typedUrl) return true;
+        if (typedHandle && pCh && pCh === typedHandle) return true;
+        if (typedName.length >= 3 && p.name.trim().toLowerCase() === typedName) return true;
+        return false;
+      }) || null
+    );
+  }, [channelPreview, name, realParticipants]);
+
+  const hasCompetedHistory = Boolean(alreadyParticipatedMatch || registryState.record?.hasCompeted);
+
   const approvedMatch = useMemo(() => {
     if (!receipt) return null;
     const receiptHandle = normalizeHandleForMatch(receipt.channelUrl);
@@ -155,28 +278,47 @@ export function RegistrationPage({ config, groups, participants }: RegistrationP
     [approvedMatch, groups],
   );
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const resolveAvatarBeforeSubmit = async (): Promise<string> => {
+    if (previewMeta.avatarUrl) return previewMeta.avatarUrl;
+    if (!channelPreview.ok || !channelPreview.url) return '';
+    try {
+      const quick = await Promise.race([
+        lookupPublicChannelPreview(channelPreview.url),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 3000)),
+      ]);
+      return quick?.avatarUrl || '';
+    } catch {
+      return '';
+    }
+  };
+
+  const handleSubmitCurrent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isRegistrationOpen || submitting) return;
     setErrorMsg(null);
     setSubmitting(true);
     try {
+      const resolvedAvatarUrl = await resolveAvatarBeforeSubmit();
       const saved = await submitRegistration({
         name,
         channelInput,
+        avatarUrl: resolvedAvatarUrl,
         contactInfo: '',
         notes,
+        editionTag: config.edition,
       });
       setReceipt({
         id: saved.id,
         name: saved.name,
         channelUrl: saved.channelUrl,
         channelHandle: saved.channelHandle,
+        avatarUrl: saved.avatarUrl,
         submittedAtIso: new Date().toISOString(),
       });
       setName('');
       setChannelInput('');
       setNotes('');
+      await onRefreshData?.().catch(() => {});
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Não foi possível enviar sua inscrição.');
     } finally {
@@ -184,355 +326,981 @@ export function RegistrationPage({ config, groups, participants }: RegistrationP
     }
   };
 
+  const handleSubmitPreReg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isPreRegOpen || submitting) return;
+    setErrorMsg(null);
+    setAutoClosedBanner(false);
+    setSubmitting(true);
+    try {
+      const resolvedAvatarUrl = await resolveAvatarBeforeSubmit();
+      const effectivePriority = hasCompetedHistory ? false : firstTimePriority;
+      const saved = await submitPreRegistration({
+        name,
+        channelInput,
+        avatarUrl: resolvedAvatarUrl,
+        notes,
+        firstTimePriority: effectivePriority,
+        editionTag: 'Edição de Ano Novo',
+      });
+      setPreReceipt({
+        id: saved.id,
+        name: saved.name,
+        channelUrl: saved.channelUrl,
+        channelHandle: saved.channelHandle,
+        avatarUrl: saved.avatarUrl,
+        firstTimePriority: saved.firstTimePriority,
+        editionTag: saved.editionTag,
+        submittedAtIso: new Date().toISOString(),
+      });
+      if (saved.autoClosedNow) {
+        setAutoClosedBanner(true);
+      }
+      setName('');
+      setChannelInput('');
+      setNotes('');
+      await onRefreshData?.().catch(() => {});
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível enviar sua pré-inscrição.',
+      );
+      await onRefreshData?.().catch(() => {});
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const partnerList = useMemo(
+    () => (config.showPartnersCorner === false ? [] : config.partnerYoutubers || []),
+    [config.partnerYoutubers, config.showPartnersCorner],
+  );
+
+  const renderChannelInputWithPreview = (inputId: string) => (
+    <div>
+      <label htmlFor={inputId} className="block text-xs font-medium text-zinc-300 mb-2">
+        Link ou @ do Canal do YouTube (não envie link de vídeo) *
+      </label>
+      <input
+        id={inputId}
+        type="text"
+        required
+        maxLength={500}
+        value={channelInput}
+        onChange={(e) => setChannelInput(e.target.value)}
+        placeholder="Ex: https://www.youtube.com/@JPEdits00 ou @JPEdits00"
+        className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+      />
+      {channelInput.trim() && (
+        <div className="mt-3 space-y-2 text-xs">
+          {channelPreview.ok ? (
+            <>
+              <div className="border border-emerald-900/50 bg-emerald-950/15 p-3.5 rounded-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <ParticipantAvatar
+                    name={name || previewMeta.channelName || channelPreview.handle}
+                    channelName={previewMeta.channelName || channelPreview.handle}
+                    avatarUrl={previewMeta.avatarUrl || ''}
+                    channelUrl={previewMeta.channelUrl || channelPreview.url}
+                    sizeClass="w-12 h-12"
+                  />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {previewMeta.loading
+                          ? 'Buscando foto oficial e nome do canal...'
+                          : previewMeta.channelName
+                            ? `Canal encontrado: ${previewMeta.channelName}`
+                            : 'Canal reconhecido'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate">
+                      {channelPreview.url}
+                      {previewMeta.avatarUrl ? ' · Avatar oficial capturado ✓' : ''}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={channelPreview.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-emerald-200 underline underline-offset-4 whitespace-nowrap hover:text-white shrink-0"
+                >
+                  <span>Conferir</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+
+              {/* Permanent ChannelRegistry Lookup Feedback */}
+              <div className="flex items-center gap-2 text-[11px] text-zinc-400 px-1">
+                <Database className="w-3.5 h-3.5 text-amber-400/90 shrink-0" />
+                {registryState.loading ? (
+                  <span>Consultando histórico no banco permanente de canais...</span>
+                ) : hasCompetedHistory ? (
+                  <span className="text-zinc-300">
+                    Canal registrado como veterano em edição anterior
+                    {registryState.record?.editions?.length
+                      ? ` (${registryState.record.editions.join(', ')})`
+                      : ''}
+                    .
+                  </span>
+                ) : registryState.record ? (
+                  <span className="text-zinc-300">
+                    Canal já salvo no banco de inscrições ({registryState.record.registeredCount}x) ·
+                    elegível à prioridade de estreia.
+                  </span>
+                ) : (
+                  <span className="text-emerald-300/90">
+                    Canal estreante — será salvo no banco permanente e terá prioridade na Edição de Ano Novo.
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="text-amber-300 flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{channelPreview.error}</span>
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.2 }}
-      className="max-w-5xl mx-auto px-4 sm:px-6 pt-12 pb-20 space-y-10"
+      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-20 space-y-10"
     >
-      {/* Header */}
+      {/* Clean Editorial Header */}
       <header className="space-y-4 border-b border-zinc-800/80 pb-8">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs font-mono-tabular uppercase tracking-wider text-amber-400/90">
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <p className="font-mono-tabular text-amber-400/95">
             Inscrição Oficial · {config.edition} · {realParticipants.length}/{totalCapacity} confirmados
           </p>
-          <span className="text-xs font-medium text-zinc-300">
-            {isRegistrationOpen
-              ? exampleSlotsLeft > 0
-                ? `Inscrições abertas · ${exampleSlotsLeft} vagas abertas`
-                : 'Inscrições abertas'
-              : 'Inscrições encerradas'}
-          </span>
+          <p className="font-mono-tabular text-zinc-300">
+            {!isPreRegHidden && isPreRegOpen
+              ? preRegSlots.limit > 0
+                ? `Pré-Inscrição Ano Novo · ${preRegSlots.count}/${preRegSlots.limit} confirmados`
+                : 'Pré-Inscrição Ano Novo Aberta'
+              : registrationMode === 'open'
+                ? exampleSlotsLeft > 0
+                  ? `Edição Atual Aberta · ${exampleSlotsLeft} vagas disponíveis`
+                  : 'Edição Atual Aberta'
+                : registrationMode === 'paused'
+                  ? 'Edição Atual Pausada'
+                  : 'Edição Atual Finalizada'}
+          </p>
         </div>
 
-        <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white">
-          Inscreva seu canal no {config.title}
-        </h1>
-        <p className="text-sm sm:text-base text-zinc-400 max-w-2xl leading-relaxed">
-          Envie seu nome (vulgo) de editor e o link do seu{' '}
-          <strong className="text-zinc-200 font-medium">canal no YouTube</strong> (não é necessário
-          enviar vídeo agora). A organização <span className="text-zinc-200">{config.organizer}</span>{' '}
-          confere seu canal e aprova sua entrada nos grupos.
-        </p>
-      </header>
-
-      {/* 3-step Editorial Process Strip */}
-      <section className="grid sm:grid-cols-3 gap-4">
-        {[
-          {
-            step: '01',
-            title: 'Informe seu canal',
-            desc: 'Cole a URL do canal ou @arroba oficial no YouTube — puxamos seu perfil automaticamente.',
-          },
-          {
-            step: '02',
-            title: 'Verificação real',
-            desc: 'O admin valida se o canal existe e aprova você ocupando um espaço nos grupos.',
-          },
-          {
-            step: '03',
-            title: 'Sorteio nas chaves A–H',
-            desc: 'Os editores aprovados entram nas chaves oficiais por sorteio justo e aleatório.',
-          },
-        ].map((item) => (
-          <div
-            key={item.step}
-            className="border border-zinc-800/80 bg-[#0b0b0e] p-5 rounded-sm space-y-2"
-          >
-            <p className="font-mono-tabular text-xs font-semibold text-amber-400">{item.step}</p>
-            <h2 className="font-display text-sm font-semibold text-white">{item.title}</h2>
-            <p className="text-xs text-zinc-400 leading-relaxed">{item.desc}</p>
-          </div>
-        ))}
-      </section>
-
-      {/* Live Approved Status if local receipt is already confirmed in participants */}
-      {approvedMatch ? (
-        <section className="border border-amber-500/45 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <ParticipantAvatar
-                name={approvedMatch.name}
-                channelName={approvedMatch.channelName}
-                avatarUrl={approvedMatch.avatarUrl}
-                sizeClass="w-16 h-16"
-              />
-              <div className="space-y-1">
-                <p className="font-mono-tabular text-[11px] uppercase tracking-wider text-amber-400">
-                  Inscrição Aprovada · Confirmado no Campeonato
-                </p>
-                <h2 className="font-display text-2xl font-bold text-white">
-                  {approvedMatch.name} está no {approvedGroup?.name || approvedMatch.groupId.toUpperCase()}!
-                </h2>
-                <p className="text-xs text-zinc-400">
-                  Seu canal foi aprovado pela organização e já aparece oficialmente na chave.
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => navigate(`/grupos/${approvedMatch.groupId}`)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors"
-            >
-              <span>Ver {approvedGroup?.name || 'meu Grupo'}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-zinc-800/80 text-xs">
-            <span className="text-zinc-400">
-              Posição #{approvedMatch.slotOrder} · {approvedMatch.channelName || approvedMatch.name}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                clearLocalRegistrationReceipt();
-                setReceipt(null);
-              }}
-              className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-white transition-colors"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Inscrever outro canal</span>
-            </button>
-          </div>
-        </section>
-      ) : !isRegistrationOpen ? (
-        <section className="border border-zinc-800 bg-[#0b0b0e] p-8 rounded-sm text-center space-y-4">
-          <AlertCircle className="w-8 h-8 text-zinc-400 mx-auto" />
-          <div className="space-y-1.5">
-            <h2 className="font-display text-xl font-semibold text-white">
-              As inscrições estão encerradas no momento
-            </h2>
-            <p className="text-sm text-zinc-400 max-w-md mx-auto">
-              Acompanhe os editores selecionados abaixo e vote na Fase de Grupos e no Mata-Mata.
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          <div className="space-y-2.5 max-w-2xl">
+            <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white [text-wrap:balance]">
+              {mode === 'new_year' && !isPreRegHidden
+                ? config.preRegistrationTitle || 'Pré-Inscrição · Edição de Ano Novo'
+                : `Inscreva seu canal no ${config.title}`}
+            </h1>
+            <p className="text-sm sm:text-base text-zinc-400 leading-relaxed">
+              {mode === 'new_year' && !isPreRegHidden
+                ? config.preRegistrationDescription ||
+                  'Garanta sua vaga antecipada na Edição de Ano Novo. Editores que ainda não competiram entram na fila de prioridade automática.'
+                : (
+                  <>
+                    Informe seu nome (vulgo) de editor e o link do seu{' '}
+                    <strong className="text-zinc-200 font-medium">canal no YouTube</strong>. Todos os
+                    canais enviados ficam registrados no banco do campeonato para prioridade em
+                    edições futuras.
+                  </>
+                )}
             </p>
           </div>
-          <div className="pt-2 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => navigate('/grupos')}
-              className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors"
+
+          {/* Mode Segmented Control (hidden when Admin enables Focus on Voting) */}
+          {!isPreRegHidden && (
+            <div
+              role="tablist"
+              aria-label="Escolher modalidade de inscrição"
+              className="inline-flex flex-wrap items-center p-1 bg-[#0b0b0e] border border-zinc-800/90 rounded-sm self-start lg:self-end shrink-0"
             >
-              Ver Grupos e Votar
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/regulamento')}
-              className="px-5 py-2.5 text-xs font-medium border border-zinc-800 text-zinc-300 hover:border-zinc-600 rounded-sm transition-colors"
-            >
-              Ler Regulamento
-            </button>
-          </div>
-        </section>
-      ) : receipt ? (
-        <section className="border border-emerald-900/60 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm space-y-5">
-          <div className="flex items-start gap-4">
-            <div className="w-10 h-10 rounded-sm border border-emerald-800/70 bg-emerald-950/30 flex items-center justify-center shrink-0">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-            </div>
-            <div className="space-y-1.5">
-              <p className="font-mono-tabular text-[11px] uppercase tracking-wider text-emerald-400">
-                Inscrição recebida · Aguardando aprovação
-              </p>
-              <h2 className="font-display text-xl font-bold text-white">
-                {receipt.name}, seu canal foi enviado para análise!
-              </h2>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                A organização vai conferir seu canal no YouTube ({receipt.channelHandle}) e, assim que
-                aprovado, esta página mostra em qual grupo você caiu.
-              </p>
-            </div>
-          </div>
-
-          <div className="border border-zinc-800 bg-[#050506] p-4 rounded-sm flex flex-wrap items-center justify-between gap-4 text-xs">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Youtube className="w-4 h-4 text-red-400 shrink-0" />
-              <span className="text-zinc-200 font-medium truncate">{receipt.channelUrl}</span>
-            </div>
-            <a
-              href={receipt.channelUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white underline underline-offset-4 whitespace-nowrap"
-            >
-              <span>Abrir canal</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => navigate('/grupos')}
-              className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors"
-            >
-              Ver grupos do campeonato
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                clearLocalRegistrationReceipt();
-                setReceipt(null);
-              }}
-              className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Inscrever outro canal</span>
-            </button>
-          </div>
-        </section>
-      ) : (
-        <section className="border border-zinc-800/90 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm">
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
-            <div>
-              <label htmlFor="reg-name" className="block text-xs font-medium text-zinc-300 mb-2">
-                Nome do editor (vulgo) *
-              </label>
-              <input
-                id="reg-name"
-                type="text"
-                required
-                maxLength={100}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ex: JP Edits"
-                className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="reg-channel"
-                className="block text-xs font-medium text-zinc-300 mb-2"
-              >
-                Link ou @ do Canal do YouTube (não envie link de vídeo) *
-              </label>
-              <input
-                id="reg-channel"
-                type="text"
-                required
-                maxLength={500}
-                value={channelInput}
-                onChange={(e) => setChannelInput(e.target.value)}
-                placeholder="Ex: https://www.youtube.com/@JPEdits00 ou @JPEdits00"
-                className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
-              />
-              {channelInput.trim() && (
-                <div className="mt-3 text-xs">
-                  {channelPreview.ok ? (
-                    <div className="border border-emerald-900/50 bg-emerald-950/15 p-3.5 rounded-sm flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <ParticipantAvatar
-                          name={name || previewMeta.channelName || channelPreview.handle}
-                          channelName={previewMeta.channelName || channelPreview.handle}
-                          avatarUrl={previewMeta.avatarUrl || ''}
-                          sizeClass="w-12 h-12"
-                        />
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
-                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {previewMeta.loading
-                                ? 'Buscando foto e nome do canal...'
-                                : previewMeta.channelName
-                                  ? `Canal encontrado: ${previewMeta.channelName}`
-                                  : 'Canal reconhecido'}
-                            </span>
-                          </p>
-                          <p className="text-[11px] text-zinc-400 truncate">
-                            {channelPreview.url}
-                          </p>
-                        </div>
-                      </div>
-                      <a
-                        href={channelPreview.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-200 underline underline-offset-4 whitespace-nowrap hover:text-white"
-                      >
-                        <span>Conferir canal</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  ) : (
-                    <p className="text-amber-300 flex items-center gap-1.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{channelPreview.error}</span>
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="reg-notes" className="block text-xs font-medium text-zinc-300 mb-2">
-                Estilo de edição ou observação (opcional)
-              </label>
-              <textarea
-                id="reg-notes"
-                rows={3}
-                maxLength={400}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Ex: After Effects · Velocity / AMV / Motion..."
-                className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
-              />
-            </div>
-
-            {errorMsg && (
-              <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-sm text-xs text-red-200 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-zinc-800/80">
-              <p className="text-[11px] text-zinc-500">
-                Sua inscrição entra após a verificação de canal real pela administração.
-              </p>
               <button
-                type="submit"
-                disabled={submitting || !channelPreview.ok}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                type="button"
+                role="tab"
+                aria-selected={mode === 'current'}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setMode('current');
+                }}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'current'
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
               >
-                <Send className="w-4 h-4" />
-                <span>{submitting ? 'Enviando inscrição...' : 'Enviar inscrição'}</span>
+                <Users className="w-3.5 h-3.5" />
+                <span>
+                  Edição Atual (
+                  {registrationMode === 'open'
+                    ? 'Aberta'
+                    : registrationMode === 'paused'
+                      ? 'Pausada'
+                      : 'Finalizada'}
+                  )
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'new_year'}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setMode('new_year');
+                }}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                  mode === 'new_year'
+                    ? 'bg-amber-400 text-zinc-950'
+                    : isPreRegOpen
+                      ? 'text-amber-300 hover:text-amber-200'
+                      : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  Ano Novo{' '}
+                  {isPreRegOpen
+                    ? '(Vagas Abertas)'
+                    : preRegSlots.isFull
+                      ? '(Lotado)'
+                      : preRegSlots.hasFutureSchedule
+                        ? '(Agendada)'
+                        : '(Em Breve)'}
+                </span>
               </button>
             </div>
-          </form>
-        </section>
-      )}
+          )}
+        </div>
+      </header>
+
+      {/* Asymmetric 2-Column Registration Desk */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Left Context & Capacity Desk */}
+        <aside className="lg:col-span-5 space-y-6">
+          {/* Live Capacity / Slot Limit Meter */}
+          {mode === 'new_year' && !isPreRegHidden ? (
+            <section className="studio-panel-accent p-5 rounded-sm space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-mono-tabular text-xs text-amber-400">
+                  Confirmados na Pré · Ano Novo
+                </p>
+                <span className="font-mono-tabular text-xs font-semibold text-white">
+                  {preRegSlots.limit > 0
+                    ? `${preRegSlots.count}/${preRegSlots.limit} confirmados`
+                    : `${preRegSlots.count} confirmados`}
+                </span>
+              </div>
+
+              {preRegSlots.limit > 0 && (
+                <div className="space-y-1.5">
+                  <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        preRegSlots.isFull ? 'bg-red-400' : 'bg-amber-400'
+                      }`}
+                      style={{ width: `${preRegSlots.percentUsed}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    {preRegSlots.isFull
+                      ? 'Todas as vagas confirmadas atingiram o limite — pré-inscrição encerrada automaticamente.'
+                      : preRegSlots.open
+                        ? `Restam ${preRegSlots.remaining} vagas. A barra avança conforme o organizador confirma cada pré-inscrição enviada.`
+                        : preRegSlots.hasFutureSchedule
+                          ? `Abertura programada automaticamente para ${formatDateTimeBR(preRegSlots.scheduledOpenIso)}.`
+                          : 'Lista aguardando abertura pelo organizador.'}
+                  </p>
+                </div>
+              )}
+
+              {preRegSlots.limit === 0 && (
+                <p className="text-xs text-zinc-400">
+                  {preRegSlots.open
+                    ? 'Pré-inscrição aberta sem limite fixo. A confirmação oficial é validada pelo organizador.'
+                    : preRegSlots.hasFutureSchedule
+                      ? `Abertura programada para ${formatDateTimeBR(preRegSlots.scheduledOpenIso)}.`
+                      : 'A pré-inscrição será liberada quando o organizador abrir as vagas.'}
+                </p>
+              )}
+
+              {preRegSlots.hasFutureSchedule && preRegSlots.scheduledOpenIso && (
+                <div className="pt-2 border-t border-zinc-800/80">
+                  <CountdownTimer
+                    targetIso={preRegSlots.scheduledOpenIso}
+                    label="Abertura Automática · Pré-Inscrição"
+                    phase="until_start"
+                    variant="inline"
+                  />
+                </div>
+              )}
+            </section>
+          ) : (
+            <section className="studio-panel p-5 rounded-sm space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-mono-tabular text-xs text-amber-400">
+                  Ocupação da Edição Atual
+                </p>
+                <span className="font-mono-tabular text-xs font-semibold text-white">
+                  {realParticipants.length}/{totalCapacity} confirmados
+                </span>
+              </div>
+              <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                <div
+                  className="h-full bg-amber-400 transition-all duration-300"
+                  style={{ width: `${currentPercent}%` }}
+                />
+              </div>
+              <p className="text-xs text-zinc-400">
+                {registrationMode === 'open'
+                  ? exampleSlotsLeft > 0
+                    ? `${exampleSlotsLeft} espaços aguardando editores aprovados nos grupos A–H.`
+                    : 'Lista aberta para novos envios e reservas.'
+                  : registrationMode === 'paused'
+                    ? 'Inscrições pausadas temporariamente pela organização.'
+                    : 'Inscrições desta temporada finalizadas.'}
+              </p>
+            </section>
+          )}
+
+          {/* Future Reopening Countdown when scheduled */}
+          {hasFutureReopen && config.registrationOpensAt && (
+            <section className="border border-emerald-500/35 bg-[#0b0b0e] p-5 rounded-sm space-y-4">
+              <CountdownTimer
+                targetIso={config.registrationOpensAt}
+                label="Reabertura Automática · Nova Edição"
+                phase="until_start"
+                subtitle={`Agendado para ${formatDateTimeBR(config.registrationOpensAt)}. Ao zerar o relógio, o formulário abre automaticamente.`}
+              />
+            </section>
+          )}
+
+          {/* 3-Step Editorial Index */}
+          <section className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm divide-y divide-zinc-800/80">
+            <div className="px-5 py-3.5">
+              <h2 className="font-display text-sm font-semibold text-white">
+                {mode === 'new_year'
+                  ? 'Como funciona a Pré-Inscrição'
+                  : 'Etapas até entrar nos grupos'}
+              </h2>
+            </div>
+            {(mode === 'new_year'
+              ? [
+                  {
+                    step: '01',
+                    title: 'Banco Permanente de Canais',
+                    desc: 'Cruzamos seu @ do YouTube com o banco histórico: quem nunca foi tem prioridade garantida.',
+                  },
+                  {
+                    step: '02',
+                    title: 'Vagas com Teto Configurável',
+                    desc: 'Ao bater o limite de pré-inscritos, o formulário fecha automaticamente para evitar excesso.',
+                  },
+                  {
+                    step: '03',
+                    title: 'Convocação na Edição de Ano Novo',
+                    desc: 'Quando o admin abrir a nova temporada, os editores priorizados são chamados primeiro.',
+                  },
+                ]
+              : [
+                  {
+                    step: '01',
+                    title: 'Envie seu canal do YouTube',
+                    desc: 'Puxamos a foto real e o nome oficial pelo @arroba ou URL para acelerar a conferência.',
+                  },
+                  {
+                    step: '02',
+                    title: 'Aprovação & Registro no Banco',
+                    desc: 'A organização valida o canal e registra sua participação para futuras edições.',
+                  },
+                  {
+                    step: '03',
+                    title: 'Anúncio & Sorteio A–H',
+                    desc: 'Na data do anúncio, os aprovados entram nos grupos por sorteio ao vivo.',
+                  },
+                ]
+            ).map((item) => (
+              <div key={item.step} className="px-5 py-4 flex items-start gap-3.5">
+                <span className="font-mono-tabular text-xs font-semibold text-amber-400 pt-0.5 shrink-0">
+                  {item.step}
+                </span>
+                <div className="space-y-1">
+                  <h3 className="text-xs font-semibold text-zinc-100">{item.title}</h3>
+                  <p className="text-xs text-zinc-400 leading-relaxed">{item.desc}</p>
+                </div>
+              </div>
+            ))}
+          </section>
+
+          {/* Integrated Partner Creators + Organizer Highlight Block */}
+          {partnerList.length > 0 && (
+            <section
+              aria-label="Organização e YouTubers parceiros"
+              className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+                <div className="flex items-center gap-2">
+                  <Youtube className="w-4 h-4 text-red-400 shrink-0" />
+                  <h2 className="font-display text-xs font-semibold text-white">
+                    Organização & Parceiros ({partnerList.length})
+                  </h2>
+                </div>
+                <span className="font-mono-tabular text-[11px] text-amber-400 shrink-0">
+                  Apoio Oficial
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+                {[...partnerList]
+                  .sort((a, b) => Number(Boolean(b.isOrganizer)) - Number(Boolean(a.isOrganizer)))
+                  .map((partner) => {
+                    const safeUrl = isSafeHttpUrl(partner.channelUrl) ? partner.channelUrl : '';
+                    const isOrg = Boolean(partner.isOrganizer);
+                    const inner = (
+                      <>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className={isOrg ? 'ring-2 ring-amber-400/75 rounded-full shrink-0' : 'shrink-0'}>
+                            <ParticipantAvatar
+                              name={partner.name}
+                              channelName={partner.name}
+                              avatarUrl={partner.avatarUrl}
+                              channelUrl={partner.channelUrl}
+                              sizeClass={isOrg ? 'w-10 h-10' : 'w-8 h-8'}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            {isOrg && (
+                              <p className="inline-flex items-center gap-1 text-[10px] font-mono-tabular uppercase text-amber-300 font-semibold">
+                                <Crown className="w-3 h-3 shrink-0" />
+                                <span>{partner.role || 'Organizador Oficial'}</span>
+                              </p>
+                            )}
+                            <p className="text-xs font-semibold text-zinc-100 truncate">
+                              {partner.name}
+                            </p>
+                            {!isOrg && (
+                              <p className="text-[11px] text-zinc-500 truncate">
+                                {partner.role || 'Parceiro Oficial'}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        {safeUrl && <ExternalLink className="w-3.5 h-3.5 text-zinc-500 shrink-0" />}
+                      </>
+                    );
+                    const baseCls = isOrg
+                      ? 'flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-sm border border-amber-400/45 bg-amber-500/[0.08] hover:border-amber-400 transition-colors'
+                      : 'flex items-center justify-between gap-2 px-3 py-2 rounded-sm border border-zinc-800/80 bg-[#08080a] hover:border-amber-400/50 hover:bg-[#121216] transition-colors';
+
+                    return safeUrl ? (
+                      <a
+                        key={partner.id}
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={baseCls}
+                      >
+                        {inner}
+                      </a>
+                    ) : (
+                      <div key={partner.id} className={baseCls}>
+                        {inner}
+                      </div>
+                    );
+                  })}
+              </div>
+            </section>
+          )}
+        </aside>
+
+        {/* Right Interactive Form / Status Desk */}
+        <div className="lg:col-span-7 space-y-6">
+          {autoClosedBanner && (
+            <div className="border border-amber-500/50 bg-amber-400/10 p-4 rounded-sm text-xs text-amber-200">
+              A sua pré-inscrição preencheu a última vaga disponível — a lista fechou
+              automaticamente logo após o seu registro!
+            </div>
+          )}
+
+          {mode === 'new_year' ? (
+            preReceipt ? (
+              <section className="border border-amber-500/50 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm space-y-5">
+                <div className="flex items-start gap-4">
+                  <ParticipantAvatar
+                    name={preReceipt.name}
+                    channelName={preReceipt.channelHandle}
+                    avatarUrl={preReceipt.avatarUrl}
+                    channelUrl={preReceipt.channelUrl}
+                    sizeClass="w-14 h-14"
+                  />
+                  <div className="space-y-1.5">
+                    <p className="font-mono-tabular text-[11px] text-amber-400">
+                      {preReceipt.firstTimePriority
+                        ? 'Pré-Inscrição Confirmada · Prioridade Estreante'
+                        : 'Pré-Inscrição Confirmada · Fila Geral'}
+                    </p>
+                    <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
+                      {preReceipt.name}, sua vaga antecipada está registrada!
+                    </h2>
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      Canal salvo no banco ({preReceipt.channelHandle}). Fique de olho nos anúncios do
+                      site e em @JPEdits00 para a abertura da Edição de Ano Novo.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="border border-zinc-800 bg-[#050506] p-4 rounded-sm flex flex-wrap items-center justify-between gap-4 text-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Youtube className="w-4 h-4 text-red-400 shrink-0" />
+                    <span className="text-zinc-200 font-medium truncate">
+                      {preReceipt.channelUrl}
+                    </span>
+                  </div>
+                  <a
+                    href={preReceipt.channelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0"
+                  >
+                    <span>Abrir canal</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800/80">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/grupos')}
+                    className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Ver campeonato atual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearLocalPreRegistrationReceipt();
+                      setPreReceipt(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Registrar outro editor</span>
+                  </button>
+                </div>
+              </section>
+            ) : !isPreRegOpen ? (
+              <section className="border border-zinc-800 bg-[#0b0b0e] p-8 sm:p-10 rounded-sm text-center space-y-5">
+                <CalendarClock className="w-9 h-9 text-amber-400/85 mx-auto" />
+                <div className="space-y-2 max-w-md mx-auto">
+                  <h2 className="font-display text-2xl font-bold text-white">
+                    {preRegSlots.isFull
+                      ? 'Todas as vagas da Pré-Inscrição foram preenchidas'
+                      : 'A Pré-Inscrição de Ano Novo ainda não foi aberta'}
+                  </h2>
+                  <p className="text-sm text-zinc-400 leading-relaxed">
+                    {preRegSlots.isFull
+                      ? `O limite de ${preRegSlots.limit} vagas desta abertura já foi atingido e a lista fechou automaticamente. Caso haja desistência ou erro, a organização pode reabrir novas vagas.`
+                      : 'O organizador libera esta lista assim que anunciar a próxima temporada. Editores que não participaram desta edição terão prioridade garantida.'}
+                  </p>
+                </div>
+                <div className="pt-2 flex flex-wrap justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/grupos')}
+                    className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Acompanhar Grupos Atuais
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/regulamento')}
+                    className="px-5 py-2.5 text-xs font-medium border border-zinc-800 text-zinc-300 hover:border-zinc-600 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Ler Regulamento
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <section className="border border-amber-500/40 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm">
+                <form onSubmit={(e) => void handleSubmitPreReg(e)} className="space-y-6">
+                  <div className="border-b border-zinc-800/80 pb-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-mono-tabular text-[11px] text-amber-400">
+                        Lista Antecipada · Edição de Ano Novo
+                      </p>
+                      <h2 className="font-display text-xl font-bold text-white mt-0.5">
+                        Garanta sua vaga com prioridade
+                      </h2>
+                    </div>
+                    {preRegSlots.limit > 0 && (
+                      <span className="font-mono-tabular text-xs font-semibold text-amber-300">
+                        {preRegSlots.remaining} vagas restantes
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="pre-name"
+                      className="block text-xs font-medium text-zinc-300 mb-2"
+                    >
+                      Nome do editor (vulgo) *
+                    </label>
+                    <input
+                      id="pre-name"
+                      type="text"
+                      required
+                      maxLength={100}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Ex: JP Edits"
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                    />
+                  </div>
+
+                  {renderChannelInputWithPreview('pre-channel')}
+
+                  {hasCompetedHistory ? (
+                    <div className="border border-zinc-700 bg-[#08080a] p-4 rounded-sm text-xs space-y-1">
+                      <p className="text-zinc-200 font-medium">
+                        Canal veterano identificado no banco
+                        {alreadyParticipatedMatch ? ` (${alreadyParticipatedMatch.name})` : ''}
+                      </p>
+                      <p className="text-zinc-400">
+                        Como este canal já competiu anteriormente, sua pré-inscrição fica salva na
+                        fila geral logo após os editores estreantes.
+                      </p>
+                    </div>
+                  ) : (
+                    <label className="flex items-start gap-3 border border-amber-500/35 bg-amber-400/5 p-4 rounded-sm cursor-pointer text-xs">
+                      <input
+                        type="checkbox"
+                        checked={firstTimePriority}
+                        onChange={(e) => setFirstTimePriority(e.target.checked)}
+                        className="accent-amber-400 w-4 h-4 mt-0.5 shrink-0"
+                      />
+                      <div className="space-y-1">
+                        <span className="font-semibold text-amber-300 block">
+                          Não participei da edição atual (solicitar prioridade no Ano Novo)
+                        </span>
+                        <span className="text-zinc-400 block leading-relaxed">
+                          O sistema consulta automaticamente o banco permanente de canais e os
+                          grupos atuais para validar quem é estreante.
+                        </span>
+                      </div>
+                    </label>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="pre-notes"
+                      className="block text-xs font-medium text-zinc-300 mb-2"
+                    >
+                      Estilo de edição ou recado para o Ano Novo (opcional)
+                    </label>
+                    <textarea
+                      id="pre-notes"
+                      rows={3}
+                      maxLength={400}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Ex: After Effects · AMV / Velocity / 3D Motion..."
+                      className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                    />
+                  </div>
+
+                  {errorMsg && (
+                    <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-sm text-xs text-red-200 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                      <span>{errorMsg}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-zinc-800/80">
+                    <p className="text-[11px] text-zinc-500">
+                      Pré-inscrição gratuita e isolada da chave atual.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={submitting || !channelPreview.ok}
+                      className="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>
+                        {submitting ? 'Registrando vaga...' : 'Garantir Pré-Inscrição'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )
+          ) : approvedMatch ? (
+            <section className="border border-amber-500/45 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <ParticipantAvatar
+                    name={approvedMatch.name}
+                    channelName={approvedMatch.channelName}
+                    avatarUrl={approvedMatch.avatarUrl}
+                    channelUrl={approvedMatch.channelUrl}
+                    youtubeUrl={approvedMatch.youtubeUrl}
+                    sizeClass="w-16 h-16"
+                  />
+                  <div className="space-y-1">
+                    <p className="font-mono-tabular text-[11px] text-amber-400">
+                      Inscrição Aprovada · Confirmado no Campeonato
+                    </p>
+                    <h2 className="font-display text-2xl font-bold text-white">
+                      {approvedMatch.name} está no{' '}
+                      {approvedGroup?.name || approvedMatch.groupId.toUpperCase()}!
+                    </h2>
+                    <p className="text-xs text-zinc-400">
+                      Seu canal foi aprovado pela organização e já aparece oficialmente na chave.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => navigate(`/grupos/${approvedMatch.groupId}`)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>Ver {approvedGroup?.name || 'meu Grupo'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-zinc-800/80 text-xs">
+                <span className="text-zinc-400">
+                  Posição #{approvedMatch.slotOrder} · {approvedMatch.channelName || approvedMatch.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearLocalRegistrationReceipt();
+                    setReceipt(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Inscrever outro canal</span>
+                </button>
+              </div>
+            </section>
+          ) : !isRegistrationOpen ? (
+            <section className="border border-zinc-800 bg-[#0b0b0e] p-8 sm:p-10 rounded-sm text-center space-y-5">
+              <CheckCircle2 className="w-9 h-9 text-zinc-400 mx-auto" />
+              <div className="space-y-2 max-w-md mx-auto">
+                <h2 className="font-display text-2xl font-bold text-white">
+                  {registrationMode === 'paused'
+                    ? 'As inscrições da edição atual estão pausadas'
+                    : 'As inscrições desta edição foram finalizadas'}
+                </h2>
+                <p className="text-sm text-zinc-400 leading-relaxed">
+                  {registrationMode === 'paused'
+                    ? 'A organização pausou temporariamente novos envios.'
+                    : 'Todas as vagas desta edição foram encerradas.'}{' '}
+                  {hasFutureReopen && config.registrationOpensAt
+                    ? `A reabertura para a próxima edição está programada para ${formatDateTimeBR(config.registrationOpensAt)}.`
+                    : 'Acompanhe os grupos abertos e o regulamento oficial.'}
+                </p>
+              </div>
+              <div className="pt-2 flex flex-wrap justify-center gap-3">
+                {isPreRegOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setMode('new_year')}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold bg-amber-400 text-zinc-950 hover:bg-amber-300 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Ir para Pré-Inscrição Ano Novo</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate('/grupos')}
+                  className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                >
+                  Ver Grupos e Votar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/regulamento')}
+                  className="px-5 py-2.5 text-xs font-medium border border-zinc-800 text-zinc-300 hover:border-zinc-600 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                >
+                  Ler Regulamento
+                </button>
+              </div>
+            </section>
+          ) : receipt ? (
+            <section className="border border-emerald-900/60 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm space-y-5">
+              <div className="flex items-start gap-4">
+                <ParticipantAvatar
+                  name={receipt.name}
+                  channelName={receipt.channelHandle}
+                  avatarUrl={receipt.avatarUrl}
+                  channelUrl={receipt.channelUrl}
+                  sizeClass="w-12 h-12"
+                />
+                <div className="space-y-1.5">
+                  <p className="font-mono-tabular text-[11px] text-emerald-400">
+                    Inscrição recebida · Aguardando aprovação e sorteio
+                  </p>
+                  <h2 className="font-display text-xl font-bold text-white">
+                    {receipt.name}, seu canal foi enviado para análise!
+                  </h2>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    A organização vai conferir seu canal ({receipt.channelHandle}) e salvar sua
+                    participação no banco. Assim que for anunciado nos grupos, esta página exibe
+                    sua chave.
+                  </p>
+                </div>
+              </div>
+
+              <div className="border border-zinc-800 bg-[#050506] p-4 rounded-sm flex flex-wrap items-center justify-between gap-4 text-xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Youtube className="w-4 h-4 text-red-400 shrink-0" />
+                  <span className="text-zinc-200 font-medium truncate">{receipt.channelUrl}</span>
+                </div>
+                <a
+                  href={receipt.channelUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0"
+                >
+                  <span>Abrir canal</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800/80">
+                <button
+                  type="button"
+                  onClick={() => navigate('/grupos')}
+                  className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                >
+                  Ver grupos do campeonato
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearLocalRegistrationReceipt();
+                    setReceipt(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Inscrever outro canal</span>
+                </button>
+              </div>
+            </section>
+          ) : (
+            <section className="studio-panel p-6 sm:p-8 rounded-sm">
+              <form onSubmit={(e) => void handleSubmitCurrent(e)} className="space-y-6">
+                <div className="border-b border-zinc-800/80 pb-4">
+                  <p className="font-mono-tabular text-[11px] text-amber-400">
+                    Formulário Oficial · {config.edition}
+                  </p>
+                  <h2 className="font-display text-xl font-bold text-white mt-0.5">
+                    Dados do Editor e Canal do YouTube
+                  </h2>
+                </div>
+
+                <div>
+                  <label htmlFor="reg-name" className="block text-xs font-medium text-zinc-300 mb-2">
+                    Nome do editor (vulgo) *
+                  </label>
+                  <input
+                    id="reg-name"
+                    type="text"
+                    required
+                    maxLength={100}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ex: JP Edits"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                  />
+                </div>
+
+                {renderChannelInputWithPreview('reg-channel')}
+
+                <div>
+                  <label htmlFor="reg-notes" className="block text-xs font-medium text-zinc-300 mb-2">
+                    Estilo de edição ou observação (opcional)
+                  </label>
+                  <textarea
+                    id="reg-notes"
+                    rows={3}
+                    maxLength={400}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Ex: After Effects · Velocity / AMV / Motion..."
+                    className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                  />
+                </div>
+
+                {errorMsg && (
+                  <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-sm text-xs text-red-200 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-zinc-800/80">
+                  <p className="text-[11px] text-zinc-500">
+                    Envio gratuito com validação do canal pela organização.
+                  </p>
+                  <button
+                    type="submit"
+                    disabled={submitting || !channelPreview.ok}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] text-sm font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>{submitting ? 'Enviando inscrição...' : 'Enviar inscrição'}</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
+        </div>
+      </div>
 
       {/* Confirmed Editors Roster */}
-      <section className="space-y-5 pt-4 border-t border-zinc-800/80">
+      <section className="space-y-5 pt-6 border-t border-zinc-800/80">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-xs font-mono-tabular text-amber-400 uppercase tracking-wider">
-              Confirmados na Edição
-            </p>
+            <p className="text-xs font-mono-tabular text-amber-400">Confirmados na Edição</p>
             <h2 className="font-display text-2xl font-bold text-white mt-0.5">
-              Editores já Confirmados ({realParticipants.length}/{totalCapacity})
+              Editores Selecionados ({realParticipants.length}/{totalCapacity})
             </h2>
           </div>
           <button
             type="button"
             onClick={() => navigate('/grupos')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white whitespace-nowrap shrink-0"
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Ver todos os grupos →</span>
+            <span>Ver todos os grupos</span>
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {realParticipants.length === 0 ? (
           <div className="border border-dashed border-zinc-800 bg-[#0b0b0e] p-8 rounded-sm text-center text-xs text-zinc-500">
-            Nenhum editor confirmado ainda — envie seu canal acima para ser um dos primeiros!
+            Nenhum editor confirmado ainda — envie seu canal acima para participar desta edição!
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {realParticipants.map((p) => {
               const grp = groups.find((g) => g.id === p.groupId);
               const safeChannel = p.channelUrl && isSafeHttpUrl(p.channelUrl) ? p.channelUrl : '';
@@ -546,6 +1314,8 @@ export function RegistrationPage({ config, groups, participants }: RegistrationP
                       name={p.name}
                       channelName={p.channelName}
                       avatarUrl={p.avatarUrl}
+                      channelUrl={p.channelUrl}
+                      youtubeUrl={p.youtubeUrl}
                       sizeClass="w-10 h-10"
                     />
                     <div className="min-w-0">

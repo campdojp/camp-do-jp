@@ -20,7 +20,7 @@ import {
   buildInitialMatchups,
   isSafeHttpUrl,
 } from '../config/constants';
-import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import { OperationType, auth, db, handleFirestoreError } from '../lib/firebase';
 import type {
   AdminUser,
   ChampionshipConfig,
@@ -29,6 +29,7 @@ import type {
   Matchup,
   Participant,
   PublishedResult,
+  RegistrationMode,
   StandingEntry,
   VoteRecord,
   VotingStatus,
@@ -145,64 +146,181 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
   };
 }
 
-export async function saveChampionshipConfig(config: ChampionshipConfig): Promise<void> {
-  const payload = {
-    title: config.title.trim().slice(0, 80) || 'CAMP JP',
-    organizer: config.organizer.trim().slice(0, 80) || 'JP Edits',
-    edition: config.edition.trim().slice(0, 80) || 'Temporada Oficial',
+function isPermissionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code) : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return code.includes('permission-denied') || msg.includes('permission') || msg.includes('insufficient');
+}
+
+async function runWithAdminTokenRetry<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (isPermissionError(error) && auth.currentUser) {
+      await auth.currentUser.getIdToken(true).catch(() => undefined);
+      return await operation();
+    }
+    throw error;
+  }
+}
+
+export function buildChampionshipConfigPayload(config: ChampionshipConfig) {
+  const reg = config.regulation || DEFAULT_CHAMPIONSHIP_CONFIG.regulation;
+  const safeStr = (val: unknown, maxLen: number): string =>
+    typeof val === 'string' ? val.slice(0, maxLen) : String(val ?? '').slice(0, maxLen);
+
+  const registrationStatus: RegistrationMode =
+    config.registrationStatus === 'open' ||
+    config.registrationStatus === 'paused' ||
+    config.registrationStatus === 'finished'
+      ? config.registrationStatus
+      : config.registrationOpen === false
+        ? 'paused'
+        : 'open';
+
+  const rawOpensAt = safeStr(config.registrationOpensAt, 40).trim().slice(0, 40);
+  const parsedOpensMs = parseIsoMs(rawOpensAt);
+  // If admin explicitly set paused/finished and the scheduled timestamp is already in the past,
+  // clear the stale schedule so finalizing/pausing always sticks immediately.
+  const keepSchedule =
+    parsedOpensMs > 0 && (registrationStatus === 'open' || parsedOpensMs > Date.now());
+  const registrationOpensAt = keepSchedule ? rawOpensAt : '';
+  const registrationOpensAtMs = keepSchedule ? parsedOpensMs : 0;
+
+  const rawPreLimit = Number(config.preRegistrationLimit);
+  const preRegistrationLimit = Math.max(
+    0,
+    Math.min(5000, Math.floor(Number.isFinite(rawPreLimit) ? rawPreLimit : 0)),
+  );
+  const rawPreCount = Number(config.preRegistrationCount);
+  const preRegistrationCount = Math.max(
+    0,
+    Math.min(10000, Math.floor(Number.isFinite(rawPreCount) ? rawPreCount : 0)),
+  );
+  const preRegistrationOpen =
+    preRegistrationLimit > 0 && preRegistrationCount >= preRegistrationLimit
+      ? false
+      : Boolean(config.preRegistrationOpen);
+
+  const rawPreOpensAt = safeStr(config.preRegistrationOpensAt, 40).trim().slice(0, 40);
+  const parsedPreOpensMs = parseIsoMs(rawPreOpensAt);
+  const keepPreSchedule =
+    parsedPreOpensMs > 0 && (preRegistrationOpen || parsedPreOpensMs > Date.now());
+  const preRegistrationOpensAt = keepPreSchedule ? rawPreOpensAt : '';
+  const preRegistrationOpensAtMs = keepPreSchedule ? parsedPreOpensMs : 0;
+
+  const safeStatus =
+    config.status === 'draft' ||
+    config.status === 'open' ||
+    config.status === 'evaluating' ||
+    config.status === 'finished'
+      ? config.status
+      : 'open';
+
+  const normalizedPartners = Array.isArray(config.partnerYoutubers)
+    ? config.partnerYoutubers
+        .slice(0, 16)
+        .filter((p) => p && typeof p.name === 'string' && p.name.trim().length > 0)
+        .map((p, idx) => ({
+          id:
+            safeStr(p.id || `partner_${idx + 1}`, 64)
+              .replace(/[^a-zA-Z0-9_-]/g, '')
+              .slice(0, 64) || `partner_${idx + 1}`,
+          name: p.name.trim().slice(0, 100),
+          channelUrl: cleanOptionalUrl(p.channelUrl),
+          avatarUrl: cleanOptionalUrl(p.avatarUrl),
+          role: safeStr(
+            p.role || (p.isOrganizer ? 'Organizador do Camp' : 'YouTuber Parceiro'),
+            80,
+          )
+            .trim()
+            .slice(0, 80),
+          isOrganizer: Boolean(p.isOrganizer),
+          highlightNote: safeStr(p.highlightNote, 120).trim().slice(0, 120),
+        }))
+    : undefined;
+
+  const rawGroups = Number(config.totalGroups);
+  const rawParticipants = Number(config.totalParticipants);
+
+  return {
+    title: safeStr(config.title, 80).trim().slice(0, 80) || 'CAMP JP',
+    organizer: safeStr(config.organizer, 80).trim().slice(0, 80) || 'JP Edits (@JPEdits00)',
+    edition: safeStr(config.edition, 80).trim().slice(0, 80) || 'Temporada Oficial',
     description:
-      config.description.trim().slice(0, 1000) ||
+      safeStr(config.description, 1000).trim().slice(0, 1000) ||
       'Campeonato oficial de edição de vídeos CAMP JP.',
-    status: config.status,
-    totalGroups: Number(config.totalGroups) || 8,
-    totalParticipants: Number(config.totalParticipants) || 32,
+    status: safeStatus,
+    totalGroups: Math.max(1, Math.min(32, Math.floor(Number.isFinite(rawGroups) ? rawGroups : 8) || 8)),
+    totalParticipants: Math.max(
+      0,
+      Math.min(256, Math.floor(Number.isFinite(rawParticipants) ? rawParticipants : 32)),
+    ),
     regulation: {
-      generalRules: config.regulation.generalRules.slice(0, 5000),
-      participationRules: config.regulation.participationRules.slice(0, 5000),
-      evaluationCriteria: config.regulation.evaluationCriteria.slice(0, 5000),
-      groupFormat: config.regulation.groupFormat.slice(0, 5000),
-      votingFormat: config.regulation.votingFormat.slice(0, 5000),
-      tiebreakers: config.regulation.tiebreakers.slice(0, 5000),
-      schedule: config.regulation.schedule.slice(0, 5000),
-      disqualificationRules: config.regulation.disqualificationRules.slice(0, 5000),
+      generalRules: safeStr(reg.generalRules, 5000),
+      participationRules: safeStr(reg.participationRules, 5000),
+      evaluationCriteria: safeStr(reg.evaluationCriteria, 5000),
+      groupFormat: safeStr(reg.groupFormat, 5000),
+      votingFormat: safeStr(reg.votingFormat, 5000),
+      tiebreakers: safeStr(reg.tiebreakers, 5000),
+      schedule: safeStr(reg.schedule, 5000),
+      disqualificationRules: safeStr(reg.disqualificationRules, 5000),
     },
-    stageHistory: config.stageHistory.slice(0, 20),
-    countdownEndsAt: (config.countdownEndsAt || '').trim().slice(0, 40),
-    countdownLabel: (config.countdownLabel || '').trim().slice(0, 80),
-    registrationOpen: config.registrationOpen !== false,
+    stageHistory: Array.isArray(config.stageHistory) ? config.stageHistory.slice(0, 20) : [],
+    countdownEndsAt: safeStr(config.countdownEndsAt, 40).trim().slice(0, 40),
+    countdownLabel: safeStr(config.countdownLabel, 80).trim().slice(0, 80),
+    registrationStatus,
+    registrationOpen: registrationStatus === 'open',
+    registrationOpensAt,
+    registrationOpensAtMs,
+    preRegistrationOpen,
+    preRegistrationLimit,
+    preRegistrationCount,
+    preRegistrationOpensAt,
+    preRegistrationOpensAtMs,
+    preRegistrationHidden: Boolean(config.preRegistrationHidden),
+    preRegistrationTitle:
+      safeStr(config.preRegistrationTitle || 'Pré-Inscrição · Edição de Ano Novo', 100)
+        .trim()
+        .slice(0, 100) || 'Pré-Inscrição · Edição de Ano Novo',
+    preRegistrationDescription: safeStr(
+      config.preRegistrationDescription ??
+        'Garanta sua vaga antecipada na Edição de Ano Novo do CAMP JP. Editores que ainda não competiram nesta edição recebem prioridade na lista!',
+      400,
+    )
+      .trim()
+      .slice(0, 400),
+    knockoutUnlocked: Boolean(config.knockoutUnlocked),
     ...(config.announcement
       ? {
           announcement: {
             enabled: Boolean(config.announcement.enabled),
-            badge: (config.announcement.badge || 'Novidade Oficial').trim().slice(0, 40),
-            title: (config.announcement.title || '').trim().slice(0, 120),
-            message: (config.announcement.message || '').trim().slice(0, 500),
-            ctaLabel: (config.announcement.ctaLabel || '').trim().slice(0, 40),
-            ctaRoute: (config.announcement.ctaRoute || '').trim().slice(0, 80),
-            updatedAtIso: (config.announcement.updatedAtIso || '').trim().slice(0, 40),
+            badge:
+              safeStr(config.announcement.badge || 'Novidade Oficial', 40)
+                .trim()
+                .slice(0, 40) || 'Novidade Oficial',
+            title: safeStr(config.announcement.title, 120).trim().slice(0, 120),
+            message: safeStr(config.announcement.message, 500).trim().slice(0, 500),
+            ctaLabel: safeStr(config.announcement.ctaLabel, 40).trim().slice(0, 40),
+            ctaRoute: safeStr(config.announcement.ctaRoute, 80).trim().slice(0, 80),
+            updatedAtIso: safeStr(config.announcement.updatedAtIso, 40).trim().slice(0, 40),
           },
         }
       : {}),
-    ...(Array.isArray(config.partnerYoutubers)
-      ? {
-          partnerYoutubers: config.partnerYoutubers
-            .slice(0, 16)
-            .filter((p) => p && typeof p.name === 'string' && p.name.trim().length > 0)
-            .map((p, idx) => ({
-              id: (p.id || `partner_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || `partner_${idx + 1}`,
-              name: p.name.trim().slice(0, 100),
-              channelUrl: cleanOptionalUrl(p.channelUrl),
-              avatarUrl: cleanOptionalUrl(p.avatarUrl),
-              role: (p.role || 'YouTuber Parceiro').trim().slice(0, 80),
-            })),
-        }
-      : {}),
+    ...(normalizedPartners ? { partnerYoutubers: normalizedPartners } : {}),
     showPartnersCorner: config.showPartnersCorner !== false,
     updatedAt: serverTimestamp(),
   };
+}
+
+export async function saveChampionshipConfig(config: ChampionshipConfig): Promise<void> {
+  const payload = buildChampionshipConfigPayload(config);
 
   try {
-    await setDoc(doc(db, 'championshipConfig', 'main'), payload);
+    await runWithAdminTokenRetry(() =>
+      setDoc(doc(db, 'championshipConfig', 'main'), payload),
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'championshipConfig/main');
   }
@@ -360,6 +478,76 @@ export async function applyGroupDrawAssignments(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'participants/*');
   }
+}
+
+export async function batchUpdateParticipantAvatars(
+  updates: Array<{
+    id: string;
+    avatarUrl: string;
+    channelName?: string;
+    channelUrl?: string;
+  }>,
+  existingParticipants: Participant[] = [],
+): Promise<number> {
+  const cleanUpdates = updates.filter((u) => u.id && cleanOptionalUrl(u.avatarUrl));
+  if (cleanUpdates.length === 0) return 0;
+
+  const existingById = new Map(existingParticipants.map((p) => [p.id, p]));
+  let applied = 0;
+
+  for (let i = 0; i < cleanUpdates.length; i += 8) {
+    const chunk = cleanUpdates.slice(i, i + 8);
+    await Promise.all(
+      chunk.map(async (u) => {
+        const cleanAvatar = cleanOptionalUrl(u.avatarUrl);
+        if (!cleanAvatar) return;
+        const current = existingById.get(u.id);
+        try {
+          if (current) {
+            const cleanName = (current.name || u.channelName || 'Editor').trim().slice(0, 100);
+            const fullPayload = {
+              name: cleanName,
+              channelName: (u.channelName?.trim() || current.channelName || cleanName).slice(0, 100),
+              channelUrl: cleanOptionalUrl(u.channelUrl || current.channelUrl),
+              groupId: (current.groupId || 'a').trim().slice(0, 32),
+              slotOrder: Math.max(1, Math.min(16, Number(current.slotOrder) || 1)),
+              avatarUrl: cleanAvatar,
+              bannerUrl: cleanOptionalUrl(current.bannerUrl),
+              youtubeUrl: cleanOptionalUrl(current.youtubeUrl),
+              thumbnailUrl: cleanOptionalUrl(current.thumbnailUrl),
+              editTitle:
+                (current.editTitle || '').trim().slice(0, 140) ||
+                `Edição — ${cleanName}`.slice(0, 140),
+              description: (current.description || '').trim().slice(0, 1200),
+              isDemo: Boolean(current.isDemo),
+              qualified: Boolean(current.qualified),
+              updatedAt: serverTimestamp(),
+            };
+            await setDoc(doc(db, 'participants', u.id), fullPayload);
+          } else {
+            const batch = writeBatch(db);
+            const patch: Record<string, unknown> = {
+              avatarUrl: cleanAvatar,
+              updatedAt: serverTimestamp(),
+            };
+            if (u.channelName?.trim()) {
+              patch.channelName = u.channelName.trim().slice(0, 100);
+            }
+            if (u.channelUrl && cleanOptionalUrl(u.channelUrl)) {
+              patch.channelUrl = cleanOptionalUrl(u.channelUrl);
+            }
+            batch.update(doc(db, 'participants', u.id), patch);
+            await batch.commit();
+          }
+          applied += 1;
+        } catch (err) {
+          console.warn(`Falha pontual ao atualizar avatar de ${u.id}:`, err);
+        }
+      }),
+    );
+  }
+
+  return applied;
 }
 
 export async function fetchAllVotesForAdmin(): Promise<VoteRecord[]> {
@@ -612,6 +800,13 @@ export async function bulkUpdateGroupsVotingStatus(
         votingClosesAt: nextClosesAt.slice(0, 40),
         votingOpensAtMs: parseIsoMs(nextOpensAt),
         votingClosesAtMs: parseIsoMs(nextClosesAt),
+        resultsPublished: false,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (votingStatus === 'scheduled') {
+      batch.update(doc(db, 'groups', g.id), {
+        votingStatus: 'scheduled',
+        resultsPublished: false,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -643,6 +838,7 @@ export async function bulkUpdateAllGroupsSchedule(
   const cleanClosesAt = (schedule.votingClosesAt || '').slice(0, 40);
   const opensAtMs = parseIsoMs(cleanOpensAt);
   const closesAtMs = parseIsoMs(cleanClosesAt);
+  const clearPublished = schedule.votingStatus === 'open' || schedule.votingStatus === 'scheduled';
   for (const g of groups) {
     batch.update(doc(db, 'groups', g.id), {
       votingStatus: schedule.votingStatus,
@@ -651,6 +847,7 @@ export async function bulkUpdateAllGroupsSchedule(
       votingOpensAtMs: opensAtMs,
       votingClosesAtMs: closesAtMs,
       allowVoteChange: Boolean(schedule.allowVoteChange),
+      ...(clearPublished ? { resultsPublished: false } : {}),
       updatedAt: serverTimestamp(),
     });
   }
@@ -658,6 +855,36 @@ export async function bulkUpdateAllGroupsSchedule(
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'groups/*');
+  }
+}
+
+export async function unpublishAllGroupResults(
+  groups: Group[],
+  participants: Participant[],
+): Promise<void> {
+  if (groups.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const g of groups) {
+      if (g.resultsPublished) {
+        batch.update(doc(db, 'groups', g.id), {
+          resultsPublished: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.delete(doc(db, 'publishedResults', g.id));
+    }
+    for (const p of participants) {
+      if (p.qualified) {
+        batch.update(doc(db, 'participants', p.id), {
+          qualified: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'publishedResults/*');
   }
 }
 
@@ -1119,18 +1346,20 @@ export async function initializeChampionshipInFirestore(includeDemoParticipants:
   const groups = buildInitialGroups();
   const matchups = buildInitialMatchups();
   const participants = includeDemoParticipants ? buildDemoParticipants() : [];
-  const { id: _unusedId, ...configFields } = DEFAULT_CHAMPIONSHIP_CONFIG;
-  void _unusedId;
+  const configPayload = buildChampionshipConfigPayload(DEFAULT_CHAMPIONSHIP_CONFIG);
 
   try {
-    const batch1 = writeBatch(db);
-    batch1.set(doc(db, 'championshipConfig', 'main'), {
-      ...configFields,
-      updatedAt: serverTimestamp(),
-    });
+    await runWithAdminTokenRetry(() =>
+      setDoc(doc(db, 'championshipConfig', 'main'), configPayload),
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'championshipConfig/main');
+  }
 
+  try {
+    const groupsBatch = writeBatch(db);
     for (const g of groups) {
-      batch1.set(doc(db, 'groups', g.id), {
+      groupsBatch.set(doc(db, 'groups', g.id), {
         letter: g.letter,
         name: g.name,
         order: g.order,
@@ -1145,9 +1374,15 @@ export async function initializeChampionshipInFirestore(includeDemoParticipants:
         updatedAt: serverTimestamp(),
       });
     }
+    await runWithAdminTokenRetry(() => groupsBatch.commit());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'groups/*');
+  }
 
+  try {
+    const matchupsBatch = writeBatch(db);
     for (const m of matchups) {
-      batch1.set(doc(db, 'matchups', m.id), {
+      matchupsBatch.set(doc(db, 'matchups', m.id), {
         stage: m.stage,
         matchOrder: m.matchOrder,
         label: m.label,
@@ -1164,12 +1399,16 @@ export async function initializeChampionshipInFirestore(includeDemoParticipants:
         updatedAt: serverTimestamp(),
       });
     }
-    await batch1.commit();
+    await runWithAdminTokenRetry(() => matchupsBatch.commit());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'matchups/*');
+  }
 
-    if (participants.length > 0) {
-      const batch2 = writeBatch(db);
+  if (participants.length > 0) {
+    try {
+      const participantsBatch = writeBatch(db);
       for (const p of participants) {
-        batch2.set(doc(db, 'participants', p.id), {
+        participantsBatch.set(doc(db, 'participants', p.id), {
           name: p.name,
           channelName: p.channelName || '',
           channelUrl: p.channelUrl || '',
@@ -1186,10 +1425,10 @@ export async function initializeChampionshipInFirestore(includeDemoParticipants:
           updatedAt: serverTimestamp(),
         });
       }
-      await batch2.commit();
+      await runWithAdminTokenRetry(() => participantsBatch.commit());
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'participants/*');
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'championshipConfig/main');
   }
 }
 

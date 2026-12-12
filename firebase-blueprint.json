@@ -2,7 +2,7 @@
   "entities": {
     "ChampionshipConfig": {
       "title": "ChampionshipConfig",
-      "description": "Global configuration, status, stage history, and editable regulation for CAMP JP.",
+      "description": "Global configuration, status, stage history, pre-registration toggle, and editable regulation for CAMP JP.",
       "type": "object",
       "properties": {
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
@@ -17,9 +17,21 @@
         "countdownEndsAt": { "type": "string", "maxLength": 40 },
         "countdownLabel": { "type": "string", "maxLength": 80 },
         "registrationOpen": { "type": "boolean" },
+        "registrationStatus": { "type": "string", "enum": ["open", "paused", "finished"] },
+        "registrationOpensAt": { "type": "string", "maxLength": 40 },
+        "registrationOpensAtMs": { "type": "number" },
+        "preRegistrationOpen": { "type": "boolean" },
+        "preRegistrationLimit": { "type": "number" },
+        "preRegistrationCount": { "type": "number" },
+        "preRegistrationOpensAt": { "type": "string", "maxLength": 40 },
+        "preRegistrationOpensAtMs": { "type": "number" },
+        "preRegistrationHidden": { "type": "boolean" },
+        "preRegistrationTitle": { "type": "string", "maxLength": 100 },
+        "preRegistrationDescription": { "type": "string", "maxLength": 400 },
+        "knockoutUnlocked": { "type": "boolean" },
         "announcement": { "type": "object", "description": "Optional featured broadcast announcement banner managed by admins." },
         "partnerYoutubers": { "type": "array", "description": "Optional bounded list (max 16) of partner YouTubers supporting the championship." },
-        "showPartnersCorner": { "type": "boolean", "description": "Whether to display the floating partner YouTubers corner widget on desktop." },
+        "showPartnersCorner": { "type": "boolean", "description": "Whether to display the partner YouTubers showcase strip across public pages." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -107,6 +119,7 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
         "channelUrl": { "type": "string", "minLength": 5, "maxLength": 500 },
         "channelHandle": { "type": "string", "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
         "contactInfo": { "type": "string", "maxLength": 120 },
         "notes": { "type": "string", "maxLength": 400 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
@@ -127,6 +140,63 @@
         "assignedParticipantId",
         "reviewedBy",
         "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PreRegistration": {
+      "title": "PreRegistration",
+      "description": "New Year edition pre-registration entry prioritizing editors who did not participate in the current edition.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "channelUrl": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "channelHandle": { "type": "string", "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "firstTimePriority": { "type": "boolean" },
+        "editionTag": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "enum": ["waiting", "prioritized", "confirmed", "invited", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "channelUrl",
+        "channelHandle",
+        "avatarUrl",
+        "notes",
+        "firstTimePriority",
+        "editionTag",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChannelRegistry": {
+      "title": "ChannelRegistry",
+      "description": "Persistent history of YouTube channels registered or approved across championship editions for priority tracking.",
+      "type": "object",
+      "properties": {
+        "channelKey": { "type": "string", "minLength": 3, "maxLength": 96 },
+        "channelUrl": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "channelHandle": { "type": "string", "maxLength": 100 },
+        "editorName": { "type": "string", "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "editions": { "type": "array" },
+        "hasCompeted": { "type": "boolean" },
+        "registeredCount": { "type": "number" },
+        "firstRegisteredAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "channelKey",
+        "channelUrl",
+        "channelHandle",
+        "editorName",
+        "editions",
+        "hasCompeted",
+        "registeredCount",
+        "firstRegisteredAt",
         "updatedAt"
       ]
     },
@@ -219,7 +289,7 @@
   "firestore": {
     "/championshipConfig/{configId}": {
       "schema": { "$ref": "#/entities/ChampionshipConfig" },
-      "description": "Public championship configuration and editable regulation (writable by admins only)."
+      "description": "Public championship configuration and editable regulation writable only by admins."
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "#/entities/Group" },
@@ -236,6 +306,14 @@
     "/registrations/{regId}": {
       "schema": { "$ref": "#/entities/Registration" },
       "description": "Public competitor registration queue readable and reviewable only by admins."
+    },
+    "/preRegistrations/{preRegId}": {
+      "schema": { "$ref": "#/entities/PreRegistration" },
+      "description": "New Year edition pre-registration queue prioritizing editors who have not yet participated, readable and managed only by admins."
+    },
+    "/channelRegistry/{channelKey}": {
+      "schema": { "$ref": "#/entities/ChannelRegistry" },
+      "description": "Normalized persistent YouTube channel registry tracking past editions and priority eligibility."
     },
     "/votes/{voteId}": {
       "schema": { "$ref": "#/entities/Vote" },

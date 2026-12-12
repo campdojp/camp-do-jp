@@ -1,0 +1,1044 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  Crown,
+  Edit2,
+  ExternalLink,
+  EyeOff,
+  Megaphone,
+  RefreshCw,
+  Trash2,
+  Youtube,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from '../../context/RouterContext';
+import {
+  ensureChampionshipInitialized,
+  saveChampionshipConfig,
+} from '../../services/championshipService';
+import { lookupYouTubeMetadata } from '../../services/youtubeLookupService';
+import type { ChampionshipConfig, PartnerYouTuber } from '../../types/championship';
+import { AnnouncementBanner } from '../AnnouncementBanner';
+import { ParticipantAvatar } from '../ParticipantAvatar';
+import { type AdminActionRunner, type AdminTab, looksLikeYouTubeInput } from './adminUtils';
+
+interface AdminPartnersTabProps {
+  configDraft: ChampionshipConfig;
+  setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
+  isPreviewDemo: boolean;
+  busyAction: string | null;
+  runAction: AdminActionRunner;
+  onSyncAllAvatars: (scope?: 'all' | 'partners') => Promise<void>;
+}
+
+export function AdminPartnersTab({
+  configDraft,
+  setConfigDraft,
+  isPreviewDemo,
+  busyAction,
+  runAction,
+  onSyncAllAvatars,
+}: AdminPartnersTabProps) {
+  const { navigate } = useRouter();
+  const partners = configDraft.partnerYoutubers || [];
+
+  const [editingPartnerId, setEditingPartnerId] = useState<string | null>(null);
+  const [partnerChannelInput, setPartnerChannelInput] = useState('');
+  const [partnerNameInput, setPartnerNameInput] = useState('');
+  const [partnerAvatarInput, setPartnerAvatarInput] = useState('');
+  const [partnerRoleInput, setPartnerRoleInput] = useState('Parceiro Oficial');
+  const [partnerIsOrganizerInput, setPartnerIsOrganizerInput] = useState(false);
+  const [partnerHighlightNoteInput, setPartnerHighlightNoteInput] = useState('');
+  const [partnerLookupBusy, setPartnerLookupBusy] = useState(false);
+  const [partnerLookupError, setPartnerLookupError] = useState<string | null>(null);
+  const partnerLastLookedUpRef = useRef<string>('');
+
+  useEffect(() => {
+    const raw = partnerChannelInput.trim();
+    if (!looksLikeYouTubeInput(raw)) return;
+    if (raw === partnerLastLookedUpRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setPartnerLookupBusy(true);
+        setPartnerLookupError(null);
+        try {
+          const normalized = raw.startsWith('@') ? `https://www.youtube.com/${raw}` : raw;
+          const res = await lookupYouTubeMetadata({ channelUrl: normalized });
+          partnerLastLookedUpRef.current = res.channelUrl || raw;
+          if (res.channelName) {
+            setPartnerNameInput((prev) => prev.trim() || res.channelName || '');
+          }
+          if (res.avatarUrl) {
+            setPartnerAvatarInput((prev) => prev.trim() || res.avatarUrl || '');
+          }
+          if (res.channelUrl) {
+            setPartnerChannelInput(res.channelUrl);
+          }
+        } catch {
+          // Silent auto-lookup; admin can click "Puxar Foto e Nome" manually
+        } finally {
+          setPartnerLookupBusy(false);
+        }
+      })();
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [partnerChannelInput]);
+
+  const resolvePartnerChannelInput = async (rawInput: string, overwriteExisting = false) => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return null;
+    setPartnerLookupBusy(true);
+    setPartnerLookupError(null);
+    try {
+      const normalizedInput = trimmed.startsWith('@')
+        ? `https://www.youtube.com/${trimmed}`
+        : trimmed;
+      const res = await lookupYouTubeMetadata({ channelUrl: normalizedInput });
+      if (res.channelName && (overwriteExisting || !partnerNameInput.trim())) {
+        setPartnerNameInput(res.channelName);
+      }
+      if (res.avatarUrl && (overwriteExisting || !partnerAvatarInput.trim())) {
+        setPartnerAvatarInput(res.avatarUrl);
+      }
+      if (res.channelUrl) {
+        setPartnerChannelInput(res.channelUrl);
+        partnerLastLookedUpRef.current = res.channelUrl;
+      }
+      return res;
+    } catch (err) {
+      setPartnerLookupError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível reconhecer o canal automaticamente.',
+      );
+      return null;
+    } finally {
+      setPartnerLookupBusy(false);
+    }
+  };
+
+  const resetPartnerForm = () => {
+    setEditingPartnerId(null);
+    setPartnerChannelInput('');
+    setPartnerNameInput('');
+    setPartnerAvatarInput('');
+    setPartnerRoleInput('Parceiro Oficial');
+    setPartnerIsOrganizerInput(false);
+    setPartnerHighlightNoteInput('');
+    setPartnerLookupError(null);
+    partnerLastLookedUpRef.current = '';
+  };
+
+  const startEditPartner = (p: PartnerYouTuber) => {
+    setEditingPartnerId(p.id);
+    setPartnerChannelInput(p.channelUrl || '');
+    setPartnerNameInput(p.name || '');
+    setPartnerAvatarInput(p.avatarUrl || '');
+    setPartnerRoleInput(p.role || 'Parceiro Oficial');
+    setPartnerIsOrganizerInput(Boolean(p.isOrganizer));
+    setPartnerHighlightNoteInput(p.highlightNote || '');
+    setPartnerLookupError(null);
+    partnerLastLookedUpRef.current = p.channelUrl || '';
+  };
+
+  const handleFillOrganizerSpotlight = async () => {
+    const orgUrl = 'https://www.youtube.com/@JPEdits00';
+    setPartnerChannelInput(orgUrl);
+    setPartnerRoleInput('Organizador do Camp');
+    setPartnerIsOrganizerInput(true);
+    if (!partnerHighlightNoteInput.trim()) {
+      setPartnerHighlightNoteInput('Criador e apresentador oficial do campeonato');
+    }
+    const res = await resolvePartnerChannelInput(orgUrl, true);
+    if (res && !res.channelName) {
+      setPartnerNameInput('JP Edits');
+    }
+  };
+
+  const handleSavePartner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!partnerChannelInput.trim() && !partnerNameInput.trim()) return;
+
+    let finalUrl = partnerChannelInput.trim();
+    if (finalUrl.startsWith('@')) {
+      finalUrl = `https://www.youtube.com/${finalUrl}`;
+    }
+    let finalName = partnerNameInput.trim();
+    let finalAvatar = partnerAvatarInput.trim();
+
+    if (finalUrl && (!finalName || !finalAvatar)) {
+      const looked = await resolvePartnerChannelInput(finalUrl, false);
+      if (looked) {
+        finalName = finalName || looked.channelName || '';
+        finalAvatar = finalAvatar || looked.avatarUrl || '';
+        finalUrl = looked.channelUrl || finalUrl;
+      }
+    }
+
+    const fallbackHandle = partnerChannelInput.trim().replace(/^@/, '');
+    const resolvedName = finalName || fallbackHandle || 'YouTuber Parceiro';
+
+    const partnerPayload: PartnerYouTuber = {
+      id: editingPartnerId || `partner_${Date.now()}`,
+      name: resolvedName,
+      channelUrl: finalUrl,
+      avatarUrl: finalAvatar,
+      role:
+        partnerRoleInput.trim() ||
+        (partnerIsOrganizerInput ? 'Organizador do Camp' : 'Parceiro Oficial'),
+      isOrganizer: partnerIsOrganizerInput,
+      highlightNote: partnerHighlightNoteInput.trim().slice(0, 120),
+    };
+
+    const isEditing = Boolean(editingPartnerId);
+    const nextList = isEditing
+      ? partners.map((item) => (item.id === editingPartnerId ? partnerPayload : item))
+      : [...partners, partnerPayload].slice(0, 16);
+
+    const nextConfig: ChampionshipConfig = {
+      ...configDraft,
+      partnerYoutubers: nextList,
+    };
+    setConfigDraft(nextConfig);
+
+    await runAction(
+      isEditing ? `edit-partner-${partnerPayload.id}` : 'add-partner-youtuber',
+      async () => {
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(false);
+        }
+        await saveChampionshipConfig(nextConfig);
+      },
+      isEditing
+        ? `Parceiro "${partnerPayload.name}" atualizado com sucesso!`
+        : `YouTuber parceiro "${partnerPayload.name}" adicionado na página inicial e na faixa de parceiros!`,
+    );
+
+    resetPartnerForm();
+  };
+
+  const handleMovePartner = async (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= partners.length) return;
+    const nextList = [...partners];
+    const [moved] = nextList.splice(index, 1);
+    nextList.splice(target, 0, moved);
+    const nextConfig: ChampionshipConfig = {
+      ...configDraft,
+      partnerYoutubers: nextList,
+    };
+    setConfigDraft(nextConfig);
+    await runAction(
+      'reorder-partners',
+      async () => {
+        if (isPreviewDemo) await ensureChampionshipInitialized(false);
+        await saveChampionshipConfig(nextConfig);
+      },
+      'Ordem dos YouTubers Parceiros atualizada.',
+    );
+  };
+
+  const handleRemovePartner = async (partnerId: string, partnerName: string) => {
+    const nextList = partners.filter((p) => p.id !== partnerId);
+    const nextConfig: ChampionshipConfig = {
+      ...configDraft,
+      partnerYoutubers: nextList,
+    };
+    setConfigDraft(nextConfig);
+    if (editingPartnerId === partnerId) resetPartnerForm();
+    await runAction(
+      `del-partner-${partnerId}`,
+      async () => {
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(false);
+        }
+        await saveChampionshipConfig(nextConfig);
+      },
+      `Parceiro "${partnerName}" removido da vitrine.`,
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="studio-panel p-6 rounded-sm space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+              <Youtube className="w-4 h-4" />
+              <span>Organizador em Destaque & Parceiros · Até 16 canais</span>
+            </div>
+            <h2 className="font-display text-xl font-bold text-white">
+              YouTubers Parceiros & Organizador
+            </h2>
+            <p className="text-xs text-zinc-400 max-w-2xl">
+              Destaque seu canal como Organizador (em card especial acima dos demais) e adicione os
+              canais parceiros com rosto automático pelo YouTube, sem tampar conteúdo da tela.
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:items-end gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              {partners.some((partner) => Boolean(partner.channelUrl?.trim())) && (
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void onSyncAllAvatars('partners')}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm whitespace-nowrap disabled:opacity-45"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 text-amber-400 ${busyAction === 'sync-avatars-partners' ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {busyAction === 'sync-avatars-partners'
+                      ? 'Atualizando fotos...'
+                      : 'Atualizar Fotos dos Parceiros'}
+                  </span>
+                </button>
+              )}
+              <span className="font-mono-tabular text-zinc-400">{partners.length}/16 parceiros</span>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 underline underline-offset-4"
+              >
+                <span>Ver na Página Inicial</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={Boolean(busyAction)}
+                checked={configDraft.showPartnersCorner !== false}
+                onChange={(e) => {
+                  const nextConfig: ChampionshipConfig = {
+                    ...configDraft,
+                    showPartnersCorner: e.target.checked,
+                  };
+                  setConfigDraft(nextConfig);
+                  void runAction(
+                    'toggle-partners-corner',
+                    async () => {
+                      if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                      await saveChampionshipConfig(nextConfig);
+                    },
+                    e.target.checked
+                      ? 'Faixa de parceiros ativada no rodapé das páginas.'
+                      : 'Faixa de parceiros no rodapé ocultada (vitrine da Home mantida).',
+                  );
+                }}
+                className="accent-amber-400 w-3.5 h-3.5"
+              />
+              <span>Exibir faixa de parceiros nas páginas</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Add / Edit Partner Form */}
+        <form
+          onSubmit={(e) => void handleSavePartner(e)}
+          className={`border rounded-sm p-5 space-y-5 ${
+            editingPartnerId ? 'border-amber-500/50 bg-[#121216]' : 'border-zinc-800/80 bg-[#08080a]'
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/70 pb-4">
+            <div className="flex items-center gap-4 min-w-0">
+              <ParticipantAvatar
+                name={partnerNameInput || partnerChannelInput || 'Parceiro'}
+                channelName={partnerNameInput || partnerChannelInput || 'Parceiro'}
+                avatarUrl={partnerAvatarInput}
+                channelUrl={partnerChannelInput}
+                sizeClass="w-16 h-16"
+              />
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-mono-tabular text-amber-400 uppercase">
+                  {editingPartnerId
+                    ? 'Editando Parceiro'
+                    : partnerRoleInput.trim() || 'Novo Parceiro'}
+                </p>
+                <p className="font-display text-base font-bold text-white truncate">
+                  {partnerNameInput.trim() || 'Prévia do Rosto / Nome do Parceiro'}
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  {partnerAvatarInput.trim()
+                    ? 'Foto/rosto configurada ✓'
+                    : 'Cole o @ do canal ou uma URL da foto abaixo'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={partnerLookupBusy}
+                onClick={() => void handleFillOrganizerSpotlight()}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 border border-amber-400/50 rounded-sm transition-colors"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Destacar Meu Canal (@JPEdits00)</span>
+              </button>
+              {editingPartnerId && (
+                <button
+                  type="button"
+                  onClick={resetPartnerForm}
+                  className="min-h-[40px] px-3 py-1.5 text-xs text-zinc-300 hover:text-white border border-zinc-700 rounded-sm"
+                >
+                  Cancelar Edição
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label className="block text-zinc-400 mb-1.5">Link ou @ do canal do YouTube</label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={partnerChannelInput}
+                  onChange={(e) => setPartnerChannelInput(e.target.value)}
+                  placeholder="Ex: https://www.youtube.com/@NomeDoCanal ou @Canal"
+                  className="flex-1 min-w-0 px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                />
+                <button
+                  type="button"
+                  disabled={partnerLookupBusy || !partnerChannelInput.trim()}
+                  onClick={() => void resolvePartnerChannelInput(partnerChannelInput, true)}
+                  className="px-3.5 py-2.5 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#16161c] text-zinc-100 rounded-sm disabled:opacity-45 shrink-0 whitespace-nowrap"
+                >
+                  {partnerLookupBusy ? 'Buscando...' : 'Puxar Foto e Nome'}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-zinc-400 mb-1.5">
+                URL da Foto / Rosto (Cara do Parceiro)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={partnerAvatarInput}
+                  onChange={(e) => setPartnerAvatarInput(e.target.value)}
+                  placeholder="Puxada do YouTube ou cole a URL da foto aqui"
+                  className="flex-1 min-w-0 px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                />
+                {partnerAvatarInput && (
+                  <button
+                    type="button"
+                    onClick={() => setPartnerAvatarInput('')}
+                    className="px-3 py-2.5 text-xs text-zinc-400 hover:text-white border border-zinc-800 rounded-sm shrink-0"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-zinc-400 mb-1.5">Nome do Parceiro *</label>
+              <input
+                type="text"
+                maxLength={100}
+                value={partnerNameInput}
+                onChange={(e) => setPartnerNameInput(e.target.value)}
+                placeholder="Ex: JP Edits"
+                className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-zinc-400 mb-1.5">Cargo / Etiqueta</label>
+              <input
+                type="text"
+                maxLength={80}
+                value={partnerRoleInput}
+                onChange={(e) => setPartnerRoleInput(e.target.value)}
+                placeholder="Parceiro Oficial"
+                className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+              />
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {['Organizador do Camp', 'Parceiro Oficial', 'Divulgação', 'Streamer', 'Apoio'].map(
+                  (preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setPartnerRoleInput(preset);
+                        if (preset === 'Organizador do Camp') {
+                          setPartnerIsOrganizerInput(true);
+                        }
+                      }}
+                      className={`px-2 py-1 text-[11px] rounded-sm border transition-colors ${
+                        partnerRoleInput === preset
+                          ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                          : 'border-zinc-800 bg-[#121216] text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ),
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Organizer Highlight Controls */}
+          <div className="border border-zinc-800/80 bg-[#0b0b0e] p-4 rounded-sm grid grid-cols-1 md:grid-cols-2 gap-4 items-center text-xs">
+            <label className="inline-flex items-start gap-2.5 cursor-pointer text-zinc-200">
+              <input
+                type="checkbox"
+                checked={partnerIsOrganizerInput}
+                onChange={(e) => setPartnerIsOrganizerInput(e.target.checked)}
+                className="accent-amber-400 w-4 h-4 mt-0.5 shrink-0"
+              />
+              <span>
+                <span className="font-semibold text-amber-300 block">
+                  Destacar como Organizador do Camp
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  Exibe seu canal em um cartão especial em destaque acima dos demais parceiros na
+                  Home e no rodapé.
+                </span>
+              </span>
+            </label>
+
+            <div>
+              <label className="block text-zinc-400 mb-1">
+                Frase de destaque do organizador (opcional)
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={partnerHighlightNoteInput}
+                onChange={(e) => setPartnerHighlightNoteInput(e.target.value)}
+                placeholder="Ex: Criador e apresentador oficial do campeonato"
+                className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+              />
+            </div>
+          </div>
+
+          {partnerLookupError && <p className="text-xs text-amber-300">{partnerLookupError}</p>}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button
+              type="submit"
+              disabled={
+                Boolean(busyAction) ||
+                partnerLookupBusy ||
+                (!editingPartnerId && partners.length >= 16) ||
+                (!partnerChannelInput.trim() && !partnerNameInput.trim())
+              }
+              className="min-h-[42px] px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap transition-colors"
+            >
+              {editingPartnerId ? 'Salvar Alterações do Parceiro' : 'Adicionar Parceiro'}
+            </button>
+          </div>
+        </form>
+
+        {/* Saved Partners Cards */}
+        {partners.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+            {partners.map((p, idx) => (
+              <div
+                key={p.id}
+                className={`flex items-center justify-between gap-3 p-4 border rounded-sm text-xs transition-colors ${
+                  editingPartnerId === p.id
+                    ? 'border-amber-400/60 bg-[#141418]'
+                    : p.isOrganizer
+                      ? 'border-amber-400/45 bg-[#12110e]'
+                      : 'border-zinc-800/80 bg-[#121216]'
+                }`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <ParticipantAvatar
+                    name={p.name}
+                    channelName={p.name}
+                    avatarUrl={p.avatarUrl}
+                    channelUrl={p.channelUrl}
+                    sizeClass="w-14 h-14"
+                  />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-[10px] font-mono-tabular text-amber-400 uppercase truncate flex items-center gap-1">
+                      {p.isOrganizer && <Crown className="w-3 h-3 text-amber-300 shrink-0" />}
+                      <span>
+                        {p.isOrganizer ? 'ORGANIZADOR EM DESTAQUE' : `#${idx + 1}`} ·{' '}
+                        {p.role || 'Parceiro Oficial'}
+                      </span>
+                    </p>
+                    <p className="font-display text-sm font-semibold text-white truncate">{p.name}</p>
+                    {p.highlightNote && (
+                      <p className="text-[11px] text-amber-200/80 truncate">{p.highlightNote}</p>
+                    )}
+                    {p.channelUrl ? (
+                      <a
+                        href={p.channelUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white underline underline-offset-2 truncate max-w-[200px]"
+                      >
+                        <span className="truncate">{p.channelUrl}</span>
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <p className="text-[11px] text-zinc-500">Sem link de canal</p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction) || idx === 0}
+                    onClick={() => void handleMovePartner(idx, -1)}
+                    aria-label={`Subir ${p.name}`}
+                    title="Subir na lista"
+                    className="p-2 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm disabled:opacity-30"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction) || idx === partners.length - 1}
+                    onClick={() => void handleMovePartner(idx, 1)}
+                    aria-label={`Descer ${p.name}`}
+                    title="Descer na lista"
+                    className="p-2 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm disabled:opacity-30"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => startEditPartner(p)}
+                    aria-label={`Editar parceiro ${p.name}`}
+                    title="Editar nome, foto ou canal"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 text-zinc-200 hover:text-white border border-zinc-700 hover:border-zinc-500 rounded-sm"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>Editar</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void handleRemovePartner(p.id, p.name)}
+                    aria-label={`Remover parceiro ${p.name}`}
+                    className="p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="border border-dashed border-zinc-800 bg-[#08080a] p-8 rounded-sm text-center text-xs text-zinc-500">
+            Nenhum YouTuber parceiro adicionado ainda. Preencha acima para divulgar seu canal em
+            destaque e os parceiros na Página Inicial e no rodapé do site.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface AdminAnnouncementsTabProps {
+  configDraft: ChampionshipConfig;
+  setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
+  isPreviewDemo: boolean;
+  busyAction: string | null;
+  runAction: AdminActionRunner;
+  onNavigateTab: (tab: AdminTab) => void;
+}
+
+export function AdminAnnouncementsTab({
+  configDraft,
+  setConfigDraft,
+  isPreviewDemo,
+  busyAction,
+  runAction,
+  onNavigateTab,
+}: AdminAnnouncementsTabProps) {
+  const [confirmDeleteAnnouncement, setConfirmDeleteAnnouncement] = useState(false);
+
+  const ann = configDraft.announcement || {
+    enabled: false,
+    badge: 'Novidade Oficial',
+    title: '',
+    message: '',
+    ctaLabel: '',
+    ctaRoute: '/grupos',
+    updatedAtIso: '',
+  };
+
+  const updateAnn = (patch: Partial<typeof ann>) => {
+    setConfigDraft((prev) => ({
+      ...prev,
+      announcement: {
+        enabled: prev.announcement?.enabled ?? false,
+        badge: prev.announcement?.badge ?? 'Novidade Oficial',
+        title: prev.announcement?.title ?? '',
+        message: prev.announcement?.message ?? '',
+        ctaLabel: prev.announcement?.ctaLabel ?? '',
+        ctaRoute: prev.announcement?.ctaRoute ?? '/grupos',
+        updatedAtIso: prev.announcement?.updatedAtIso ?? '',
+        ...patch,
+      },
+    }));
+  };
+
+  const applyPreset = (preset: {
+    badge: string;
+    title: string;
+    message: string;
+    ctaLabel: string;
+    ctaRoute: string;
+  }) => {
+    updateAnn({
+      ...preset,
+      enabled: true,
+    });
+  };
+
+  const saveAnnouncement = async (forceEnabled?: boolean) => {
+    const nextAnn = {
+      ...ann,
+      enabled: typeof forceEnabled === 'boolean' ? forceEnabled : ann.enabled,
+      updatedAtIso: new Date().toISOString(),
+    };
+    const nextConfig: ChampionshipConfig = {
+      ...configDraft,
+      announcement: nextAnn,
+    };
+    setConfigDraft(nextConfig);
+    await runAction(
+      'save-announcement',
+      async () => {
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(false);
+        }
+        await saveChampionshipConfig(nextConfig);
+      },
+      nextAnn.enabled
+        ? 'Anúncio publicado em destaque no topo do site! Nenhuma inscrição ou participante foi alterado.'
+        : 'Anúncio ocultado do site público.',
+    );
+  };
+
+  const deleteAnnouncement = async () => {
+    const emptyAnn = {
+      enabled: false,
+      badge: 'Novidade Oficial',
+      title: '',
+      message: '',
+      ctaLabel: '',
+      ctaRoute: '/grupos',
+      updatedAtIso: '',
+    };
+    const nextConfig: ChampionshipConfig = {
+      ...configDraft,
+      announcement: emptyAnn,
+    };
+    setConfigDraft(nextConfig);
+    setConfirmDeleteAnnouncement(false);
+    await runAction(
+      'delete-announcement',
+      async () => {
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(false);
+        }
+        await saveChampionshipConfig(nextConfig);
+      },
+      'Anúncio excluído e removido do site público.',
+    );
+  };
+
+  const hasAnnouncementContent = Boolean(
+    ann.enabled || ann.title.trim() || ann.message.trim() || ann.ctaLabel.trim(),
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="studio-panel p-6 rounded-sm space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+              <Megaphone className="w-4 h-4" />
+              <span>Comunicados em Destaque no Topo do Site</span>
+            </div>
+            <h2 className="font-display text-xl font-bold text-white">Central de Anúncios</h2>
+            <p className="text-xs text-zinc-400 max-w-2xl">
+              Publique, oculte ou exclua avisos em destaque para todos os visitantes (ex: sorteio
+              dos grupos, abertura de votação ou novidades). Totalmente seguro: não altera inscrições
+              nem participantes.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {ann.enabled && (
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => void saveAnnouncement(false)}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-700 hover:border-zinc-500 rounded-sm disabled:opacity-45"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>Ocultar do Site</span>
+              </button>
+            )}
+            {hasAnnouncementContent &&
+              (confirmDeleteAnnouncement ? (
+                <div className="inline-flex items-center gap-1.5 border border-red-800/70 bg-red-950/30 px-2.5 py-1.5 rounded-sm text-xs">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void deleteAnnouncement()}
+                    className="px-2.5 py-1 font-semibold bg-red-500 hover:bg-red-400 text-white rounded-sm"
+                  >
+                    Confirmar Exclusão
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteAnnouncement(false)}
+                    className="px-2 py-1 text-zinc-300 hover:text-white"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => setConfirmDeleteAnnouncement(true)}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm disabled:opacity-45"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Excluir Anúncio</span>
+                </button>
+              ))}
+            <button
+              type="button"
+              disabled={Boolean(busyAction) || (!ann.title.trim() && !ann.message.trim())}
+              onClick={() => void saveAnnouncement(true)}
+              className="min-h-[40px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm transition-colors"
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span>
+                {busyAction === 'save-announcement'
+                  ? 'Publicando...'
+                  : 'Publicar Anúncio em Destaque'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Quick 1-click announcement templates */}
+        <div className="space-y-2 text-xs">
+          <p className="text-zinc-400">Modelos rápidos (clique para preencher):</p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                applyPreset({
+                  badge: 'Sorteio dos Grupos',
+                  title: 'Sorteio oficial dos grupos realizado!',
+                  message:
+                    'As chaves A–H foram definidas! Confira em qual grupo cada editor caiu e prepare-se para a votação.',
+                  ctaLabel: 'Ver Grupos Sorteados',
+                  ctaRoute: '/grupos',
+                })
+              }
+              className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+            >
+              Sorteio dos Grupos Realizado
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyPreset({
+                  badge: 'Aviso ao Vivo',
+                  title: 'Sorteio dos grupos hoje!',
+                  message:
+                    'Em breve vamos realizar o sorteio oficial das chaves A–H. Garanta sua inscrição antes do encerramento.',
+                  ctaLabel: 'Ir para Inscrição',
+                  ctaRoute: '/inscricao',
+                })
+              }
+              className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+            >
+              Aviso de Sorteio em Breve
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyPreset({
+                  badge: 'Votação Aberta',
+                  title: 'Votação oficial liberada em todos os grupos!',
+                  message:
+                    'Assista às edições e registre seu voto em cada grupo aberto (1 voto por dispositivo).',
+                  ctaLabel: 'Votar Agora',
+                  ctaRoute: '/grupos',
+                })
+              }
+              className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+            >
+              Votação Aberta
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyPreset({
+                  badge: 'Mata-Mata',
+                  title: 'Chaveamento das Oitavas atualizado!',
+                  message:
+                    'Os classificados da Fase de Grupos já estão no mata-mata (1º × 2º). Confira os duelos e vote!',
+                  ctaLabel: 'Abrir Chaveamento',
+                  ctaRoute: '/chaveamento',
+                })
+              }
+              className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+            >
+              Chaveamento Atualizado
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyPreset({
+                  badge: 'Edição Ano Novo',
+                  title: 'Pré-inscrição da Edição de Ano Novo aberta!',
+                  message:
+                    'Quem ainda não participou desta temporada recebe prioridade na fila da próxima edição. Garanta seu lugar!',
+                  ctaLabel: 'Fazer Pré-Inscrição',
+                  ctaRoute: '/inscricao',
+                })
+              }
+              className="px-3 py-1.5 border border-zinc-800 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm transition-colors"
+            >
+              Pré-Inscrição Ano Novo
+            </button>
+          </div>
+        </div>
+
+        {/* Form Fields */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+          <div>
+            <label className="block text-zinc-400 mb-1.5">Etiqueta de destaque</label>
+            <input
+              type="text"
+              maxLength={40}
+              value={ann.badge}
+              onChange={(e) => updateAnn({ badge: e.target.value })}
+              placeholder="Ex: Sorteio dos Grupos, Novidade Oficial..."
+              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-zinc-400 mb-1.5">Título principal do anúncio *</label>
+            <input
+              type="text"
+              maxLength={120}
+              value={ann.title}
+              onChange={(e) => updateAnn({ title: e.target.value })}
+              placeholder="Ex: Sorteio dos grupos acontece hoje às 20h!"
+              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+            />
+          </div>
+        </div>
+
+        <div className="text-xs">
+          <label className="block text-zinc-400 mb-1.5">Mensagem / Detalhes</label>
+          <textarea
+            rows={3}
+            maxLength={500}
+            value={ann.message}
+            onChange={(e) => updateAnn({ message: e.target.value })}
+            placeholder="Escreva a novidade que aparecerá em destaque para quem abrir o site..."
+            className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+          <div>
+            <label className="block text-zinc-400 mb-1.5">Texto do botão (opcional)</label>
+            <input
+              type="text"
+              maxLength={40}
+              value={ann.ctaLabel}
+              onChange={(e) => updateAnn({ ctaLabel: e.target.value })}
+              placeholder="Ex: Ver Grupos Sorteados (deixe vazio p/ sem botão)"
+              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-zinc-400 mb-1.5">Página de destino do botão</label>
+            <select
+              value={ann.ctaRoute}
+              onChange={(e) => updateAnn({ ctaRoute: e.target.value })}
+              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+            >
+              <option value="/grupos">Grupos e Votação (/grupos)</option>
+              <option value="/chaveamento">Chaveamento Mata-Mata (/chaveamento)</option>
+              <option value="/inscricao">Inscrição (/inscricao)</option>
+              <option value="/resultados">Resultados (/resultados)</option>
+              <option value="/regulamento">Regulamento (/regulamento)</option>
+              <option value="">Sem link</option>
+            </select>
+          </div>
+        </div>
+
+        <label className="inline-flex items-center gap-2.5 text-xs text-zinc-300 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={ann.enabled}
+            onChange={(e) => updateAnn({ enabled: e.target.checked })}
+            className="accent-amber-400 w-4 h-4"
+          />
+          <span>Exibir este anúncio em destaque no topo do site público</span>
+        </label>
+      </div>
+
+      {/* Live Preview */}
+      <div className="space-y-2.5">
+        <p className="text-xs text-zinc-400 font-medium">
+          Prévia de como aparecerá em destaque na tela:
+        </p>
+        {ann.title.trim() || ann.message.trim() ? (
+          <AnnouncementBanner announcement={ann} previewMode />
+        ) : (
+          <div className="border border-dashed border-zinc-800 bg-[#08080a] p-6 rounded-sm text-center text-xs text-zinc-500">
+            Preencha um título ou clique em um dos modelos acima para visualizar o destaque.
+          </div>
+        )}
+      </div>
+
+      {/* Shortcut to Dedicated Parceiros Tab */}
+      <div className="studio-panel p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+            <Youtube className="w-4 h-4" />
+            <span>
+              {(configDraft.partnerYoutubers || []).length}/16 parceiros cadastrados
+            </span>
+          </div>
+          <p className="text-sm font-semibold text-white">
+            YouTubers Parceiros & Organizador ficam na aba ao lado
+          </p>
+          <p className="text-xs text-zinc-400">
+            Edite nomes, destaque seu canal como Organizador, puxe foto/rosto do canal e reordene a
+            lista em um só lugar.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateTab('partners')}
+          className="min-h-[40px] px-4 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap shrink-0"
+        >
+          Abrir Aba Parceiros →
+        </button>
+      </div>
+    </div>
+  );
+}

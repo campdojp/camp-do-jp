@@ -56,7 +56,7 @@ export function AnnouncementBanner({
         initial={previewMode ? false : { opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="relative overflow-hidden border border-amber-400/55 border-l-4 border-l-amber-400 bg-gradient-to-r from-amber-500/10 via-[#0d0d12] to-[#0b0b0e] rounded-sm px-4 py-4 sm:px-6 sm:py-4"
+        className="relative overflow-hidden border border-amber-400/50 bg-gradient-to-r from-amber-500/10 via-[#0d0d12] to-[#0b0b0e] rounded-sm px-4 py-4 sm:px-6 sm:py-4"
       >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">

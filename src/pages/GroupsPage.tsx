@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Vote, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Lock, Vote, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
@@ -13,7 +13,7 @@ import {
   type VoterSession,
 } from '../services/votingService';
 import type { ChampionshipConfig, Group, Participant, VoterReceipt } from '../types/championship';
-import { getVotingStatusInfo } from '../utils/votingRules';
+import { getGroupPublicState, getVotingStatusInfo, useNowTick } from '../utils/votingRules';
 
 interface GroupsPageProps {
   config: ChampionshipConfig;
@@ -85,9 +85,23 @@ export function GroupsPage({
     void loadSessionAndReceipts();
   }, [groups, isPreviewDemo]);
 
+  const nowMs = useNowTick(1000);
+
+  const countByStatus = {
+    all: groups.length,
+    open: groups.filter((g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'open').length,
+    scheduled: groups.filter((g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'scheduled')
+      .length,
+    closed: groups.filter((g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'closed').length,
+  };
+
+  const nextUnvotedOpenGroup = groups.find(
+    (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g, nowMs).effectiveStatus === 'open',
+  );
+
   const filteredGroups = groups.filter((g) => {
     if (selectedGroupId !== 'all' && g.id !== selectedGroupId) return false;
-    const status = getVotingStatusInfo(g).effectiveStatus;
+    const status = getVotingStatusInfo(g, nowMs).effectiveStatus;
     if (statusFilter === 'all') return true;
     return status === statusFilter;
   });
@@ -103,22 +117,22 @@ export function GroupsPage({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-10"
+      className="max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 space-y-8 sm:space-y-10"
     >
       {/* Header & Group Selector */}
       <div className="space-y-6 border-b border-zinc-800/80 pb-6">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="space-y-2">
-            <p className="text-xs text-zinc-500">
-              {groups.length} grupos · 1 voto por dispositivo em cada grupo
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+          <div className="space-y-2.5">
+            <p className="text-xs font-mono-tabular text-amber-400">
+              {groups.length} chaves · 1 voto secreto por dispositivo em cada grupo
             </p>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
               Votação nos Grupos
             </h1>
-            <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-              Escolha um grupo abaixo para visualizar os competidores, assistir às edições e clicar
-              em <span className="text-zinc-200 font-medium">Votar</span>. Todos os 8 grupos abrem
-              simultaneamente.
+            <p className="text-sm text-zinc-300 max-w-2xl leading-relaxed">
+              1. Assista às edições direto pelo player · 2. Clique em{' '}
+              <span className="text-white font-semibold">Votar</span> no seu favorito · 3. Os totais
+              ficam em sigilo até a apuração oficial.
             </p>
             <div className="pt-1">
               {(() => {
@@ -127,7 +141,6 @@ export function GroupsPage({
                     ? groups.find((g) => g.id === selectedGroupId)
                     : undefined;
                 if (selectedGroupObj) {
-                  const nowMs = Date.now();
                   const opensMs = selectedGroupObj.votingOpensAt
                     ? Date.parse(selectedGroupObj.votingOpensAt)
                     : 0;
@@ -156,7 +169,7 @@ export function GroupsPage({
                     );
                   }
                 }
-                const activeTimer = resolveActiveCountdown(config, groups, []);
+                const activeTimer = resolveActiveCountdown(config, groups, [], nowMs);
                 return (
                   <CountdownTimer
                     targetIso={activeTimer.targetIso}
@@ -172,13 +185,13 @@ export function GroupsPage({
           <div
             role="tablist"
             aria-label="Filtrar grupos por status"
-            className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm self-start lg:self-auto"
+            className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm w-full sm:w-auto self-start lg:self-auto"
           >
             {[
-              { id: 'all', label: 'Todos' },
-              { id: 'open', label: 'Abertos' },
-              { id: 'scheduled', label: 'Agendados' },
-              { id: 'closed', label: 'Encerrados' },
+              { id: 'all', label: `Todos (${countByStatus.all})` },
+              { id: 'open', label: `Abertos (${countByStatus.open})` },
+              { id: 'scheduled', label: `Agendados (${countByStatus.scheduled})` },
+              { id: 'closed', label: `Encerrados (${countByStatus.closed})` },
             ].map((tab) => {
               const active = statusFilter === tab.id;
               return (
@@ -188,8 +201,8 @@ export function GroupsPage({
                   aria-selected={active}
                   type="button"
                   onClick={() => setStatusFilter(tab.id as GroupFilter)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
-                    active ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
+                  className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                    active ? 'bg-zinc-100 text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-zinc-100'
                   }`}
                 >
                   {tab.label}
@@ -204,41 +217,58 @@ export function GroupsPage({
           const votedTotal = Object.values(receiptsByGroup).filter(Boolean).length;
           const pct = Math.round((votedTotal / Math.max(1, groups.length)) * 100);
           return (
-            <div className="border border-zinc-800/80 bg-[#0b0b0e] p-4 sm:p-5 rounded-sm space-y-3.5">
+            <div className="studio-panel p-4 sm:p-5 rounded-sm space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-zinc-300 font-medium">
+                <span className="text-zinc-200 font-medium">
                   Seu progresso neste dispositivo:{' '}
                   <strong className="font-mono-tabular text-amber-400">
                     {votedTotal}/{groups.length} grupos votados ({pct}%)
                   </strong>
                 </span>
-                <span className="text-zinc-500">
-                  1 voto oficial por grupo · Clique para filtrar
+                <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Voto secreto · Resultados só após liberação oficial</span>
                 </span>
               </div>
-              <div className="h-1 w-full bg-zinc-900 rounded-sm overflow-hidden">
+              {nextUnvotedOpenGroup && !loadingReceipts && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-[#08080a] border border-amber-400/25 px-3.5 py-2.5 rounded-sm">
+                  <span className="text-zinc-300">
+                    Próxima chave pendente:{' '}
+                    <strong className="text-white">{nextUnvotedOpenGroup.name}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGroupId(nextUnvotedOpenGroup.id)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>Ir para {nextUnvotedOpenGroup.name}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+              <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
                 <div
                   style={{ width: `${pct}%` }}
                   className="h-full bg-amber-400 transition-all duration-300"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-nowrap overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible items-center gap-2 text-xs">
                 <button
                   type="button"
                   onClick={() => setSelectedGroupId('all')}
-                  className={`px-3.5 py-2 border rounded-sm font-medium transition-colors whitespace-nowrap ${
+                  className={`px-3.5 py-2.5 min-h-[44px] border rounded-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                     selectedGroupId === 'all'
                       ? 'border-zinc-100 bg-zinc-100 text-zinc-950'
                       : 'border-zinc-800/80 bg-[#050506] text-zinc-300 hover:text-white hover:border-zinc-600'
                   }`}
                 >
-                  Todos os Grupos (A–H)
+                  Todos (A–H)
                 </button>
 
                 {groups.map((g) => {
                   const active = selectedGroupId === g.id;
                   const hasVoted = Boolean(receiptsByGroup[g.id]);
-                  const gStatus = getVotingStatusInfo(g);
+                  const gStatus = getVotingStatusInfo(g, nowMs);
                   const realCount = participants.filter((p) => p.groupId === g.id && !p.isDemo).length;
                   const totalCount = participants.filter((p) => p.groupId === g.id).length;
                   return (
@@ -246,7 +276,7 @@ export function GroupsPage({
                       key={g.id}
                       type="button"
                       onClick={() => setSelectedGroupId(g.id)}
-                      className={`px-3 py-2 border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                      className={`px-3.5 py-2.5 min-h-[44px] border rounded-sm font-mono-tabular transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                         active
                           ? 'border-zinc-100 bg-zinc-100 text-zinc-950 font-semibold'
                           : hasVoted
@@ -262,7 +292,7 @@ export function GroupsPage({
                       </span>
                       {hasVoted && (
                         <CheckCircle2
-                          className={`w-3 h-3 shrink-0 ${active ? 'text-zinc-900' : 'text-amber-400'}`}
+                          className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-zinc-900' : 'text-amber-400'}`}
                         />
                       )}
                     </button>
@@ -293,7 +323,7 @@ export function GroupsPage({
 
       {justVotedBanner && (() => {
         const nextPendingGroup = groups.find(
-          (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g).effectiveStatus === 'open',
+          (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g, nowMs).effectiveStatus === 'open',
         );
         return (
           <div className="border border-amber-500/50 bg-[#0b0b0e] px-5 py-4 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-100">
@@ -351,8 +381,8 @@ export function GroupsPage({
       ) : (
         <div className="space-y-14">
           {filteredGroups.map((group) => {
-            const statusInfo = getVotingStatusInfo(group);
-            const votingOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
+            const pubState = getGroupPublicState(group, isPreviewDemo, nowMs);
+            const votingOpen = pubState.kind === 'open';
             const receipt = receiptsByGroup[group.id] || null;
             const groupParticipants = participants
               .filter((p) => p.groupId === group.id)
@@ -381,18 +411,26 @@ export function GroupsPage({
                       </span>
                       <span
                         className={`text-xs ${
-                          votingOpen ? 'text-zinc-100 font-medium' : 'text-zinc-500'
+                          votingOpen
+                            ? 'text-emerald-400 font-medium'
+                            : pubState.kind === 'published'
+                              ? 'text-amber-400 font-medium'
+                              : pubState.kind === 'scheduled'
+                                ? 'text-zinc-300'
+                                : 'text-zinc-500'
                         }`}
                       >
-                        {isPreviewDemo ? 'Aguardando ativação' : statusInfo.label}
+                        {pubState.label}
                       </span>
                     </div>
                     <p className="text-xs text-zinc-400">
                       {votedEditor
-                        ? `Seu voto neste grupo foi registrado para ${votedEditor.name}.`
+                        ? `Seu voto secreto neste grupo foi registrado para ${votedEditor.name}.`
                         : votingOpen
-                          ? 'Escolha 1 participante abaixo para registrar o voto do seu dispositivo.'
-                          : `${groupParticipants.length} participantes`}
+                          ? 'Assista às edições e escolha 1 participante para votar · Contagem oculta até liberação.'
+                          : pubState.kind === 'scheduled'
+                            ? `${pubState.detail} · Você já pode assistir às edições`
+                            : `${groupParticipants.length} participantes · ${pubState.detail}`}
                     </p>
                   </div>
 
@@ -441,7 +479,9 @@ export function GroupsPage({
                                   {isPreviewDemo
                                     ? 'Ativar no Admin'
                                     : !votingOpen
-                                      ? 'Fechado'
+                                      ? pubState.kind === 'scheduled'
+                                        ? 'Abre em breve'
+                                        : 'Encerrado'
                                       : receipt && !group.allowVoteChange
                                         ? 'Já votou'
                                         : receipt && group.allowVoteChange

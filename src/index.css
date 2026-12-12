@@ -28,8 +28,8 @@
 
 .studio-backdrop {
   background-image:
-    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(255, 255, 255, 0.06), transparent 72%),
-    radial-gradient(ellipse 50% 35% at 88% 0%, rgba(251, 191, 36, 0.055), transparent 70%);
+    radial-gradient(ellipse 85% 48% at 50% -12%, rgba(255, 255, 255, 0.055), transparent 72%),
+    radial-gradient(ellipse 52% 36% at 88% 0%, rgba(251, 191, 36, 0.06), transparent 70%);
 }
 
 .studio-grid-hairline {
@@ -39,12 +39,47 @@
   background-size: 48px 48px;
 }
 
+.studio-panel {
+  background: linear-gradient(180deg, rgba(16, 16, 21, 0.96) 0%, rgba(10, 10, 13, 0.98) 100%);
+  border: 1px solid rgba(63, 63, 70, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.studio-panel-accent {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.085) 0%, rgba(14, 14, 19, 0.98) 48%, rgba(10, 10, 13, 0.99) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  box-shadow: inset 0 1px 0 rgba(251, 191, 36, 0.12);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
 .text-balance {
   text-wrap: balance;
+}
+
+html.studio-grid-overlay body::after {
+  content: 'REC · 24FPS · 16:9 SAFE FRAME · @JPEdits00';
+  position: fixed;
+  bottom: 12px;
+  left: 16px;
+  z-index: 40;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: rgba(251, 191, 36, 0.72);
+  background: rgba(5, 5, 6, 0.78);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  padding: 4px 8px;
+  border-radius: 2px;
+}
+
+html.newyear-gold-theme .studio-backdrop {
+  background-image:
+    radial-gradient(ellipse 85% 50% at 50% -8%, rgba(251, 191, 36, 0.16), transparent 72%),
+    radial-gradient(ellipse 55% 40% at 88% 0%, rgba(245, 158, 11, 0.12), transparent 70%);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -56,12 +91,11 @@
   }
 }
 
-
 /* CAMP JP initial loading screen */
 .camp-loading-screen {
   isolation: isolate;
   background:
-    radial-gradient(ellipse 70% 48% at 50% 42%, rgba(251, 191, 36, 0.075), transparent 72%),
+    radial-gradient(ellipse 72% 50% at 50% 42%, rgba(251, 191, 36, 0.085), transparent 74%),
     #050506;
 }
 
@@ -110,15 +144,15 @@
   width: 3.35rem;
   height: 3.35rem;
   place-items: center;
-  border: 1px solid rgba(251, 191, 36, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.24);
   border-radius: 9999px;
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015));
-  box-shadow: 0 0 28px rgba(251, 191, 36, 0.08), inset 0 1px rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 28px rgba(251, 191, 36, 0.09), inset 0 1px rgba(255, 255, 255, 0.06);
 }
 
 .camp-loading-progress {
   transform-origin: left center;
-  animation: camp-loading-progress 1.6s ease-in-out infinite;
+  animation: camp-loading-progress 1.5s ease-in-out infinite;
 }
 
 @keyframes camp-loading-spin {

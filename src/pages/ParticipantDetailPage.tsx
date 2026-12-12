@@ -104,22 +104,24 @@ export function ParticipantDetailPage({
         </div>
       )}
 
-      <div className="space-y-6">
+      <div className="space-y-6 studio-panel rounded-sm p-5 sm:p-7">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <ParticipantAvatar
               name={participant.name}
               channelName={channelTitle}
               avatarUrl={participant.avatarUrl}
-              sizeClass="w-16 h-16"
+              channelUrl={participant.channelUrl}
+              youtubeUrl={participant.youtubeUrl}
+              sizeClass="w-16 h-16 sm:w-20 sm:h-20"
             />
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
                   {participant.name}
                 </h1>
                 {participant.qualified && (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-400">
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>Classificado</span>
                   </span>
@@ -139,7 +141,7 @@ export function ParticipantDetailPage({
                 href={participant.channelUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#08080a] hover:border-zinc-500 rounded-sm transition-colors whitespace-nowrap"
               >
                 <span>Visitar canal</span>
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -148,7 +150,7 @@ export function ParticipantDetailPage({
             <button
               type="button"
               onClick={() => navigate(`/grupos/${group.id}`)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] text-xs font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap"
             >
               <span>Ir para votação</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -163,8 +165,8 @@ export function ParticipantDetailPage({
         />
 
         {participant.description && (
-          <div className="border border-zinc-800/80 bg-[#0b0b0e] p-6 rounded-sm space-y-2">
-            <p className="text-xs text-zinc-500">Sobre a edição</p>
+          <div className="border border-zinc-800/80 bg-[#08080a] p-5 rounded-sm space-y-2">
+            <p className="text-xs font-mono-tabular uppercase text-zinc-400">Sobre a edição</p>
             <p className="text-sm text-zinc-300 leading-relaxed">{participant.description}</p>
           </div>
         )}

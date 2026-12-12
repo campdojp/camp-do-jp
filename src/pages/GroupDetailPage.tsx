@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   ExternalLink,
   Lock,
@@ -29,7 +30,12 @@ import type {
   PublishedResult,
   VoterReceipt,
 } from '../types/championship';
-import { formatDateTimeBR, getVotingStatusInfo } from '../utils/votingRules';
+import {
+  formatDateTimeBR,
+  getGroupPublicState,
+  getVotingStatusInfo,
+  useNowTick,
+} from '../utils/votingRules';
 
 interface GroupDetailPageProps {
   groupId: string;
@@ -49,6 +55,7 @@ export function GroupDetailPage({
   isPreviewDemo,
 }: GroupDetailPageProps) {
   const { navigate } = useRouter();
+  const nowMs = useNowTick(1000);
   const group = groups.find((g) => g.id.toLowerCase() === groupId.toLowerCase());
 
   const [voterSession, setVoterSession] = useState<VoterSession | null>(null);
@@ -122,9 +129,17 @@ export function GroupDetailPage({
     .filter((p) => p.groupId === group.id)
     .sort((a, b) => a.slotOrder - b.slotOrder);
 
-  const statusInfo = getVotingStatusInfo(group);
+  const statusInfo = getVotingStatusInfo(group, nowMs);
+  const pubState = getGroupPublicState(group, isPreviewDemo, nowMs);
   const votingOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
-  const publishedResult = publishedResults.find((r) => r.groupId === group.id && r.published);
+  const rawPublishedResult = publishedResults.find((r) => r.groupId === group.id && r.published);
+  const publishedResult = pubState.kind === 'published' ? rawPublishedResult : undefined;
+  const currentGroupIndex = groups.findIndex((g) => g.id === group.id);
+  const prevGroup = currentGroupIndex > 0 ? groups[currentGroupIndex - 1] : null;
+  const nextGroup =
+    currentGroupIndex >= 0 && currentGroupIndex < groups.length - 1
+      ? groups[currentGroupIndex + 1]
+      : null;
 
   const votedParticipant = receipt
     ? groupParticipants.find((p) => p.id === receipt.participantId)
@@ -146,17 +161,17 @@ export function GroupDetailPage({
     >
       {/* Editorial Group Header */}
       <div className="space-y-5 border-b border-zinc-800/80 pb-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => navigate('/grupos')}
-            className="inline-flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition-colors"
+            className="min-h-[44px] inline-flex items-center gap-2 text-xs text-zinc-300 hover:text-white transition-colors self-start"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Todos os grupos</span>
           </button>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono-tabular">
+          <div className="flex flex-nowrap overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap items-center gap-1.5 text-xs font-mono-tabular">
             {groups.map((g) => {
               const isCurrent = g.id === group.id;
               return (
@@ -164,9 +179,9 @@ export function GroupDetailPage({
                   key={g.id}
                   type="button"
                   onClick={() => navigate(`/grupos/${g.id}`)}
-                  className={`px-2.5 py-1 border rounded-sm transition-colors ${
+                  className={`min-w-[44px] min-h-[44px] px-3 py-2 border rounded-sm transition-colors whitespace-nowrap shrink-0 ${
                     isCurrent
-                      ? 'border-amber-400 bg-amber-400 text-zinc-950 font-semibold'
+                      ? 'border-amber-400 bg-amber-400 text-zinc-950 font-bold'
                       : 'border-zinc-800 bg-[#0b0b0e] text-zinc-400 hover:text-white hover:border-zinc-600'
                   }`}
                 >
@@ -180,26 +195,27 @@ export function GroupDetailPage({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-              <span>Chave {group.letter}</span>
+              <span className="font-mono-tabular text-amber-400 font-semibold">
+                Chave {group.letter}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>{groupParticipants.length} participantes</span>
+              <span>{groupParticipants.length} competidores</span>
               <span aria-hidden="true">·</span>
-              <span className={statusInfo.effectiveStatus === 'open' ? 'text-zinc-100 font-medium' : ''}>
+              <span className={statusInfo.effectiveStatus === 'open' ? 'text-emerald-400 font-semibold' : ''}>
                 {statusInfo.label}
               </span>
             </div>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
               {group.name}
             </h1>
-            <p className="text-sm text-zinc-400 max-w-2xl">
-              Assista às quatro edições enviadas e conheça os canais antes de registrar sua escolha.
+            <p className="text-sm text-zinc-300 max-w-2xl">
+              Assista às edições no player embutido e escolha 1 editor. Os votos são secretos até a apuração oficial.
             </p>
           </div>
 
           <div className="space-y-2.5 self-start lg:self-end">
             <div className="flex justify-start lg:justify-end">
               {(() => {
-                const nowMs = Date.now();
                 const opensMs = group.votingOpensAt ? Date.parse(group.votingOpensAt) : 0;
                 if (group.votingStatus !== 'closed' && !Number.isNaN(opensMs) && opensMs > nowMs) {
                   return (
@@ -221,7 +237,7 @@ export function GroupDetailPage({
                     />
                   );
                 }
-                const activeTimer = resolveActiveCountdown(config, groups, []);
+                const activeTimer = resolveActiveCountdown(config, groups, [], nowMs);
                 return (
                   <CountdownTimer
                     targetIso={activeTimer.targetIso}
@@ -328,6 +344,8 @@ export function GroupDetailPage({
                           name={participant.name}
                           channelName={channelTitle}
                           avatarUrl={participant.avatarUrl}
+                          channelUrl={participant.channelUrl}
+                          youtubeUrl={participant.youtubeUrl}
                           sizeClass="w-12 h-12"
                         />
                         <div className="min-w-0">
@@ -497,15 +515,46 @@ export function GroupDetailPage({
           </div>
         ) : (
           <div className="py-6 text-center space-y-1.5">
-            <p className="text-sm text-zinc-300">
-              Os números deste grupo permanecem ocultos.
+            <p className="text-sm text-zinc-200 font-medium">
+              {pubState.kind === 'open'
+                ? 'Voto secreto em andamento — os números não aparecem ao vivo.'
+                : pubState.kind === 'scheduled'
+                  ? 'Votação ainda não iniciada neste grupo.'
+                  : 'Votação encerrada — aguardando liberação do organizador.'}
             </p>
             <p className="text-xs text-zinc-500">
-              A classificação será exibida aqui após a publicação oficial no painel administrativo.
+              A apuração fica visível apenas para o organizador até o momento da publicação oficial no painel administrativo.
             </p>
           </div>
         )}
       </section>
+
+      {(prevGroup || nextGroup) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          {prevGroup ? (
+            <button
+              type="button"
+              onClick={() => navigate(`/grupos/${prevGroup.id}`)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-zinc-300 hover:text-white border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{prevGroup.name}</span>
+            </button>
+          ) : (
+            <span />
+          )}
+          {nextGroup && (
+            <button
+              type="button"
+              onClick={() => navigate(`/grupos/${nextGroup.id}`)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-zinc-200 hover:text-white border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm transition-colors"
+            >
+              <span>Próximo: {nextGroup.name}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Theater Modal */}
       {theaterParticipant && (
