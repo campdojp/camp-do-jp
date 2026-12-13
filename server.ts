@@ -14,6 +14,9 @@ import {
   handleVotingVerify,
   handleYouTubeLookup,
 } from './src/server/apiHandlers.ts';
+import { handleChampionshipState } from './src/server/championshipHandlers.ts';
+import { handleCommunityChat, handleCommunityModeration } from './src/server/communityHandlers.ts';
+import { handleRegistrationsManage } from './src/server/registrationHandlers.ts';
 
 dotenv.config();
 
@@ -58,6 +61,22 @@ async function startServer() {
 
   app.post('/api/youtube/avatars-batch', async (req, res) => {
     await handlePublicYouTubeAvatarsBatch(req, res);
+  });
+
+  app.all('/api/championship/state', async (req, res) => {
+    await handleChampionshipState(req, res);
+  });
+
+  app.all('/api/community/chat', async (req, res) => {
+    await handleCommunityChat(req, res);
+  });
+
+  app.all('/api/community/moderation', async (req, res) => {
+    await handleCommunityModeration(req, res);
+  });
+
+  app.all('/api/registrations/manage', async (req, res) => {
+    await handleRegistrationsManage(req, res);
   });
 
   if (!IS_PROD) {
