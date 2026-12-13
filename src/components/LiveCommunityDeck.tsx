@@ -1,7 +1,8 @@
 import {
   ArrowRight,
+  Ban,
+  CheckCircle2,
   Clock,
-  Crown,
   Heart,
   Lock,
   Megaphone,
@@ -9,18 +10,25 @@ import {
   Pin,
   Send,
   ShieldCheck,
+  Tag,
   Trash2,
+  VolumeX,
+  X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from '../context/RouterContext';
 import {
+  banChatUser,
   deleteLiveChatMessage,
+  fetchChatCommunityState,
   getCachedLikedAnnouncementIds,
   getChatSlowModeRemainingSec,
   getSavedChatChannelProfile,
   likeLiveAnnouncement,
+  muteChatUser,
   saveChatChannelProfile,
   sendLiveChatMessage,
+  setUserChatRoles,
   subscribeLiveAnnouncements,
   subscribeLiveChatMessages,
   verifyLikedAnnouncementIds,
@@ -28,33 +36,54 @@ import {
 import type {
   AuthSessionState,
   ChampionshipConfig,
+  ChatRole,
+  ChatUserRoleAssignment,
   LiveAnnouncement,
   LiveChatMessage,
+  ModerationStatusSummary,
 } from '../types/championship';
+import {
+  ChatRoleBadge,
+  OrganizerRoleBadge,
+  normalizeChatTargetKey,
+  resolveRolesForMessage,
+} from './ChatRoleBadges';
 
 interface LiveCommunityDeckProps {
   config: ChampionshipConfig;
   authSession: AuthSessionState;
 }
 
-function formatMessageTime(ts: unknown): string {
-  if (!ts) return 'agora';
-  let ms = 0;
-  if (typeof ts === 'string') {
-    ms = Date.parse(ts);
-  } else if (
-    typeof ts === 'object' &&
-    ts !== null &&
-    'toDate' in ts &&
-    typeof (ts as { toDate: () => Date }).toDate === 'function'
-  ) {
-    ms = (ts as { toDate: () => Date }).toDate().getTime();
+function formatMessageTime(ts: unknown, fallbackMs?: number): string {
+  let ms = typeof fallbackMs === 'number' && fallbackMs > 0 ? fallbackMs : 0;
+  if (!ms && ts) {
+    if (typeof ts === 'string') {
+      ms = Date.parse(ts);
+    } else if (
+      typeof ts === 'object' &&
+      ts !== null &&
+      'toDate' in ts &&
+      typeof (ts as { toDate: () => Date }).toDate === 'function'
+    ) {
+      ms = (ts as { toDate: () => Date }).toDate().getTime();
+    }
   }
   if (!ms || Number.isNaN(ms)) return 'agora';
   return new Intl.DateTimeFormat('pt-BR', {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(ms));
+}
+
+function formatModerationExpiry(expiresAtMs: number, permanent: boolean): string {
+  if (permanent) return 'Permanente';
+  if (!expiresAtMs) return 'Temporário';
+  return new Intl.DateTimeFormat('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(expiresAtMs));
 }
 
 export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProps) {
@@ -64,6 +93,18 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   const [likingId, setLikingId] = useState<string | null>(null);
 
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
+  const [roles, setRoles] = useState<ChatRole[]>([]);
+  const [userRoles, setUserRoles] = useState<ChatUserRoleAssignment[]>([]);
+  const [serverChatConfig, setServerChatConfig] = useState<{
+    liveChatEnabled: boolean;
+    liveChatLocked: boolean;
+    liveChatSlowModeSeconds: number;
+  } | null>(null);
+  const [moderationStatus, setModerationStatus] = useState<ModerationStatusSummary>({
+    muted: false,
+    banned: false,
+  });
+
   const [channelName, setChannelName] = useState<string>(() =>
     authSession.isAdmin
       ? 'JP Edits (@JPEdits00)'
@@ -72,14 +113,37 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   const [messageInput, setMessageInput] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [chatSuccess, setChatSuccess] = useState<string | null>(null);
   const [cooldownSec, setCooldownSec] = useState(0);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Quick admin moderation drawer for a selected message
+  const [modTargetMsg, setModTargetMsg] = useState<LiveChatMessage | null>(null);
+  const [modReason, setModReason] = useState('');
+  const [modDurationMin, setModDurationMin] = useState<number>(15);
+  const [modPermanent, setModPermanent] = useState(false);
+  const [modBusy, setModBusy] = useState(false);
 
   useEffect(() => {
     if (authSession.isAdmin && !channelName.trim()) {
       setChannelName('JP Edits (@JPEdits00)');
     }
   }, [authSession.isAdmin, channelName]);
+
+  const syncCommunityState = useCallback(async () => {
+    try {
+      const data = await fetchChatCommunityState(channelName);
+      setRoles(data.roles || []);
+      setUserRoles(data.userRoles || []);
+      setServerChatConfig(data.chatConfig);
+      setModerationStatus(data.moderation || { muted: false, banned: false });
+      if (Array.isArray(data.messages) && data.messages.length > 0) {
+        setChatMessages((prev) => (prev.length === 0 ? data.messages : prev));
+      }
+    } catch {
+      // Fallback gracefully to Firestore snapshot
+    }
+  }, [channelName]);
 
   useEffect(() => {
     const unsubAnn = subscribeLiveAnnouncements((items) => {
@@ -95,11 +159,17 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
       setChatMessages(msgs);
     });
 
+    void syncCommunityState();
+    const pollId = window.setInterval(() => {
+      void syncCommunityState();
+    }, 15_000);
+
     return () => {
       unsubAnn();
       unsubChat();
+      window.clearInterval(pollId);
     };
-  }, []);
+  }, [syncCommunityState]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -107,19 +177,27 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
     }
   }, [chatMessages.length]);
 
+  const effectiveChatEnabled =
+    serverChatConfig !== null ? serverChatConfig.liveChatEnabled : config.liveChatEnabled !== false;
+  const effectiveChatLocked =
+    serverChatConfig !== null ? serverChatConfig.liveChatLocked : Boolean(config.liveChatLocked);
+  const effectiveSlowModeSeconds =
+    serverChatConfig !== null
+      ? serverChatConfig.liveChatSlowModeSeconds
+      : Math.max(0, Number(config.liveChatSlowModeSeconds) || 0);
+
   useEffect(() => {
-    const slowSec = Math.max(0, Number(config.liveChatSlowModeSeconds) || 0);
-    if (authSession.isAdmin || slowSec <= 0) {
+    if (authSession.isAdmin || effectiveSlowModeSeconds <= 0) {
       setCooldownSec(0);
       return;
     }
     const tick = () => {
-      setCooldownSec(getChatSlowModeRemainingSec(slowSec));
+      setCooldownSec(getChatSlowModeRemainingSec(effectiveSlowModeSeconds));
     };
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [config.liveChatSlowModeSeconds, authSession.isAdmin, chatMessages.length]);
+  }, [effectiveSlowModeSeconds, authSession.isAdmin, chatMessages.length]);
 
   const handleLike = async (ann: LiveAnnouncement) => {
     if (likedIds.has(ann.id) || likingId === ann.id) return;
@@ -144,6 +222,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
     setChatError(null);
+    setChatSuccess(null);
     setSendingMsg(true);
     try {
       await sendLiveChatMessage({
@@ -153,22 +232,107 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
         config,
       });
       setMessageInput('');
-      setCooldownSec(
-        authSession.isAdmin
-          ? 0
-          : Math.max(0, Number(config.liveChatSlowModeSeconds) || 0),
-      );
+      setChatSuccess('Mensagem enviada e salva no servidor.');
+      window.setTimeout(() => setChatSuccess(null), 2500);
+      setCooldownSec(authSession.isAdmin ? 0 : effectiveSlowModeSeconds);
+      void syncCommunityState();
     } catch (err) {
       setChatError(err instanceof Error ? err.message : 'Falha ao enviar mensagem.');
+      void syncCommunityState();
     } finally {
       setSendingMsg(false);
     }
   };
 
-  const chatDisabled = config.liveChatEnabled === false;
-  const chatLocked = Boolean(config.liveChatLocked);
-  const slowModeSeconds = Math.max(0, Number(config.liveChatSlowModeSeconds) || 0);
-  const canPost = authSession.isAdmin || (!chatDisabled && !chatLocked && cooldownSec === 0);
+  const getTargetKeyForMsg = (msg: LiveChatMessage): string => {
+    if (msg.senderUid) return normalizeChatTargetKey(`uid:${msg.senderUid}`);
+    if (msg.senderDeviceId) return normalizeChatTargetKey(`dev:${msg.senderDeviceId}`);
+    return normalizeChatTargetKey(`ch:${msg.channelName}`);
+  };
+
+  const handleQuickMute = async () => {
+    if (!modTargetMsg) return;
+    setModBusy(true);
+    setChatError(null);
+    try {
+      await muteChatUser({
+        targetKey: getTargetKeyForMsg(modTargetMsg),
+        targetLabel: modTargetMsg.channelName,
+        reason: modReason.trim() || 'Silenciado pela moderação do chat',
+        permanent: modPermanent,
+        durationMinutes: modDurationMin,
+      });
+      setChatSuccess(`${modTargetMsg.channelName} silenciado com sucesso.`);
+      setModTargetMsg(null);
+      setModReason('');
+      await syncCommunityState();
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Falha ao silenciar usuário.');
+    } finally {
+      setModBusy(false);
+    }
+  };
+
+  const handleQuickBan = async () => {
+    if (!modTargetMsg) return;
+    setModBusy(true);
+    setChatError(null);
+    try {
+      await banChatUser({
+        targetKey: getTargetKeyForMsg(modTargetMsg),
+        targetLabel: modTargetMsg.channelName,
+        reason: modReason.trim() || 'Banido pela moderação do chat',
+        permanent: modPermanent,
+        durationMinutes: modDurationMin,
+      });
+      setChatSuccess(`${modTargetMsg.channelName} banido com sucesso.`);
+      setModTargetMsg(null);
+      setModReason('');
+      await syncCommunityState();
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Falha ao banir usuário.');
+    } finally {
+      setModBusy(false);
+    }
+  };
+
+  const handleToggleQuickRole = async (msg: LiveChatMessage, roleId: string) => {
+    const targetKey = getTargetKeyForMsg(msg);
+    const currentRoles = resolveRolesForMessage(
+      {
+        senderDeviceId: msg.senderDeviceId,
+        senderUid: msg.senderUid,
+        channelName: msg.channelName,
+      },
+      roles,
+      userRoles,
+    ).map((r) => r.id);
+
+    const nextRoleIds = currentRoles.includes(roleId)
+      ? currentRoles.filter((id) => id !== roleId)
+      : [...currentRoles, roleId];
+
+    setModBusy(true);
+    try {
+      await setUserChatRoles({
+        targetKey,
+        targetLabel: msg.channelName,
+        roleIds: nextRoleIds,
+      });
+      await syncCommunityState();
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Falha ao atualizar cargos.');
+    } finally {
+      setModBusy(false);
+    }
+  };
+
+  const chatDisabled = !effectiveChatEnabled;
+  const chatLocked = effectiveChatLocked;
+  const isBlockedByModeration =
+    !authSession.isAdmin && (moderationStatus.banned || moderationStatus.muted);
+  const canPost =
+    authSession.isAdmin || (!chatDisabled && !chatLocked && !isBlockedByModeration && cooldownSec === 0);
 
   return (
     <section className="space-y-4">
@@ -283,7 +447,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
           </div>
         </div>
 
-        {/* RIGHT: LIVE CHAT WITH CHANNEL NAME & ADMIN CONTROLS */}
+        {/* RIGHT: LIVE CHAT WITH ROLE BADGES & MODERATION */}
         <div className="lg:col-span-6 studio-panel rounded-sm flex flex-col">
           <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-white">
@@ -299,10 +463,10 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                   <Lock className="w-3 h-3" />
                   <span>Somente leitura</span>
                 </span>
-              ) : slowModeSeconds > 0 ? (
+              ) : effectiveSlowModeSeconds > 0 ? (
                 <span className="inline-flex items-center gap-1 text-zinc-400">
                   <Clock className="w-3 h-3 text-amber-400" />
-                  <span>Limite {slowModeSeconds}s</span>
+                  <span>Limite {effectiveSlowModeSeconds}s</span>
                 </span>
               ) : (
                 <span className="text-emerald-300">Aberto</span>
@@ -323,52 +487,73 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                 </p>
               </div>
             ) : chatMessages.length > 0 ? (
-              chatMessages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`px-3 py-2 rounded-sm border text-xs flex items-start justify-between gap-2 ${
-                    msg.isAdminBadge
-                      ? 'border-amber-400/45 bg-amber-500/10'
-                      : 'border-zinc-800/70 bg-[#111115]'
-                  }`}
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      {msg.isAdminBadge && (
-                        <Crown className="w-3 h-3 text-amber-400 shrink-0" />
-                      )}
-                      <span
-                        className={`font-semibold truncate ${
-                          msg.isAdminBadge ? 'text-amber-300' : 'text-white'
-                        }`}
-                      >
-                        {msg.channelName}
-                      </span>
-                      {msg.isAdminBadge && (
-                        <span className="font-mono-tabular text-[10px] text-amber-400">
-                          · Organizador
+              chatMessages.map((msg) => {
+                const msgRoles = resolveRolesForMessage(
+                  {
+                    senderDeviceId: msg.senderDeviceId,
+                    senderUid: msg.senderUid,
+                    channelName: msg.channelName,
+                  },
+                  roles,
+                  userRoles,
+                );
+                return (
+                  <div
+                    key={msg.id}
+                    className={`px-3 py-2 rounded-sm border text-xs flex items-start justify-between gap-2 ${
+                      msg.isAdminBadge
+                        ? 'border-amber-400/45 bg-amber-500/10'
+                        : 'border-zinc-800/70 bg-[#111115]'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {msg.isAdminBadge && <OrganizerRoleBadge />}
+                        {msgRoles.map((role) => (
+                          <ChatRoleBadge key={role.id} role={role} />
+                        ))}
+                        <span
+                          className={`font-semibold truncate ${
+                            msg.isAdminBadge ? 'text-amber-300' : 'text-white'
+                          }`}
+                        >
+                          {msg.channelName}
                         </span>
-                      )}
-                      <span className="font-mono-tabular text-zinc-500">
-                        · {formatMessageTime(msg.createdAt)}
-                      </span>
+                        <span className="font-mono-tabular text-zinc-500">
+                          · {formatMessageTime(msg.createdAt, msg.createdAtMs)}
+                        </span>
+                      </div>
+                      <p className="text-zinc-200 leading-relaxed break-words">{msg.message}</p>
                     </div>
-                    <p className="text-zinc-200 leading-relaxed break-words">{msg.message}</p>
-                  </div>
 
-                  {authSession.isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => void deleteLiveChatMessage(msg.id)}
-                      aria-label={`Remover mensagem de ${msg.channelName}`}
-                      title="Apagar mensagem"
-                      className="p-1.5 text-zinc-500 hover:text-red-400 shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))
+                    {authSession.isAdmin && (
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModTargetMsg(modTargetMsg?.id === msg.id ? null : msg);
+                            setModReason('');
+                          }}
+                          aria-label={`Moderar ${msg.channelName}`}
+                          title="Moderar / Cargos"
+                          className="p-1.5 text-zinc-500 hover:text-amber-300 shrink-0"
+                        >
+                          <Tag className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteLiveChatMessage(msg.id)}
+                          aria-label={`Remover mensagem de ${msg.channelName}`}
+                          title="Apagar mensagem"
+                          className="p-1.5 text-zinc-500 hover:text-red-400 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             ) : (
               <div className="h-full min-h-[210px] flex flex-col items-center justify-center text-center px-4 space-y-1">
                 <MessageSquare className="w-5 h-5 text-zinc-600" />
@@ -379,13 +564,142 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
             )}
           </div>
 
+          {/* Quick Inline Admin Moderation Drawer */}
+          {authSession.isAdmin && modTargetMsg && (
+            <div className="p-3 border-t border-amber-500/40 bg-[#14120c] text-xs space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-amber-300 truncate">
+                  Moderação rápida: {modTargetMsg.channelName}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setModTargetMsg(null)}
+                  className="p-1 text-zinc-400 hover:text-white"
+                  aria-label="Fechar moderação rápida"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {roles.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[11px] text-zinc-400">Cargos decorativos (clique para alternar):</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {roles.map((r) => {
+                      const assigned = resolveRolesForMessage(
+                        {
+                          senderDeviceId: modTargetMsg.senderDeviceId,
+                          senderUid: modTargetMsg.senderUid,
+                          channelName: modTargetMsg.channelName,
+                        },
+                        roles,
+                        userRoles,
+                      ).some((ar) => ar.id === r.id);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          disabled={modBusy}
+                          onClick={() => void handleToggleQuickRole(modTargetMsg, r.id)}
+                          className={`px-2 py-1 rounded-sm border text-[11px] transition-opacity ${
+                            assigned ? 'opacity-100 ring-1 ring-white/40' : 'opacity-55 hover:opacity-90'
+                          }`}
+                          style={{
+                            color: r.color,
+                            backgroundColor: `${r.color}20`,
+                            borderColor: `${r.color}70`,
+                          }}
+                        >
+                          {assigned ? '✓ ' : '+ '}
+                          {r.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="text"
+                  value={modReason}
+                  onChange={(e) => setModReason(e.target.value)}
+                  placeholder="Motivo da punição (opcional)"
+                  className="sm:col-span-6 px-2.5 py-1.5 bg-[#0d0d11] border border-zinc-800 rounded-sm text-white placeholder:text-zinc-500"
+                />
+                <select
+                  value={modPermanent ? 'perm' : String(modDurationMin)}
+                  onChange={(e) => {
+                    if (e.target.value === 'perm') {
+                      setModPermanent(true);
+                    } else {
+                      setModPermanent(false);
+                      setModDurationMin(Number(e.target.value) || 15);
+                    }
+                  }}
+                  className="sm:col-span-3 px-2 py-1.5 bg-[#0d0d11] border border-zinc-800 rounded-sm text-white"
+                >
+                  <option value="5">5 min</option>
+                  <option value="15">15 min</option>
+                  <option value="60">1 hora</option>
+                  <option value="1440">24 horas</option>
+                  <option value="perm">Permanente</option>
+                </select>
+                <div className="sm:col-span-3 flex gap-1.5">
+                  <button
+                    type="button"
+                    disabled={modBusy}
+                    onClick={() => void handleQuickMute()}
+                    className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 rounded-sm"
+                  >
+                    <VolumeX className="w-3 h-3" />
+                    <span>Mutar</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={modBusy}
+                    onClick={() => void handleQuickBan()}
+                    className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 bg-red-500/20 hover:bg-red-500/30 border border-red-400/50 text-red-200 rounded-sm"
+                  >
+                    <Ban className="w-3 h-3" />
+                    <span>Banir</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Composer */}
           {!chatDisabled && (
             <form
               onSubmit={(e) => void handleSendChat(e)}
               className="p-3.5 sm:p-4 border-t border-zinc-800/80 bg-[#0d0d11] space-y-2.5 text-xs"
             >
-              {chatLocked && !authSession.isAdmin ? (
+              {!authSession.isAdmin && moderationStatus.banned && moderationStatus.banRecord ? (
+                <div className="flex items-start gap-2 text-red-300 bg-red-950/30 border border-red-900/50 p-2.5 rounded-sm">
+                  <Ban className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold">
+                      Você está banido ({formatModerationExpiry(moderationStatus.banRecord.expiresAtMs, moderationStatus.banRecord.permanent)}).
+                    </p>
+                    <p className="text-[11px] text-red-200/80">
+                      Motivo: {moderationStatus.banRecord.reason}
+                    </p>
+                  </div>
+                </div>
+              ) : !authSession.isAdmin && moderationStatus.muted && moderationStatus.muteRecord ? (
+                <div className="flex items-start gap-2 text-amber-300 bg-amber-950/30 border border-amber-900/50 p-2.5 rounded-sm">
+                  <VolumeX className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold">
+                      Você está silenciado ({formatModerationExpiry(moderationStatus.muteRecord.expiresAtMs, moderationStatus.muteRecord.permanent)}).
+                    </p>
+                    <p className="text-[11px] text-amber-200/80">
+                      Motivo: {moderationStatus.muteRecord.reason}
+                    </p>
+                  </div>
+                </div>
+              ) : chatLocked && !authSession.isAdmin ? (
                 <div className="flex items-center gap-2 text-amber-300 py-1.5">
                   <Lock className="w-3.5 h-3.5 shrink-0" />
                   <span>
@@ -448,6 +762,13 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                     <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                       <span>Enviando com selo oficial de Organizador (sem limite de tempo).</span>
+                    </p>
+                  )}
+
+                  {chatSuccess && (
+                    <p className="text-[11px] text-emerald-300 flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{chatSuccess}</span>
                     </p>
                   )}
 
