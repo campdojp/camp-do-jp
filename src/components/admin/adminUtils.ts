@@ -97,18 +97,23 @@ export function formatAdminError(err: unknown): string {
   try {
     const parsed = JSON.parse(raw) as {
       error?: string;
+      code?: string;
       path?: string;
       authInfo?: { email?: string | null; emailVerified?: boolean | null; userId?: string | null };
     };
     if (parsed?.error) {
+      const code = parsed.code || 'erro não identificado';
       const msg = parsed.error.toLowerCase();
-      if (msg.includes('permission') || msg.includes('insufficient')) {
+      if (msg.includes('permission') || msg.includes('insufficient') || code.includes('permission-denied')) {
         const who = parsed.authInfo?.email
-          ? `Conta: ${parsed.authInfo.email} (${parsed.authInfo.emailVerified ? 'verificado' : 'não verificado'})`
+          ? `Conta conectada: ${parsed.authInfo.email} (${parsed.authInfo.emailVerified ? 'e-mail verificado' : 'e-mail não verificado'})`
           : 'Nenhuma conta Google conectada';
-        return `Permissão recusada ou campo inválido ao gravar (${parsed.path || 'banco'}) · ${who}. Confira se está logado com a conta administradora e tente novamente.`;
+        return `O Firebase recusou a gravação em ${parsed.path || 'um documento'} (${code}). ${who}. Entre novamente na conta administradora e confira as regras de acesso do Firestore.`;
       }
-      return `${parsed.error}${parsed.path ? ` (${parsed.path})` : ''}`;
+      if (code.includes('unavailable') || msg.includes('offline')) {
+        return 'O Firebase está indisponível ou sem conexão no momento. Suas alterações continuam no formulário; tente salvar novamente quando a conexão voltar.';
+      }
+      return `${parsed.error}${parsed.path ? ` · ${parsed.path}` : ''}${code ? ` · Código: ${code}` : ''}`;
     }
   } catch {
     // Plain error message
