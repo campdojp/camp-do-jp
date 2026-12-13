@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { adminAuth } from '../lib/firebase-admin.js';
+import { adminAuth, getFirebaseAdminStatus, hasAdminDbCredentials } from '../lib/firebase-admin.js';
+import { getModerationStatusForCaller } from './moderationStore.js';
 
 export interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -271,7 +272,14 @@ export function verifySameOriginRequest(req: ApiRequest, res: ApiResponse): bool
 }
 
 export function handleHealth(_req: ApiRequest, res: ApiResponse) {
-  sendJson(res, 200, { status: 'ok', service: 'camp-jp' });
+  const adminStatus = getFirebaseAdminStatus();
+  sendJson(res, 200, {
+    status: 'ok',
+    service: 'camp-jp',
+    adminDbConfigured: adminStatus.hasServiceAccount,
+    projectId: adminStatus.projectId,
+    databaseId: adminStatus.databaseId,
+  });
 }
 
 export function handleVoterSession(req: ApiRequest, res: ApiResponse) {
@@ -456,6 +464,22 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
       error: 'Muitas tentativas seguidas neste dispositivo. Aguarde alguns segundos.',
     });
     return;
+  }
+
+  if (hasAdminDbCredentials()) {
+    try {
+      const modStatus = await getModerationStatusForCaller({
+        senderDeviceId: effectiveVoterId,
+      });
+      if (modStatus.banned && modStatus.banRecord) {
+        sendJson(res, 403, {
+          error: `Este dispositivo/usuário está banido da votação. Motivo: ${modStatus.banRecord.reason}`,
+        });
+        return;
+      }
+    } catch {
+      // Do not block voting if moderation lookup fails transiently
+    }
   }
 
   if (typeof votingOpensAt === 'string' && votingOpensAt.trim().length > 0) {
