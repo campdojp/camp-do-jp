@@ -1,27 +1,26 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
-  getDocs,
-  increment,
   limit,
   onSnapshot,
   orderBy,
   query,
-  serverTimestamp,
-  setDoc,
-  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { isSafeHttpUrl } from '../config/constants';
-import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import { db } from '../lib/firebase';
 import type {
   ChampionshipConfig,
+  ChatBanRecord,
+  ChatMuteRecord,
+  ChatRole,
+  ChatUserRoleAssignment,
   LiveAnnouncement,
   LiveChatMessage,
+  ModerationStatusSummary,
 } from '../types/championship';
-import { ensureChampionshipInitialized, runWithAdminTokenRetry } from './championshipService';
+import { ApiClientError, apiFetchJson } from './apiClient';
 import { getDeviceVoterIdSync } from './votingService';
 
 const CHAT_CHANNEL_STORAGE_KEY = 'campjp_chat_channel_v1';
@@ -157,42 +156,19 @@ export async function likeLiveAnnouncement(announcementId: string): Promise<'lik
   if (!cleanId) throw new Error('Anúncio inválido.');
 
   const visitorId = getDeviceVoterIdSync();
-  const likeId = `${cleanId}_${visitorId}`;
-  const likeRef = doc(db, 'liveAnnouncementLikes', likeId);
-  const annRef = doc(db, 'liveAnnouncements', cleanId);
-
-  try {
-    const existingLike = await getDoc(likeRef);
-    if (existingLike.exists()) {
-      cacheLikedAnnouncementId(cleanId);
-      return 'already_liked';
-    }
-
-    const batch = writeBatch(db);
-    batch.set(likeRef, {
-      announcementId: cleanId,
-      visitorId,
-      likedAt: serverTimestamp(),
-    });
-    batch.update(annRef, {
-      likesCount: increment(1),
-      lastLikerId: visitorId,
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
-    cacheLikedAnnouncementId(cleanId);
-    return 'liked';
-  } catch (error) {
-    const msg = error instanceof Error ? error.message.toLowerCase() : '';
-    if (msg.includes('already exists') || msg.includes('permission')) {
-      const checkAfter = await getDoc(likeRef).catch(() => null);
-      if (checkAfter?.exists()) {
-        cacheLikedAnnouncementId(cleanId);
-        return 'already_liked';
-      }
-    }
-    handleFirestoreError(error, OperationType.WRITE, `liveAnnouncements/${cleanId}`);
-  }
+  const res = await apiFetchJson<{ ok: boolean; status: 'liked' | 'already_liked' }>(
+    '/api/community/moderation',
+    {
+      method: 'POST',
+      body: {
+        action: 'likeAnnouncement',
+        announcementId: cleanId,
+        visitorId,
+      },
+    },
+  );
+  cacheLikedAnnouncementId(cleanId);
+  return res.status;
 }
 
 export async function createLiveAnnouncement(input: {
@@ -204,72 +180,41 @@ export async function createLiveAnnouncement(input: {
   pinned?: boolean;
   authorName?: string;
 }): Promise<string> {
-  const cleanTitle = input.title.trim().slice(0, 120);
-  if (!cleanTitle) throw new Error('Informe o título do anúncio ao vivo.');
-  const cleanBadge = input.badge.trim().slice(0, 40) || 'Ao Vivo';
-  const cleanMessage = input.message.trim().slice(0, 600);
-  const cleanCtaLabel = (input.ctaLabel || '').trim().slice(0, 40);
-  const cleanCtaRoute = (input.ctaRoute || '').trim().slice(0, 80);
-  const cleanAuthor = (input.authorName || 'JP Edits (@JPEdits00)').trim().slice(0, 80);
-  const rand = Math.random().toString(36).slice(2, 7);
-  const annId = `ann_${Date.now().toString(36)}_${rand}`;
-
-  try {
-    await runWithAdminTokenRetry(() =>
-      setDoc(doc(db, 'liveAnnouncements', annId), {
-        badge: cleanBadge,
-        title: cleanTitle,
-        message: cleanMessage,
-        ctaLabel: cleanCtaLabel,
-        ctaRoute: cleanCtaRoute,
-        pinned: Boolean(input.pinned),
-        likesCount: 0,
-        authorName: cleanAuthor,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }),
-    );
-    return annId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `liveAnnouncements/${annId}`);
-  }
+  const res = await apiFetchJson<{ ok: boolean; id: string }>('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      action: 'createAnnouncement',
+      ...input,
+    },
+  });
+  return res.id;
 }
 
 export async function togglePinLiveAnnouncement(
   item: LiveAnnouncement,
   pinned: boolean,
 ): Promise<void> {
-  try {
-    await runWithAdminTokenRetry(async () => {
-      const snap = await getDoc(doc(db, 'liveAnnouncements', item.id));
-      const prev = snap.exists() ? (snap.data() as Record<string, unknown>) : {};
-      await setDoc(doc(db, 'liveAnnouncements', item.id), {
-        badge: String(prev.badge ?? item.badge ?? 'Ao Vivo').slice(0, 40),
-        title: String(prev.title ?? item.title).slice(0, 120),
-        message: String(prev.message ?? item.message ?? '').slice(0, 600),
-        ctaLabel: String(prev.ctaLabel ?? item.ctaLabel ?? '').slice(0, 40),
-        ctaRoute: String(prev.ctaRoute ?? item.ctaRoute ?? '').slice(0, 80),
-        pinned,
-        likesCount: Math.max(0, Number(prev.likesCount ?? item.likesCount ?? 0)),
-        ...(typeof prev.lastLikerId === 'string' && prev.lastLikerId
-          ? { lastLikerId: prev.lastLikerId.slice(0, 64) }
-          : {}),
-        authorName: String(prev.authorName ?? item.authorName ?? 'JP Edits').slice(0, 80),
-        createdAt: prev.createdAt || serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `liveAnnouncements/${item.id}`);
-  }
+  await apiFetchJson('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      action: 'togglePinAnnouncement',
+      announcementId: item.id,
+      pinned,
+    },
+  });
 }
 
 export async function deleteLiveAnnouncement(announcementId: string): Promise<void> {
-  try {
-    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'liveAnnouncements', announcementId)));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `liveAnnouncements/${announcementId}`);
-  }
+  await apiFetchJson('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      action: 'deleteAnnouncement',
+      announcementId,
+    },
+  });
 }
 
 export function subscribeLiveChatMessages(
@@ -279,7 +224,7 @@ export function subscribeLiveChatMessages(
   const q = query(
     collection(db, 'liveChatMessages'),
     orderBy('createdAt', 'desc'),
-    limit(60),
+    limit(80),
   );
   return onSnapshot(
     q,
@@ -295,6 +240,31 @@ export function subscribeLiveChatMessages(
   );
 }
 
+export interface ChatCommunityStateResponse {
+  messages: LiveChatMessage[];
+  chatConfig: {
+    liveChatEnabled: boolean;
+    liveChatLocked: boolean;
+    liveChatSlowModeSeconds: number;
+  };
+  roles: ChatRole[];
+  userRoles: ChatUserRoleAssignment[];
+  moderation: ModerationStatusSummary;
+}
+
+export async function fetchChatCommunityState(
+  channelName?: string,
+): Promise<ChatCommunityStateResponse> {
+  const deviceId = getDeviceVoterIdSync();
+  const params = new URLSearchParams();
+  if (deviceId) params.set('deviceId', deviceId);
+  if (channelName?.trim()) params.set('channelName', channelName.trim());
+  return await apiFetchJson<ChatCommunityStateResponse>(
+    `/api/community/chat?${params.toString()}`,
+    { method: 'GET', includeAuthIfSignedIn: true },
+  );
+}
+
 export async function sendLiveChatMessage(params: {
   channelName: string;
   channelUrl?: string;
@@ -302,7 +272,7 @@ export async function sendLiveChatMessage(params: {
   message: string;
   isAdmin: boolean;
   config: ChampionshipConfig;
-}): Promise<void> {
+}): Promise<{ id: string }> {
   const cleanChannel = params.channelName.trim().slice(0, 50);
   if (cleanChannel.length < 2) {
     throw new Error('Informe o nome do seu canal (mínimo 2 caracteres) para falar no chat.');
@@ -312,24 +282,10 @@ export async function sendLiveChatMessage(params: {
     throw new Error('Escreva uma mensagem antes de enviar.');
   }
 
-  if (!params.isAdmin) {
-    if (params.config.liveChatEnabled === false) {
-      throw new Error('O chat ao vivo está desativado no momento pela organização.');
-    }
-    if (params.config.liveChatLocked) {
-      throw new Error('O chat está pausado em modo somente leitura pelo organizador.');
-    }
-    const waitSec = getChatSlowModeRemainingSec(params.config.liveChatSlowModeSeconds ?? 10);
-    if (waitSec > 0) {
-      throw new Error(`Modo lento ativo: aguarde ${waitSec}s para enviar outra mensagem.`);
-    }
-  }
-
   saveChatChannelProfile({ channelName: cleanChannel, channelUrl: params.channelUrl });
 
   const senderDeviceId = getDeviceVoterIdSync();
-  const rand = Math.random().toString(36).slice(2, 7);
-  const msgId = `msg_${Date.now().toString(36)}_${rand}`;
+  const clientMessageId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const cleanChannelUrl =
     params.channelUrl && isSafeHttpUrl(params.channelUrl)
       ? params.channelUrl.trim().slice(0, 500)
@@ -339,48 +295,163 @@ export async function sendLiveChatMessage(params: {
       ? params.avatarUrl.trim().slice(0, 500)
       : '';
 
-  const payload = {
-    channelName: cleanChannel,
-    ...(cleanChannelUrl ? { channelUrl: cleanChannelUrl } : {}),
-    ...(cleanAvatarUrl ? { avatarUrl: cleanAvatarUrl } : {}),
-    message: cleanMessage,
-    senderDeviceId,
-    isAdminBadge: Boolean(params.isAdmin),
-    createdAt: serverTimestamp(),
-  };
+  const res = await apiFetchJson<{ ok: boolean; id: string }>('/api/community/chat', {
+    method: 'POST',
+    includeAuthIfSignedIn: true,
+    body: {
+      channelName: cleanChannel,
+      channelUrl: cleanChannelUrl,
+      avatarUrl: cleanAvatarUrl,
+      message: cleanMessage,
+      senderDeviceId,
+      clientMessageId,
+    },
+  });
 
-  try {
-    if (params.isAdmin) {
-      await ensureChampionshipInitialized(false);
-      await runWithAdminTokenRetry(() => setDoc(doc(db, 'liveChatMessages', msgId), payload));
-    } else {
-      await setDoc(doc(db, 'liveChatMessages', msgId), payload);
-      recordChatSentTimestamp();
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `liveChatMessages/${msgId}`);
+  if (!params.isAdmin) {
+    recordChatSentTimestamp();
   }
+  return { id: res.id };
 }
 
 export async function deleteLiveChatMessage(messageId: string): Promise<void> {
-  try {
-    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'liveChatMessages', messageId)));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `liveChatMessages/${messageId}`);
-  }
+  await apiFetchJson('/api/community/chat', {
+    method: 'DELETE',
+    requireAuth: true,
+    body: { messageId },
+  });
 }
 
 export async function clearAllLiveChatMessages(): Promise<number> {
+  const res = await apiFetchJson<{ ok: boolean; deletedCount: number }>('/api/community/chat', {
+    method: 'DELETE',
+    requireAuth: true,
+    body: { action: 'clearAll' },
+  });
+  return res.deletedCount || 0;
+}
+
+export interface KnownChatUserSummary {
+  targetKey: string;
+  label: string;
+  source: string;
+  deviceId?: string;
+  uid?: string;
+  channelName?: string;
+}
+
+export interface ModerationDashboardData {
+  roles: ChatRole[];
+  userRoles: ChatUserRoleAssignment[];
+  mutes: ChatMuteRecord[];
+  bans: ChatBanRecord[];
+  knownUsers: KnownChatUserSummary[];
+}
+
+export async function fetchModerationDashboard(): Promise<ModerationDashboardData> {
   try {
-    const snap = await getDocs(query(collection(db, 'liveChatMessages'), limit(400)));
-    if (snap.empty) return 0;
-    const batch = writeBatch(db);
-    for (const d of snap.docs) {
-      batch.delete(d.ref);
+    return await apiFetchJson<ModerationDashboardData>('/api/community/moderation', {
+      method: 'GET',
+      requireAuth: true,
+    });
+  } catch (err) {
+    if (err instanceof ApiClientError && err.code === 'ADMIN_CREDENTIALS_MISSING') {
+      throw err;
     }
-    await runWithAdminTokenRetry(() => batch.commit());
-    return snap.size;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, 'liveChatMessages/*');
+    throw err;
   }
+}
+
+export async function fetchPublicChatRoles(): Promise<{
+  roles: ChatRole[];
+  userRoles: ChatUserRoleAssignment[];
+}> {
+  return await apiFetchJson<{ roles: ChatRole[]; userRoles: ChatUserRoleAssignment[] }>(
+    '/api/community/moderation',
+    { method: 'GET', includeAuthIfSignedIn: false },
+  );
+}
+
+export async function muteChatUser(params: {
+  targetKey: string;
+  targetLabel: string;
+  reason: string;
+  permanent: boolean;
+  durationMinutes: number;
+}): Promise<ChatMuteRecord> {
+  const res = await apiFetchJson<{ ok: boolean; mute: ChatMuteRecord }>('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'muteUser', ...params },
+  });
+  return res.mute;
+}
+
+export async function unmuteChatUser(params: { id?: string; targetKey?: string }): Promise<void> {
+  await apiFetchJson('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'unmuteUser', ...params },
+  });
+}
+
+export async function banChatUser(params: {
+  targetKey: string;
+  targetLabel: string;
+  reason: string;
+  permanent: boolean;
+  durationMinutes: number;
+}): Promise<ChatBanRecord> {
+  const res = await apiFetchJson<{ ok: boolean; ban: ChatBanRecord }>('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'banUser', ...params },
+  });
+  return res.ban;
+}
+
+export async function unbanChatUser(params: { id?: string; targetKey?: string }): Promise<void> {
+  await apiFetchJson('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'unbanUser', ...params },
+  });
+}
+
+export async function upsertChatRole(params: {
+  id?: string;
+  name: string;
+  color: string;
+  displayOrder: number;
+}): Promise<ChatRole> {
+  const res = await apiFetchJson<{ ok: boolean; role: ChatRole }>('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'upsertRole', ...params },
+  });
+  return res.role;
+}
+
+export async function deleteChatRole(roleId: string): Promise<void> {
+  await apiFetchJson('/api/community/moderation', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'deleteRole', roleId },
+  });
+}
+
+export async function setUserChatRoles(params: {
+  targetKey: string;
+  targetLabel: string;
+  roleIds: string[];
+}): Promise<ChatUserRoleAssignment> {
+  const res = await apiFetchJson<{ ok: boolean; assignment: ChatUserRoleAssignment }>(
+    '/api/community/moderation',
+    {
+      method: 'POST',
+      requireAuth: true,
+      body: { action: 'setUserRoles', ...params },
+    },
+  );
+  return res.assignment;
 }

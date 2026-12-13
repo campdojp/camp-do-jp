@@ -16,6 +16,8 @@ import {
   isSafeHttpUrl,
 } from '../config/constants';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import { apiFetchJson } from './apiClient';
+import { getDeviceVoterIdSync } from './votingService';
 import {
   ensureChampionshipInitialized,
   ensureGroupExistsInFirestore,
@@ -950,35 +952,27 @@ export async function batchAssignApprovedDrawToGroups(params: {
 }
 
 export async function rejectRegistration(regId: string, adminEmail: string): Promise<void> {
-  try {
-    await runWithAdminTokenRetry(async () => {
-      const payload = await buildNormalizedRegistrationSetPayload(regId, {
-        status: 'rejected',
-        reviewedBy: adminEmail.slice(0, 200),
-      });
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'registrations', regId), payload);
-      await batch.commit();
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `registrations/${regId}`);
-  }
+  await apiFetchJson('/api/registrations/manage', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      action: 'updateRegistration',
+      id: regId,
+      patch: { status: 'rejected', reviewedBy: adminEmail.slice(0, 200) },
+    },
+  });
 }
 
 export async function reopenRegistrationAsPending(regId: string): Promise<void> {
-  try {
-    await runWithAdminTokenRetry(async () => {
-      const payload = await buildNormalizedRegistrationSetPayload(regId, {
-        status: 'pending',
-        reviewedBy: '',
-      });
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'registrations', regId), payload);
-      await batch.commit();
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `registrations/${regId}`);
-  }
+  await apiFetchJson('/api/registrations/manage', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      action: 'updateRegistration',
+      id: regId,
+      patch: { status: 'pending', reviewedBy: '' },
+    },
+  });
 }
 
 export async function updateRegistrationDetails(params: {
@@ -1039,11 +1033,11 @@ export async function updateRegistrationDetails(params: {
 }
 
 export async function deleteRegistration(regId: string): Promise<void> {
-  try {
-    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'registrations', regId)));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `registrations/${regId}`);
-  }
+  await apiFetchJson('/api/registrations/manage', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'deleteRegistration', id: regId },
+  });
 }
 
 // =====================================================================
@@ -1256,16 +1250,11 @@ export async function updatePreRegistrationStatus(
   preRegId: string,
   status: PreRegistrationStatus,
 ): Promise<void> {
-  try {
-    await runWithAdminTokenRetry(async () => {
-      const payload = await buildNormalizedPreRegistrationSetPayload(preRegId, { status });
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'preRegistrations', preRegId), payload);
-      await batch.commit();
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `preRegistrations/${preRegId}`);
-  }
+  await apiFetchJson('/api/registrations/manage', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'updatePreRegistrationStatus', id: preRegId, status },
+  });
 }
 
 export async function setPreRegistrationConfirmationAndSyncCount(params: {
@@ -1299,11 +1288,11 @@ export async function deletePreRegistration(
   options?: { allPreRegistrations?: PreRegistrationRecord[]; config?: ChampionshipConfig },
 ): Promise<void> {
   const deletedItem = options?.allPreRegistrations?.find((p) => p.id === preRegId);
-  try {
-    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'preRegistrations', preRegId)));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `preRegistrations/${preRegId}`);
-  }
+  await apiFetchJson('/api/registrations/manage', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'deletePreRegistration', id: preRegId },
+  });
 
   if (options?.allPreRegistrations && options?.config && deletedItem?.status === 'confirmed') {
     const remaining = options.allPreRegistrations.filter((p) => p.id !== preRegId);
@@ -1321,32 +1310,12 @@ export async function batchUpdateRegistrationAvatars(
 ): Promise<number> {
   const clean = updates.filter((u) => u.id && u.avatarUrl && isSafeHttpUrl(u.avatarUrl));
   if (clean.length === 0) return 0;
-  let updated = 0;
-  for (let i = 0; i < clean.length; i += 8) {
-    const chunk = clean.slice(i, i + 8);
-    await Promise.all(
-      chunk.map(async (u) => {
-        try {
-          const payload = await buildNormalizedRegistrationSetPayload(u.id, {
-            avatarUrl: u.avatarUrl.trim().slice(0, 500),
-            ...(u.channelHandle?.trim() ? { channelHandle: u.channelHandle.trim().slice(0, 100) } : {}),
-            ...(u.channelUrl && isSafeHttpUrl(u.channelUrl)
-              ? { channelUrl: u.channelUrl.trim().slice(0, 500) }
-              : {}),
-          });
-          await runWithAdminTokenRetry(async () => {
-            const batch = writeBatch(db);
-            batch.set(doc(db, 'registrations', u.id), payload);
-            await batch.commit();
-          });
-          updated += 1;
-        } catch (err) {
-          console.warn(`Falha pontual ao atualizar avatar da inscrição ${u.id}:`, err);
-        }
-      }),
-    );
-  }
-  return updated;
+  const res = await apiFetchJson<{ ok: boolean; count: number }>('/api/registrations/manage', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'batchUpdateRegistrationAvatars', collection: 'registrations', updates: clean },
+  });
+  return res.count || 0;
 }
 
 export async function batchUpdatePreRegistrationAvatars(
@@ -1354,31 +1323,11 @@ export async function batchUpdatePreRegistrationAvatars(
 ): Promise<number> {
   const clean = updates.filter((u) => u.id && u.avatarUrl && isSafeHttpUrl(u.avatarUrl));
   if (clean.length === 0) return 0;
-  let updated = 0;
-  for (let i = 0; i < clean.length; i += 8) {
-    const chunk = clean.slice(i, i + 8);
-    await Promise.all(
-      chunk.map(async (u) => {
-        try {
-          const payload = await buildNormalizedPreRegistrationSetPayload(u.id, {
-            avatarUrl: u.avatarUrl.trim().slice(0, 500),
-            ...(u.channelHandle?.trim() ? { channelHandle: u.channelHandle.trim().slice(0, 100) } : {}),
-            ...(u.channelUrl && isSafeHttpUrl(u.channelUrl)
-              ? { channelUrl: u.channelUrl.trim().slice(0, 500) }
-              : {}),
-          });
-          await runWithAdminTokenRetry(async () => {
-            const batch = writeBatch(db);
-            batch.set(doc(db, 'preRegistrations', u.id), payload);
-            await batch.commit();
-          });
-          updated += 1;
-        } catch (err) {
-          console.warn(`Falha pontual ao atualizar avatar da pré-inscrição ${u.id}:`, err);
-        }
-      }),
-    );
-  }
-  return updated;
+  const res = await apiFetchJson<{ ok: boolean; count: number }>('/api/registrations/manage', {
+    method: 'POST',
+    requireAuth: true,
+    body: { action: 'batchUpdateRegistrationAvatars', collection: 'preRegistrations', updates: clean },
+  });
+  return res.count || 0;
 }
 
