@@ -504,7 +504,10 @@ export function AdminSettingsTab({
             </div>
           )}
 
-          <div className="flex justify-end pt-3 border-t border-zinc-800/80">
+          <div className="sticky bottom-[62px] md:bottom-4 z-30 -mx-1 px-1 pt-3 pb-2 border-t border-zinc-700/80 bg-[#09090b]/95 backdrop-blur-xl shadow-[0_-12px_30px_rgba(0,0,0,0.35)] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+            <span className="text-[11px] text-zinc-400">
+              Suas alterações ficam como rascunho até você salvar.
+            </span>
             <button
               type="submit"
               disabled={Boolean(busyAction)}
@@ -512,7 +515,7 @@ export function AdminSettingsTab({
             >
               {busyAction === 'save-config'
                 ? 'Salvando...'
-                : 'Salvar Todas as Configurações e Regulamento'}
+                : 'Salvar e publicar alterações'}
             </button>
           </div>
         </form>
