@@ -39,6 +39,7 @@ import type {
 } from '../../types/championship';
 import { AnnouncementBanner } from '../AnnouncementBanner';
 import { ParticipantAvatar } from '../ParticipantAvatar';
+import { AdminChatModerationPanel } from './AdminChatModerationPanel';
 import { type AdminActionRunner, type AdminTab, looksLikeYouTubeInput } from './adminUtils';
 
 interface AdminPartnersTabProps {
@@ -1490,6 +1491,9 @@ export function AdminAnnouncementsTab({
           )}
         </div>
       </div>
+
+      {/* Moderação Avançada (Silenciamento, Banimento & Cargos Personalizados) */}
+      <AdminChatModerationPanel busyAction={busyAction} runAction={runAction} />
 
       {/* Shortcut to Dedicated Parceiros Tab */}
       <div className="studio-panel p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
