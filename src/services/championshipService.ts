@@ -163,10 +163,11 @@ async function assertAdminWriteSession(): Promise<void> {
       'Sessão administrativa desconectada. Clique em "Sair" e entre novamente com sua conta Google.',
     );
   }
-  if (!user.emailVerified) {
-    await user.reload().catch(() => undefined);
-    await user.getIdToken(true).catch(() => undefined);
-  }
+  // Refresh the Firebase user and ID token before every admin write.
+  // A previously cached token can carry stale email_verified claims and be
+  // rejected by Firestore rules even when the account is now verified.
+  await user.reload().catch(() => undefined);
+  await user.getIdToken(true).catch(() => undefined);
   if (!user.emailVerified) {
     throw new Error(
       `A conta ${user.email || user.uid} não está com e-mail verificado no Firebase Auth.`,
