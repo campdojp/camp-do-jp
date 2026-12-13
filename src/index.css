@@ -174,3 +174,117 @@ html.newyear-gold-theme .studio-backdrop {
     border-top-color: #fbbf24;
   }
 }
+
+/* CAMP JP — responsive hardening for the live championship */
+:root {
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  min-width: 320px;
+  scroll-padding-top: 5rem;
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
+#root {
+  min-height: 100vh;
+  isolation: isolate;
+}
+
+img, video, canvas, svg {
+  max-width: 100%;
+}
+
+button, a, input, select, textarea {
+  touch-action: manipulation;
+}
+
+button, [role="button"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, select, textarea {
+  max-width: 100%;
+  min-width: 0;
+}
+
+:focus-visible {
+  outline: 2px solid rgba(251, 191, 36, 0.9);
+  outline-offset: 3px;
+}
+
+@media (max-width: 767px) {
+  html {
+    scroll-padding-top: 4.25rem;
+  }
+
+  body {
+    width: 100%;
+  }
+
+  main {
+    min-width: 0;
+  }
+
+  main > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Prevent long names, URLs and IDs from stretching the mobile layout. */
+  main :where(p, span, a, h1, h2, h3, li, label, td, th) {
+    overflow-wrap: anywhere;
+  }
+
+  main :where(table) {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  main :where(input, select, textarea) {
+    font-size: 16px;
+  }
+
+  main :where(button, a[role="button"]) {
+    min-height: 40px;
+  }
+
+  /* Respect the iPhone home indicator and keep bottom navigation reachable. */
+  body {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .studio-panel,
+  .studio-panel-accent {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .camp-loading-orbit {
+    width: 4.5rem;
+    height: 4.5rem;
+  }
+
+  .camp-loading-core {
+    width: 2.9rem;
+    height: 2.9rem;
+  }
+}
+
+@media (min-width: 768px) {
+  main {
+    min-width: 0;
+  }
+}
