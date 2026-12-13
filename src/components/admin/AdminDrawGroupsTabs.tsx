@@ -130,7 +130,7 @@ export function AdminDrawTab({
                       if (isPreviewDemo) {
                         await ensureChampionshipInitialized(true);
                       }
-                      await applyGroupDrawAssignments(assignments);
+                      await applyGroupDrawAssignments(assignments, participants);
                       if (drawRemovedIds.length > 0) {
                         const toRemove = participants.filter((p) => drawRemovedIds.includes(p.id));
                         if (toRemove.length > 0) {

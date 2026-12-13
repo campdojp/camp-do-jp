@@ -12,6 +12,7 @@ import {
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
+import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
@@ -243,6 +244,7 @@ export function GroupDetailPage({
                     targetIso={activeTimer.targetIso}
                     label={activeTimer.label}
                     phase={activeTimer.phase}
+                    isDefaultCycle={activeTimer.isDefaultCycle}
                     variant="inline"
                   />
                 );
@@ -609,6 +611,31 @@ export function GroupDetailPage({
           );
         }}
       />
+
+      {(() => {
+        const opensMs = group.votingOpensAt ? Date.parse(group.votingOpensAt) : 0;
+        const isWaitingOpen =
+          group.votingStatus !== 'closed' && !Number.isNaN(opensMs) && opensMs > nowMs;
+        const activeTimer = resolveActiveCountdown(config, groups, [], nowMs);
+        const targetIso = isWaitingOpen
+          ? group.votingOpensAt
+          : group.votingClosesAt || activeTimer.targetIso;
+        const phase = isWaitingOpen
+          ? 'until_start'
+          : group.votingClosesAt
+            ? 'until_end'
+            : activeTimer.phase;
+        const isDefault =
+          !isWaitingOpen && !group.votingClosesAt && activeTimer.isDefaultCycle;
+        return (
+          <FinalCountdownCelebration
+            targetIso={targetIso}
+            phase={phase}
+            isDefaultCycle={isDefault}
+            contestLabel={group.votingClosesAt ? `Encerramento · ${group.name}` : activeTimer.label}
+          />
+        );
+      })()}
     </motion.div>
   );
 }

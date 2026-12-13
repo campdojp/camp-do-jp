@@ -2,6 +2,7 @@ import { ArrowRight, CheckCircle2, Lock, Vote, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
+import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { ParticipantCard } from '../components/ParticipantCard';
 import { SkeletonGrid } from '../components/SkeletonGrid';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
@@ -175,6 +176,7 @@ export function GroupsPage({
                     targetIso={activeTimer.targetIso}
                     label={activeTimer.label}
                     phase={activeTimer.phase}
+                    isDefaultCycle={activeTimer.isDefaultCycle}
                     variant="inline"
                   />
                 );
@@ -564,6 +566,18 @@ export function GroupsPage({
           }}
         />
       )}
+
+      {(() => {
+        const activeTimer = resolveActiveCountdown(config, groups, [], nowMs);
+        return (
+          <FinalCountdownCelebration
+            targetIso={activeTimer.targetIso}
+            phase={activeTimer.phase}
+            isDefaultCycle={activeTimer.isDefaultCycle}
+            contestLabel={activeTimer.label}
+          />
+        );
+      })()}
     </motion.div>
   );
 }

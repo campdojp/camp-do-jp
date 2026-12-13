@@ -229,36 +229,42 @@ export function AdminRegistrationsTab({
               type="button"
               disabled={Boolean(busyAction)}
               onClick={() => {
-                const nextHidden = !configDraft.preRegistrationHidden;
+                const nextHidden = !(
+                  configDraft.votingFocusMode ?? configDraft.preRegistrationHidden
+                );
                 const nextConfig: ChampionshipConfig = {
                   ...configDraft,
+                  votingFocusMode: nextHidden,
                   preRegistrationHidden: nextHidden,
                 };
                 setConfigDraft(nextConfig);
                 void runAction(
                   'toggle-focus-voting-header',
                   async () => {
-                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
-                    await saveChampionshipConfig(nextConfig);
+                    if (isPreviewDemo) {
+                      await ensureChampionshipInitialized(false, nextConfig);
+                    } else {
+                      await saveChampionshipConfig(nextConfig);
+                    }
                   },
                   nextHidden
-                    ? 'Pré-Inscrição ocultada no site público para focar na votação (todos os dados continuam salvos).'
+                    ? 'Foco na Votação ATIVADO! Pré-Inscrição ocultada do site público (dados continuam salvos).'
                     : 'Pré-Inscrição visível novamente no site público.',
                 );
               }}
               className={`min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
-                configDraft.preRegistrationHidden
+                configDraft.votingFocusMode ?? configDraft.preRegistrationHidden
                   ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/25'
                   : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-amber-400/50'
               }`}
             >
-              {configDraft.preRegistrationHidden ? (
+              {(configDraft.votingFocusMode ?? configDraft.preRegistrationHidden) ? (
                 <EyeOff className="w-3.5 h-3.5" />
               ) : (
                 <Eye className="w-3.5 h-3.5" />
               )}
               <span>
-                {configDraft.preRegistrationHidden
+                {(configDraft.votingFocusMode ?? configDraft.preRegistrationHidden)
                   ? 'Foco na Votação: ATIVO (Pré Oculta)'
                   : 'Ocultar Pré e Focar na Votação'}
               </span>
@@ -1254,36 +1260,42 @@ export function AdminRegistrationsTab({
               type="button"
               disabled={Boolean(busyAction)}
               onClick={() => {
-                const nextHidden = !configDraft.preRegistrationHidden;
+                const nextHidden = !(
+                  configDraft.votingFocusMode ?? configDraft.preRegistrationHidden
+                );
                 const nextConfig: ChampionshipConfig = {
                   ...configDraft,
+                  votingFocusMode: nextHidden,
                   preRegistrationHidden: nextHidden,
                 };
                 setConfigDraft(nextConfig);
                 void runAction(
                   'toggle-prereg-hidden-panel',
                   async () => {
-                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
-                    await saveChampionshipConfig(nextConfig);
+                    if (isPreviewDemo) {
+                      await ensureChampionshipInitialized(false, nextConfig);
+                    } else {
+                      await saveChampionshipConfig(nextConfig);
+                    }
                   },
                   nextHidden
-                    ? 'Pré-Inscrição OCULTADA do site público! Dados continuam salvos com segurança.'
+                    ? 'Pré-Inscrição OCULTADA e Foco na Votação ativado! Dados continuam salvos com segurança.'
                     : 'Pré-Inscrição EXIBIDA novamente no site público!',
                 );
               }}
               className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-2 font-semibold rounded-sm border transition-colors shrink-0 ${
-                configDraft.preRegistrationHidden
+                configDraft.votingFocusMode ?? configDraft.preRegistrationHidden
                   ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-amber-400/60'
               }`}
             >
-              {configDraft.preRegistrationHidden ? (
+              {(configDraft.votingFocusMode ?? configDraft.preRegistrationHidden) ? (
                 <EyeOff className="w-4 h-4" />
               ) : (
                 <Eye className="w-4 h-4" />
               )}
               <span>
-                {configDraft.preRegistrationHidden
+                {(configDraft.votingFocusMode ?? configDraft.preRegistrationHidden)
                   ? 'Oculta no Site (Foco na Votação ✓)'
                   : 'Visível no Site · Ocultar Agora'}
               </span>

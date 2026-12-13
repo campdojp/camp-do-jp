@@ -14,6 +14,7 @@ import {
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
+import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
@@ -615,6 +616,7 @@ export function BracketPage({
                   targetIso={groupCountdown.targetIso}
                   label={groupCountdown.label}
                   phase={groupCountdown.phase}
+                  isDefaultCycle={groupCountdown.isDefaultCycle}
                   variant="inline"
                 />
               </div>
@@ -806,6 +808,13 @@ export function BracketPage({
             </div>
           </div>
         </section>
+
+        <FinalCountdownCelebration
+          targetIso={groupCountdown.targetIso}
+          phase={groupCountdown.phase}
+          isDefaultCycle={groupCountdown.isDefaultCycle}
+          contestLabel={groupCountdown.label}
+        />
       </motion.div>
     );
   }
@@ -840,6 +849,7 @@ export function BracketPage({
                     targetIso={activeTimer.targetIso}
                     label={activeTimer.label}
                     phase={activeTimer.phase}
+                    isDefaultCycle={activeTimer.isDefaultCycle}
                     variant="inline"
                   />
                 );
@@ -1309,6 +1319,18 @@ export function BracketPage({
           }}
         />
       )}
+
+      {(() => {
+        const activeTimer = resolveActiveCountdown(config, [], matchups, nowMs);
+        return (
+          <FinalCountdownCelebration
+            targetIso={activeTimer.targetIso}
+            phase={activeTimer.phase}
+            isDefaultCycle={activeTimer.isDefaultCycle}
+            contestLabel={activeTimer.label}
+          />
+        );
+      })()}
     </motion.div>
   );
 }

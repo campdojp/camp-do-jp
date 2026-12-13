@@ -26,12 +26,16 @@
         "preRegistrationOpensAt": { "type": "string", "maxLength": 40 },
         "preRegistrationOpensAtMs": { "type": "number" },
         "preRegistrationHidden": { "type": "boolean" },
+        "votingFocusMode": { "type": "boolean", "description": "When true, spotlights voting sections on the public homepage and keeps pre-registration tucked away." },
         "preRegistrationTitle": { "type": "string", "maxLength": 100 },
         "preRegistrationDescription": { "type": "string", "maxLength": 400 },
         "knockoutUnlocked": { "type": "boolean" },
         "announcement": { "type": "object", "description": "Optional featured broadcast announcement banner managed by admins." },
         "partnerYoutubers": { "type": "array", "description": "Optional bounded list (max 16) of partner YouTubers supporting the championship." },
         "showPartnersCorner": { "type": "boolean", "description": "Whether to display the partner YouTubers showcase strip across public pages." },
+        "liveChatEnabled": { "type": "boolean", "description": "Whether the live community chat is enabled on the site." },
+        "liveChatLocked": { "type": "boolean", "description": "When true, only admins can post in live chat while visitors remain read-only." },
+        "liveChatSlowModeSeconds": { "type": "number", "description": "Optional cooldown in seconds between visitor chat messages (0 = unrestricted)." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -284,6 +288,62 @@
         "winnerId",
         "updatedAt"
       ]
+    },
+    "LiveAnnouncement": {
+      "title": "LiveAnnouncement",
+      "description": "Live championship announcement card with atomic per-device likes.",
+      "type": "object",
+      "properties": {
+        "badge": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 600 },
+        "ctaLabel": { "type": "string", "maxLength": 40 },
+        "ctaRoute": { "type": "string", "maxLength": 80 },
+        "pinned": { "type": "boolean" },
+        "likesCount": { "type": "number" },
+        "lastLikerId": { "type": "string", "maxLength": 64 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "badge",
+        "title",
+        "message",
+        "ctaLabel",
+        "ctaRoute",
+        "pinned",
+        "likesCount",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveAnnouncementLike": {
+      "title": "LiveAnnouncementLike",
+      "description": "Per-device like receipt preventing duplicate likes on a live announcement.",
+      "type": "object",
+      "properties": {
+        "announcementId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 8, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "likedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["announcementId", "visitorId", "likedAt"]
+    },
+    "LiveChatMessage": {
+      "title": "LiveChatMessage",
+      "description": "Live community chat message identified by channel name and regulated by admin lock/slow-mode.",
+      "type": "object",
+      "properties": {
+        "channelName": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "channelUrl": { "type": "string", "maxLength": 500 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "senderDeviceId": { "type": "string", "minLength": 8, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isAdminBadge": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channelName", "message", "senderDeviceId", "isAdminBadge", "createdAt"]
     }
   },
   "firestore": {
@@ -326,6 +386,18 @@
     "/publishedResults/{groupId}": {
       "schema": { "$ref": "#/entities/PublishedResult" },
       "description": "Published official tallies per group or matchup, readable by public only when published == true."
+    },
+    "/liveAnnouncements/{announcementId}": {
+      "schema": { "$ref": "#/entities/LiveAnnouncement" },
+      "description": "Real-time announcements feed with atomic visitor likes."
+    },
+    "/liveAnnouncementLikes/{likeId}": {
+      "schema": { "$ref": "#/entities/LiveAnnouncementLike" },
+      "description": "Single-document like receipt keyed by {announcementId}_{visitorId}."
+    },
+    "/liveChatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/LiveChatMessage" },
+      "description": "Real-time spectator and editor chat controlled by admin lock and slow-mode limits."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminUser" },

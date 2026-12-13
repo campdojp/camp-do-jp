@@ -8,7 +8,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  updateDoc,
+  setDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -16,7 +16,12 @@ import {
   isSafeHttpUrl,
 } from '../config/constants';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
-import { saveChampionshipConfig } from './championshipService';
+import {
+  ensureChampionshipInitialized,
+  ensureGroupExistsInFirestore,
+  runWithAdminTokenRetry,
+  saveChampionshipConfig,
+} from './championshipService';
 import type {
   ChampionshipConfig,
   ChannelRegistryRecord,
@@ -267,36 +272,42 @@ async function markChannelCompetedSafe(params: {
   const edition = (params.editionTag || 'Temporada Oficial').trim().slice(0, 60) || 'Temporada Oficial';
 
   try {
-    const snap = await getDoc(regRef);
-    if (snap.exists()) {
-      const existing = snap.data() as Partial<ChannelRegistryRecord>;
-      const prevEditions = Array.isArray(existing.editions) ? existing.editions : [];
-      const editions = prevEditions.includes(edition)
-        ? prevEditions.slice(0, 30)
-        : [...prevEditions, edition].slice(-30);
-      await updateDoc(regRef, {
-        editorName: params.editorName.trim().slice(0, 100) || existing.editorName || 'Editor',
-        avatarUrl: cleanAvatar || existing.avatarUrl || '',
-        editions,
-        hasCompeted: true,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      const batch = writeBatch(db);
-      batch.set(regRef, {
-        channelKey,
-        channelUrl: normalized.channelUrl.slice(0, 500),
-        channelHandle: normalized.channelHandle.slice(0, 100),
-        editorName: params.editorName.trim().slice(0, 100) || 'Editor',
-        avatarUrl: cleanAvatar,
-        editions: [edition],
-        hasCompeted: true,
-        registeredCount: 1,
-        firstRegisteredAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      await batch.commit();
-    }
+    await runWithAdminTokenRetry(async () => {
+      const snap = await getDoc(regRef);
+      if (snap.exists()) {
+        const existing = snap.data() as Partial<ChannelRegistryRecord>;
+        const prevEditions = Array.isArray(existing.editions) ? existing.editions : [];
+        const editions = prevEditions.includes(edition)
+          ? prevEditions.slice(0, 30)
+          : [...prevEditions, edition].slice(-30);
+        await setDoc(regRef, {
+          channelKey: String(existing.channelKey || channelKey).slice(0, 96),
+          channelUrl: String(existing.channelUrl || normalized.channelUrl).slice(0, 500),
+          channelHandle: String(existing.channelHandle || normalized.channelHandle).slice(0, 100),
+          editorName:
+            params.editorName.trim().slice(0, 100) || String(existing.editorName || 'Editor').slice(0, 100),
+          avatarUrl: cleanAvatar || String(existing.avatarUrl || '').slice(0, 500),
+          editions,
+          hasCompeted: true,
+          registeredCount: Math.max(1, Math.min(1000, Number(existing.registeredCount) || 1)),
+          firstRegisteredAt: existing.firstRegisteredAt || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(regRef, {
+          channelKey,
+          channelUrl: normalized.channelUrl.slice(0, 500),
+          channelHandle: normalized.channelHandle.slice(0, 100),
+          editorName: params.editorName.trim().slice(0, 100) || 'Editor',
+          avatarUrl: cleanAvatar,
+          editions: [edition],
+          hasCompeted: true,
+          registeredCount: 1,
+          firstRegisteredAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
   } catch {
     // Non-fatal if registry metadata sync fails on secondary call
   }
@@ -406,11 +417,17 @@ export async function syncChannelRegistryFromCurrentData(params: {
       const ref = doc(db, 'channelRegistry', item.channelKey);
       const editionsList = Array.from(item.editions).slice(0, 30);
       if (item.isExisting) {
-        batch.update(ref, {
+        const prevDoc = existingMap.get(item.channelKey);
+        batch.set(ref, {
+          channelKey: item.channelKey,
+          channelUrl: item.channelUrl,
+          channelHandle: item.channelHandle,
           editorName: item.editorName,
           avatarUrl: item.avatarUrl,
           editions: editionsList,
           hasCompeted: item.hasCompeted,
+          registeredCount: Math.max(1, Math.min(1000, item.registeredCount)),
+          firstRegisteredAt: prevDoc?.firstRegisteredAt || serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -430,7 +447,7 @@ export async function syncChannelRegistryFromCurrentData(params: {
       syncedCount += 1;
     }
     try {
-      await batch.commit();
+      await runWithAdminTokenRetry(() => batch.commit());
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'channelRegistry/*');
     }
@@ -458,7 +475,7 @@ export async function archiveClosedRegistrationsToRegistry(params: {
       batch.delete(doc(db, 'registrations', r.id));
     }
     try {
-      await batch.commit();
+      await runWithAdminTokenRetry(() => batch.commit());
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, 'registrations/*');
     }
@@ -525,11 +542,16 @@ export async function submitRegistration(input: {
         : [...prevEditions, editionTag].slice(-30);
       const nextCount = Math.min(1000, (Number(prev.registeredCount) || 1) + 1);
       if (nextCount > (Number(prev.registeredCount) || 1)) {
-        batch.update(registryRef, {
+        batch.set(registryRef, {
+          channelKey: String(prev.channelKey || channelKey).slice(0, 96),
+          channelUrl: String(prev.channelUrl || normalized.channelUrl).slice(0, 500),
+          channelHandle: String(prev.channelHandle || normalized.channelHandle).slice(0, 100),
           editorName: cleanName,
-          avatarUrl: cleanAvatar || prev.avatarUrl || '',
+          avatarUrl: cleanAvatar || String(prev.avatarUrl || '').slice(0, 500),
           editions: nextEditions,
+          hasCompeted: Boolean(prev.hasCompeted),
           registeredCount: nextCount,
+          firstRegisteredAt: prev.firstRegisteredAt || serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
@@ -620,6 +642,45 @@ export function pickRandomAvailableGroupId(
   return candidatePool[idx].id;
 }
 
+async function buildNormalizedRegistrationSetPayload(
+  regId: string,
+  overrides: Record<string, unknown>,
+  fallback?: Partial<RegistrationRecord>,
+): Promise<Record<string, unknown>> {
+  const snap = await getDoc(doc(db, 'registrations', regId)).catch(() => null);
+  const prev = (snap?.exists() ? snap.data() : fallback || {}) as Record<string, unknown>;
+  const safeChannelUrl =
+    typeof overrides.channelUrl === 'string' && overrides.channelUrl.trim().length >= 5
+      ? overrides.channelUrl.trim().slice(0, 500)
+      : typeof prev.channelUrl === 'string' && prev.channelUrl.trim().length >= 5
+        ? prev.channelUrl.trim().slice(0, 500)
+        : 'https://www.youtube.com';
+  const safeAvatar =
+    typeof overrides.avatarUrl === 'string' && isSafeHttpUrl(overrides.avatarUrl)
+      ? overrides.avatarUrl.trim().slice(0, 500)
+      : typeof prev.avatarUrl === 'string' && isSafeHttpUrl(prev.avatarUrl)
+        ? prev.avatarUrl.trim().slice(0, 500)
+        : '';
+
+  const payload: Record<string, unknown> = {
+    name: String(overrides.name ?? prev.name ?? 'Editor').trim().slice(0, 100) || 'Editor',
+    channelUrl: safeChannelUrl,
+    channelHandle: String(overrides.channelHandle ?? prev.channelHandle ?? '').trim().slice(0, 100),
+    contactInfo: String(overrides.contactInfo ?? prev.contactInfo ?? '').trim().slice(0, 120),
+    notes: String(overrides.notes ?? prev.notes ?? '').trim().slice(0, 400),
+    status: overrides.status ?? prev.status ?? 'pending',
+    assignedGroupId: String(overrides.assignedGroupId ?? prev.assignedGroupId ?? '').slice(0, 32),
+    assignedParticipantId: String(overrides.assignedParticipantId ?? prev.assignedParticipantId ?? '').slice(0, 64),
+    reviewedBy: String(overrides.reviewedBy ?? prev.reviewedBy ?? '').slice(0, 200),
+    createdAt: prev.createdAt || serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (safeAvatar) {
+    payload.avatarUrl = safeAvatar;
+  }
+  return payload;
+}
+
 export async function approveRegistrationOnly(params: {
   reg: RegistrationRecord;
   adminEmail: string;
@@ -645,15 +706,23 @@ export async function approveRegistrationOnly(params: {
     .slice(0, 100);
 
   try {
-    await updateDoc(doc(db, 'registrations', params.reg.id), {
-      status: 'approved',
-      channelUrl,
-      channelHandle,
-      ...(avatarUrl ? { avatarUrl } : {}),
-      assignedGroupId: '',
-      assignedParticipantId: '',
-      reviewedBy: params.adminEmail.slice(0, 200),
-      updatedAt: serverTimestamp(),
+    await runWithAdminTokenRetry(async () => {
+      const regPayload = await buildNormalizedRegistrationSetPayload(
+        params.reg.id,
+        {
+          status: 'approved',
+          channelUrl,
+          channelHandle,
+          ...(avatarUrl ? { avatarUrl } : {}),
+          assignedGroupId: '',
+          assignedParticipantId: '',
+          reviewedBy: params.adminEmail.slice(0, 200),
+        },
+        params.reg,
+      );
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'registrations', params.reg.id), regPayload);
+      await batch.commit();
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `registrations/${params.reg.id}`);
@@ -734,20 +803,29 @@ export async function approveRegistrationToGroup(params: {
   };
 
   try {
-    const batch = writeBatch(db);
-    if (exampleToReplace) {
-      batch.delete(doc(db, 'participants', exampleToReplace.id));
-    }
-    batch.set(doc(db, 'participants', participantId), participantPayload);
-    batch.update(doc(db, 'registrations', params.reg.id), {
-      status: 'approved',
-      ...(avatarUrl ? { avatarUrl: avatarUrl.slice(0, 500) } : {}),
-      assignedGroupId: cleanGroupId,
-      assignedParticipantId: participantId,
-      reviewedBy: params.adminEmail.slice(0, 200),
-      updatedAt: serverTimestamp(),
+    await ensureGroupExistsInFirestore(cleanGroupId);
+    const regPayload = await buildNormalizedRegistrationSetPayload(
+      params.reg.id,
+      {
+        status: 'approved',
+        channelUrl: channelUrl.slice(0, 500),
+        channelHandle: channelName,
+        ...(avatarUrl ? { avatarUrl: avatarUrl.slice(0, 500) } : {}),
+        assignedGroupId: cleanGroupId,
+        assignedParticipantId: participantId,
+        reviewedBy: params.adminEmail.slice(0, 200),
+      },
+      params.reg,
+    );
+    await runWithAdminTokenRetry(async () => {
+      const batch = writeBatch(db);
+      if (exampleToReplace) {
+        batch.delete(doc(db, 'participants', exampleToReplace.id));
+      }
+      batch.set(doc(db, 'participants', participantId), participantPayload);
+      batch.set(doc(db, 'registrations', params.reg.id), regPayload);
+      await batch.commit();
     });
-    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `registrations/${params.reg.id}`);
   }
@@ -778,61 +856,86 @@ export async function batchAssignApprovedDrawToGroups(params: {
   if (params.assignments.length === 0) return;
 
   try {
-    const batch = writeBatch(db);
-    for (const demoId of params.replaceDemoParticipantIds) {
-      batch.delete(doc(db, 'participants', demoId));
-    }
+    await ensureChampionshipInitialized(false);
+    const uniqueGroups = Array.from(
+      new Set(params.assignments.map((a) => a.groupId.trim().toLowerCase())),
+    );
+    await Promise.all(uniqueGroups.map((gid) => ensureGroupExistsInFirestore(gid)));
 
-    params.assignments.forEach((item, idx) => {
-      const cleanGroupId = item.groupId.trim().toLowerCase();
-      const participantId = `ed_${cleanGroupId}_${Date.now().toString(36)}_${idx}`;
-      const avatarUrl =
-        item.avatarUrl && isSafeHttpUrl(item.avatarUrl)
-          ? item.avatarUrl.slice(0, 500)
-          : item.reg.avatarUrl && isSafeHttpUrl(item.reg.avatarUrl)
-            ? item.reg.avatarUrl.slice(0, 500)
-            : '';
-      const channelName = (
-        item.channelName ||
-        item.reg.channelHandle ||
-        item.reg.name
-      )
-        .trim()
-        .slice(0, 100);
-
-      batch.set(doc(db, 'participants', participantId), {
-        name: item.reg.name.trim().slice(0, 100),
-        channelName,
-        channelUrl: item.reg.channelUrl.slice(0, 500),
-        groupId: cleanGroupId,
-        slotOrder: Math.max(1, Math.min(16, item.slotOrder)),
-        avatarUrl,
-        bannerUrl: '',
-        youtubeUrl: '',
-        thumbnailUrl: '',
-        editTitle: `Canal Sorteado — ${item.reg.name}`.slice(0, 140),
-        description: (
-          item.reg.notes ||
-          'Editor aprovado e sorteado oficialmente na Fase de Grupos do CAMP JP (@JPEdits00).'
+    const preparedPayloads = await Promise.all(
+      params.assignments.map(async (item, idx) => {
+        const cleanGroupId = item.groupId.trim().toLowerCase();
+        const participantId = `ed_${cleanGroupId}_${Date.now().toString(36)}_${idx}`;
+        const avatarUrl =
+          item.avatarUrl && isSafeHttpUrl(item.avatarUrl)
+            ? item.avatarUrl.slice(0, 500)
+            : item.reg.avatarUrl && isSafeHttpUrl(item.reg.avatarUrl)
+              ? item.reg.avatarUrl.slice(0, 500)
+              : '';
+        const channelName = (
+          item.channelName ||
+          item.reg.channelHandle ||
+          item.reg.name
         )
           .trim()
-          .slice(0, 1200),
-        isDemo: false,
-        qualified: false,
-        updatedAt: serverTimestamp(),
-      });
+          .slice(0, 100);
 
-      batch.update(doc(db, 'registrations', item.reg.id), {
-        status: 'approved',
-        ...(avatarUrl ? { avatarUrl } : {}),
-        assignedGroupId: cleanGroupId,
-        assignedParticipantId: participantId,
-        reviewedBy: params.adminEmail.slice(0, 200),
-        updatedAt: serverTimestamp(),
-      });
+        const regPayload = await buildNormalizedRegistrationSetPayload(
+          item.reg.id,
+          {
+            status: 'approved',
+            ...(avatarUrl ? { avatarUrl } : {}),
+            assignedGroupId: cleanGroupId,
+            assignedParticipantId: participantId,
+            reviewedBy: params.adminEmail.slice(0, 200),
+          },
+          item.reg,
+        );
+
+        return {
+          item,
+          cleanGroupId,
+          participantId,
+          avatarUrl,
+          channelName,
+          regPayload,
+        };
+      }),
+    );
+
+    await runWithAdminTokenRetry(async () => {
+      const batch = writeBatch(db);
+      for (const demoId of params.replaceDemoParticipantIds) {
+        batch.delete(doc(db, 'participants', demoId));
+      }
+
+      for (const prep of preparedPayloads) {
+        batch.set(doc(db, 'participants', prep.participantId), {
+          name: prep.item.reg.name.trim().slice(0, 100),
+          channelName: prep.channelName,
+          channelUrl: prep.item.reg.channelUrl.slice(0, 500),
+          groupId: prep.cleanGroupId,
+          slotOrder: Math.max(1, Math.min(16, prep.item.slotOrder)),
+          avatarUrl: prep.avatarUrl,
+          bannerUrl: '',
+          youtubeUrl: '',
+          thumbnailUrl: '',
+          editTitle: `Canal Sorteado — ${prep.item.reg.name}`.slice(0, 140),
+          description: (
+            prep.item.reg.notes ||
+            'Editor aprovado e sorteado oficialmente na Fase de Grupos do CAMP JP (@JPEdits00).'
+          )
+            .trim()
+            .slice(0, 1200),
+          isDemo: false,
+          qualified: false,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'registrations', prep.item.reg.id), prep.regPayload);
+      }
+
+      await batch.commit();
     });
-
-    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'registrations/*');
   }
@@ -848,10 +951,14 @@ export async function batchAssignApprovedDrawToGroups(params: {
 
 export async function rejectRegistration(regId: string, adminEmail: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'registrations', regId), {
-      status: 'rejected',
-      reviewedBy: adminEmail.slice(0, 200),
-      updatedAt: serverTimestamp(),
+    await runWithAdminTokenRetry(async () => {
+      const payload = await buildNormalizedRegistrationSetPayload(regId, {
+        status: 'rejected',
+        reviewedBy: adminEmail.slice(0, 200),
+      });
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'registrations', regId), payload);
+      await batch.commit();
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `registrations/${regId}`);
@@ -860,10 +967,14 @@ export async function rejectRegistration(regId: string, adminEmail: string): Pro
 
 export async function reopenRegistrationAsPending(regId: string): Promise<void> {
   try {
-    await updateDoc(doc(db, 'registrations', regId), {
-      status: 'pending',
-      reviewedBy: '',
-      updatedAt: serverTimestamp(),
+    await runWithAdminTokenRetry(async () => {
+      const payload = await buildNormalizedRegistrationSetPayload(regId, {
+        status: 'pending',
+        reviewedBy: '',
+      });
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'registrations', regId), payload);
+      await batch.commit();
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `registrations/${regId}`);
@@ -888,25 +999,40 @@ export async function updateRegistrationDetails(params: {
     params.avatarUrl && isSafeHttpUrl(params.avatarUrl) ? params.avatarUrl.trim().slice(0, 500) : '';
 
   try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'registrations', params.regId), {
+    if (params.linkedParticipant) {
+      await ensureGroupExistsInFirestore(params.linkedParticipant.groupId);
+    }
+    const regPayload = await buildNormalizedRegistrationSetPayload(params.regId, {
       name: cleanName,
       channelUrl: normalized.channelUrl.slice(0, 500),
       channelHandle: normalized.channelHandle.slice(0, 100),
       ...(cleanAvatar ? { avatarUrl: cleanAvatar } : {}),
       notes: cleanNotes,
-      updatedAt: serverTimestamp(),
     });
-    if (params.linkedParticipant) {
-      batch.update(doc(db, 'participants', params.linkedParticipant.id), {
-        name: cleanName,
-        channelUrl: normalized.channelUrl.slice(0, 500),
-        ...(cleanAvatar ? { avatarUrl: cleanAvatar } : {}),
-        description: cleanNotes || params.linkedParticipant.description,
-        updatedAt: serverTimestamp(),
-      });
-    }
-    await batch.commit();
+    await runWithAdminTokenRetry(async () => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'registrations', params.regId), regPayload);
+      if (params.linkedParticipant) {
+        const p = params.linkedParticipant;
+        batch.set(doc(db, 'participants', p.id), {
+          name: cleanName,
+          channelName: (p.channelName || cleanName).slice(0, 100),
+          channelUrl: normalized.channelUrl.slice(0, 500),
+          groupId: p.groupId,
+          slotOrder: Math.max(1, Math.min(16, Number(p.slotOrder) || 1)),
+          avatarUrl: cleanAvatar || (p.avatarUrl && isSafeHttpUrl(p.avatarUrl) ? p.avatarUrl : ''),
+          bannerUrl: p.bannerUrl && isSafeHttpUrl(p.bannerUrl) ? p.bannerUrl : '',
+          youtubeUrl: p.youtubeUrl && isSafeHttpUrl(p.youtubeUrl) ? p.youtubeUrl : '',
+          thumbnailUrl: p.thumbnailUrl && isSafeHttpUrl(p.thumbnailUrl) ? p.thumbnailUrl : '',
+          editTitle: (p.editTitle || `Edição — ${cleanName}`).slice(0, 140),
+          description: (cleanNotes || p.description || '').slice(0, 1200),
+          isDemo: Boolean(p.isDemo),
+          qualified: Boolean(p.qualified),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `registrations/${params.regId}`);
   }
@@ -914,7 +1040,7 @@ export async function updateRegistrationDetails(params: {
 
 export async function deleteRegistration(regId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'registrations', regId));
+    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'registrations', regId)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `registrations/${regId}`);
   }
@@ -1017,11 +1143,16 @@ export async function submitPreRegistration(input: {
         : [...prevEditions, editionTag].slice(-30);
       const nextRegCount = Math.min(1000, (Number(prev.registeredCount) || 1) + 1);
       if (nextRegCount > (Number(prev.registeredCount) || 1)) {
-        batch.update(registryRef, {
+        batch.set(registryRef, {
+          channelKey: String(prev.channelKey || channelKey).slice(0, 96),
+          channelUrl: String(prev.channelUrl || normalized.channelUrl).slice(0, 500),
+          channelHandle: String(prev.channelHandle || normalized.channelHandle).slice(0, 100),
           editorName: cleanName,
-          avatarUrl: cleanAvatar || prev.avatarUrl || '',
+          avatarUrl: cleanAvatar || String(prev.avatarUrl || '').slice(0, 500),
           editions: nextEditions,
+          hasCompeted: Boolean(prev.hasCompeted),
           registeredCount: nextRegCount,
+          firstRegisteredAt: prev.firstRegisteredAt || serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
@@ -1088,14 +1219,49 @@ export async function fetchPreRegistrationsForAdmin(): Promise<PreRegistrationRe
   }
 }
 
+async function buildNormalizedPreRegistrationSetPayload(
+  preRegId: string,
+  overrides: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const snap = await getDoc(doc(db, 'preRegistrations', preRegId)).catch(() => null);
+  const prev = (snap?.exists() ? snap.data() : {}) as Record<string, unknown>;
+  const safeChannelUrl =
+    typeof overrides.channelUrl === 'string' && overrides.channelUrl.trim().length >= 5
+      ? overrides.channelUrl.trim().slice(0, 500)
+      : typeof prev.channelUrl === 'string' && prev.channelUrl.trim().length >= 5
+        ? prev.channelUrl.trim().slice(0, 500)
+        : 'https://www.youtube.com';
+  const safeAvatar =
+    typeof overrides.avatarUrl === 'string' && isSafeHttpUrl(overrides.avatarUrl)
+      ? overrides.avatarUrl.trim().slice(0, 500)
+      : typeof prev.avatarUrl === 'string' && isSafeHttpUrl(prev.avatarUrl)
+        ? prev.avatarUrl.trim().slice(0, 500)
+        : '';
+
+  return {
+    name: String(overrides.name ?? prev.name ?? 'Editor').trim().slice(0, 100) || 'Editor',
+    channelUrl: safeChannelUrl,
+    channelHandle: String(overrides.channelHandle ?? prev.channelHandle ?? '').trim().slice(0, 100),
+    avatarUrl: safeAvatar,
+    notes: String(overrides.notes ?? prev.notes ?? '').trim().slice(0, 400),
+    firstTimePriority: Boolean(overrides.firstTimePriority ?? prev.firstTimePriority),
+    editionTag: String(overrides.editionTag ?? prev.editionTag ?? 'Edição de Ano Novo').trim().slice(0, 60) || 'Edição de Ano Novo',
+    status: overrides.status ?? prev.status ?? 'waiting',
+    createdAt: prev.createdAt || serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export async function updatePreRegistrationStatus(
   preRegId: string,
   status: PreRegistrationStatus,
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'preRegistrations', preRegId), {
-      status,
-      updatedAt: serverTimestamp(),
+    await runWithAdminTokenRetry(async () => {
+      const payload = await buildNormalizedPreRegistrationSetPayload(preRegId, { status });
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'preRegistrations', preRegId), payload);
+      await batch.commit();
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `preRegistrations/${preRegId}`);
@@ -1134,7 +1300,7 @@ export async function deletePreRegistration(
 ): Promise<void> {
   const deletedItem = options?.allPreRegistrations?.find((p) => p.id === preRegId);
   try {
-    await deleteDoc(doc(db, 'preRegistrations', preRegId));
+    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'preRegistrations', preRegId)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `preRegistrations/${preRegId}`);
   }
@@ -1161,15 +1327,18 @@ export async function batchUpdateRegistrationAvatars(
     await Promise.all(
       chunk.map(async (u) => {
         try {
-          const patch: Record<string, unknown> = {
+          const payload = await buildNormalizedRegistrationSetPayload(u.id, {
             avatarUrl: u.avatarUrl.trim().slice(0, 500),
-            updatedAt: serverTimestamp(),
-          };
-          if (u.channelHandle?.trim()) patch.channelHandle = u.channelHandle.trim().slice(0, 100);
-          if (u.channelUrl && isSafeHttpUrl(u.channelUrl)) {
-            patch.channelUrl = u.channelUrl.trim().slice(0, 500);
-          }
-          await updateDoc(doc(db, 'registrations', u.id), patch);
+            ...(u.channelHandle?.trim() ? { channelHandle: u.channelHandle.trim().slice(0, 100) } : {}),
+            ...(u.channelUrl && isSafeHttpUrl(u.channelUrl)
+              ? { channelUrl: u.channelUrl.trim().slice(0, 500) }
+              : {}),
+          });
+          await runWithAdminTokenRetry(async () => {
+            const batch = writeBatch(db);
+            batch.set(doc(db, 'registrations', u.id), payload);
+            await batch.commit();
+          });
           updated += 1;
         } catch (err) {
           console.warn(`Falha pontual ao atualizar avatar da inscrição ${u.id}:`, err);
@@ -1191,15 +1360,18 @@ export async function batchUpdatePreRegistrationAvatars(
     await Promise.all(
       chunk.map(async (u) => {
         try {
-          const patch: Record<string, unknown> = {
+          const payload = await buildNormalizedPreRegistrationSetPayload(u.id, {
             avatarUrl: u.avatarUrl.trim().slice(0, 500),
-            updatedAt: serverTimestamp(),
-          };
-          if (u.channelHandle?.trim()) patch.channelHandle = u.channelHandle.trim().slice(0, 100);
-          if (u.channelUrl && isSafeHttpUrl(u.channelUrl)) {
-            patch.channelUrl = u.channelUrl.trim().slice(0, 500);
-          }
-          await updateDoc(doc(db, 'preRegistrations', u.id), patch);
+            ...(u.channelHandle?.trim() ? { channelHandle: u.channelHandle.trim().slice(0, 100) } : {}),
+            ...(u.channelUrl && isSafeHttpUrl(u.channelUrl)
+              ? { channelUrl: u.channelUrl.trim().slice(0, 500) }
+              : {}),
+          });
+          await runWithAdminTokenRetry(async () => {
+            const batch = writeBatch(db);
+            batch.set(doc(db, 'preRegistrations', u.id), payload);
+            await batch.commit();
+          });
           updated += 1;
         } catch (err) {
           console.warn(`Falha pontual ao atualizar avatar da pré-inscrição ${u.id}:`, err);

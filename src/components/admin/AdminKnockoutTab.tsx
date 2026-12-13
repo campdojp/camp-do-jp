@@ -99,8 +99,11 @@ export function AdminKnockoutTab({
               void runAction(
                 'toggle-ko-unlock',
                 async () => {
-                  if (isPreviewDemo) await ensureChampionshipInitialized(false);
-                  await saveChampionshipConfig(nextConfig);
+                  if (isPreviewDemo) {
+                    await ensureChampionshipInitialized(false, nextConfig);
+                  } else {
+                    await saveChampionshipConfig(nextConfig);
+                  }
                 },
                 nextUnlocked
                   ? 'Página pública /chaveamento LIBERADA manualmente para os visitantes!'

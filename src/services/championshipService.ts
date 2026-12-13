@@ -18,9 +18,11 @@ import {
   buildDemoParticipants,
   buildInitialGroups,
   buildInitialMatchups,
+  getYouTubeThumbnailUrl,
   isSafeHttpUrl,
 } from '../config/constants';
 import { OperationType, auth, db, handleFirestoreError } from '../lib/firebase';
+import { BOOTSTRAPPED_ADMIN_EMAIL, ensureBootstrappedAdminRecord } from './authService';
 import type {
   AdminUser,
   ChampionshipConfig,
@@ -153,12 +155,41 @@ function isPermissionError(error: unknown): boolean {
   return code.includes('permission-denied') || msg.includes('permission') || msg.includes('insufficient');
 }
 
-async function runWithAdminTokenRetry<T>(operation: () => Promise<T>): Promise<T> {
+async function assertAdminWriteSession(): Promise<void> {
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error(
+      'Sessão administrativa desconectada. Clique em "Sair" e entre novamente com sua conta Google.',
+    );
+  }
+  if (!user.emailVerified) {
+    await user.reload().catch(() => undefined);
+    await user.getIdToken(true).catch(() => undefined);
+  }
+  if (!user.emailVerified) {
+    throw new Error(
+      `A conta ${user.email || user.uid} não está com e-mail verificado no Firebase Auth.`,
+    );
+  }
+  if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) {
+    await ensureBootstrappedAdminRecord(user, BOOTSTRAPPED_ADMIN_EMAIL).catch(() => undefined);
+  }
+}
+
+export async function runWithAdminTokenRetry<T>(operation: () => Promise<T>): Promise<T> {
+  await auth.authStateReady();
   try {
     return await operation();
   } catch (error) {
     if (isPermissionError(error) && auth.currentUser) {
       await auth.currentUser.getIdToken(true).catch(() => undefined);
+      if (auth.currentUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) {
+        await ensureBootstrappedAdminRecord(auth.currentUser, BOOTSTRAPPED_ADMIN_EMAIL).catch(
+          () => undefined,
+        );
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 180));
       return await operation();
     }
     throw error;
@@ -267,7 +298,18 @@ export function buildChampionshipConfigPayload(config: ChampionshipConfig) {
       schedule: safeStr(reg.schedule, 5000),
       disqualificationRules: safeStr(reg.disqualificationRules, 5000),
     },
-    stageHistory: Array.isArray(config.stageHistory) ? config.stageHistory.slice(0, 20) : [],
+    stageHistory: Array.isArray(config.stageHistory)
+      ? config.stageHistory.slice(0, 20).map((s, idx) => ({
+          id: safeStr(s?.id || `stage-${idx + 1}`, 40) || `stage-${idx + 1}`,
+          name: safeStr(s?.name || `Etapa ${idx + 1}`, 80) || `Etapa ${idx + 1}`,
+          dateLabel: safeStr(s?.dateLabel || `Etapa 0${idx + 1}`, 40),
+          status:
+            s?.status === 'completed' || s?.status === 'active' || s?.status === 'upcoming'
+              ? s.status
+              : 'upcoming',
+          summary: safeStr(s?.summary, 400),
+        }))
+      : [],
     countdownEndsAt: safeStr(config.countdownEndsAt, 40).trim().slice(0, 40),
     countdownLabel: safeStr(config.countdownLabel, 80).trim().slice(0, 80),
     registrationStatus,
@@ -280,6 +322,7 @@ export function buildChampionshipConfigPayload(config: ChampionshipConfig) {
     preRegistrationOpensAt,
     preRegistrationOpensAtMs,
     preRegistrationHidden: Boolean(config.preRegistrationHidden),
+    votingFocusMode: Boolean(config.votingFocusMode ?? config.preRegistrationHidden),
     preRegistrationTitle:
       safeStr(config.preRegistrationTitle || 'Pré-Inscrição · Edição de Ano Novo', 100)
         .trim()
@@ -310,11 +353,18 @@ export function buildChampionshipConfigPayload(config: ChampionshipConfig) {
       : {}),
     ...(normalizedPartners ? { partnerYoutubers: normalizedPartners } : {}),
     showPartnersCorner: config.showPartnersCorner !== false,
+    liveChatEnabled: config.liveChatEnabled !== false,
+    liveChatLocked: Boolean(config.liveChatLocked),
+    liveChatSlowModeSeconds: Math.max(
+      0,
+      Math.min(300, Math.floor(Number(config.liveChatSlowModeSeconds) || 0)),
+    ),
     updatedAt: serverTimestamp(),
   };
 }
 
 export async function saveChampionshipConfig(config: ChampionshipConfig): Promise<void> {
+  await assertAdminWriteSession();
   const payload = buildChampionshipConfigPayload(config);
 
   try {
@@ -326,30 +376,100 @@ export async function saveChampionshipConfig(config: ChampionshipConfig): Promis
   }
 }
 
-export async function upsertGroup(group: Group): Promise<void> {
-  const cleanId = group.id.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
-  if (!cleanId) throw new Error('Identificador de grupo inválido.');
-  const cleanLetter = group.letter.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
-  const votingOpensAt = (group.votingOpensAt || '').slice(0, 40);
-  const votingClosesAt = (group.votingClosesAt || '').slice(0, 40);
+function normalizeVotingStatus(status: unknown): VotingStatus {
+  return status === 'scheduled' || status === 'open' || status === 'closed' ? status : 'open';
+}
 
-  const payload = {
-    letter: cleanLetter || cleanId.toUpperCase(),
-    name: group.name.trim().slice(0, 60) || `Grupo ${cleanLetter}`,
-    order: Number(group.order) || 1,
-    votingStatus: group.votingStatus,
+function buildNormalizedGroupPayload(group: Group, overrides: Partial<Group> = {}) {
+  const merged = { ...group, ...overrides };
+  const cleanId = (merged.id || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  const rawLetter = (merged.letter || cleanId || 'A')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 4);
+  const cleanLetter = rawLetter || 'A';
+  const votingOpensAt = (merged.votingOpensAt || '').slice(0, 40);
+  const votingClosesAt = (merged.votingClosesAt || '').slice(0, 40);
+
+  return {
+    letter: cleanLetter,
+    name: (merged.name || '').trim().slice(0, 60) || `Grupo ${cleanLetter}`,
+    order: Math.max(1, Math.min(64, Math.floor(Number(merged.order) || 1))),
+    votingStatus: normalizeVotingStatus(merged.votingStatus),
     votingOpensAt,
     votingClosesAt,
     votingOpensAtMs: parseIsoMs(votingOpensAt),
     votingClosesAtMs: parseIsoMs(votingClosesAt),
-    allowVoteChange: Boolean(group.allowVoteChange),
-    resultsPublished: Boolean(group.resultsPublished),
-    qualifiedCount: Math.max(1, Math.min(16, Number(group.qualifiedCount) || 2)),
+    allowVoteChange: Boolean(merged.allowVoteChange),
+    resultsPublished: Boolean(merged.resultsPublished),
+    qualifiedCount: Math.max(1, Math.min(16, Math.floor(Number(merged.qualifiedCount) || 2))),
     updatedAt: serverTimestamp(),
   };
+}
+
+function buildNormalizedParticipantPayload(p: Participant, overrides: Partial<Participant> = {}) {
+  const merged = { ...p, ...overrides };
+  const cleanName = (merged.name || '').trim().slice(0, 100) || 'Editor';
+  const rawGroupId = (merged.groupId || 'a').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  const cleanGroupId = rawGroupId || 'a';
+  const cleanTitle =
+    (merged.editTitle || '').trim().slice(0, 140) || `Edição — ${cleanName}`.slice(0, 140);
+
+  return {
+    name: cleanName,
+    channelName: (merged.channelName || '').trim().slice(0, 100),
+    channelUrl: cleanOptionalUrl(merged.channelUrl),
+    groupId: cleanGroupId,
+    slotOrder: Math.max(1, Math.min(16, Math.floor(Number(merged.slotOrder) || 1))),
+    avatarUrl: cleanOptionalUrl(merged.avatarUrl),
+    bannerUrl: cleanOptionalUrl(merged.bannerUrl),
+    youtubeUrl: cleanOptionalUrl(merged.youtubeUrl),
+    thumbnailUrl: cleanOptionalUrl(merged.thumbnailUrl),
+    editTitle: cleanTitle,
+    description: (merged.description || '').trim().slice(0, 1200),
+    isDemo: Boolean(merged.isDemo),
+    qualified: Boolean(merged.qualified),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildNormalizedMatchupPayload(m: Matchup, overrides: Partial<Matchup> = {}) {
+  const merged = { ...m, ...overrides };
+  const cleanStage: KnockoutStage =
+    merged.stage === 'round_of_16' ||
+    merged.stage === 'quarterfinals' ||
+    merged.stage === 'semifinals' ||
+    merged.stage === 'final'
+      ? merged.stage
+      : 'round_of_16';
+  const votingOpensAt = (merged.votingOpensAt || '').slice(0, 40);
+  const votingClosesAt = (merged.votingClosesAt || '').slice(0, 40);
+
+  return {
+    stage: cleanStage,
+    matchOrder: Math.max(1, Math.min(32, Math.floor(Number(merged.matchOrder) || 1))),
+    label: (merged.label || '').trim().slice(0, 60) || merged.id || 'Confronto',
+    participantAId: (merged.participantAId || '').trim().slice(0, 64),
+    participantBId: (merged.participantBId || '').trim().slice(0, 64),
+    votingStatus: normalizeVotingStatus(merged.votingStatus),
+    votingOpensAt,
+    votingClosesAt,
+    votingOpensAtMs: parseIsoMs(votingOpensAt),
+    votingClosesAtMs: parseIsoMs(votingClosesAt),
+    allowVoteChange: Boolean(merged.allowVoteChange),
+    resultsPublished: Boolean(merged.resultsPublished),
+    winnerId: (merged.winnerId || '').trim().slice(0, 64),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function upsertGroup(group: Group): Promise<void> {
+  const cleanId = group.id.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  if (!cleanId) throw new Error('Identificador de grupo inválido.');
+  const payload = buildNormalizedGroupPayload({ ...group, id: cleanId });
 
   try {
-    await setDoc(doc(db, 'groups', cleanId), payload);
+    await runWithAdminTokenRetry(() => setDoc(doc(db, 'groups', cleanId), payload));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `groups/${cleanId}`);
   }
@@ -357,10 +477,37 @@ export async function upsertGroup(group: Group): Promise<void> {
 
 export async function deleteGroup(groupId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'groups', groupId));
+    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'groups', groupId)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `groups/${groupId}`);
   }
+}
+
+export async function ensureGroupExistsInFirestore(groupId: string): Promise<void> {
+  const cleanId = groupId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  if (!cleanId) return;
+  const groupRef = doc(db, 'groups', cleanId);
+  const snap = await getDoc(groupRef).catch(() => null);
+  if (snap?.exists()) return;
+  const defaults = buildInitialGroups();
+  const matched = defaults.find((g) => g.id === cleanId);
+  const fallbackLetter = cleanId.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'A';
+  await runWithAdminTokenRetry(() =>
+    setDoc(groupRef, {
+      letter: matched?.letter || fallbackLetter,
+      name: matched?.name || `Grupo ${fallbackLetter}`,
+      order: matched?.order || 1,
+      votingStatus: matched?.votingStatus || 'open',
+      votingOpensAt: '',
+      votingClosesAt: '',
+      votingOpensAtMs: 0,
+      votingClosesAtMs: 0,
+      allowVoteChange: false,
+      resultsPublished: false,
+      qualifiedCount: 2,
+      updatedAt: serverTimestamp(),
+    }),
+  );
 }
 
 function cleanOptionalUrl(raw: string | undefined): string {
@@ -374,6 +521,7 @@ export async function upsertParticipant(participant: Participant): Promise<void>
   if (!cleanId) throw new Error('Identificador de participante inválido.');
   const cleanName = participant.name.trim().slice(0, 100);
   if (!cleanName) throw new Error('Informe o nome do participante.');
+  const cleanGroupId = participant.groupId.trim().toLowerCase().slice(0, 32);
   const cleanTitle =
     participant.editTitle.trim().slice(0, 140) || `Edição — ${cleanName}`.slice(0, 140);
 
@@ -381,7 +529,7 @@ export async function upsertParticipant(participant: Participant): Promise<void>
     name: cleanName,
     channelName: (participant.channelName || '').trim().slice(0, 100),
     channelUrl: cleanOptionalUrl(participant.channelUrl),
-    groupId: participant.groupId.trim().slice(0, 32),
+    groupId: cleanGroupId,
     slotOrder: Math.max(1, Math.min(16, Number(participant.slotOrder) || 1)),
     avatarUrl: cleanOptionalUrl(participant.avatarUrl),
     bannerUrl: cleanOptionalUrl(participant.bannerUrl),
@@ -395,7 +543,8 @@ export async function upsertParticipant(participant: Participant): Promise<void>
   };
 
   try {
-    await setDoc(doc(db, 'participants', cleanId), payload);
+    await ensureGroupExistsInFirestore(cleanGroupId);
+    await runWithAdminTokenRetry(() => setDoc(doc(db, 'participants', cleanId), payload));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `participants/${cleanId}`);
   }
@@ -403,7 +552,7 @@ export async function upsertParticipant(participant: Participant): Promise<void>
 
 export async function deleteParticipant(participantId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'participants', participantId));
+    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'participants', participantId)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `participants/${participantId}`);
   }
@@ -412,6 +561,7 @@ export async function deleteParticipant(participantId: string): Promise<void> {
 export async function resetParticipantsToExamples(groups: Group[]): Promise<void> {
   const activeGroups = groups.length > 0 ? groups : buildInitialGroups();
   try {
+    await ensureChampionshipInitialized(false);
     const existingSnap = await getDocs(query(collection(db, 'participants'), limit(200)));
     const batch = writeBatch(db);
     for (const d of existingSnap.docs) {
@@ -440,7 +590,7 @@ export async function resetParticipantsToExamples(groups: Group[]): Promise<void
         });
       }
     }
-    await batch.commit();
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'participants/*');
   }
@@ -454,7 +604,7 @@ export async function removeExampleParticipants(participants: Participant[]): Pr
     for (const ex of examples) {
       batch.delete(doc(db, 'participants', ex.id));
     }
-    await batch.commit();
+    await runWithAdminTokenRetry(() => batch.commit());
     return examples.length;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, 'participants/*');
@@ -463,18 +613,48 @@ export async function removeExampleParticipants(participants: Participant[]): Pr
 
 export async function applyGroupDrawAssignments(
   assignments: Array<{ participantId: string; groupId: string; slotOrder: number }>,
+  existingParticipants: Participant[] = [],
 ): Promise<void> {
   if (assignments.length === 0) return;
   try {
-    const batch = writeBatch(db);
-    for (const item of assignments) {
-      batch.update(doc(db, 'participants', item.participantId), {
-        groupId: item.groupId,
-        slotOrder: Math.max(1, Math.min(16, item.slotOrder)),
-        updatedAt: serverTimestamp(),
-      });
+    await ensureChampionshipInitialized(false);
+    const uniqueGroupIds = Array.from(
+      new Set(assignments.map((a) => a.groupId.trim().toLowerCase()).filter(Boolean)),
+    );
+    await Promise.all(uniqueGroupIds.map((gid) => ensureGroupExistsInFirestore(gid)));
+
+    const existingMap = new Map(existingParticipants.map((p) => [p.id, p]));
+    const missingIds = assignments
+      .map((a) => a.participantId)
+      .filter((id) => id && !existingMap.has(id));
+    if (missingIds.length > 0) {
+      await Promise.all(
+        missingIds.map(async (id) => {
+          const snap = await getDoc(doc(db, 'participants', id)).catch(() => null);
+          if (snap?.exists()) {
+            existingMap.set(id, { id: snap.id, ...(snap.data() as Omit<Participant, 'id'>) });
+          }
+        }),
+      );
     }
-    await batch.commit();
+
+    const batch = writeBatch(db);
+    let ops = 0;
+    for (const item of assignments) {
+      const current = existingMap.get(item.participantId);
+      if (!current) continue;
+      batch.set(
+        doc(db, 'participants', item.participantId),
+        buildNormalizedParticipantPayload(current, {
+          groupId: item.groupId,
+          slotOrder: Math.max(1, Math.min(16, item.slotOrder)),
+        }),
+      );
+      ops += 1;
+    }
+    if (ops > 0) {
+      await runWithAdminTokenRetry(() => batch.commit());
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'participants/*');
   }
@@ -501,44 +681,21 @@ export async function batchUpdateParticipantAvatars(
       chunk.map(async (u) => {
         const cleanAvatar = cleanOptionalUrl(u.avatarUrl);
         if (!cleanAvatar) return;
-        const current = existingById.get(u.id);
+        let current = existingById.get(u.id);
         try {
-          if (current) {
-            const cleanName = (current.name || u.channelName || 'Editor').trim().slice(0, 100);
-            const fullPayload = {
-              name: cleanName,
-              channelName: (u.channelName?.trim() || current.channelName || cleanName).slice(0, 100),
-              channelUrl: cleanOptionalUrl(u.channelUrl || current.channelUrl),
-              groupId: (current.groupId || 'a').trim().slice(0, 32),
-              slotOrder: Math.max(1, Math.min(16, Number(current.slotOrder) || 1)),
-              avatarUrl: cleanAvatar,
-              bannerUrl: cleanOptionalUrl(current.bannerUrl),
-              youtubeUrl: cleanOptionalUrl(current.youtubeUrl),
-              thumbnailUrl: cleanOptionalUrl(current.thumbnailUrl),
-              editTitle:
-                (current.editTitle || '').trim().slice(0, 140) ||
-                `Edição — ${cleanName}`.slice(0, 140),
-              description: (current.description || '').trim().slice(0, 1200),
-              isDemo: Boolean(current.isDemo),
-              qualified: Boolean(current.qualified),
-              updatedAt: serverTimestamp(),
-            };
-            await setDoc(doc(db, 'participants', u.id), fullPayload);
-          } else {
-            const batch = writeBatch(db);
-            const patch: Record<string, unknown> = {
-              avatarUrl: cleanAvatar,
-              updatedAt: serverTimestamp(),
-            };
-            if (u.channelName?.trim()) {
-              patch.channelName = u.channelName.trim().slice(0, 100);
-            }
-            if (u.channelUrl && cleanOptionalUrl(u.channelUrl)) {
-              patch.channelUrl = cleanOptionalUrl(u.channelUrl);
-            }
-            batch.update(doc(db, 'participants', u.id), patch);
-            await batch.commit();
+          if (!current) {
+            const snap = await getDoc(doc(db, 'participants', u.id)).catch(() => null);
+            if (!snap?.exists()) return;
+            current = { id: snap.id, ...(snap.data() as Omit<Participant, 'id'>) };
           }
+          const cleanName = (current.name || u.channelName || 'Editor').trim().slice(0, 100);
+          const fullPayload = buildNormalizedParticipantPayload(current, {
+            name: cleanName,
+            channelName: (u.channelName?.trim() || current.channelName || cleanName).slice(0, 100),
+            channelUrl: cleanOptionalUrl(u.channelUrl || current.channelUrl),
+            avatarUrl: cleanAvatar,
+          });
+          await runWithAdminTokenRetry(() => setDoc(doc(db, 'participants', u.id), fullPayload));
           applied += 1;
         } catch (err) {
           console.warn(`Falha pontual ao atualizar avatar de ${u.id}:`, err);
@@ -548,6 +705,66 @@ export async function batchUpdateParticipantAvatars(
   }
 
   return applied;
+}
+
+export async function batchUpdateParticipantVideos(
+  updates: Array<{
+    id: string;
+    youtubeUrl: string;
+    editTitle: string;
+    thumbnailUrl?: string;
+    avatarUrl?: string;
+    description?: string;
+  }>,
+  existingParticipants: Participant[],
+): Promise<number> {
+  if (updates.length === 0) return 0;
+  const existingById = new Map(existingParticipants.map((p) => [p.id, p]));
+  const touchedGroups = new Set<string>();
+  for (const u of updates) {
+    const p = existingById.get(u.id);
+    if (p?.groupId) touchedGroups.add(p.groupId.trim().toLowerCase());
+  }
+  await Promise.all(Array.from(touchedGroups).map((gid) => ensureGroupExistsInFirestore(gid)));
+
+  let updatedCount = 0;
+  for (let i = 0; i < updates.length; i += 8) {
+    const chunk = updates.slice(i, i + 8);
+    await Promise.all(
+      chunk.map(async (u) => {
+        const current = existingById.get(u.id);
+        if (!current) return;
+        const cleanVideo = cleanOptionalUrl(u.youtubeUrl);
+        const derivedThumb = cleanVideo ? getYouTubeThumbnailUrl(cleanVideo) || '' : '';
+        const cleanThumb = cleanOptionalUrl(u.thumbnailUrl) || derivedThumb || cleanOptionalUrl(current.thumbnailUrl);
+        const cleanName = (current.name || 'Editor').trim().slice(0, 100);
+        const cleanTitle =
+          (u.editTitle || current.editTitle || '').trim().slice(0, 140) ||
+          `Edição — ${cleanName}`.slice(0, 140);
+
+        const payload = {
+          name: cleanName,
+          channelName: (current.channelName || cleanName).trim().slice(0, 100),
+          channelUrl: cleanOptionalUrl(current.channelUrl),
+          groupId: (current.groupId || 'a').trim().toLowerCase().slice(0, 32),
+          slotOrder: Math.max(1, Math.min(16, Number(current.slotOrder) || 1)),
+          avatarUrl: cleanOptionalUrl(u.avatarUrl) || cleanOptionalUrl(current.avatarUrl),
+          bannerUrl: cleanOptionalUrl(current.bannerUrl),
+          youtubeUrl: cleanVideo,
+          thumbnailUrl: cleanVideo ? cleanThumb : cleanOptionalUrl(u.thumbnailUrl),
+          editTitle: cleanTitle,
+          description: (u.description ?? current.description ?? '').trim().slice(0, 1200),
+          isDemo: cleanVideo ? false : Boolean(current.isDemo),
+          qualified: Boolean(current.qualified),
+          updatedAt: serverTimestamp(),
+        };
+
+        await runWithAdminTokenRetry(() => setDoc(doc(db, 'participants', current.id), payload));
+        updatedCount += 1;
+      }),
+    );
+  }
+  return updatedCount;
 }
 
 export async function fetchAllVotesForAdmin(): Promise<VoteRecord[]> {
@@ -626,19 +843,22 @@ export async function publishGroupResults(
   };
 
   batch.set(resultRef, resultPayload);
-  batch.update(doc(db, 'groups', group.id), {
-    resultsPublished: publish,
-    updatedAt: serverTimestamp(),
-  });
+  batch.set(
+    doc(db, 'groups', group.id),
+    buildNormalizedGroupPayload(group, { resultsPublished: publish }),
+  );
 
   // Update participant qualification flags for existing participants in this group
-  const existingIds = new Set(participants.map((p) => p.id));
+  const existingById = new Map(participants.map((p) => [p.id, p]));
   for (const standing of standings) {
-    if (existingIds.has(standing.participantId)) {
-      batch.update(doc(db, 'participants', standing.participantId), {
-        qualified: publish ? standing.qualified : false,
-        updatedAt: serverTimestamp(),
-      });
+    const existingP = existingById.get(standing.participantId);
+    if (existingP) {
+      batch.set(
+        doc(db, 'participants', standing.participantId),
+        buildNormalizedParticipantPayload(existingP, {
+          qualified: publish ? standing.qualified : false,
+        }),
+      );
     }
   }
 
@@ -656,26 +876,19 @@ export async function publishGroupResults(
     const matchesB = seed.groupB === letter;
     if (!matchesA && !matchesB) continue;
 
-    batch.set(doc(db, 'matchups', m.id), {
-      stage: m.stage,
-      matchOrder: m.matchOrder,
-      label: m.label,
-      participantAId: matchesA ? firstId : m.participantAId,
-      participantBId: matchesB ? secondId : m.participantBId,
-      votingStatus: m.votingStatus,
-      votingOpensAt: m.votingOpensAt,
-      votingClosesAt: m.votingClosesAt,
-      votingOpensAtMs: parseIsoMs(m.votingOpensAt),
-      votingClosesAtMs: parseIsoMs(m.votingClosesAt),
-      allowVoteChange: m.allowVoteChange,
-      resultsPublished: m.resultsPublished,
-      winnerId: m.winnerId,
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'matchups', m.id),
+      buildNormalizedMatchupPayload(m, {
+        participantAId: matchesA ? firstId : m.participantAId,
+        participantBId: matchesB ? secondId : m.participantBId,
+      }),
+    );
   }
 
   try {
-    await batch.commit();
+    await ensureChampionshipInitialized(false);
+    await ensureGroupExistsInFirestore(group.id);
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `publishedResults/${group.id}`);
   }
@@ -699,7 +912,7 @@ export async function publishAllGroupsAndSyncBracket(
   if (groups.length === 0) return;
 
   const batch = writeBatch(db);
-  const existingIds = new Set(participants.map((p) => p.id));
+  const existingById = new Map(participants.map((p) => [p.id, p]));
   const topByLetter = new Map<string, [string, string]>();
 
   for (const group of groups) {
@@ -715,17 +928,20 @@ export async function publishAllGroupsAndSyncBracket(
       standings,
       publishedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'groups', group.id), {
-      resultsPublished: true,
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'groups', group.id),
+      buildNormalizedGroupPayload(group, { resultsPublished: true }),
+    );
 
     for (const standing of standings) {
-      if (existingIds.has(standing.participantId)) {
-        batch.update(doc(db, 'participants', standing.participantId), {
-          qualified: standing.qualified,
-          updatedAt: serverTimestamp(),
-        });
+      const existingP = existingById.get(standing.participantId);
+      if (existingP) {
+        batch.set(
+          doc(db, 'participants', standing.participantId),
+          buildNormalizedParticipantPayload(existingP, {
+            qualified: standing.qualified,
+          }),
+        );
       }
     }
   }
@@ -737,44 +953,21 @@ export async function publishAllGroupsAndSyncBracket(
     if (seed) {
       const pA = topByLetter.get(seed.groupA)?.[seed.rankA] || '';
       const pB = topByLetter.get(seed.groupB)?.[seed.rankB] || '';
-      batch.set(doc(db, 'matchups', m.id), {
-        stage: m.stage,
-        matchOrder: m.matchOrder,
-        label: m.label,
-        participantAId: pA,
-        participantBId: pB,
-        votingStatus: m.votingStatus,
-        votingOpensAt: m.votingOpensAt,
-        votingClosesAt: m.votingClosesAt,
-        votingOpensAtMs: parseIsoMs(m.votingOpensAt),
-        votingClosesAtMs: parseIsoMs(m.votingClosesAt),
-        allowVoteChange: m.allowVoteChange,
-        resultsPublished: m.resultsPublished,
-        winnerId: m.winnerId,
-        updatedAt: serverTimestamp(),
-      });
+      batch.set(
+        doc(db, 'matchups', m.id),
+        buildNormalizedMatchupPayload(m, {
+          participantAId: pA,
+          participantBId: pB,
+        }),
+      );
     } else {
-      batch.set(doc(db, 'matchups', m.id), {
-        stage: m.stage,
-        matchOrder: m.matchOrder,
-        label: m.label,
-        participantAId: m.participantAId,
-        participantBId: m.participantBId,
-        votingStatus: m.votingStatus,
-        votingOpensAt: m.votingOpensAt,
-        votingClosesAt: m.votingClosesAt,
-        votingOpensAtMs: parseIsoMs(m.votingOpensAt),
-        votingClosesAtMs: parseIsoMs(m.votingClosesAt),
-        allowVoteChange: m.allowVoteChange,
-        resultsPublished: m.resultsPublished,
-        winnerId: m.winnerId,
-        updatedAt: serverTimestamp(),
-      });
+      batch.set(doc(db, 'matchups', m.id), buildNormalizedMatchupPayload(m));
     }
   }
 
   try {
-    await batch.commit();
+    await ensureChampionshipInitialized(false);
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'publishedResults/*');
   }
@@ -794,30 +987,33 @@ export async function bulkUpdateGroupsVotingStatus(
       // Clear stale past-end or future-start bounds so "Abrir Todos Agora" opens immediately
       const nextOpensAt = existingOpensMs > now ? '' : g.votingOpensAt || '';
       const nextClosesAt = existingClosesMs > 0 && existingClosesMs < now ? '' : g.votingClosesAt || '';
-      batch.update(doc(db, 'groups', g.id), {
-        votingStatus: 'open',
-        votingOpensAt: nextOpensAt.slice(0, 40),
-        votingClosesAt: nextClosesAt.slice(0, 40),
-        votingOpensAtMs: parseIsoMs(nextOpensAt),
-        votingClosesAtMs: parseIsoMs(nextClosesAt),
-        resultsPublished: false,
-        updatedAt: serverTimestamp(),
-      });
+      batch.set(
+        doc(db, 'groups', g.id),
+        buildNormalizedGroupPayload(g, {
+          votingStatus: 'open',
+          votingOpensAt: nextOpensAt.slice(0, 40),
+          votingClosesAt: nextClosesAt.slice(0, 40),
+          resultsPublished: false,
+        }),
+      );
     } else if (votingStatus === 'scheduled') {
-      batch.update(doc(db, 'groups', g.id), {
-        votingStatus: 'scheduled',
-        resultsPublished: false,
-        updatedAt: serverTimestamp(),
-      });
+      batch.set(
+        doc(db, 'groups', g.id),
+        buildNormalizedGroupPayload(g, {
+          votingStatus: 'scheduled',
+          resultsPublished: false,
+        }),
+      );
     } else {
-      batch.update(doc(db, 'groups', g.id), {
-        votingStatus,
-        updatedAt: serverTimestamp(),
-      });
+      batch.set(
+        doc(db, 'groups', g.id),
+        buildNormalizedGroupPayload(g, { votingStatus }),
+      );
     }
   }
   try {
-    await batch.commit();
+    await ensureChampionshipInitialized(false);
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'groups/*');
   }
@@ -836,23 +1032,22 @@ export async function bulkUpdateAllGroupsSchedule(
   const batch = writeBatch(db);
   const cleanOpensAt = (schedule.votingOpensAt || '').slice(0, 40);
   const cleanClosesAt = (schedule.votingClosesAt || '').slice(0, 40);
-  const opensAtMs = parseIsoMs(cleanOpensAt);
-  const closesAtMs = parseIsoMs(cleanClosesAt);
   const clearPublished = schedule.votingStatus === 'open' || schedule.votingStatus === 'scheduled';
   for (const g of groups) {
-    batch.update(doc(db, 'groups', g.id), {
-      votingStatus: schedule.votingStatus,
-      votingOpensAt: cleanOpensAt,
-      votingClosesAt: cleanClosesAt,
-      votingOpensAtMs: opensAtMs,
-      votingClosesAtMs: closesAtMs,
-      allowVoteChange: Boolean(schedule.allowVoteChange),
-      ...(clearPublished ? { resultsPublished: false } : {}),
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'groups', g.id),
+      buildNormalizedGroupPayload(g, {
+        votingStatus: schedule.votingStatus,
+        votingOpensAt: cleanOpensAt,
+        votingClosesAt: cleanClosesAt,
+        allowVoteChange: Boolean(schedule.allowVoteChange),
+        ...(clearPublished ? { resultsPublished: false } : {}),
+      }),
+    );
   }
   try {
-    await batch.commit();
+    await ensureChampionshipInitialized(false);
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'groups/*');
   }
@@ -864,25 +1059,26 @@ export async function unpublishAllGroupResults(
 ): Promise<void> {
   if (groups.length === 0) return;
   try {
+    await ensureChampionshipInitialized(false);
     const batch = writeBatch(db);
     for (const g of groups) {
       if (g.resultsPublished) {
-        batch.update(doc(db, 'groups', g.id), {
-          resultsPublished: false,
-          updatedAt: serverTimestamp(),
-        });
+        batch.set(
+          doc(db, 'groups', g.id),
+          buildNormalizedGroupPayload(g, { resultsPublished: false }),
+        );
       }
       batch.delete(doc(db, 'publishedResults', g.id));
     }
     for (const p of participants) {
       if (p.qualified) {
-        batch.update(doc(db, 'participants', p.id), {
-          qualified: false,
-          updatedAt: serverTimestamp(),
-        });
+        batch.set(
+          doc(db, 'participants', p.id),
+          buildNormalizedParticipantPayload(p, { qualified: false }),
+        );
       }
     }
-    await batch.commit();
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'publishedResults/*');
   }
@@ -929,7 +1125,7 @@ export async function bulkUpdateMatchupsScheduleByStage(
   }
 
   try {
-    await batch.commit();
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'matchups/*');
   }
@@ -974,7 +1170,7 @@ export async function clearVotesForContests(params: {
       for (const ref of deleteRefs.slice(i, i + 400)) {
         batch.delete(ref);
       }
-      await batch.commit();
+      await runWithAdminTokenRetry(() => batch.commit());
     }
 
     // Reset published results / flags for cleared contests (never altering participants/registrations)
@@ -984,19 +1180,19 @@ export async function clearVotesForContests(params: {
     for (const g of groups) {
       if (!targetSet || targetSet.has(g.id)) {
         if (g.resultsPublished) {
-          metaBatch.update(doc(db, 'groups', g.id), {
-            resultsPublished: false,
-            updatedAt: serverTimestamp(),
-          });
+          metaBatch.set(
+            doc(db, 'groups', g.id),
+            buildNormalizedGroupPayload(g, { resultsPublished: false }),
+          );
           metaBatch.delete(doc(db, 'publishedResults', g.id));
           metaOps += 2;
         }
         for (const p of participants) {
           if (p.groupId === g.id && p.qualified) {
-            metaBatch.update(doc(db, 'participants', p.id), {
-              qualified: false,
-              updatedAt: serverTimestamp(),
-            });
+            metaBatch.set(
+              doc(db, 'participants', p.id),
+              buildNormalizedParticipantPayload(p, { qualified: false }),
+            );
             metaOps += 1;
           }
         }
@@ -1006,11 +1202,13 @@ export async function clearVotesForContests(params: {
     for (const m of matchups) {
       if (!targetSet || targetSet.has(m.id)) {
         if (m.resultsPublished || m.winnerId) {
-          metaBatch.update(doc(db, 'matchups', m.id), {
-            resultsPublished: false,
-            winnerId: '',
-            updatedAt: serverTimestamp(),
-          });
+          metaBatch.set(
+            doc(db, 'matchups', m.id),
+            buildNormalizedMatchupPayload(m, {
+              resultsPublished: false,
+              winnerId: '',
+            }),
+          );
           metaBatch.delete(doc(db, 'publishedResults', m.id));
           metaOps += 2;
         }
@@ -1018,7 +1216,7 @@ export async function clearVotesForContests(params: {
     }
 
     if (metaOps > 0) {
-      await metaBatch.commit();
+      await runWithAdminTokenRetry(() => metaBatch.commit());
     }
 
     return { deletedVotes };
@@ -1051,7 +1249,7 @@ export async function upsertMatchup(matchup: Matchup): Promise<void> {
   };
 
   try {
-    await setDoc(doc(db, 'matchups', cleanId), payload);
+    await runWithAdminTokenRetry(() => setDoc(doc(db, 'matchups', cleanId), payload));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `matchups/${cleanId}`);
   }
@@ -1079,7 +1277,7 @@ export async function initializeMatchupsInFirestore(): Promise<void> {
     });
   }
   try {
-    await batch.commit();
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'matchups/*');
   }
@@ -1169,7 +1367,7 @@ export async function publishMatchupResults(
   );
 
   try {
-    await batch.commit();
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `publishedResults/${matchup.id}`);
   }
@@ -1255,7 +1453,7 @@ export async function populateRoundOf16FromGroups(
   }
 
   try {
-    await batch.commit();
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'matchups/*');
   }
@@ -1326,19 +1524,105 @@ export async function advanceWinnerToNextMatchup(
   }
 
   try {
-    await batch.commit();
+    await runWithAdminTokenRetry(() => batch.commit());
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `matchups/${matchup.id}`);
   }
 }
 
-export async function ensureChampionshipInitialized(includeDemoParticipants: boolean): Promise<void> {
-  const [configSnap, groupsSnap] = await Promise.all([
-    getDoc(doc(db, 'championshipConfig', 'main')),
-    getDocs(query(collection(db, 'groups'), limit(1))),
+export async function ensureChampionshipInitialized(
+  includeDemoParticipants: boolean,
+  customConfig?: ChampionshipConfig,
+): Promise<void> {
+  await assertAdminWriteSession();
+  const [configSnap, groupsSnap, matchupsSnap, participantsSnap] = await Promise.all([
+    getDoc(doc(db, 'championshipConfig', 'main')).catch(() => null),
+    getDocs(query(collection(db, 'groups'), limit(1))).catch(() => null),
+    getDocs(query(collection(db, 'matchups'), limit(1))).catch(() => null),
+    includeDemoParticipants
+      ? getDocs(query(collection(db, 'participants'), limit(1))).catch(() => null)
+      : Promise.resolve(null),
   ]);
-  if (!configSnap.exists() && groupsSnap.empty) {
-    await initializeChampionshipInFirestore(includeDemoParticipants);
+
+  if (!configSnap?.exists()) {
+    const configPayload = buildChampionshipConfigPayload(customConfig || DEFAULT_CHAMPIONSHIP_CONFIG);
+    try {
+      await runWithAdminTokenRetry(() =>
+        setDoc(doc(db, 'championshipConfig', 'main'), configPayload),
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'championshipConfig/main');
+    }
+  }
+
+  if (!groupsSnap || groupsSnap.empty) {
+    const groups = buildInitialGroups();
+    const groupsBatch = writeBatch(db);
+    for (const g of groups) {
+      groupsBatch.set(doc(db, 'groups', g.id), {
+        letter: g.letter,
+        name: g.name,
+        order: g.order,
+        votingStatus: g.votingStatus,
+        votingOpensAt: g.votingOpensAt,
+        votingClosesAt: g.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(g.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(g.votingClosesAt),
+        allowVoteChange: g.allowVoteChange,
+        resultsPublished: g.resultsPublished,
+        qualifiedCount: g.qualifiedCount,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await runWithAdminTokenRetry(() => groupsBatch.commit());
+  }
+
+  if (!matchupsSnap || matchupsSnap.empty) {
+    const matchups = buildInitialMatchups();
+    const matchupsBatch = writeBatch(db);
+    for (const m of matchups) {
+      matchupsBatch.set(doc(db, 'matchups', m.id), {
+        stage: m.stage,
+        matchOrder: m.matchOrder,
+        label: m.label,
+        participantAId: m.participantAId,
+        participantBId: m.participantBId,
+        votingStatus: m.votingStatus,
+        votingOpensAt: m.votingOpensAt,
+        votingClosesAt: m.votingClosesAt,
+        votingOpensAtMs: parseIsoMs(m.votingOpensAt),
+        votingClosesAtMs: parseIsoMs(m.votingClosesAt),
+        allowVoteChange: m.allowVoteChange,
+        resultsPublished: m.resultsPublished,
+        winnerId: m.winnerId,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await runWithAdminTokenRetry(() => matchupsBatch.commit());
+  }
+
+  if (includeDemoParticipants && (!participantsSnap || participantsSnap.empty)) {
+    const participants = buildDemoParticipants();
+    const participantsBatch = writeBatch(db);
+    for (const p of participants) {
+      participantsBatch.set(doc(db, 'participants', p.id), {
+        name: p.name,
+        channelName: p.channelName || '',
+        channelUrl: p.channelUrl || '',
+        groupId: p.groupId,
+        slotOrder: p.slotOrder,
+        avatarUrl: p.avatarUrl,
+        bannerUrl: p.bannerUrl || '',
+        youtubeUrl: p.youtubeUrl,
+        thumbnailUrl: p.thumbnailUrl || '',
+        editTitle: p.editTitle,
+        description: p.description,
+        isDemo: p.isDemo,
+        qualified: p.qualified,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await runWithAdminTokenRetry(() => participantsBatch.commit());
   }
 }
 
@@ -1445,11 +1729,13 @@ export async function addAdminUser(uid: string, email: string, role: 'admin' | '
   const cleanUid = uid.trim().replace(/[^a-zA-Z0-9_-]/g, '');
   if (!cleanUid) throw new Error('UID inválido.');
   try {
-    await setDoc(doc(db, 'admins', cleanUid), {
-      email: email.trim().toLowerCase().slice(0, 200),
-      role,
-      createdAt: serverTimestamp(),
-    });
+    await runWithAdminTokenRetry(() =>
+      setDoc(doc(db, 'admins', cleanUid), {
+        email: email.trim().toLowerCase().slice(0, 200),
+        role,
+        createdAt: serverTimestamp(),
+      }),
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `admins/${cleanUid}`);
   }
@@ -1457,7 +1743,7 @@ export async function addAdminUser(uid: string, email: string, role: 'admin' | '
 
 export async function removeAdminUser(uid: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'admins', uid));
+    await runWithAdminTokenRetry(() => deleteDoc(doc(db, 'admins', uid)));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `admins/${uid}`);
   }

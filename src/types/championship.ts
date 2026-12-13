@@ -127,12 +127,16 @@ export interface ChampionshipConfig {
   preRegistrationOpensAt?: string;
   preRegistrationOpensAtMs?: number;
   preRegistrationHidden?: boolean;
+  votingFocusMode?: boolean;
   preRegistrationTitle?: string;
   preRegistrationDescription?: string;
   knockoutUnlocked?: boolean;
   announcement?: ChampionshipAnnouncement;
   partnerYoutubers?: PartnerYouTuber[];
   showPartnersCorner?: boolean;
+  liveChatEnabled?: boolean;
+  liveChatLocked?: boolean;
+  liveChatSlowModeSeconds?: number;
   updatedAt?: unknown;
 }
 
@@ -253,4 +257,30 @@ export interface AuthSessionState {
   } | null;
   isAdmin: boolean;
   isBootstrappedAdmin: boolean;
+}
+
+export interface LiveAnnouncement {
+  id: string;
+  badge: string;
+  title: string;
+  message: string;
+  ctaLabel: string;
+  ctaRoute: string;
+  pinned: boolean;
+  likesCount: number;
+  lastLikerId?: string;
+  authorName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface LiveChatMessage {
+  id: string;
+  channelName: string;
+  channelUrl?: string;
+  avatarUrl?: string;
+  message: string;
+  senderDeviceId: string;
+  isAdminBadge: boolean;
+  createdAt?: unknown;
 }

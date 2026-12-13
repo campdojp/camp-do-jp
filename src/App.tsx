@@ -213,6 +213,7 @@ function AppShell() {
       return (
         <HomePage
           key="home"
+          authSession={authSession}
           config={config}
           groups={groups}
           matchups={matchups}

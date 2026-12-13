@@ -10,6 +10,7 @@ interface VotingConfirmationModalProps {
   participant: Participant | null;
   session: VoterSession | null;
   existingReceipt: VoterReceipt | null;
+  testMode?: boolean;
   onClose: () => void;
   onSuccess: (receipt: VoterReceipt) => void;
 }
@@ -20,6 +21,7 @@ export function VotingConfirmationModal({
   participant,
   session,
   existingReceipt,
+  testMode = false,
   onClose,
   onSuccess,
 }: VotingConfirmationModalProps) {
@@ -50,6 +52,17 @@ export function VotingConfirmationModal({
     setSubmitting(true);
     setError(null);
     try {
+      if (testMode) {
+        await new Promise((r) => window.setTimeout(r, 220));
+        onSuccess({
+          id: `test_${contest.id}_${Date.now()}`,
+          groupId: contest.id,
+          participantId: participant.id,
+          voterId: 'admin_test_simulator',
+          votedAt: new Date().toISOString(),
+        });
+        return;
+      }
       const receipt = await submitDirectVote({
         contest,
         participantId: participant.id,
@@ -74,8 +87,10 @@ export function VotingConfirmationModal({
       <div className="w-full max-w-md border border-zinc-800 bg-[#0b0b0e] rounded-sm shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800">
           <div className="flex items-center gap-2 text-xs text-zinc-400">
-            <Vote className="w-4 h-4 text-zinc-300" />
-            <span>{contest.name}</span>
+            <Vote className={`w-4 h-4 ${testMode ? 'text-amber-400' : 'text-zinc-300'}`} />
+            <span>
+              {testMode ? `SIMULAÇÃO · ${contest.name}` : contest.name}
+            </span>
           </div>
           <button
             type="button"
@@ -89,6 +104,14 @@ export function VotingConfirmationModal({
         </div>
 
         <div className="p-6 space-y-5">
+          {testMode && (
+            <div className="border border-amber-500/50 bg-amber-500/10 px-3.5 py-2.5 rounded-sm text-xs text-amber-200 leading-relaxed">
+              <strong className="text-amber-300">Modo Teste (Não Conta Votos):</strong> esta janela
+              executa o fluxo visual completo de confirmação apenas nesta tela para validação, sem
+              gravar no servidor.
+            </div>
+          )}
+
           <div>
             <h2 id="vote-modal-title" className="font-display text-lg font-semibold text-white">
               {isUpdate ? `Alterar voto para ${participant.name}` : `Confirmar voto em ${participant.name}`}
@@ -141,10 +164,20 @@ export function VotingConfirmationModal({
               type="button"
               disabled={submitting}
               onClick={() => void handleConfirm()}
-              className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 rounded-sm transition-colors"
+              className={`inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold rounded-sm transition-colors disabled:opacity-50 ${
+                testMode
+                  ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                  : 'bg-zinc-100 hover:bg-white text-zinc-950'
+              }`}
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{submitting ? 'Registrando voto...' : 'Confirmar voto'}</span>
+              <span>
+                {submitting
+                  ? 'Registrando...'
+                  : testMode
+                    ? 'Confirmar Voto (Teste)'
+                    : 'Confirmar voto'}
+              </span>
             </button>
           </div>
         </div>

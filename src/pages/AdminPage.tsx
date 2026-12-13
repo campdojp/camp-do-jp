@@ -5,6 +5,9 @@ import {
   Database,
   Dices,
   ExternalLink,
+  Eye,
+  EyeOff,
+  Film,
   GitBranch,
   Layers,
   Lock,
@@ -15,6 +18,7 @@ import {
   Sliders,
   UserPlus,
   Users,
+  Vote,
   Youtube,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -34,6 +38,7 @@ import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
 import { AdminParticipantsTab } from '../components/admin/AdminParticipantsTab';
 import { AdminRegistrationsTab } from '../components/admin/AdminRegistrationsTab';
 import { AdminSettingsTab } from '../components/admin/AdminSettingsTab';
+import { AdminVideosTab } from '../components/admin/AdminVideosTab';
 import { AdminVotingTab } from '../components/admin/AdminVotingTab';
 import {
   type AdminTab,
@@ -129,11 +134,18 @@ export function AdminPage({
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
 
-  // Config & Regulation Draft State
-  const [configDraft, setConfigDraft] = useState<ChampionshipConfig>(config);
+  // Config & Regulation Draft State (protected against background avatar-sync overwrites)
+  const [configDraft, setConfigDraftState] = useState<ChampionshipConfig>(config);
+  const configDirtyRef = useRef(false);
+  const setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>> = (updater) => {
+    configDirtyRef.current = true;
+    setConfigDraftState(updater);
+  };
   useEffect(() => {
-    setConfigDraft(config);
-  }, [config]);
+    if (!configDirtyRef.current && !busyAction) {
+      setConfigDraftState(config);
+    }
+  }, [config, busyAction]);
 
   const nowMs = useNowTick(1000);
 
@@ -173,13 +185,13 @@ export function AdminPage({
     setLoadingVotes(true);
     try {
       const [vList, aList, rList, preList, regDbList] = await Promise.all([
-        fetchAllVotesForAdmin(),
+        fetchAllVotesForAdmin().catch(() => null),
         fetchAdmins().catch(() => []),
         fetchRegistrationsForAdmin().catch(() => []),
         fetchPreRegistrationsForAdmin().catch(() => []),
         fetchChannelRegistryForAdmin().catch(() => []),
       ]);
-      setVotes(vList);
+      if (vList !== null) setVotes(vList);
       setAdmins(aList);
       setRegistrations(rList);
       setPreRegistrations(preList);
@@ -375,21 +387,23 @@ export function AdminPage({
     key: string,
     fn: () => Promise<void>,
     successMessage: string | (() => string),
-  ) => {
+  ): Promise<boolean> => {
     setBusyAction(key);
     setFeedback(null);
     try {
       await fn();
-      await onRefreshData();
-      await loadAdminRecords();
+      configDirtyRef.current = false;
+      await Promise.allSettled([onRefreshData(), loadAdminRecords()]);
       const resolvedText =
         typeof successMessage === 'function' ? successMessage() : successMessage;
       setFeedback({ type: 'success', text: resolvedText });
+      return true;
     } catch (err) {
       setFeedback({
         type: 'error',
         text: formatAdminError(err),
       });
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -541,7 +555,11 @@ export function AdminPage({
             partnerYoutubers: nextPartners,
           };
           setConfigDraft(nextConfig);
-          await saveChampionshipConfig(nextConfig);
+          if (isPreviewDemo) {
+            await ensureChampionshipInitialized(false, nextConfig);
+          } else {
+            await saveChampionshipConfig(nextConfig);
+          }
         }
       },
       () =>
@@ -886,6 +904,7 @@ export function AdminPage({
           groupId: item.groupId,
           slotOrder: item.slotOrder,
         })),
+        participants,
       );
       if (dramaticReplaceDemoIds.length > 0) {
         const toRemove = participants.filter((p) => dramaticReplaceDemoIds.includes(p.id));
@@ -962,7 +981,7 @@ export function AdminPage({
     const resolvedGroupName =
       groups.find((g) => g.id === resolvedGroupId)?.name || resolvedGroupId;
 
-    await runAction(
+    const ok = await runAction(
       'save-participant',
       async () => {
         if (isPreviewDemo) {
@@ -975,6 +994,8 @@ export function AdminPage({
       },
       `"${normalized.name}" salvo no ${resolvedGroupName} e publicado ao vivo no site.`,
     );
+
+    if (!ok) return;
 
     if (addNextAfterSave) {
       let nextGroupId =
@@ -997,7 +1018,7 @@ export function AdminPage({
   const handleSaveGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingGroup) return;
-    await runAction(
+    const ok = await runAction(
       'save-group',
       async () => {
         if (isPreviewDemo) {
@@ -1007,11 +1028,14 @@ export function AdminPage({
       },
       `${editingGroup.name} salvo e publicado no site.`,
     );
+    if (!ok) return;
     setIsGroupModalOpen(false);
     setEditingGroup(null);
   };
 
   const pendingRegistrationsCount = registrations.filter((r) => r.status === 'pending').length;
+  const realParticipantsList = participants.filter((p) => !p.isDemo);
+  const missingVideosCount = realParticipantsList.filter((p) => !p.youtubeUrl?.trim()).length;
 
   const navGroups: Array<{
     section: string;
@@ -1028,6 +1052,12 @@ export function AdminPage({
           badge: pendingRegistrationsCount,
         },
         { id: 'participants', label: 'Participantes', icon: Users, badge: 0 },
+        {
+          id: 'videos',
+          label: 'Vídeos das Edits',
+          icon: Film,
+          badge: missingVideosCount,
+        },
       ],
     },
     {
@@ -1096,7 +1126,10 @@ export function AdminPage({
           <button
             type="button"
             disabled={loadingVotes || Boolean(busyAction)}
-            onClick={() => void Promise.all([onRefreshData(), loadAdminRecords()])}
+            onClick={() => {
+              configDirtyRef.current = false;
+              void Promise.allSettled([onRefreshData(), loadAdminRecords()]);
+            }}
             className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm whitespace-nowrap"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingVotes ? 'animate-spin' : ''}`} />
@@ -1225,6 +1258,82 @@ export function AdminPage({
         </div>
       </div>
 
+      {/* Quick 1-Click Foco na Votação Strip */}
+      {(() => {
+        const votingFocusActive = Boolean(
+          configDraft.votingFocusMode ?? configDraft.preRegistrationHidden,
+        );
+        return (
+          <div
+            className={`rounded-sm border p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
+              votingFocusActive
+                ? 'border-amber-400/70 bg-[#14120c]'
+                : 'border-zinc-800/80 bg-[#0b0b0e]'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                <Vote className="w-4 h-4 shrink-0" />
+                <span>
+                  Modo Foco na Votação:{' '}
+                  {votingFocusActive ? 'ATIVO NA TELA INICIAL' : 'DESATIVADO'}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-300 max-w-2xl leading-relaxed">
+                Ative com 1 clique para esconder avisos de pré-inscrição da página inicial e colocar
+                a votação dos grupos e vídeos dos editores no topo. Todas as pré-inscrições
+                continuam salvas.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => {
+                const nextFocus = !votingFocusActive;
+                const nextConfig: ChampionshipConfig = {
+                  ...configDraft,
+                  votingFocusMode: nextFocus,
+                  preRegistrationHidden: nextFocus,
+                };
+                setConfigDraft(nextConfig);
+                void runAction(
+                  'toggle-voting-focus-bar',
+                  async () => {
+                    if (isPreviewDemo) {
+                      await ensureChampionshipInitialized(false, nextConfig);
+                    } else {
+                      await saveChampionshipConfig(nextConfig);
+                    }
+                  },
+                  nextFocus
+                    ? 'Foco na Votação ATIVADO e salvo! A tela inicial agora destaca grupos e vídeos.'
+                    : 'Foco na Votação desativado — pré-inscrição visível novamente conforme agendamento.',
+                );
+              }}
+              className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
+                votingFocusActive
+                  ? 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-zinc-950'
+                  : 'bg-[#121216] hover:border-amber-400/70 border-zinc-700 text-zinc-100'
+              }`}
+            >
+              {votingFocusActive ? (
+                <EyeOff className="w-4 h-4 shrink-0" />
+              ) : (
+                <Eye className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {busyAction === 'toggle-voting-focus-bar'
+                  ? 'Salvando...'
+                  : votingFocusActive
+                    ? 'Foco na Votação ATIVO (Clique p/ Desativar)'
+                    : 'Ativar Foco na Votação'}
+              </span>
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Main Categorized Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Mobile Horizontal Category Bar */}
@@ -1331,6 +1440,16 @@ export function AdminPage({
               onTriggerFairDrawPreview={triggerFairDrawPreview}
               onOpenParticipantEditor={openParticipantEditor}
               onOpenNewParticipantForGroup={openNewParticipantForGroup}
+            />
+          )}
+
+          {activeTab === 'videos' && (
+            <AdminVideosTab
+              groups={groups}
+              participants={participants}
+              isPreviewDemo={isPreviewDemo}
+              busyAction={busyAction}
+              runAction={runAction}
             />
           )}
 

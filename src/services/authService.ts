@@ -16,7 +16,7 @@ import type { AuthSessionState } from '../types/championship';
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'eujotapelima@gmail.com';
 const syncedAdminUids = new Set<string>();
 
-async function ensureBootstrappedAdminRecord(user: User, emailLower: string): Promise<void> {
+export async function ensureBootstrappedAdminRecord(user: User, emailLower: string): Promise<void> {
   if (syncedAdminUids.has(user.uid)) return;
   syncedAdminUids.add(user.uid);
   try {
@@ -56,7 +56,7 @@ export async function verifyAdminSession(user: User | null): Promise<{
   }
 
   if (isBootstrapped) {
-    void ensureBootstrappedAdminRecord(user, emailLower);
+    await ensureBootstrappedAdminRecord(user, emailLower).catch(() => undefined);
     return { isAdmin: true, isBootstrappedAdmin: true };
   }
 

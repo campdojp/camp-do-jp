@@ -47,13 +47,21 @@ export function AdminSettingsTab({
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    const normalizedConfig: ChampionshipConfig = {
+      ...configDraft,
+      votingFocusMode: Boolean(configDraft.votingFocusMode ?? configDraft.preRegistrationHidden),
+      preRegistrationHidden: Boolean(
+        configDraft.preRegistrationHidden ?? configDraft.votingFocusMode,
+      ),
+    };
     void runAction(
       'save-config',
       async () => {
         if (isPreviewDemo) {
-          await ensureChampionshipInitialized(false);
+          await ensureChampionshipInitialized(false, normalizedConfig);
+        } else {
+          await saveChampionshipConfig(normalizedConfig);
         }
-        await saveChampionshipConfig(configDraft);
       },
       'Configurações e regulamento do campeonato salvos e publicados no site.',
     );
@@ -114,7 +122,7 @@ export function AdminSettingsTab({
       </div>
 
       {settingsSubSection !== 'admins' ? (
-        <form onSubmit={handleSaveSettings} className="studio-panel rounded-sm p-6 space-y-6">
+        <form onSubmit={handleSaveSettings} noValidate className="studio-panel rounded-sm p-6 space-y-6">
           {settingsSubSection === 'identity' && (
             <>
               <div className="flex items-center gap-2 border-b border-zinc-800/80 pb-4">
@@ -203,13 +211,13 @@ export function AdminSettingsTab({
                   </label>
                   <input
                     type="number"
-                    min={2}
-                    max={128}
+                    min={0}
+                    max={256}
                     value={configDraft.totalParticipants}
                     onChange={(e) =>
                       setConfigDraft({
                         ...configDraft,
-                        totalParticipants: Math.max(2, Number(e.target.value) || 32),
+                        totalParticipants: Math.max(0, Math.min(256, Number(e.target.value) || 0)),
                       })
                     }
                     className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white font-mono-tabular"
@@ -313,10 +321,13 @@ export function AdminSettingsTab({
                   <label className="flex items-center gap-2.5 text-zinc-300 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={Boolean(configDraft.preRegistrationHidden)}
+                      checked={Boolean(
+                        configDraft.votingFocusMode ?? configDraft.preRegistrationHidden,
+                      )}
                       onChange={(e) =>
                         setConfigDraft({
                           ...configDraft,
+                          votingFocusMode: e.target.checked,
                           preRegistrationHidden: e.target.checked,
                         })
                       }

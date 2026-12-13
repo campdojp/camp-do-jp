@@ -5,9 +5,14 @@ import {
   Edit2,
   ExternalLink,
   EyeOff,
+  Heart,
+  Lock,
   Megaphone,
+  MessageSquare,
+  Pin,
   RefreshCw,
   Trash2,
+  Unlock,
   Youtube,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -16,8 +21,22 @@ import {
   ensureChampionshipInitialized,
   saveChampionshipConfig,
 } from '../../services/championshipService';
+import {
+  clearAllLiveChatMessages,
+  createLiveAnnouncement,
+  deleteLiveAnnouncement,
+  deleteLiveChatMessage,
+  subscribeLiveAnnouncements,
+  subscribeLiveChatMessages,
+  togglePinLiveAnnouncement,
+} from '../../services/communityService';
 import { lookupYouTubeMetadata } from '../../services/youtubeLookupService';
-import type { ChampionshipConfig, PartnerYouTuber } from '../../types/championship';
+import type {
+  ChampionshipConfig,
+  LiveAnnouncement,
+  LiveChatMessage,
+  PartnerYouTuber,
+} from '../../types/championship';
 import { AnnouncementBanner } from '../AnnouncementBanner';
 import { ParticipantAvatar } from '../ParticipantAvatar';
 import { type AdminActionRunner, type AdminTab, looksLikeYouTubeInput } from './adminUtils';
@@ -207,9 +226,10 @@ export function AdminPartnersTab({
       isEditing ? `edit-partner-${partnerPayload.id}` : 'add-partner-youtuber',
       async () => {
         if (isPreviewDemo) {
-          await ensureChampionshipInitialized(false);
+          await ensureChampionshipInitialized(false, nextConfig);
+        } else {
+          await saveChampionshipConfig(nextConfig);
         }
-        await saveChampionshipConfig(nextConfig);
       },
       isEditing
         ? `Parceiro "${partnerPayload.name}" atualizado com sucesso!`
@@ -233,8 +253,11 @@ export function AdminPartnersTab({
     await runAction(
       'reorder-partners',
       async () => {
-        if (isPreviewDemo) await ensureChampionshipInitialized(false);
-        await saveChampionshipConfig(nextConfig);
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(false, nextConfig);
+        } else {
+          await saveChampionshipConfig(nextConfig);
+        }
       },
       'Ordem dos YouTubers Parceiros atualizada.',
     );
@@ -252,9 +275,10 @@ export function AdminPartnersTab({
       `del-partner-${partnerId}`,
       async () => {
         if (isPreviewDemo) {
-          await ensureChampionshipInitialized(false);
+          await ensureChampionshipInitialized(false, nextConfig);
+        } else {
+          await saveChampionshipConfig(nextConfig);
         }
-        await saveChampionshipConfig(nextConfig);
       },
       `Parceiro "${partnerName}" removido da vitrine.`,
     );
@@ -322,8 +346,11 @@ export function AdminPartnersTab({
                   void runAction(
                     'toggle-partners-corner',
                     async () => {
-                      if (isPreviewDemo) await ensureChampionshipInitialized(false);
-                      await saveChampionshipConfig(nextConfig);
+                      if (isPreviewDemo) {
+                        await ensureChampionshipInitialized(false, nextConfig);
+                      } else {
+                        await saveChampionshipConfig(nextConfig);
+                      }
                     },
                     e.target.checked
                       ? 'Faixa de parceiros ativada no rodapé das páginas.'
@@ -664,6 +691,28 @@ export function AdminAnnouncementsTab({
 }: AdminAnnouncementsTabProps) {
   const [confirmDeleteAnnouncement, setConfirmDeleteAnnouncement] = useState(false);
 
+  // Live Feed Announcements (with Likes)
+  const [liveFeed, setLiveFeed] = useState<LiveAnnouncement[]>([]);
+  const [liveBadge, setLiveBadge] = useState('Ao Vivo');
+  const [liveTitle, setLiveTitle] = useState('');
+  const [liveMessage, setLiveMessage] = useState('');
+  const [liveCtaLabel, setLiveCtaLabel] = useState('Votar Agora');
+  const [liveCtaRoute, setLiveCtaRoute] = useState('/grupos');
+  const [livePinned, setLivePinned] = useState(false);
+
+  // Live Chat Stream (Moderation)
+  const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
+  const [confirmClearChat, setConfirmClearChat] = useState(false);
+
+  useEffect(() => {
+    const unsubAnn = subscribeLiveAnnouncements(setLiveFeed);
+    const unsubChat = subscribeLiveChatMessages(setChatMessages);
+    return () => {
+      unsubAnn();
+      unsubChat();
+    };
+  }, []);
+
   const ann = configDraft.announcement || {
     enabled: false,
     badge: 'Novidade Oficial',
@@ -718,9 +767,10 @@ export function AdminAnnouncementsTab({
       'save-announcement',
       async () => {
         if (isPreviewDemo) {
-          await ensureChampionshipInitialized(false);
+          await ensureChampionshipInitialized(false, nextConfig);
+        } else {
+          await saveChampionshipConfig(nextConfig);
         }
-        await saveChampionshipConfig(nextConfig);
       },
       nextAnn.enabled
         ? 'Anúncio publicado em destaque no topo do site! Nenhuma inscrição ou participante foi alterado.'
@@ -748,9 +798,10 @@ export function AdminAnnouncementsTab({
       'delete-announcement',
       async () => {
         if (isPreviewDemo) {
-          await ensureChampionshipInitialized(false);
+          await ensureChampionshipInitialized(false, nextConfig);
+        } else {
+          await saveChampionshipConfig(nextConfig);
         }
-        await saveChampionshipConfig(nextConfig);
       },
       'Anúncio excluído e removido do site público.',
     );
@@ -1012,6 +1063,432 @@ export function AdminAnnouncementsTab({
             Preencha um título ou clique em um dos modelos acima para visualizar o destaque.
           </div>
         )}
+      </div>
+
+      {/* LIVE ANNOUNCEMENTS WITH LIKES */}
+      <div className="studio-panel p-6 rounded-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+              <Heart className="w-4 h-4" />
+              <span>Feed em Tempo Real com Curtidas · Página Inicial</span>
+            </div>
+            <h2 className="font-display text-xl font-bold text-white">
+              Anúncios ao Vivo (com Curtidas)
+            </h2>
+            <p className="text-xs text-zinc-400">
+              Publique atualizações ao vivo durante o campeonato. Visitantes podem curtir cada aviso
+              sem recarregar a página.
+            </p>
+          </div>
+          <span className="font-mono-tabular text-xs text-zinc-400 shrink-0">
+            {liveFeed.length} {liveFeed.length === 1 ? 'anúncio' : 'anúncios'} no feed
+          </span>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!liveTitle.trim()) return;
+            void runAction(
+              'create-live-ann',
+              async () => {
+                if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                await createLiveAnnouncement({
+                  badge: liveBadge,
+                  title: liveTitle,
+                  message: liveMessage,
+                  ctaLabel: liveCtaLabel,
+                  ctaRoute: liveCtaRoute,
+                  pinned: livePinned,
+                });
+                setLiveTitle('');
+                setLiveMessage('');
+                setLivePinned(false);
+              },
+              'Anúncio ao vivo publicado com curtidas ativadas!',
+            );
+          }}
+          className="border border-zinc-800/80 bg-[#08080a] p-4 rounded-sm space-y-4 text-xs"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-zinc-400 mb-1">Etiqueta</label>
+              <input
+                type="text"
+                maxLength={40}
+                value={liveBadge}
+                onChange={(e) => setLiveBadge(e.target.value)}
+                placeholder="Ex: Ao Vivo, Grupo A..."
+                className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-zinc-400 mb-1">Título do aviso ao vivo *</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={liveTitle}
+                onChange={(e) => setLiveTitle(e.target.value)}
+                placeholder="Ex: Votação do Grupo A e B já começou! Corram pra assistir"
+                className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-zinc-400 mb-1">Mensagem (opcional)</label>
+            <textarea
+              rows={2}
+              maxLength={600}
+              value={liveMessage}
+              onChange={(e) => setLiveMessage(e.target.value)}
+              placeholder="Detalhes do aviso para aparecer no feed ao vivo..."
+              className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div>
+              <label className="block text-zinc-400 mb-1">Texto do botão (opcional)</label>
+              <input
+                type="text"
+                maxLength={40}
+                value={liveCtaLabel}
+                onChange={(e) => setLiveCtaLabel(e.target.value)}
+                placeholder="Ex: Votar Agora"
+                className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">Destino do botão</label>
+              <select
+                value={liveCtaRoute}
+                onChange={(e) => setLiveCtaRoute(e.target.value)}
+                className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+              >
+                <option value="/grupos">Grupos (/grupos)</option>
+                <option value="/chaveamento">Chaveamento (/chaveamento)</option>
+                <option value="/resultados">Resultados (/resultados)</option>
+                <option value="">Sem link</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={livePinned}
+                  onChange={(e) => setLivePinned(e.target.checked)}
+                  className="accent-amber-400 w-4 h-4"
+                />
+                <span>Fixar no topo</span>
+              </label>
+              <button
+                type="submit"
+                disabled={Boolean(busyAction) || !liveTitle.trim()}
+                className="min-h-[40px] px-4 py-2 font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap"
+              >
+                Publicar no Feed
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {liveFeed.length > 0 && (
+          <div className="space-y-2.5">
+            {liveFeed.map((item) => (
+              <div
+                key={item.id}
+                className="p-3.5 border border-zinc-800/80 bg-[#111115] rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="font-mono-tabular text-amber-400 uppercase">
+                      {item.badge}
+                    </span>
+                    <span className="text-zinc-600">·</span>
+                    <span className="inline-flex items-center gap-1 font-mono-tabular text-zinc-300">
+                      <Heart className="w-3 h-3 text-amber-400 fill-amber-400" />
+                      {item.likesCount || 0} curtidas
+                    </span>
+                    {item.pinned && (
+                      <>
+                        <span className="text-zinc-600">·</span>
+                        <span className="text-amber-300 font-semibold">Fixado</span>
+                      </>
+                    )}
+                  </div>
+                  <p className="font-semibold text-white truncate">{item.title}</p>
+                  {item.message && <p className="text-zinc-400 line-clamp-2">{item.message}</p>}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      void runAction(
+                        `pin-ann-${item.id}`,
+                        () => togglePinLiveAnnouncement(item, !item.pinned),
+                        item.pinned ? 'Aviso desafixado.' : 'Aviso fixado no topo do feed!',
+                      )
+                    }
+                    className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 border rounded-sm ${
+                      item.pinned
+                        ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                        : 'border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                    }`}
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                    <span>{item.pinned ? 'Fixado' : 'Fixar'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() =>
+                      void runAction(
+                        `del-ann-${item.id}`,
+                        () => deleteLiveAnnouncement(item.id),
+                        'Aviso removido do feed.',
+                      )
+                    }
+                    aria-label={`Excluir ${item.title}`}
+                    className="min-h-[36px] p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* LIVE CHAT MODERATION & RATE-LIMIT CONTROLS */}
+      <div className="studio-panel p-6 rounded-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
+              <MessageSquare className="w-4 h-4" />
+              <span>Moderação e Limite de Tempo do Chat</span>
+            </div>
+            <h2 className="font-display text-xl font-bold text-white">Controle do Chat ao Vivo</h2>
+            <p className="text-xs text-zinc-400">
+              Ative ou desative o chat na Página Inicial, trave em modo somente leitura ou defina o
+              limite de segundos entre mensagens por visitante.
+            </p>
+          </div>
+          <span className="font-mono-tabular text-xs text-zinc-400 shrink-0">
+            {chatMessages.length} mensagens recentes
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="border border-zinc-800 bg-[#08080a] p-4 rounded-sm space-y-2">
+            <p className="text-zinc-400 font-medium">Visibilidade do Chat</p>
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => {
+                const nextConfig: ChampionshipConfig = {
+                  ...configDraft,
+                  liveChatEnabled: configDraft.liveChatEnabled === false,
+                };
+                setConfigDraft(nextConfig);
+                void runAction(
+                  'toggle-chat-enabled',
+                  async () => {
+                    if (isPreviewDemo) {
+                      await ensureChampionshipInitialized(false, nextConfig);
+                    } else {
+                      await saveChampionshipConfig(nextConfig);
+                    }
+                  },
+                  nextConfig.liveChatEnabled
+                    ? 'Chat ao vivo ativado na Página Inicial.'
+                    : 'Chat ao vivo desativado na Página Inicial.',
+                );
+              }}
+              className={`w-full min-h-[42px] px-3 py-2 font-semibold rounded-sm border transition-colors ${
+                configDraft.liveChatEnabled !== false
+                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-200'
+                  : 'border-zinc-700 bg-[#121216] text-zinc-300'
+              }`}
+            >
+              {configDraft.liveChatEnabled !== false
+                ? 'Chat Ativo no Site'
+                : 'Chat Desativado (Clique p/ Ativar)'}
+            </button>
+          </div>
+
+          <div className="border border-zinc-800 bg-[#08080a] p-4 rounded-sm space-y-2">
+            <p className="text-zinc-400 font-medium">Trava de Mensagens</p>
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => {
+                const nextConfig: ChampionshipConfig = {
+                  ...configDraft,
+                  liveChatLocked: !configDraft.liveChatLocked,
+                };
+                setConfigDraft(nextConfig);
+                void runAction(
+                  'toggle-chat-locked',
+                  async () => {
+                    if (isPreviewDemo) {
+                      await ensureChampionshipInitialized(false, nextConfig);
+                    } else {
+                      await saveChampionshipConfig(nextConfig);
+                    }
+                  },
+                  nextConfig.liveChatLocked
+                    ? 'Chat travado: visitantes só leem mensagens (Organizador ainda envia).'
+                    : 'Chat destravado: público liberado para falar informando o nome do canal.',
+                );
+              }}
+              className={`w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-3 py-2 font-semibold rounded-sm border transition-colors ${
+                configDraft.liveChatLocked
+                  ? 'border-amber-400/60 bg-amber-400/15 text-amber-200'
+                  : 'border-zinc-700 bg-[#121216] text-zinc-200 hover:border-zinc-500'
+              }`}
+            >
+              {configDraft.liveChatLocked ? (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Travado (Somente Leitura)</span>
+                </>
+              ) : (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>Liberado para Falar</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="border border-zinc-800 bg-[#08080a] p-4 rounded-sm space-y-2">
+            <label htmlFor="chat-slow-select" className="block text-zinc-400 font-medium">
+              Limite entre mensagens (Slow Mode)
+            </label>
+            <select
+              id="chat-slow-select"
+              disabled={Boolean(busyAction)}
+              value={String(configDraft.liveChatSlowModeSeconds ?? 10)}
+              onChange={(e) => {
+                const sec = Number(e.target.value) || 0;
+                const nextConfig: ChampionshipConfig = {
+                  ...configDraft,
+                  liveChatSlowModeSeconds: sec,
+                };
+                setConfigDraft(nextConfig);
+                void runAction(
+                  'save-chat-slowmode',
+                  async () => {
+                    if (isPreviewDemo) {
+                      await ensureChampionshipInitialized(false, nextConfig);
+                    } else {
+                      await saveChampionshipConfig(nextConfig);
+                    }
+                  },
+                  sec === 0
+                    ? 'Chat configurado sem limite de tempo entre mensagens (Livre).'
+                    : `Modo lento do chat ajustado para ${sec} segundos.`,
+                );
+              }}
+              className="w-full min-h-[42px] px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+            >
+              <option value="0">Sem limite (Livre)</option>
+              <option value="5">5 segundos</option>
+              <option value="10">10 segundos (Recomendado)</option>
+              <option value="30">30 segundos</option>
+              <option value="60">1 minuto (60s)</option>
+              <option value="120">2 minutos (120s)</option>
+              <option value="300">5 minutos (300s)</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Moderation Message List + Clear */}
+        <div className="space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-zinc-400">Moderação rápida das mensagens recentes:</p>
+            {chatMessages.length > 0 &&
+              (confirmClearChat ? (
+                <div className="inline-flex items-center gap-2 border border-red-800/70 bg-red-950/30 px-2.5 py-1 rounded-sm">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => {
+                      setConfirmClearChat(false);
+                      void runAction(
+                        'clear-all-chat',
+                        async () => {
+                          await clearAllLiveChatMessages();
+                        },
+                        'Todas as mensagens do chat foram limpas.',
+                      );
+                    }}
+                    className="px-2.5 py-1 font-semibold bg-red-500 hover:bg-red-400 text-white rounded-sm"
+                  >
+                    Confirmar Limpeza
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearChat(false)}
+                    className="px-2 py-1 text-zinc-300"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => setConfirmClearChat(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-red-300 border border-red-900/50 hover:border-red-700 rounded-sm"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Limpar Todo o Chat</span>
+                </button>
+              ))}
+          </div>
+
+          {chatMessages.length > 0 ? (
+            <div className="max-h-56 overflow-y-auto space-y-1.5 border border-zinc-800/80 bg-[#08080a] p-3 rounded-sm">
+              {chatMessages
+                .slice()
+                .reverse()
+                .map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#121216] border border-zinc-800/60 rounded-sm"
+                  >
+                    <p className="min-w-0 truncate text-zinc-200">
+                      <span className="font-semibold text-amber-300">{m.channelName}:</span>{' '}
+                      <span>{m.message}</span>
+                    </p>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          `del-chat-${m.id}`,
+                          () => deleteLiveChatMessage(m.id),
+                          'Mensagem removida do chat.',
+                        )
+                      }
+                      aria-label={`Apagar mensagem de ${m.channelName}`}
+                      className="p-1 text-zinc-500 hover:text-red-400 shrink-0 disabled:opacity-40"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          ) : (
+            <p className="text-zinc-500 text-xs">Nenhuma mensagem enviada no chat ainda.</p>
+          )}
+        </div>
       </div>
 
       {/* Shortcut to Dedicated Parceiros Tab */}

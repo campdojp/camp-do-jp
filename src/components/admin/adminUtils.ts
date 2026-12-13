@@ -10,6 +10,7 @@ import type {
 export type AdminTab =
   | 'overview'
   | 'participants'
+  | 'videos'
   | 'registrations'
   | 'partners'
   | 'announcements'
@@ -23,7 +24,7 @@ export type AdminActionRunner = (
   key: string,
   fn: () => Promise<void>,
   successMessage: string | (() => string),
-) => Promise<void>;
+) => Promise<boolean>;
 
 export interface AdminStatsSummary {
   totalVotes: number;
@@ -94,11 +95,18 @@ export function formatAdminError(err: unknown): string {
   if (!(err instanceof Error)) return 'Falha ao executar operação administrativa.';
   const raw = err.message;
   try {
-    const parsed = JSON.parse(raw) as { error?: string; path?: string };
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      path?: string;
+      authInfo?: { email?: string | null; emailVerified?: boolean | null; userId?: string | null };
+    };
     if (parsed?.error) {
       const msg = parsed.error.toLowerCase();
       if (msg.includes('permission') || msg.includes('insufficient')) {
-        return `Permissão recusada ou campo obrigatório inválido ao gravar (${parsed.path || 'banco'}). Verifique se o grupo existe e se sua conta é administradora.`;
+        const who = parsed.authInfo?.email
+          ? `Conta: ${parsed.authInfo.email} (${parsed.authInfo.emailVerified ? 'verificado' : 'não verificado'})`
+          : 'Nenhuma conta Google conectada';
+        return `Permissão recusada ou campo inválido ao gravar (${parsed.path || 'banco'}) · ${who}. Confira se está logado com a conta administradora e tente novamente.`;
       }
       return `${parsed.error}${parsed.path ? ` (${parsed.path})` : ''}`;
     }

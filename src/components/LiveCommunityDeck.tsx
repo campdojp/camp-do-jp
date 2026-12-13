@@ -1,0 +1,463 @@
+import {
+  ArrowRight,
+  Clock,
+  Crown,
+  Heart,
+  Lock,
+  Megaphone,
+  MessageSquare,
+  Pin,
+  Send,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from '../context/RouterContext';
+import {
+  deleteLiveChatMessage,
+  getCachedLikedAnnouncementIds,
+  getChatSlowModeRemainingSec,
+  getSavedChatChannelProfile,
+  likeLiveAnnouncement,
+  saveChatChannelProfile,
+  sendLiveChatMessage,
+  subscribeLiveAnnouncements,
+  subscribeLiveChatMessages,
+  verifyLikedAnnouncementIds,
+} from '../services/communityService';
+import type {
+  AuthSessionState,
+  ChampionshipConfig,
+  LiveAnnouncement,
+  LiveChatMessage,
+} from '../types/championship';
+
+interface LiveCommunityDeckProps {
+  config: ChampionshipConfig;
+  authSession: AuthSessionState;
+}
+
+function formatMessageTime(ts: unknown): string {
+  if (!ts) return 'agora';
+  let ms = 0;
+  if (typeof ts === 'string') {
+    ms = Date.parse(ts);
+  } else if (
+    typeof ts === 'object' &&
+    ts !== null &&
+    'toDate' in ts &&
+    typeof (ts as { toDate: () => Date }).toDate === 'function'
+  ) {
+    ms = (ts as { toDate: () => Date }).toDate().getTime();
+  }
+  if (!ms || Number.isNaN(ms)) return 'agora';
+  return new Intl.DateTimeFormat('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(ms));
+}
+
+export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProps) {
+  const { navigate } = useRouter();
+  const [announcements, setAnnouncements] = useState<LiveAnnouncement[]>([]);
+  const [likedIds, setLikedIds] = useState<Set<string>>(() => getCachedLikedAnnouncementIds());
+  const [likingId, setLikingId] = useState<string | null>(null);
+
+  const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
+  const [channelName, setChannelName] = useState<string>(() =>
+    authSession.isAdmin
+      ? 'JP Edits (@JPEdits00)'
+      : getSavedChatChannelProfile().channelName,
+  );
+  const [messageInput, setMessageInput] = useState('');
+  const [sendingMsg, setSendingMsg] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [cooldownSec, setCooldownSec] = useState(0);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (authSession.isAdmin && !channelName.trim()) {
+      setChannelName('JP Edits (@JPEdits00)');
+    }
+  }, [authSession.isAdmin, channelName]);
+
+  useEffect(() => {
+    const unsubAnn = subscribeLiveAnnouncements((items) => {
+      setAnnouncements(items);
+      if (items.length > 0) {
+        void verifyLikedAnnouncementIds(items.map((i) => i.id)).then((verified) => {
+          setLikedIds(new Set(verified));
+        });
+      }
+    });
+
+    const unsubChat = subscribeLiveChatMessages((msgs) => {
+      setChatMessages(msgs);
+    });
+
+    return () => {
+      unsubAnn();
+      unsubChat();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [chatMessages.length]);
+
+  useEffect(() => {
+    const slowSec = Math.max(0, Number(config.liveChatSlowModeSeconds) || 0);
+    if (authSession.isAdmin || slowSec <= 0) {
+      setCooldownSec(0);
+      return;
+    }
+    const tick = () => {
+      setCooldownSec(getChatSlowModeRemainingSec(slowSec));
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [config.liveChatSlowModeSeconds, authSession.isAdmin, chatMessages.length]);
+
+  const handleLike = async (ann: LiveAnnouncement) => {
+    if (likedIds.has(ann.id) || likingId === ann.id) return;
+    setLikingId(ann.id);
+    setLikedIds((prev) => new Set(prev).add(ann.id));
+    setAnnouncements((prev) =>
+      prev.map((item) =>
+        item.id === ann.id
+          ? { ...item, likesCount: (item.likesCount || 0) + 1 }
+          : item,
+      ),
+    );
+    try {
+      await likeLiveAnnouncement(ann.id);
+    } catch {
+      // Reload clean state on next snapshot if conflict
+    } finally {
+      setLikingId(null);
+    }
+  };
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setChatError(null);
+    setSendingMsg(true);
+    try {
+      await sendLiveChatMessage({
+        channelName,
+        message: messageInput,
+        isAdmin: authSession.isAdmin,
+        config,
+      });
+      setMessageInput('');
+      setCooldownSec(
+        authSession.isAdmin
+          ? 0
+          : Math.max(0, Number(config.liveChatSlowModeSeconds) || 0),
+      );
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : 'Falha ao enviar mensagem.');
+    } finally {
+      setSendingMsg(false);
+    }
+  };
+
+  const chatDisabled = config.liveChatEnabled === false;
+  const chatLocked = Boolean(config.liveChatLocked);
+  const slowModeSeconds = Math.max(0, Number(config.liveChatSlowModeSeconds) || 0);
+  const canPost = authSession.isAdmin || (!chatDisabled && !chatLocked && cooldownSec === 0);
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+          <h2 className="font-display text-lg sm:text-xl font-bold text-white">
+            Avisos ao Vivo &amp; Chat dos Canais
+          </h2>
+        </div>
+        <span className="text-xs text-zinc-400">Tempo real · @JPEdits00</span>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* LEFT: LIVE ANNOUNCEMENTS WITH LIKES */}
+        <div className="lg:col-span-6 studio-panel rounded-sm flex flex-col">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-800/80 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-white">
+              <Megaphone className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Anúncios ao Vivo</span>
+            </div>
+            <span className="font-mono-tabular text-[11px] text-zinc-400">
+              {announcements.length} {announcements.length === 1 ? 'aviso' : 'avisos'}
+            </span>
+          </div>
+
+          <div className="p-4 sm:p-5 space-y-3 flex-1 max-h-[460px] overflow-y-auto">
+            {announcements.length > 0 ? (
+              announcements.map((ann) => {
+                const isLiked = likedIds.has(ann.id);
+                return (
+                  <article
+                    key={ann.id}
+                    className={`border rounded-sm p-4 space-y-2.5 transition-colors ${
+                      ann.pinned
+                        ? 'border-amber-400/50 bg-[#14130f]'
+                        : 'border-zinc-800/90 bg-[#101014]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {ann.pinned && (
+                          <span className="inline-flex items-center gap-1 text-amber-300 font-semibold shrink-0">
+                            <Pin className="w-3 h-3" />
+                            <span>Fixado</span>
+                          </span>
+                        )}
+                        <span className="font-mono-tabular uppercase tracking-wider text-amber-400 truncate">
+                          {ann.badge || 'Aviso Oficial'}
+                        </span>
+                      </div>
+                      <span className="font-mono-tabular text-zinc-500 shrink-0">
+                        {formatMessageTime(ann.createdAt)}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="font-display text-sm sm:text-base font-bold text-white leading-snug">
+                        {ann.title}
+                      </h3>
+                      {ann.message && (
+                        <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-line">
+                          {ann.message}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-800/70">
+                      <button
+                        type="button"
+                        disabled={isLiked || likingId === ann.id}
+                        onClick={() => void handleLike(ann)}
+                        className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors whitespace-nowrap shrink-0 ${
+                          isLiked
+                            ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                            : 'border-zinc-700 bg-[#15151a] text-zinc-200 hover:border-amber-400/60 hover:text-white'
+                        }`}
+                      >
+                        <Heart
+                          className={`w-3.5 h-3.5 ${isLiked ? 'fill-amber-400 text-amber-400' : ''}`}
+                        />
+                        <span className="font-mono-tabular">{ann.likesCount || 0}</span>
+                        <span>{isLiked ? 'Curtido' : 'Curtir'}</span>
+                      </button>
+
+                      {ann.ctaLabel && ann.ctaRoute && (
+                        <button
+                          type="button"
+                          onClick={() => navigate(ann.ctaRoute)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <span>{ann.ctaLabel}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })
+            ) : (
+              <div className="border border-dashed border-zinc-800 bg-[#08080a] p-8 rounded-sm text-center space-y-1.5">
+                <Megaphone className="w-5 h-5 text-zinc-500 mx-auto" />
+                <p className="text-xs text-zinc-300 font-medium">
+                  Nenhum aviso ao vivo publicado ainda
+                </p>
+                <p className="text-[11px] text-zinc-500">
+                  Assim que a organização publicar novidades de abertura, votação ou mata-mata, elas
+                  aparecem aqui em tempo real com curtidas.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT: LIVE CHAT WITH CHANNEL NAME & ADMIN CONTROLS */}
+        <div className="lg:col-span-6 studio-panel rounded-sm flex flex-col">
+          <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-white">
+              <MessageSquare className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Chat ao Vivo</span>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] font-mono-tabular">
+              {chatDisabled ? (
+                <span className="text-red-300">Desativado</span>
+              ) : chatLocked ? (
+                <span className="inline-flex items-center gap-1 text-amber-300">
+                  <Lock className="w-3 h-3" />
+                  <span>Somente leitura</span>
+                </span>
+              ) : slowModeSeconds > 0 ? (
+                <span className="inline-flex items-center gap-1 text-zinc-400">
+                  <Clock className="w-3 h-3 text-amber-400" />
+                  <span>Limite {slowModeSeconds}s</span>
+                </span>
+              ) : (
+                <span className="text-emerald-300">Aberto</span>
+              )}
+            </div>
+          </div>
+
+          {/* Messages Stream */}
+          <div
+            ref={chatScrollRef}
+            className="p-4 space-y-2.5 flex-1 min-h-[250px] max-h-[340px] overflow-y-auto bg-[#08080a]"
+          >
+            {chatDisabled ? (
+              <div className="h-full min-h-[210px] flex flex-col items-center justify-center text-center px-4 space-y-1.5">
+                <Lock className="w-5 h-5 text-zinc-500" />
+                <p className="text-xs font-medium text-zinc-300">
+                  O chat ao vivo está pausado pelo organizador.
+                </p>
+              </div>
+            ) : chatMessages.length > 0 ? (
+              chatMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`px-3 py-2 rounded-sm border text-xs flex items-start justify-between gap-2 ${
+                    msg.isAdminBadge
+                      ? 'border-amber-400/45 bg-amber-500/10'
+                      : 'border-zinc-800/70 bg-[#111115]'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {msg.isAdminBadge && (
+                        <Crown className="w-3 h-3 text-amber-400 shrink-0" />
+                      )}
+                      <span
+                        className={`font-semibold truncate ${
+                          msg.isAdminBadge ? 'text-amber-300' : 'text-white'
+                        }`}
+                      >
+                        {msg.channelName}
+                      </span>
+                      {msg.isAdminBadge && (
+                        <span className="font-mono-tabular text-[10px] text-amber-400">
+                          · Organizador
+                        </span>
+                      )}
+                      <span className="font-mono-tabular text-zinc-500">
+                        · {formatMessageTime(msg.createdAt)}
+                      </span>
+                    </div>
+                    <p className="text-zinc-200 leading-relaxed break-words">{msg.message}</p>
+                  </div>
+
+                  {authSession.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => void deleteLiveChatMessage(msg.id)}
+                      aria-label={`Remover mensagem de ${msg.channelName}`}
+                      title="Apagar mensagem"
+                      className="p-1.5 text-zinc-500 hover:text-red-400 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))
+            ) : (
+              <div className="h-full min-h-[210px] flex flex-col items-center justify-center text-center px-4 space-y-1">
+                <MessageSquare className="w-5 h-5 text-zinc-600" />
+                <p className="text-xs text-zinc-400">
+                  Seja o primeiro a mandar mensagem com o nome do seu canal!
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Composer */}
+          {!chatDisabled && (
+            <form
+              onSubmit={(e) => void handleSendChat(e)}
+              className="p-3.5 sm:p-4 border-t border-zinc-800/80 bg-[#0d0d11] space-y-2.5 text-xs"
+            >
+              {chatLocked && !authSession.isAdmin ? (
+                <div className="flex items-center gap-2 text-amber-300 py-1.5">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    Chat temporariamente em modo somente leitura pelo organizador @JPEdits00.
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <div className="sm:col-span-5">
+                      <label htmlFor="live-chat-channel" className="sr-only">
+                        Nome do seu Canal
+                      </label>
+                      <input
+                        id="live-chat-channel"
+                        type="text"
+                        maxLength={50}
+                        value={channelName}
+                        onChange={(e) => {
+                          setChannelName(e.target.value);
+                          saveChatChannelProfile({ channelName: e.target.value });
+                        }}
+                        placeholder="Nome do seu canal (ex: @SeuCanal)"
+                        className="w-full min-h-[42px] px-3 py-2 bg-[#141419] border border-zinc-800 focus:border-amber-400/60 rounded-sm text-white placeholder:text-zinc-500"
+                      />
+                    </div>
+                    <div className="sm:col-span-7 flex gap-2">
+                      <label htmlFor="live-chat-msg" className="sr-only">
+                        Sua mensagem
+                      </label>
+                      <input
+                        id="live-chat-msg"
+                        type="text"
+                        maxLength={280}
+                        disabled={!canPost || sendingMsg}
+                        value={messageInput}
+                        onChange={(e) => setMessageInput(e.target.value)}
+                        placeholder={
+                          cooldownSec > 0
+                            ? `Aguarde ${cooldownSec}s...`
+                            : 'Escreva sua mensagem no chat...'
+                        }
+                        className="flex-1 min-w-0 min-h-[42px] px-3 py-2 bg-[#141419] border border-zinc-800 focus:border-amber-400/60 rounded-sm text-white placeholder:text-zinc-500 disabled:opacity-50"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!canPost || sendingMsg || !messageInput.trim()}
+                        aria-label="Enviar mensagem no chat"
+                        className="min-h-[42px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">
+                          {cooldownSec > 0 ? `${cooldownSec}s` : 'Enviar'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {authSession.isAdmin && (
+                    <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Enviando com selo oficial de Organizador (sem limite de tempo).</span>
+                    </p>
+                  )}
+
+                  {chatError && <p className="text-[11px] text-red-300">{chatError}</p>}
+                </>
+              )}
+            </form>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
