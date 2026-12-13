@@ -274,13 +274,71 @@ export interface LiveAnnouncement {
   updatedAt?: unknown;
 }
 
+export interface ChatRole {
+  id: string;
+  name: string;
+  color: string;
+  displayOrder: number;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+  createdBy?: string;
+}
+
+export interface ChatUserRoleAssignment {
+  id: string;
+  targetKey: string;
+  targetLabel: string;
+  roleIds: string[];
+  updatedAtMs?: number;
+  updatedBy?: string;
+}
+
+export interface ChatMuteRecord {
+  id: string;
+  targetKey: string;
+  targetLabel: string;
+  reason: string;
+  permanent: boolean;
+  durationMinutes: number;
+  expiresAtMs: number;
+  moderatorUid: string;
+  moderatorEmail: string;
+  createdAtMs: number;
+  active: boolean;
+}
+
+export interface ChatBanRecord {
+  id: string;
+  targetKey: string;
+  targetLabel: string;
+  reason: string;
+  permanent: boolean;
+  durationMinutes: number;
+  expiresAtMs: number;
+  moderatorUid: string;
+  moderatorEmail: string;
+  createdAtMs: number;
+  active: boolean;
+}
+
+export interface ModerationStatusSummary {
+  muted: boolean;
+  muteRecord?: ChatMuteRecord | null;
+  banned: boolean;
+  banRecord?: ChatBanRecord | null;
+}
+
 export interface LiveChatMessage {
   id: string;
   channelName: string;
+  channelKey?: string;
   channelUrl?: string;
   avatarUrl?: string;
   message: string;
   senderDeviceId: string;
+  senderUid?: string;
   isAdminBadge: boolean;
+  roleIds?: string[];
   createdAt?: unknown;
+  createdAtMs?: number;
 }
