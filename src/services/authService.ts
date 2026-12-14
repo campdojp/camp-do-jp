@@ -1,12 +1,8 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
-  OperationType,
   adminAuthFetch,
   auth,
   consumeGoogleRedirectResult,
-  db,
-  handleFirestoreError,
   logOut,
   signInWithGoogle,
   signInWithGoogleRedirect,
@@ -14,26 +10,6 @@ import {
 import type { AuthSessionState } from '../types/championship';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'eujotapelima@gmail.com';
-const syncedAdminUids = new Set<string>();
-
-export async function ensureBootstrappedAdminRecord(user: User, emailLower: string): Promise<void> {
-  if (syncedAdminUids.has(user.uid)) return;
-  syncedAdminUids.add(user.uid);
-  try {
-    const adminRef = doc(db, 'admins', user.uid);
-    const snap = await getDoc(adminRef);
-    if (!snap.exists()) {
-      await setDoc(adminRef, {
-        email: emailLower,
-        role: 'super_admin',
-        createdAt: serverTimestamp(),
-      });
-    }
-  } catch {
-    // Allow fallback to token-based bootstrapped admin check if write is deferred
-    syncedAdminUids.delete(user.uid);
-  }
-}
 
 export async function verifyAdminSession(user: User | null): Promise<{
   isAdmin: boolean;
@@ -46,7 +22,6 @@ export async function verifyAdminSession(user: User | null): Promise<{
   const emailLower = user.email.toLowerCase();
   const isBootstrapped = emailLower === BOOTSTRAPPED_ADMIN_EMAIL;
 
-  // Ensure the ID token has up-to-date email_verified claims before Firestore writes
   if (!user.emailVerified || isBootstrapped) {
     await user.getIdToken(true).catch(() => undefined);
   }
@@ -56,37 +31,19 @@ export async function verifyAdminSession(user: User | null): Promise<{
   }
 
   if (isBootstrapped) {
-    await ensureBootstrappedAdminRecord(user, emailLower).catch(() => undefined);
     return { isAdmin: true, isBootstrappedAdmin: true };
   }
 
-  // 1. Server-side token verification (verifies cryptographic signature + email_verified + allowlist)
-  let serverAuthorized = false;
   try {
     const res = await adminAuthFetch('/api/admin/verify');
     if (res.ok) {
-      const data = await res.json();
-      serverAuthorized = Boolean(data.authorized);
+      const data = (await res.json()) as { authorized?: boolean };
+      if (data.authorized) {
+        return { isAdmin: true, isBootstrappedAdmin: false };
+      }
     }
-  } catch (err) {
-    console.warn('Verificação de token no servidor indisponível no momento:', err);
-  }
-
-  if (serverAuthorized) {
-    return { isAdmin: true, isBootstrappedAdmin: false };
-  }
-
-  // 2. Check /admins/{uid} collection in Firestore
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (adminSnap.exists()) {
-      return { isAdmin: true, isBootstrappedAdmin: false };
-    }
-  } catch (error) {
-    // Expected permission denial if non-admin checks another doc, safe fallback
-    if (error instanceof Error && !error.message.toLowerCase().includes('permission')) {
-      handleFirestoreError(error, OperationType.GET, `admins/${user.uid}`);
-    }
+  } catch {
+    // Non-admin or server offline
   }
 
   return { isAdmin: false, isBootstrappedAdmin: false };

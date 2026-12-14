@@ -1,0 +1,4198 @@
+import crypto from 'node:crypto';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import {
+  DEFAULT_CHAMPIONSHIP_CONFIG,
+  ROUND_OF_16_SEEDS,
+  buildDemoParticipants,
+  buildInitialGroups,
+  buildInitialMatchups,
+  isSafeHttpUrl,
+} from '../config/constants.js';
+import {
+  ensureSchemaInitialized,
+  getDb,
+  getPool,
+  isDatabaseConfigured,
+} from '../db/index.js';
+import {
+  adminAuditLogsTable,
+  adminsTable,
+  championshipConfigTable,
+  channelRegistryTable,
+  chatNameHistoryTable,
+  chatPunishmentsTable,
+  chatRolesTable,
+  chatUserRolesTable,
+  chatUsersTable,
+  groupsTable,
+  liveAnnouncementLikesTable,
+  liveAnnouncementsTable,
+  liveChatMessagesTable,
+  matchupsTable,
+  participantsTable,
+  preRegistrationsTable,
+  publishedResultsTable,
+  registrationsTable,
+  votesTable,
+  voterReceiptsTable,
+} from '../db/schema.js';
+import type {
+  AdminAuditLog,
+  AdminUser,
+  ChampionshipConfig,
+  ChannelRegistryRecord,
+  ChatNameHistoryEntry,
+  ChatPunishment,
+  ChatRole,
+  ChatRoleBadge,
+  ChatRolePermissions,
+  ChatUserRecord,
+  Group,
+  LiveAnnouncement,
+  LiveChatMessage,
+  Matchup,
+  MigrationReport,
+  Participant,
+  PreRegistrationRecord,
+  PublishedResult,
+  RegistrationRecord,
+  StandingEntry,
+  VoteRecord,
+  VoterReceipt,
+} from '../types/championship.js';
+
+const SERVER_NEXT_MATCHUP_MAP: Record<string, { targetId: string; slot: 'A' | 'B' }> = {
+  o1: { targetId: 'q1', slot: 'A' },
+  o2: { targetId: 'q1', slot: 'B' },
+  o3: { targetId: 'q2', slot: 'A' },
+  o4: { targetId: 'q2', slot: 'B' },
+  o5: { targetId: 'q3', slot: 'A' },
+  o6: { targetId: 'q3', slot: 'B' },
+  o7: { targetId: 'q4', slot: 'A' },
+  o8: { targetId: 'q4', slot: 'B' },
+  q1: { targetId: 's1', slot: 'A' },
+  q2: { targetId: 's1', slot: 'B' },
+  q3: { targetId: 's2', slot: 'A' },
+  q4: { targetId: 's2', slot: 'B' },
+  s1: { targetId: 'f1', slot: 'A' },
+  s2: { targetId: 'f1', slot: 'B' },
+};
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'eujotapelima@gmail.com';
+
+export class HttpError extends Error {
+  statusCode: number;
+  details?: Record<string, unknown>;
+
+  constructor(statusCode: number, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.statusCode = statusCode;
+    this.details = details;
+  }
+}
+
+export function getEnvAdminEmails(): string[] {
+  return (process.env['ADMIN_EMAILS'] || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function sanitizeHexColor(raw: unknown, fallback = '#fbbf24'): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
+}
+
+export function sanitizeSafeRouteOrUrl(raw: unknown, fallback = ''): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (trimmed.startsWith('/')) return trimmed.slice(0, 200);
+  return isSafeHttpUrl(trimmed) ? trimmed.slice(0, 500) : fallback;
+}
+
+export function mergeWithDefaultConfig(
+  raw: Record<string, unknown> | null | undefined,
+  version = 1,
+): ChampionshipConfig {
+  const input = raw || {};
+  const regulationRaw =
+    input['regulation'] && typeof input['regulation'] === 'object'
+      ? (input['regulation'] as Record<string, unknown>)
+      : {};
+  const announcementRaw =
+    input['announcement'] && typeof input['announcement'] === 'object'
+      ? (input['announcement'] as Record<string, unknown>)
+      : {};
+
+  const merged: ChampionshipConfig = {
+    ...DEFAULT_CHAMPIONSHIP_CONFIG,
+    ...(input as Partial<ChampionshipConfig>),
+    id: 'main',
+    version,
+    regulation: {
+      ...DEFAULT_CHAMPIONSHIP_CONFIG.regulation,
+      ...(regulationRaw as Partial<ChampionshipConfig['regulation']>),
+    },
+    stageHistory: Array.isArray(input['stageHistory'])
+      ? (input['stageHistory'] as ChampionshipConfig['stageHistory'])
+      : DEFAULT_CHAMPIONSHIP_CONFIG.stageHistory,
+    partnerYoutubers: Array.isArray(input['partnerYoutubers'])
+      ? (input['partnerYoutubers'] as ChampionshipConfig['partnerYoutubers'])
+      : [],
+    announcement: {
+      enabled: Boolean(announcementRaw['enabled']),
+      badge: typeof announcementRaw['badge'] === 'string' ? announcementRaw['badge'] : 'Novidade Oficial',
+      title: typeof announcementRaw['title'] === 'string' ? announcementRaw['title'] : '',
+      message: typeof announcementRaw['message'] === 'string' ? announcementRaw['message'] : '',
+      ctaLabel: typeof announcementRaw['ctaLabel'] === 'string' ? announcementRaw['ctaLabel'] : '',
+      ctaRoute:
+        typeof announcementRaw['ctaRoute'] === 'string' && announcementRaw['ctaRoute'].trim()
+          ? announcementRaw['ctaRoute']
+          : '/grupos',
+      updatedAtIso:
+        typeof announcementRaw['updatedAtIso'] === 'string' ? announcementRaw['updatedAtIso'] : '',
+    },
+    votingFocusEnabled:
+      typeof input['votingFocusEnabled'] === 'boolean'
+        ? input['votingFocusEnabled']
+        : Boolean(input['votingFocusMode']),
+    votingFocusGroupId:
+      typeof input['votingFocusGroupId'] === 'string' && input['votingFocusGroupId'].trim()
+        ? input['votingFocusGroupId'].trim().toLowerCase()
+        : 'a',
+    liveChatEnabled: input['liveChatEnabled'] !== false,
+    liveChatOpen:
+      typeof input['liveChatOpen'] === 'boolean'
+        ? input['liveChatOpen']
+        : input['liveChatEnabled'] !== false,
+    liveChatLocked: Boolean(input['liveChatLocked']),
+    liveChatSlowModeSeconds:
+      typeof input['liveChatSlowModeSeconds'] === 'number' && input['liveChatSlowModeSeconds'] >= 0
+        ? Math.min(300, Math.round(input['liveChatSlowModeSeconds']))
+        : 10,
+  };
+
+  return merged;
+}
+
+export async function isEmailAuthorizedAdmin(emailRaw: string): Promise<{
+  authorized: boolean;
+  role: 'super_admin' | 'admin' | null;
+  isBootstrapped: boolean;
+}> {
+  const email = emailRaw.trim().toLowerCase();
+  if (!email) {
+    return { authorized: false, role: null, isBootstrapped: false };
+  }
+  const isBootstrapped = email === BOOTSTRAPPED_ADMIN_EMAIL;
+  const isEnvAdmin = isBootstrapped || getEnvAdminEmails().includes(email);
+
+  if (isDatabaseConfigured()) {
+    try {
+      await ensureSchemaInitialized();
+      const db = getDb();
+      if (isBootstrapped) {
+        await db
+          .insert(adminsTable)
+          .values({
+            email: BOOTSTRAPPED_ADMIN_EMAIL,
+            uid: '',
+            role: 'super_admin',
+          })
+          .onConflictDoNothing();
+      }
+      const rows = await db
+        .select()
+        .from(adminsTable)
+        .where(eq(adminsTable.email, email))
+        .limit(1);
+      if (rows[0]) {
+        return {
+          authorized: true,
+          role: rows[0].role === 'super_admin' || isBootstrapped ? 'super_admin' : 'admin',
+          isBootstrapped,
+        };
+      }
+    } catch (err) {
+      console.error('Aviso ao consultar admins no PostgreSQL:', err);
+    }
+  }
+
+  return {
+    authorized: isEnvAdmin,
+    role: isBootstrapped ? 'super_admin' : isEnvAdmin ? 'admin' : null,
+    isBootstrapped,
+  };
+}
+
+export async function ensureBaselineSeedIfEmpty(): Promise<void> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+
+  await db
+    .insert(adminsTable)
+    .values({
+      email: BOOTSTRAPPED_ADMIN_EMAIL,
+      uid: '',
+      role: 'super_admin',
+    })
+    .onConflictDoNothing();
+
+  const cfgRows = await db
+    .select({ id: championshipConfigTable.id })
+    .from(championshipConfigTable)
+    .where(eq(championshipConfigTable.id, 'main'))
+    .limit(1);
+
+  if (cfgRows.length === 0) {
+    await db
+      .insert(championshipConfigTable)
+      .values({
+        id: 'main',
+        version: 1,
+        data: DEFAULT_CHAMPIONSHIP_CONFIG as unknown as Record<string, unknown>,
+        updatedBy: 'system_init',
+      })
+      .onConflictDoNothing();
+  }
+
+  const groupCountRows = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(groupsTable);
+  if ((groupCountRows[0]?.count ?? 0) === 0) {
+    const initialGroups = buildInitialGroups();
+    for (const g of initialGroups) {
+      await db
+        .insert(groupsTable)
+        .values({
+          id: g.id,
+          letter: g.letter,
+          name: g.name,
+          sortOrder: g.order,
+          votingStatus: g.votingStatus,
+          votingOpensAt: g.votingOpensAt,
+          votingClosesAt: g.votingClosesAt,
+          votingOpensAtMs: g.votingOpensAtMs || 0,
+          votingClosesAtMs: g.votingClosesAtMs || 0,
+          allowVoteChange: g.allowVoteChange,
+          resultsPublished: g.resultsPublished,
+          qualifiedCount: g.qualifiedCount,
+        })
+        .onConflictDoNothing();
+    }
+  }
+
+  const matchupCountRows = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(matchupsTable);
+  if ((matchupCountRows[0]?.count ?? 0) === 0) {
+    const initialMatchups = buildInitialMatchups();
+    for (const m of initialMatchups) {
+      await db
+        .insert(matchupsTable)
+        .values({
+          id: m.id,
+          stage: m.stage,
+          matchOrder: m.matchOrder,
+          label: m.label,
+          participantAId: m.participantAId,
+          participantBId: m.participantBId,
+          votingStatus: m.votingStatus,
+          votingOpensAt: m.votingOpensAt,
+          votingClosesAt: m.votingClosesAt,
+          votingOpensAtMs: m.votingOpensAtMs || 0,
+          votingClosesAtMs: m.votingClosesAtMs || 0,
+          allowVoteChange: m.allowVoteChange,
+          resultsPublished: m.resultsPublished,
+          winnerId: m.winnerId,
+        })
+        .onConflictDoNothing();
+    }
+  }
+}
+
+async function writeAuditLog(
+  actorEmail: string,
+  action: string,
+  entityType: string,
+  entityId: string,
+  summary: string,
+  metadata: Record<string, unknown> = {},
+): Promise<void> {
+  const db = getDb();
+  await db.insert(adminAuditLogsTable).values({
+    actorEmail,
+    action,
+    entityType,
+    entityId,
+    summary,
+    metadata,
+  });
+}
+
+function mapGroupRow(r: typeof groupsTable.$inferSelect): Group {
+  return {
+    id: r.id,
+    letter: r.letter,
+    name: r.name,
+    order: r.sortOrder,
+    votingStatus: (r.votingStatus as Group['votingStatus']) || 'open',
+    votingOpensAt: r.votingOpensAt || '',
+    votingClosesAt: r.votingClosesAt || '',
+    votingOpensAtMs: Number(r.votingOpensAtMs || 0),
+    votingClosesAtMs: Number(r.votingClosesAtMs || 0),
+    allowVoteChange: Boolean(r.allowVoteChange),
+    resultsPublished: Boolean(r.resultsPublished),
+    qualifiedCount: Number(r.qualifiedCount || 2),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+function mapMatchupRow(r: typeof matchupsTable.$inferSelect): Matchup {
+  return {
+    id: r.id,
+    stage: (r.stage as Matchup['stage']) || 'round_of_16',
+    matchOrder: r.matchOrder,
+    label: r.label,
+    participantAId: r.participantAId || '',
+    participantBId: r.participantBId || '',
+    votingStatus: (r.votingStatus as Matchup['votingStatus']) || 'scheduled',
+    votingOpensAt: r.votingOpensAt || '',
+    votingClosesAt: r.votingClosesAt || '',
+    votingOpensAtMs: Number(r.votingOpensAtMs || 0),
+    votingClosesAtMs: Number(r.votingClosesAtMs || 0),
+    allowVoteChange: Boolean(r.allowVoteChange),
+    resultsPublished: Boolean(r.resultsPublished),
+    winnerId: r.winnerId || '',
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+function mapParticipantRow(r: typeof participantsTable.$inferSelect): Participant {
+  return {
+    id: r.id,
+    name: r.name,
+    channelName: r.channelName || '',
+    channelUrl: r.channelUrl || '',
+    groupId: r.groupId,
+    slotOrder: r.slotOrder,
+    avatarUrl: r.avatarUrl || '',
+    bannerUrl: r.bannerUrl || '',
+    youtubeUrl: r.youtubeUrl || '',
+    thumbnailUrl: r.thumbnailUrl || '',
+    editTitle: r.editTitle || '',
+    description: r.description || '',
+    isDemo: Boolean(r.isDemo),
+    qualified: Boolean(r.qualified),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+function mapPublishedResultRow(r: typeof publishedResultsTable.$inferSelect): PublishedResult {
+  return {
+    id: r.id,
+    groupId: r.groupId,
+    published: Boolean(r.published),
+    totalVotes: Number(r.totalVotes || 0),
+    standings: (r.standings || []) as unknown as StandingEntry[],
+    publishedAt: r.publishedAt.toISOString(),
+  };
+}
+
+export async function getPublicChampionshipState(includeUnpublishedResults = false): Promise<{
+  config: ChampionshipConfig;
+  groups: Group[];
+  matchups: Matchup[];
+  participants: Participant[];
+  publishedResults: PublishedResult[];
+  isPreviewDemo: boolean;
+  matchupsPersisted: boolean;
+  dbConfigured: boolean;
+  serverTimeMs: number;
+}> {
+  if (!isDatabaseConfigured()) {
+    return {
+      config: DEFAULT_CHAMPIONSHIP_CONFIG,
+      groups: buildInitialGroups(),
+      matchups: buildInitialMatchups(),
+      participants: buildDemoParticipants(),
+      publishedResults: [],
+      isPreviewDemo: true,
+      matchupsPersisted: false,
+      dbConfigured: false,
+      serverTimeMs: Date.now(),
+    };
+  }
+
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  const [cfgRows, groupRows, matchupRows, participantRows, resultRows] = await Promise.all([
+    db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+    db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+    db.select().from(matchupsTable).orderBy(asc(matchupsTable.matchOrder)),
+    db.select().from(participantsTable).orderBy(asc(participantsTable.groupId), asc(participantsTable.slotOrder)),
+    includeUnpublishedResults
+      ? db.select().from(publishedResultsTable)
+      : db.select().from(publishedResultsTable).where(eq(publishedResultsTable.published, true)),
+  ]);
+
+  const cfgRow = cfgRows[0];
+  const config = mergeWithDefaultConfig(cfgRow?.data, cfgRow?.version ?? 1);
+  const groups = groupRows.map(mapGroupRow);
+  const matchups = matchupRows.map(mapMatchupRow);
+  const dbParticipants = participantRows.map(mapParticipantRow);
+  const hasRealParticipants = dbParticipants.some((p) => !p.isDemo);
+  const participants = dbParticipants.length > 0 ? dbParticipants : buildDemoParticipants();
+
+  const publishedResults = resultRows.map(mapPublishedResultRow);
+
+  return {
+    config,
+    groups,
+    matchups,
+    participants,
+    publishedResults,
+    isPreviewDemo: dbParticipants.length === 0 || !hasRealParticipants,
+    matchupsPersisted: matchups.length > 0,
+    dbConfigured: true,
+    serverTimeMs: Date.now(),
+  };
+}
+
+export async function hasVoterHistoryInDb(voterId: string): Promise<boolean> {
+  if (!voterId || !isDatabaseConfigured()) {
+    return false;
+  }
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const [voteHit, receiptHit] = await Promise.all([
+    db.select({ id: votesTable.id }).from(votesTable).where(eq(votesTable.voterId, voterId)).limit(1),
+    db
+      .select({ id: voterReceiptsTable.id })
+      .from(voterReceiptsTable)
+      .where(eq(voterReceiptsTable.voterId, voterId))
+      .limit(1),
+  ]);
+  return voteHit.length > 0 || receiptHit.length > 0;
+}
+
+export async function getVoterReceiptsMap(
+  voterId: string,
+  contestId?: string,
+  legacyVoterId?: string | null,
+): Promise<{
+  receipt: VoterReceipt | null;
+  receiptsByContest: Record<string, VoterReceipt | null>;
+}> {
+  if (!isDatabaseConfigured()) {
+    return { receipt: null, receiptsByContest: {} };
+  }
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const candidateVoterIds = Array.from(
+    new Set([voterId, legacyVoterId].filter((v): v is string => Boolean(v && v.trim()))),
+  );
+  if (candidateVoterIds.length === 0) {
+    return { receipt: null, receiptsByContest: {} };
+  }
+
+  if (contestId) {
+    const rows = await db
+      .select()
+      .from(voterReceiptsTable)
+      .where(
+        and(
+          eq(voterReceiptsTable.groupId, contestId),
+          inArray(voterReceiptsTable.voterId, candidateVoterIds),
+        ),
+      );
+    const preferred =
+      rows.find((r) => r.voterId === voterId) ||
+      rows.find((r) => legacyVoterId && r.voterId === legacyVoterId) ||
+      rows[0];
+    let mapped: VoterReceipt | null = preferred
+      ? {
+          id: preferred.id,
+          groupId: preferred.groupId,
+          participantId: preferred.participantId,
+          voterId: preferred.voterId,
+          votedAt: preferred.votedAt.toISOString(),
+        }
+      : null;
+
+    if (!mapped) {
+      const voteFallback = await db
+        .select()
+        .from(votesTable)
+        .where(
+          and(
+            eq(votesTable.groupId, contestId),
+            inArray(votesTable.voterId, candidateVoterIds),
+          ),
+        )
+        .limit(1);
+      if (voteFallback[0]) {
+        const vf = voteFallback[0];
+        mapped = {
+          id: vf.id,
+          groupId: vf.groupId,
+          participantId: vf.participantId,
+          voterId: vf.voterId,
+          votedAt: vf.createdAt.toISOString(),
+        };
+      }
+    }
+
+    return {
+      receipt: mapped,
+      receiptsByContest: mapped ? { [contestId]: mapped } : {},
+    };
+  }
+
+  const [receiptRows, voteRows] = await Promise.all([
+    db.select().from(voterReceiptsTable).where(inArray(voterReceiptsTable.voterId, candidateVoterIds)),
+    db.select().from(votesTable).where(inArray(votesTable.voterId, candidateVoterIds)),
+  ]);
+
+  const map: Record<string, VoterReceipt | null> = {};
+  for (const row of voteRows) {
+    if (!map[row.groupId] || row.voterId === voterId) {
+      map[row.groupId] = {
+        id: row.id,
+        groupId: row.groupId,
+        participantId: row.participantId,
+        voterId: row.voterId,
+        votedAt: row.createdAt.toISOString(),
+      };
+    }
+  }
+  for (const row of receiptRows) {
+    if (!map[row.groupId] || row.voterId === voterId) {
+      map[row.groupId] = {
+        id: row.id,
+        groupId: row.groupId,
+        participantId: row.participantId,
+        voterId: row.voterId,
+        votedAt: row.votedAt.toISOString(),
+      };
+    }
+  }
+  return { receipt: null, receiptsByContest: map };
+}
+
+export async function submitVoteInDb(params: {
+  contestId: string;
+  participantId: string;
+  voterId: string;
+  legacyVoterId?: string | null;
+  challengeProof?: string;
+}): Promise<VoterReceipt> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+  const { contestId, participantId, voterId, legacyVoterId, challengeProof = '' } = params;
+
+  const [groupRows, matchupRows, participantRows] = await Promise.all([
+    db.select().from(groupsTable).where(eq(groupsTable.id, contestId)).limit(1),
+    db.select().from(matchupsTable).where(eq(matchupsTable.id, contestId)).limit(1),
+    db.select().from(participantsTable).where(eq(participantsTable.id, participantId)).limit(1),
+  ]);
+
+  const groupRow = groupRows[0];
+  const matchupRow = matchupRows[0];
+  const contest = groupRow || matchupRow;
+  if (!contest) {
+    throw new HttpError(404, 'Grupo ou confronto não encontrado para votação.');
+  }
+
+  const participantRow = participantRows[0];
+  if (!participantRow || participantRow.isDemo) {
+    throw new HttpError(400, 'Participante inválido ou apenas espaço de exemplo.');
+  }
+  if (groupRow && participantRow.groupId !== groupRow.id) {
+    throw new HttpError(400, 'Este participante não pertence ao grupo selecionado.');
+  }
+  if (
+    matchupRow &&
+    matchupRow.participantAId !== participantId &&
+    matchupRow.participantBId !== participantId
+  ) {
+    throw new HttpError(400, 'Este participante não pertence ao confronto selecionado.');
+  }
+
+  const nowMs = Date.now();
+  const opensMs = Number(contest.votingOpensAtMs || 0) || (contest.votingOpensAt ? Date.parse(contest.votingOpensAt) : 0);
+  const closesMs = Number(contest.votingClosesAtMs || 0) || (contest.votingClosesAt ? Date.parse(contest.votingClosesAt) : 0);
+
+  if (contest.votingStatus === 'closed') {
+    throw new HttpError(403, 'A votação para este confronto já foi encerrada.');
+  }
+  if (contest.votingStatus === 'scheduled' && (!opensMs || Number.isNaN(opensMs) || nowMs < opensMs)) {
+    throw new HttpError(403, 'A votação ainda está agendada e não foi aberta.');
+  }
+  if (!Number.isNaN(closesMs) && closesMs > 0 && nowMs > closesMs) {
+    throw new HttpError(403, 'O prazo oficial desta votação já encerrou.');
+  }
+
+  const candidateIds = Array.from(
+    new Set([voterId, legacyVoterId].filter((v): v is string => Boolean(v && v.trim()))),
+  );
+
+  return await db.transaction(async (tx) => {
+    const [existingReceipts, existingVotes] = await Promise.all([
+      tx
+        .select()
+        .from(voterReceiptsTable)
+        .where(and(eq(voterReceiptsTable.groupId, contestId), inArray(voterReceiptsTable.voterId, candidateIds))),
+      tx
+        .select()
+        .from(votesTable)
+        .where(and(eq(votesTable.groupId, contestId), inArray(votesTable.voterId, candidateIds))),
+    ]);
+
+    const matchedExisting = existingVotes[0] || existingReceipts[0];
+    if (matchedExisting && !contest.allowVoteChange) {
+      throw new HttpError(409, 'Você já utilizou seu voto neste confronto.');
+    }
+
+    const effectiveVoterId = matchedExisting?.voterId || voterId;
+    const compositeId = `${contestId}_${effectiveVoterId}`;
+    const now = new Date();
+    await tx
+      .insert(votesTable)
+      .values({
+        id: compositeId,
+        groupId: contestId,
+        participantId,
+        voterId: effectiveVoterId,
+        challengeProof,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [votesTable.groupId, votesTable.voterId],
+        set: {
+          participantId,
+          challengeProof,
+          updatedAt: now,
+        },
+      });
+
+    await tx
+      .insert(voterReceiptsTable)
+      .values({
+        id: compositeId,
+        groupId: contestId,
+        participantId,
+        voterId: effectiveVoterId,
+        votedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [voterReceiptsTable.groupId, voterReceiptsTable.voterId],
+        set: {
+          participantId,
+          votedAt: now,
+        },
+      });
+
+    return {
+      id: compositeId,
+      groupId: contestId,
+      participantId,
+      voterId: effectiveVoterId,
+      votedAt: now.toISOString(),
+    };
+  });
+}
+
+function normalizeChannelSlug(raw: string): {
+  channelKey: string;
+  channelUrl: string;
+  channelHandle: string;
+} {
+  let clean = raw.trim();
+  if (!clean) {
+    throw new HttpError(400, 'Informe o link ou @handle do canal do YouTube.');
+  }
+  if (clean.startsWith('@') && /^@[a-zA-Z0-9_.-]{2,60}$/.test(clean)) {
+    clean = `https://www.youtube.com/${clean}`;
+  } else if (/^(www\.|m\.)?youtube\.com\//i.test(clean)) {
+    clean = `https://${clean}`;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    throw new HttpError(400, 'Link ou @ do canal inválido.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)) {
+    throw new HttpError(400, 'Use um link válido do YouTube (ex: youtube.com/@canal).');
+  }
+  const segs = parsed.pathname.split('/').filter(Boolean);
+  if (segs[0]?.startsWith('@')) {
+    return {
+      channelKey: `handle_${segs[0].slice(1).toLowerCase()}`,
+      channelUrl: `https://www.youtube.com/${segs[0]}`,
+      channelHandle: segs[0],
+    };
+  }
+  if ((segs[0] === 'channel' || segs[0] === 'c' || segs[0] === 'user') && segs[1]) {
+    return {
+      channelKey: `${segs[0]}_${segs[1].toLowerCase()}`,
+      channelUrl: `https://www.youtube.com/${segs[0]}/${segs[1]}`,
+      channelHandle: segs[1],
+    };
+  }
+  if (segs[0] && !['watch', 'shorts', 'live', 'embed', 'playlist'].includes(segs[0].toLowerCase())) {
+    return {
+      channelKey: `slug_${segs[0].toLowerCase()}`,
+      channelUrl: `https://www.youtube.com/${segs[0]}`,
+      channelHandle: segs[0],
+    };
+  }
+  throw new HttpError(400, 'Envie o link do CANAL do YouTube, não de um vídeo específico.');
+}
+
+export async function checkChannelRegistryInDb(channelInput: string): Promise<ChannelRegistryRecord | null> {
+  if (!isDatabaseConfigured()) return null;
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const { channelKey } = normalizeChannelSlug(channelInput);
+  const rows = await db
+    .select()
+    .from(channelRegistryTable)
+    .where(eq(channelRegistryTable.id, channelKey))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    channelKey: row.channelKey,
+    channelUrl: row.channelUrl,
+    channelHandle: row.channelHandle,
+    editorName: row.editorName,
+    avatarUrl: row.avatarUrl,
+    editions: Array.isArray(row.editions) ? row.editions : [],
+    hasCompeted: Boolean(row.hasCompeted),
+    registeredCount: Number(row.registeredCount || 1),
+    firstRegisteredAt: row.firstRegisteredAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function submitRegistrationInDb(params: {
+  name: string;
+  channelInput: string;
+  avatarUrl?: string;
+  contactInfo?: string;
+  notes?: string;
+  editionTag?: string;
+}): Promise<RegistrationRecord> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  const name = params.name.trim();
+  if (name.length < 2 || name.length > 80) {
+    throw new HttpError(400, 'Informe seu nome/vulgo (entre 2 e 80 caracteres).');
+  }
+  const { channelKey, channelUrl, channelHandle } = normalizeChannelSlug(params.channelInput);
+  const avatarUrl = isSafeHttpUrl(params.avatarUrl || '') ? (params.avatarUrl || '').trim().slice(0, 500) : '';
+  const notes = (params.notes || '').trim().slice(0, 400);
+  const contactInfo = (params.contactInfo || '').trim().slice(0, 200);
+
+  const cfgRows = await db
+    .select()
+    .from(championshipConfigTable)
+    .where(eq(championshipConfigTable.id, 'main'))
+    .limit(1);
+  const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+  const regOpen = config.registrationStatus
+    ? config.registrationStatus === 'open'
+    : config.registrationOpen !== false;
+  if (!regOpen) {
+    throw new HttpError(403, 'As inscrições da edição atual não estão abertas no momento.');
+  }
+
+  const existingPending = await db
+    .select()
+    .from(registrationsTable)
+    .where(and(eq(registrationsTable.channelUrl, channelUrl), eq(registrationsTable.status, 'pending')))
+    .limit(1);
+  if (existingPending[0]) {
+    throw new HttpError(409, 'Este canal já possui uma inscrição pendente aguardando aprovação.');
+  }
+
+  const id = `reg_${crypto.randomBytes(6).toString('hex')}`;
+  const now = new Date();
+  const editionTag = params.editionTag || config.edition;
+
+  await db.transaction(async (tx) => {
+    await tx.insert(registrationsTable).values({
+      id,
+      name,
+      channelUrl,
+      channelHandle,
+      avatarUrl,
+      contactInfo,
+      notes,
+      status: 'pending',
+      assignedGroupId: '',
+      assignedParticipantId: '',
+      reviewedBy: '',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const regEntry = await tx
+      .select()
+      .from(channelRegistryTable)
+      .where(eq(channelRegistryTable.id, channelKey))
+      .limit(1);
+
+    if (regEntry[0]) {
+      const editions = Array.isArray(regEntry[0].editions) ? [...regEntry[0].editions] : [];
+      if (editionTag && !editions.includes(editionTag)) editions.push(editionTag);
+      await tx
+        .update(channelRegistryTable)
+        .set({
+          editorName: name,
+          avatarUrl: avatarUrl || regEntry[0].avatarUrl,
+          editions,
+          registeredCount: Number(regEntry[0].registeredCount || 1) + 1,
+          updatedAt: now,
+        })
+        .where(eq(channelRegistryTable.id, channelKey));
+    } else {
+      await tx.insert(channelRegistryTable).values({
+        id: channelKey,
+        channelKey,
+        channelUrl,
+        channelHandle,
+        editorName: name,
+        avatarUrl,
+        editions: editionTag ? [editionTag] : [],
+        hasCompeted: false,
+        registeredCount: 1,
+        firstRegisteredAt: now,
+        updatedAt: now,
+      });
+    }
+  });
+
+  return {
+    id,
+    name,
+    channelUrl,
+    channelHandle,
+    avatarUrl,
+    contactInfo,
+    notes,
+    status: 'pending',
+    assignedGroupId: '',
+    assignedParticipantId: '',
+    reviewedBy: '',
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  };
+}
+
+export async function submitPreRegistrationInDb(params: {
+  name: string;
+  channelInput: string;
+  avatarUrl?: string;
+  notes?: string;
+  firstTimePriority?: boolean;
+  editionTag?: string;
+}): Promise<PreRegistrationRecord & { autoClosedNow: boolean }> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  const name = params.name.trim();
+  if (name.length < 2 || name.length > 80) {
+    throw new HttpError(400, 'Informe seu nome/vulgo (entre 2 e 80 caracteres).');
+  }
+  const { channelKey, channelUrl, channelHandle } = normalizeChannelSlug(params.channelInput);
+  const avatarUrl = isSafeHttpUrl(params.avatarUrl || '') ? (params.avatarUrl || '').trim().slice(0, 500) : '';
+  const notes = (params.notes || '').trim().slice(0, 400);
+  const editionTag = (params.editionTag || 'Edição de Ano Novo').trim().slice(0, 120);
+
+  return await db.transaction(async (tx) => {
+    const cfgRows = await tx
+      .select()
+      .from(championshipConfigTable)
+      .where(eq(championshipConfigTable.id, 'main'))
+      .limit(1);
+    const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+    const nowMs = Date.now();
+    const opensMs = Number(config.preRegistrationOpensAtMs || 0);
+    const isScheduledOpen = !config.preRegistrationOpen && opensMs > 0 && nowMs >= opensMs;
+    if (!config.preRegistrationOpen && !isScheduledOpen) {
+      throw new HttpError(403, 'A Pré-Inscrição da Edição de Ano Novo ainda não está aberta.');
+    }
+
+    const existingPre = await tx
+      .select()
+      .from(preRegistrationsTable)
+      .where(eq(preRegistrationsTable.channelUrl, channelUrl))
+      .limit(1);
+    if (existingPre[0]) {
+      throw new HttpError(409, 'Este canal já está registrado na Pré-Inscrição.');
+    }
+
+    const activeCountRows = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(preRegistrationsTable)
+      .where(sql`${preRegistrationsTable.status} != 'archived'`);
+    const activeCount = activeCountRows[0]?.count ?? 0;
+    const limit = Number(config.preRegistrationLimit || 0);
+    if (limit > 0 && activeCount >= limit) {
+      throw new HttpError(403, 'Todas as vagas da Pré-Inscrição foram preenchidas.');
+    }
+
+    const regHist = await tx
+      .select()
+      .from(channelRegistryTable)
+      .where(eq(channelRegistryTable.id, channelKey))
+      .limit(1);
+    const isVeteran = Boolean(regHist[0]?.hasCompeted);
+    const effectivePriority = isVeteran ? false : params.firstTimePriority !== false;
+
+    const id = `pre_${crypto.randomBytes(6).toString('hex')}`;
+    const now = new Date();
+    const status = effectivePriority ? 'prioritized' : 'waiting';
+
+    await tx.insert(preRegistrationsTable).values({
+      id,
+      name,
+      channelUrl,
+      channelHandle,
+      avatarUrl,
+      notes,
+      firstTimePriority: effectivePriority,
+      editionTag,
+      status,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    if (regHist[0]) {
+      const editions = Array.isArray(regHist[0].editions) ? [...regHist[0].editions] : [];
+      if (!editions.includes(editionTag)) editions.push(editionTag);
+      await tx
+        .update(channelRegistryTable)
+        .set({
+          editorName: name,
+          avatarUrl: avatarUrl || regHist[0].avatarUrl,
+          editions,
+          registeredCount: Number(regHist[0].registeredCount || 1) + 1,
+          updatedAt: now,
+        })
+        .where(eq(channelRegistryTable.id, channelKey));
+    } else {
+      await tx.insert(channelRegistryTable).values({
+        id: channelKey,
+        channelKey,
+        channelUrl,
+        channelHandle,
+        editorName: name,
+        avatarUrl,
+        editions: [editionTag],
+        hasCompeted: false,
+        registeredCount: 1,
+        firstRegisteredAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const newCount = activeCount + 1;
+    const autoClosedNow = limit > 0 && newCount >= limit;
+    const nextConfigData = {
+      ...(cfgRows[0]?.data || DEFAULT_CHAMPIONSHIP_CONFIG),
+      preRegistrationCount: newCount,
+      ...(autoClosedNow ? { preRegistrationOpen: false } : {}),
+    };
+    await tx
+      .update(championshipConfigTable)
+      .set({
+        version: (cfgRows[0]?.version ?? 1) + 1,
+        data: nextConfigData,
+        updatedAt: now,
+        updatedBy: 'pre_registration_auto',
+      })
+      .where(eq(championshipConfigTable.id, 'main'));
+
+    return {
+      id,
+      name,
+      channelUrl,
+      channelHandle,
+      avatarUrl,
+      notes,
+      firstTimePriority: effectivePriority,
+      editionTag,
+      status,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      autoClosedNow,
+    };
+  });
+}
+
+// ---------- COMMUNITY: CHAT, ROLES, PUNISHMENTS, UUID NAME HISTORY & ANNOUNCEMENTS ----------
+
+async function resolveUserRolesAndPunishments(userUuid: string): Promise<{
+  roles: ChatRoleBadge[];
+  permissions: ChatRolePermissions;
+  activeMute: ChatPunishment | null;
+  activeBan: ChatPunishment | null;
+}> {
+  const db = getDb();
+  const [roleLinks, allRoles, punishments] = await Promise.all([
+    db.select().from(chatUserRolesTable).where(eq(chatUserRolesTable.userUuid, userUuid)),
+    db.select().from(chatRolesTable),
+    db
+      .select()
+      .from(chatPunishmentsTable)
+      .where(and(eq(chatPunishmentsTable.userUuid, userUuid), eq(chatPunishmentsTable.active, true)))
+      .orderBy(desc(chatPunishmentsTable.createdAt)),
+  ]);
+
+  const roleMap = new Map(allRoles.map((r) => [r.id, r]));
+  const badges: ChatRoleBadge[] = [];
+  const permissions: ChatRolePermissions = {
+    canSendWhenLocked: false,
+    canBypassSlowMode: false,
+    canDeleteMessages: false,
+    canMuteUsers: false,
+    highlightMessages: false,
+  };
+
+  for (const link of roleLinks) {
+    const role = roleMap.get(link.roleId);
+    if (!role) continue;
+    badges.push({
+      id: role.id,
+      name: role.name,
+      color: role.color,
+      displayTag: role.displayTag,
+      priority: role.priority,
+    });
+    const p = role.permissions || {};
+    if (p['canSendWhenLocked']) permissions.canSendWhenLocked = true;
+    if (p['canBypassSlowMode']) permissions.canBypassSlowMode = true;
+    if (p['canDeleteMessages']) permissions.canDeleteMessages = true;
+    if (p['canMuteUsers']) permissions.canMuteUsers = true;
+    if (p['highlightMessages']) permissions.highlightMessages = true;
+  }
+
+  badges.sort((a, b) => b.priority - a.priority);
+
+  const now = Date.now();
+  let activeMute: ChatPunishment | null = null;
+  let activeBan: ChatPunishment | null = null;
+
+  for (const pun of punishments) {
+    if (pun.expiresAt && pun.expiresAt.getTime() <= now) {
+      await db
+        .update(chatPunishmentsTable)
+        .set({ active: false })
+        .where(eq(chatPunishmentsTable.id, pun.id));
+      continue;
+    }
+    const mapped: ChatPunishment = {
+      id: pun.id,
+      userUuid: pun.userUuid,
+      type: pun.type === 'ban' ? 'ban' : 'mute',
+      reason: pun.reason || '',
+      expiresAt: pun.expiresAt ? pun.expiresAt.toISOString() : null,
+      active: true,
+      issuedBy: pun.issuedBy || '',
+      createdAt: pun.createdAt.toISOString(),
+      revokedAt: pun.revokedAt ? pun.revokedAt.toISOString() : null,
+      revokedBy: pun.revokedBy || '',
+    };
+    if (mapped.type === 'ban' && !activeBan) activeBan = mapped;
+    if (mapped.type === 'mute' && !activeMute) activeMute = mapped;
+  }
+
+  return { roles: badges, permissions, activeMute, activeBan };
+}
+
+export async function getCommunityFeed(params: {
+  userUuid?: string;
+  includeClosedAnnouncements?: boolean;
+}): Promise<{
+  announcements: LiveAnnouncement[];
+  chatMessages: LiveChatMessage[];
+  likedAnnouncementIds: string[];
+  chatSettings: {
+    liveChatEnabled: boolean;
+    liveChatOpen: boolean;
+    liveChatLocked: boolean;
+    liveChatSlowModeSeconds: number;
+  };
+  userStatus: {
+    userUuid: string;
+    currentName: string;
+    roles: ChatRoleBadge[];
+    permissions: ChatRolePermissions;
+    activeMute: ChatPunishment | null;
+    activeBan: ChatPunishment | null;
+  } | null;
+  dbConfigured: boolean;
+  serverTimeMs: number;
+}> {
+  if (!isDatabaseConfigured()) {
+    return {
+      announcements: [],
+      chatMessages: [],
+      likedAnnouncementIds: [],
+      chatSettings: {
+        liveChatEnabled: true,
+        liveChatOpen: true,
+        liveChatLocked: false,
+        liveChatSlowModeSeconds: 10,
+      },
+      userStatus: null,
+      dbConfigured: false,
+      serverTimeMs: Date.now(),
+    };
+  }
+
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  const [cfgRows, annRows, msgRows, likeRows] = await Promise.all([
+    db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+    db
+      .select()
+      .from(liveAnnouncementsTable)
+      .orderBy(desc(liveAnnouncementsTable.pinned), desc(liveAnnouncementsTable.createdAt))
+      .limit(40),
+    db
+      .select()
+      .from(liveChatMessagesTable)
+      .where(isNull(liveChatMessagesTable.deletedAt))
+      .orderBy(desc(liveChatMessagesTable.createdAt))
+      .limit(80),
+    params.userUuid
+      ? db
+          .select({ announcementId: liveAnnouncementLikesTable.announcementId })
+          .from(liveAnnouncementLikesTable)
+          .where(eq(liveAnnouncementLikesTable.likerId, params.userUuid))
+      : Promise.resolve([]),
+  ]);
+
+  const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+  const nowMs = Date.now();
+
+  const announcements: LiveAnnouncement[] = annRows
+    .map((r) => {
+      const expired = Boolean(r.expiresAt && r.expiresAt.getTime() <= nowMs);
+      const effectiveStatus: 'active' | 'closed' =
+        r.status === 'closed' || expired ? 'closed' : 'active';
+      return {
+        id: r.id,
+        badge: r.badge,
+        title: r.title,
+        message: r.message,
+        ctaLabel: r.ctaLabel,
+        ctaRoute: r.ctaRoute,
+        pinned: Boolean(r.pinned) && effectiveStatus === 'active',
+        status: effectiveStatus,
+        expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
+        closedAt: r.closedAt ? r.closedAt.toISOString() : expired && r.expiresAt ? r.expiresAt.toISOString() : null,
+        likesCount: Number(r.likesCount || 0),
+        lastLikerId: r.lastLikerId || '',
+        authorName: r.authorName || 'JP Edits (@JPEdits00)',
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+      };
+    })
+    .filter((a) => (params.includeClosedAnnouncements ? true : a.status === 'active'));
+
+  const chatMessages: LiveChatMessage[] = [...msgRows].reverse().map((r) => ({
+    id: r.id,
+    userUuid: r.userUuid || r.senderDeviceId,
+    channelName: r.channelName,
+    channelUrl: r.channelUrl || '',
+    avatarUrl: r.avatarUrl || '',
+    message: r.message,
+    senderDeviceId: r.senderDeviceId || r.userUuid,
+    isAdminBadge: Boolean(r.isAdminBadge),
+    roles: Array.isArray(r.rolesSnapshot) ? (r.rolesSnapshot as unknown as ChatRoleBadge[]) : [],
+    createdAt: r.createdAt.toISOString(),
+  }));
+
+  let userStatus: {
+    userUuid: string;
+    currentName: string;
+    roles: ChatRoleBadge[];
+    permissions: ChatRolePermissions;
+    activeMute: ChatPunishment | null;
+    activeBan: ChatPunishment | null;
+  } | null = null;
+
+  if (params.userUuid) {
+    const [uRows, roleAndPun] = await Promise.all([
+      db.select().from(chatUsersTable).where(eq(chatUsersTable.userUuid, params.userUuid)).limit(1),
+      resolveUserRolesAndPunishments(params.userUuid),
+    ]);
+    userStatus = {
+      userUuid: params.userUuid,
+      currentName: uRows[0]?.currentName || '',
+      ...roleAndPun,
+    };
+  }
+
+  return {
+    announcements,
+    chatMessages,
+    likedAnnouncementIds: likeRows.map((l) => l.announcementId),
+    chatSettings: {
+      liveChatEnabled: config.liveChatEnabled !== false,
+      liveChatOpen: config.liveChatOpen !== false && config.liveChatEnabled !== false,
+      liveChatLocked: Boolean(config.liveChatLocked),
+      liveChatSlowModeSeconds: Number(config.liveChatSlowModeSeconds ?? 10),
+    },
+    userStatus,
+    dbConfigured: true,
+    serverTimeMs: nowMs,
+  };
+}
+
+export async function toggleAnnouncementLikeInDb(
+  announcementId: string,
+  likerUuid: string,
+): Promise<{ liked: boolean; likesCount: number }> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureSchemaInitialized();
+  const db = getDb();
+
+  return await db.transaction(async (tx) => {
+    const annRows = await tx
+      .select()
+      .from(liveAnnouncementsTable)
+      .where(eq(liveAnnouncementsTable.id, announcementId))
+      .limit(1);
+    if (!annRows[0]) {
+      throw new HttpError(404, 'Anúncio não encontrado.');
+    }
+
+    const existing = await tx
+      .select()
+      .from(liveAnnouncementLikesTable)
+      .where(
+        and(
+          eq(liveAnnouncementLikesTable.announcementId, announcementId),
+          eq(liveAnnouncementLikesTable.likerId, likerUuid),
+        ),
+      )
+      .limit(1);
+
+    let liked = false;
+    if (existing[0]) {
+      await tx
+        .delete(liveAnnouncementLikesTable)
+        .where(eq(liveAnnouncementLikesTable.id, existing[0].id));
+      liked = false;
+    } else {
+      await tx.insert(liveAnnouncementLikesTable).values({
+        id: `${announcementId}_${likerUuid}`,
+        announcementId,
+        likerId: likerUuid,
+      });
+      liked = true;
+    }
+
+    const countRows = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(liveAnnouncementLikesTable)
+      .where(eq(liveAnnouncementLikesTable.announcementId, announcementId));
+    const likesCount = countRows[0]?.count ?? 0;
+
+    await tx
+      .update(liveAnnouncementsTable)
+      .set({
+        likesCount,
+        lastLikerId: liked ? likerUuid : annRows[0].lastLikerId,
+        updatedAt: new Date(),
+      })
+      .where(eq(liveAnnouncementsTable.id, announcementId));
+
+    return { liked, likesCount };
+  });
+}
+
+export async function sendChatMessageInDb(params: {
+  userUuid: string;
+  channelName: string;
+  channelUrl?: string;
+  avatarUrl?: string;
+  message: string;
+  isAdmin: boolean;
+}): Promise<LiveChatMessage> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  const channelName = params.channelName.trim().slice(0, 48);
+  const message = params.message.trim().slice(0, 280);
+  if (channelName.length < 2) {
+    throw new HttpError(400, 'Informe o nome do seu canal (mínimo 2 caracteres).');
+  }
+  if (!message) {
+    throw new HttpError(400, 'Digite uma mensagem antes de enviar.');
+  }
+
+  const safeChannelUrl = sanitizeSafeRouteOrUrl(params.channelUrl, '');
+  const safeAvatarUrl = isSafeHttpUrl(params.avatarUrl || '') ? (params.avatarUrl || '').trim().slice(0, 500) : '';
+
+  const [cfgRows, roleAndPun] = await Promise.all([
+    db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+    resolveUserRolesAndPunishments(params.userUuid),
+  ]);
+  const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+
+  const chatIsOpen = config.liveChatEnabled !== false && config.liveChatOpen !== false;
+  if (!chatIsOpen && !params.isAdmin) {
+    throw new HttpError(403, 'O chat está fechado no momento pela organização.');
+  }
+
+  if (!params.isAdmin && roleAndPun.activeBan) {
+    const expText = roleAndPun.activeBan.expiresAt
+      ? ` até ${new Date(roleAndPun.activeBan.expiresAt).toLocaleString('pt-BR')}`
+      : ' permanentemente';
+    throw new HttpError(
+      403,
+      `Você está banido do chat${expText}.${roleAndPun.activeBan.reason ? ` Motivo: ${roleAndPun.activeBan.reason}` : ''}`,
+    );
+  }
+
+  if (!params.isAdmin && roleAndPun.activeMute) {
+    const expText = roleAndPun.activeMute.expiresAt
+      ? ` até ${new Date(roleAndPun.activeMute.expiresAt).toLocaleString('pt-BR')}`
+      : ' permanentemente';
+    throw new HttpError(
+      403,
+      `Você está silenciado (mute)${expText}.${roleAndPun.activeMute.reason ? ` Motivo: ${roleAndPun.activeMute.reason}` : ''}`,
+    );
+  }
+
+  if (config.liveChatLocked && !params.isAdmin && !roleAndPun.permissions.canSendWhenLocked) {
+    throw new HttpError(403, 'Chat em modo somente leitura: apenas organizadores ou cargos autorizados podem enviar.');
+  }
+
+  const slowSeconds = Number(config.liveChatSlowModeSeconds ?? 0);
+  if (slowSeconds > 0 && !params.isAdmin && !roleAndPun.permissions.canBypassSlowMode) {
+    const recentMsgs = await db
+      .select({ createdAt: liveChatMessagesTable.createdAt })
+      .from(liveChatMessagesTable)
+      .where(
+        and(
+          eq(liveChatMessagesTable.userUuid, params.userUuid),
+          isNull(liveChatMessagesTable.deletedAt),
+        ),
+      )
+      .orderBy(desc(liveChatMessagesTable.createdAt))
+      .limit(1);
+    const lastSent = recentMsgs[0]?.createdAt?.getTime() || 0;
+    const elapsedSec = Math.floor((Date.now() - lastSent) / 1000);
+    if (lastSent > 0 && elapsedSec < slowSeconds) {
+      throw new HttpError(
+        429,
+        `Modo lento ativo: aguarde ${slowSeconds - elapsedSec}s para enviar novamente.`,
+      );
+    }
+  }
+
+  const now = new Date();
+  const msgId = `msg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+  await db.transaction(async (tx) => {
+    const existingUser = await tx
+      .select()
+      .from(chatUsersTable)
+      .where(eq(chatUsersTable.userUuid, params.userUuid))
+      .limit(1);
+
+    if (!existingUser[0]) {
+      await tx.insert(chatUsersTable).values({
+        userUuid: params.userUuid,
+        currentName: channelName,
+        channelUrl: safeChannelUrl,
+        avatarUrl: safeAvatarUrl,
+        firstSeenAt: now,
+        lastSeenAt: now,
+      });
+      await tx.insert(chatNameHistoryTable).values({
+        userUuid: params.userUuid,
+        previousName: '',
+        newName: channelName,
+        changedAt: now,
+      });
+    } else {
+      if (existingUser[0].currentName !== channelName) {
+        await tx.insert(chatNameHistoryTable).values({
+          userUuid: params.userUuid,
+          previousName: existingUser[0].currentName,
+          newName: channelName,
+          changedAt: now,
+        });
+      }
+      await tx
+        .update(chatUsersTable)
+        .set({
+          currentName: channelName,
+          channelUrl: safeChannelUrl || existingUser[0].channelUrl,
+          avatarUrl: safeAvatarUrl || existingUser[0].avatarUrl,
+          lastSeenAt: now,
+        })
+        .where(eq(chatUsersTable.userUuid, params.userUuid));
+    }
+
+    await tx.insert(liveChatMessagesTable).values({
+      id: msgId,
+      userUuid: params.userUuid,
+      channelName,
+      channelUrl: safeChannelUrl,
+      avatarUrl: safeAvatarUrl,
+      message,
+      senderDeviceId: params.userUuid,
+      isAdminBadge: params.isAdmin,
+      rolesSnapshot: roleAndPun.roles as unknown as Array<Record<string, unknown>>,
+      createdAt: now,
+    });
+  });
+
+  return {
+    id: msgId,
+    userUuid: params.userUuid,
+    channelName,
+    channelUrl: safeChannelUrl,
+    avatarUrl: safeAvatarUrl,
+    message,
+    senderDeviceId: params.userUuid,
+    isAdminBadge: params.isAdmin,
+    roles: roleAndPun.roles,
+    createdAt: now.toISOString(),
+  };
+}
+
+// ---------- ADMIN DASHBOARD DATA & ACTIONS ----------
+
+export async function getAdminFullState(): Promise<{
+  state: Awaited<ReturnType<typeof getPublicChampionshipState>>;
+  votesByContest: Record<string, Record<string, number>>;
+  totalVotesByContest: Record<string, number>;
+  recentVotes: VoteRecord[];
+  registrations: RegistrationRecord[];
+  preRegistrations: PreRegistrationRecord[];
+  channelRegistry: ChannelRegistryRecord[];
+  announcements: LiveAnnouncement[];
+  chatMessages: LiveChatMessage[];
+  chatRoles: ChatRole[];
+  chatUsers: ChatUserRecord[];
+  chatPunishments: ChatPunishment[];
+  admins: AdminUser[];
+  auditLogs: AdminAuditLog[];
+}> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+
+  const state = await getPublicChampionshipState(true);
+  const db = getDb();
+
+  const [
+    voteAggRows,
+    recentVoteRows,
+    regRows,
+    preRegRows,
+    registryRows,
+    annRows,
+    msgRows,
+    roleRows,
+    userRows,
+    userRoleRows,
+    punishmentRows,
+    msgCountRows,
+    adminRows,
+    auditRows,
+  ] = await Promise.all([
+    db
+      .select({
+        groupId: votesTable.groupId,
+        participantId: votesTable.participantId,
+        total: sql<number>`count(*)::int`,
+      })
+      .from(votesTable)
+      .groupBy(votesTable.groupId, votesTable.participantId),
+    db.select().from(votesTable).orderBy(desc(votesTable.updatedAt)).limit(60),
+    db.select().from(registrationsTable).orderBy(desc(registrationsTable.createdAt)),
+    db.select().from(preRegistrationsTable).orderBy(desc(preRegistrationsTable.createdAt)),
+    db.select().from(channelRegistryTable).orderBy(desc(channelRegistryTable.updatedAt)),
+    db
+      .select()
+      .from(liveAnnouncementsTable)
+      .orderBy(desc(liveAnnouncementsTable.pinned), desc(liveAnnouncementsTable.createdAt)),
+    db
+      .select()
+      .from(liveChatMessagesTable)
+      .orderBy(desc(liveChatMessagesTable.createdAt))
+      .limit(120),
+    db.select().from(chatRolesTable).orderBy(desc(chatRolesTable.priority), asc(chatRolesTable.name)),
+    db.select().from(chatUsersTable).orderBy(desc(chatUsersTable.lastSeenAt)).limit(200),
+    db.select().from(chatUserRolesTable),
+    db.select().from(chatPunishmentsTable).orderBy(desc(chatPunishmentsTable.createdAt)).limit(200),
+    db
+      .select({
+        userUuid: liveChatMessagesTable.userUuid,
+        total: sql<number>`count(*)::int`,
+      })
+      .from(liveChatMessagesTable)
+      .groupBy(liveChatMessagesTable.userUuid),
+    db.select().from(adminsTable).orderBy(asc(adminsTable.email)),
+    db.select().from(adminAuditLogsTable).orderBy(desc(adminAuditLogsTable.createdAt)).limit(120),
+  ]);
+
+  const votesByContest: Record<string, Record<string, number>> = {};
+  const totalVotesByContest: Record<string, number> = {};
+  for (const row of voteAggRows) {
+    if (!votesByContest[row.groupId]) votesByContest[row.groupId] = {};
+    votesByContest[row.groupId][row.participantId] = row.total;
+    totalVotesByContest[row.groupId] = (totalVotesByContest[row.groupId] || 0) + row.total;
+  }
+
+  const chatRoles: ChatRole[] = roleRows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    color: r.color,
+    displayTag: r.displayTag,
+    priority: r.priority,
+    permissions: (r.permissions || {}) as ChatRolePermissions,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  }));
+
+  const roleMap = new Map(chatRoles.map((r) => [r.id, r]));
+  const msgCountMap = new Map(msgCountRows.map((m) => [m.userUuid, m.total]));
+  const nowMs = Date.now();
+
+  const chatPunishments: ChatPunishment[] = punishmentRows.map((p) => {
+    const expired = Boolean(p.expiresAt && p.expiresAt.getTime() <= nowMs);
+    return {
+      id: p.id,
+      userUuid: p.userUuid,
+      type: p.type === 'ban' ? 'ban' : 'mute',
+      reason: p.reason || '',
+      expiresAt: p.expiresAt ? p.expiresAt.toISOString() : null,
+      active: Boolean(p.active) && !expired,
+      issuedBy: p.issuedBy || '',
+      createdAt: p.createdAt.toISOString(),
+      revokedAt: p.revokedAt ? p.revokedAt.toISOString() : null,
+      revokedBy: p.revokedBy || '',
+    };
+  });
+
+  const chatUsers: ChatUserRecord[] = userRows.map((u) => {
+    const roles: ChatRoleBadge[] = userRoleRows
+      .filter((ur) => ur.userUuid === u.userUuid)
+      .map((ur) => roleMap.get(ur.roleId))
+      .filter((r): r is ChatRole => Boolean(r))
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        displayTag: r.displayTag,
+        priority: r.priority,
+      }))
+      .sort((a, b) => b.priority - a.priority);
+
+    const activeMute =
+      chatPunishments.find((p) => p.userUuid === u.userUuid && p.type === 'mute' && p.active) || null;
+    const activeBan =
+      chatPunishments.find((p) => p.userUuid === u.userUuid && p.type === 'ban' && p.active) || null;
+
+    return {
+      userUuid: u.userUuid,
+      currentName: u.currentName,
+      channelUrl: u.channelUrl,
+      avatarUrl: u.avatarUrl,
+      firstSeenAt: u.firstSeenAt.toISOString(),
+      lastSeenAt: u.lastSeenAt.toISOString(),
+      roles,
+      activeMute,
+      activeBan,
+      messageCount: msgCountMap.get(u.userUuid) || 0,
+    };
+  });
+
+  const announcements: LiveAnnouncement[] = annRows.map((r) => {
+    const expired = Boolean(r.expiresAt && r.expiresAt.getTime() <= nowMs);
+    const effectiveStatus: 'active' | 'closed' = r.status === 'closed' || expired ? 'closed' : 'active';
+    return {
+      id: r.id,
+      badge: r.badge,
+      title: r.title,
+      message: r.message,
+      ctaLabel: r.ctaLabel,
+      ctaRoute: r.ctaRoute,
+      pinned: Boolean(r.pinned),
+      status: effectiveStatus,
+      expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
+      closedAt: r.closedAt ? r.closedAt.toISOString() : null,
+      likesCount: Number(r.likesCount || 0),
+      lastLikerId: r.lastLikerId || '',
+      authorName: r.authorName || 'JP Edits (@JPEdits00)',
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    };
+  });
+
+  const chatMessages: LiveChatMessage[] = [...msgRows].reverse().map((r) => ({
+    id: r.id,
+    userUuid: r.userUuid || r.senderDeviceId,
+    channelName: r.channelName,
+    channelUrl: r.channelUrl || '',
+    avatarUrl: r.avatarUrl || '',
+    message: r.message,
+    senderDeviceId: r.senderDeviceId || r.userUuid,
+    isAdminBadge: Boolean(r.isAdminBadge),
+    roles: Array.isArray(r.rolesSnapshot) ? (r.rolesSnapshot as unknown as ChatRoleBadge[]) : [],
+    deletedAt: r.deletedAt ? r.deletedAt.toISOString() : null,
+    deletedBy: r.deletedBy || '',
+    createdAt: r.createdAt.toISOString(),
+  }));
+
+  const recentVotes: VoteRecord[] = recentVoteRows.map((v) => ({
+    id: v.id,
+    groupId: v.groupId,
+    participantId: v.participantId,
+    voterId: v.voterId,
+    createdAt: v.createdAt.toISOString(),
+    updatedAt: v.updatedAt.toISOString(),
+  }));
+
+  return {
+    state,
+    votesByContest,
+    totalVotesByContest,
+    recentVotes,
+    registrations: regRows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      channelUrl: r.channelUrl,
+      channelHandle: r.channelHandle,
+      avatarUrl: r.avatarUrl,
+      contactInfo: r.contactInfo,
+      notes: r.notes,
+      status: (r.status as RegistrationRecord['status']) || 'pending',
+      assignedGroupId: r.assignedGroupId,
+      assignedParticipantId: r.assignedParticipantId,
+      reviewedBy: r.reviewedBy,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    })),
+    preRegistrations: preRegRows.map((p) => ({
+      id: p.id,
+      name: p.name,
+      channelUrl: p.channelUrl,
+      channelHandle: p.channelHandle,
+      avatarUrl: p.avatarUrl,
+      notes: p.notes,
+      firstTimePriority: Boolean(p.firstTimePriority),
+      editionTag: p.editionTag,
+      status: (p.status as PreRegistrationRecord['status']) || 'waiting',
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString(),
+    })),
+    channelRegistry: registryRows.map((c) => ({
+      id: c.id,
+      channelKey: c.channelKey,
+      channelUrl: c.channelUrl,
+      channelHandle: c.channelHandle,
+      editorName: c.editorName,
+      avatarUrl: c.avatarUrl,
+      editions: Array.isArray(c.editions) ? c.editions : [],
+      hasCompeted: Boolean(c.hasCompeted),
+      registeredCount: Number(c.registeredCount || 1),
+      firstRegisteredAt: c.firstRegisteredAt.toISOString(),
+      updatedAt: c.updatedAt.toISOString(),
+    })),
+    announcements,
+    chatMessages,
+    chatRoles,
+    chatUsers,
+    chatPunishments,
+    admins: adminRows.map((a) => ({
+      uid: a.uid || a.email,
+      email: a.email,
+      role: a.role === 'super_admin' ? 'super_admin' : 'admin',
+      createdAt: a.createdAt.toISOString(),
+    })),
+    auditLogs: auditRows.map((a) => ({
+      id: a.id,
+      actorEmail: a.actorEmail,
+      action: a.action,
+      entityType: a.entityType,
+      entityId: a.entityId,
+      summary: a.summary,
+      metadata: a.metadata || {},
+      createdAt: a.createdAt.toISOString(),
+    })),
+  };
+}
+
+export async function getUserHistoryForAdmin(userUuid: string): Promise<{
+  user: ChatUserRecord | null;
+  nameHistory: ChatNameHistoryEntry[];
+  messages: LiveChatMessage[];
+  punishments: ChatPunishment[];
+}> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado.');
+  }
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const [uRows, histRows, msgRows, punRows, roleAndPun] = await Promise.all([
+    db.select().from(chatUsersTable).where(eq(chatUsersTable.userUuid, userUuid)).limit(1),
+    db
+      .select()
+      .from(chatNameHistoryTable)
+      .where(eq(chatNameHistoryTable.userUuid, userUuid))
+      .orderBy(desc(chatNameHistoryTable.changedAt)),
+    db
+      .select()
+      .from(liveChatMessagesTable)
+      .where(eq(liveChatMessagesTable.userUuid, userUuid))
+      .orderBy(desc(liveChatMessagesTable.createdAt))
+      .limit(100),
+    db
+      .select()
+      .from(chatPunishmentsTable)
+      .where(eq(chatPunishmentsTable.userUuid, userUuid))
+      .orderBy(desc(chatPunishmentsTable.createdAt)),
+    resolveUserRolesAndPunishments(userUuid),
+  ]);
+
+  const user = uRows[0]
+    ? {
+        userUuid: uRows[0].userUuid,
+        currentName: uRows[0].currentName,
+        channelUrl: uRows[0].channelUrl,
+        avatarUrl: uRows[0].avatarUrl,
+        firstSeenAt: uRows[0].firstSeenAt.toISOString(),
+        lastSeenAt: uRows[0].lastSeenAt.toISOString(),
+        roles: roleAndPun.roles,
+        activeMute: roleAndPun.activeMute,
+        activeBan: roleAndPun.activeBan,
+        messageCount: msgRows.length,
+      }
+    : null;
+
+  return {
+    user,
+    nameHistory: histRows.map((h) => ({
+      id: h.id,
+      userUuid: h.userUuid,
+      previousName: h.previousName,
+      newName: h.newName,
+      changedAt: h.changedAt.toISOString(),
+    })),
+    messages: msgRows.map((r) => ({
+      id: r.id,
+      userUuid: r.userUuid,
+      channelName: r.channelName,
+      channelUrl: r.channelUrl || '',
+      avatarUrl: r.avatarUrl || '',
+      message: r.message,
+      senderDeviceId: r.senderDeviceId || r.userUuid,
+      isAdminBadge: Boolean(r.isAdminBadge),
+      roles: Array.isArray(r.rolesSnapshot) ? (r.rolesSnapshot as unknown as ChatRoleBadge[]) : [],
+      deletedAt: r.deletedAt ? r.deletedAt.toISOString() : null,
+      deletedBy: r.deletedBy || '',
+      createdAt: r.createdAt.toISOString(),
+    })),
+    punishments: punRows.map((p) => ({
+      id: p.id,
+      userUuid: p.userUuid,
+      type: p.type === 'ban' ? 'ban' : 'mute',
+      reason: p.reason || '',
+      expiresAt: p.expiresAt ? p.expiresAt.toISOString() : null,
+      active: Boolean(p.active) && (!p.expiresAt || p.expiresAt.getTime() > Date.now()),
+      issuedBy: p.issuedBy || '',
+      createdAt: p.createdAt.toISOString(),
+      revokedAt: p.revokedAt ? p.revokedAt.toISOString() : null,
+      revokedBy: p.revokedBy || '',
+    })),
+  };
+}
+
+export async function saveConfigInDb(params: {
+  actorEmail: string;
+  configPatch: Record<string, unknown>;
+  expectedVersion?: number;
+  forceOverwrite?: boolean;
+}): Promise<ChampionshipConfig> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  return await db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(championshipConfigTable)
+      .where(eq(championshipConfigTable.id, 'main'))
+      .limit(1);
+
+    const current = rows[0];
+    const currentVersion = current?.version ?? 1;
+    if (
+      !params.forceOverwrite &&
+      typeof params.expectedVersion === 'number' &&
+      params.expectedVersion > 0 &&
+      currentVersion !== params.expectedVersion
+    ) {
+      const serverConfig = mergeWithDefaultConfig(current?.data, currentVersion);
+      throw new HttpError(
+        409,
+        'Configurações foram atualizadas recentemente em outro acesso. Recarregando versão mais recente.',
+        {
+          conflict: true,
+          currentVersion,
+          serverConfig,
+        },
+      );
+    }
+
+    const patchCopy = { ...params.configPatch };
+    delete patchCopy['id'];
+    delete patchCopy['version'];
+    delete patchCopy['updatedAt'];
+
+    const existingData = (current?.data || DEFAULT_CHAMPIONSHIP_CONFIG) as Record<string, unknown>;
+    const mergedRaw = {
+      ...existingData,
+      ...patchCopy,
+    };
+
+    const nextVersion = currentVersion + 1;
+    const normalized = mergeWithDefaultConfig(mergedRaw, nextVersion);
+    const now = new Date();
+
+    await tx
+      .insert(championshipConfigTable)
+      .values({
+        id: 'main',
+        version: nextVersion,
+        data: normalized as unknown as Record<string, unknown>,
+        updatedAt: now,
+        updatedBy: params.actorEmail,
+      })
+      .onConflictDoUpdate({
+        target: championshipConfigTable.id,
+        set: {
+          version: nextVersion,
+          data: normalized as unknown as Record<string, unknown>,
+          updatedAt: now,
+          updatedBy: params.actorEmail,
+        },
+      });
+
+    await tx.insert(adminAuditLogsTable).values({
+      actorEmail: params.actorEmail,
+      action: 'save_config',
+      entityType: 'championship_config',
+      entityId: 'main',
+      summary: `Configurações gerais atualizadas (v${nextVersion})`,
+      metadata: { keys: Object.keys(patchCopy), version: nextVersion },
+    });
+
+    return {
+      ...normalized,
+      updatedAt: now.toISOString(),
+    };
+  });
+}
+
+export async function executeAdminAction(
+  actorEmail: string,
+  action: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  switch (action) {
+    case 'save-config': {
+      const configPatch =
+        (payload['config'] as Record<string, unknown>) ||
+        (payload['patch'] as Record<string, unknown>) ||
+        {};
+      const expectedVersion =
+        typeof payload['expectedVersion'] === 'number' ? payload['expectedVersion'] : undefined;
+      const forceOverwrite = Boolean(payload['forceOverwrite']);
+      const saved = await saveConfigInDb({
+        actorEmail,
+        configPatch,
+        expectedVersion,
+        forceOverwrite,
+      });
+      return { ok: true, config: saved };
+    }
+
+    case 'bootstrap-championship': {
+      const demo = buildDemoParticipants();
+      const existing = await db.select({ id: participantsTable.id }).from(participantsTable).limit(1);
+      if (existing.length === 0) {
+        for (const p of demo) {
+          await db
+            .insert(participantsTable)
+            .values({
+              id: p.id,
+              name: p.name,
+              channelName: p.channelName || '',
+              channelUrl: p.channelUrl || '',
+              groupId: p.groupId,
+              slotOrder: p.slotOrder,
+              avatarUrl: p.avatarUrl,
+              bannerUrl: p.bannerUrl || '',
+              youtubeUrl: p.youtubeUrl,
+              thumbnailUrl: p.thumbnailUrl || '',
+              editTitle: p.editTitle,
+              description: p.description,
+              isDemo: true,
+              qualified: false,
+            })
+            .onConflictDoNothing();
+        }
+      }
+      await saveConfigInDb({
+        actorEmail,
+        configPatch: { status: 'open' },
+        forceOverwrite: true,
+      });
+      await writeAuditLog(
+        actorEmail,
+        'bootstrap_championship',
+        'championship',
+        'main',
+        'Campeonato ativado com estrutura base de grupos e vagas de exemplo.',
+      );
+      return { ok: true };
+    }
+
+    case 'save-group': {
+      const g = payload['group'] as Group;
+      if (!g || !g.id) throw new HttpError(400, 'Dados do grupo inválidos.');
+      await db
+        .insert(groupsTable)
+        .values({
+          id: g.id,
+          letter: g.letter,
+          name: g.name,
+          sortOrder: g.order || 1,
+          votingStatus: g.votingStatus || 'open',
+          votingOpensAt: g.votingOpensAt || '',
+          votingClosesAt: g.votingClosesAt || '',
+          votingOpensAtMs: g.votingOpensAtMs || (g.votingOpensAt ? Date.parse(g.votingOpensAt) || 0 : 0),
+          votingClosesAtMs: g.votingClosesAtMs || (g.votingClosesAt ? Date.parse(g.votingClosesAt) || 0 : 0),
+          allowVoteChange: Boolean(g.allowVoteChange),
+          resultsPublished: Boolean(g.resultsPublished),
+          qualifiedCount: Number(g.qualifiedCount || 2),
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: groupsTable.id,
+          set: {
+            letter: g.letter,
+            name: g.name,
+            sortOrder: g.order || 1,
+            votingStatus: g.votingStatus || 'open',
+            votingOpensAt: g.votingOpensAt || '',
+            votingClosesAt: g.votingClosesAt || '',
+            votingOpensAtMs: g.votingOpensAtMs || (g.votingOpensAt ? Date.parse(g.votingOpensAt) || 0 : 0),
+            votingClosesAtMs: g.votingClosesAtMs || (g.votingClosesAt ? Date.parse(g.votingClosesAt) || 0 : 0),
+            allowVoteChange: Boolean(g.allowVoteChange),
+            resultsPublished: Boolean(g.resultsPublished),
+            qualifiedCount: Number(g.qualifiedCount || 2),
+            updatedAt: new Date(),
+          },
+        });
+      await writeAuditLog(actorEmail, 'save_group', 'group', g.id, `Grupo ${g.name} atualizado (${g.votingStatus}).`);
+      return { ok: true };
+    }
+
+    case 'save-groups-batch': {
+      const groupsList = Array.isArray(payload['groups']) ? (payload['groups'] as Group[]) : [];
+      for (const g of groupsList) {
+        if (!g?.id) continue;
+        await db
+          .update(groupsTable)
+          .set({
+            votingStatus: g.votingStatus,
+            votingOpensAt: g.votingOpensAt || '',
+            votingClosesAt: g.votingClosesAt || '',
+            votingOpensAtMs: g.votingOpensAtMs || (g.votingOpensAt ? Date.parse(g.votingOpensAt) || 0 : 0),
+            votingClosesAtMs: g.votingClosesAtMs || (g.votingClosesAt ? Date.parse(g.votingClosesAt) || 0 : 0),
+            allowVoteChange: Boolean(g.allowVoteChange),
+            updatedAt: new Date(),
+          })
+          .where(eq(groupsTable.id, g.id));
+      }
+      await writeAuditLog(actorEmail, 'save_groups_batch', 'group', 'all', `Atualização em lote de ${groupsList.length} grupos.`);
+      return { ok: true };
+    }
+
+    case 'save-matchup': {
+      const m = payload['matchup'] as Matchup;
+      if (!m || !m.id) throw new HttpError(400, 'Dados do confronto inválidos.');
+      await db
+        .insert(matchupsTable)
+        .values({
+          id: m.id,
+          stage: m.stage,
+          matchOrder: m.matchOrder,
+          label: m.label,
+          participantAId: m.participantAId || '',
+          participantBId: m.participantBId || '',
+          votingStatus: m.votingStatus || 'scheduled',
+          votingOpensAt: m.votingOpensAt || '',
+          votingClosesAt: m.votingClosesAt || '',
+          votingOpensAtMs: m.votingOpensAtMs || (m.votingOpensAt ? Date.parse(m.votingOpensAt) || 0 : 0),
+          votingClosesAtMs: m.votingClosesAtMs || (m.votingClosesAt ? Date.parse(m.votingClosesAt) || 0 : 0),
+          allowVoteChange: Boolean(m.allowVoteChange),
+          resultsPublished: Boolean(m.resultsPublished),
+          winnerId: m.winnerId || '',
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: matchupsTable.id,
+          set: {
+            label: m.label,
+            participantAId: m.participantAId || '',
+            participantBId: m.participantBId || '',
+            votingStatus: m.votingStatus || 'scheduled',
+            votingOpensAt: m.votingOpensAt || '',
+            votingClosesAt: m.votingClosesAt || '',
+            votingOpensAtMs: m.votingOpensAtMs || (m.votingOpensAt ? Date.parse(m.votingOpensAt) || 0 : 0),
+            votingClosesAtMs: m.votingClosesAtMs || (m.votingClosesAt ? Date.parse(m.votingClosesAt) || 0 : 0),
+            allowVoteChange: Boolean(m.allowVoteChange),
+            resultsPublished: Boolean(m.resultsPublished),
+            winnerId: m.winnerId || '',
+            updatedAt: new Date(),
+          },
+        });
+      await writeAuditLog(actorEmail, 'save_matchup', 'matchup', m.id, `Confronto ${m.label} atualizado.`);
+      return { ok: true };
+    }
+
+    case 'save-participant': {
+      const p = payload['participant'] as Participant;
+      if (!p || !p.id || !p.groupId) throw new HttpError(400, 'Dados do participante inválidos.');
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        if (!p.isDemo) {
+          // If replacing a demo slot in the same group/slotOrder, remove that demo row cleanly
+          await tx
+            .delete(participantsTable)
+            .where(
+              and(
+                eq(participantsTable.groupId, p.groupId),
+                eq(participantsTable.slotOrder, p.slotOrder || 1),
+                eq(participantsTable.isDemo, true),
+              ),
+            );
+        }
+        await tx
+          .insert(participantsTable)
+          .values({
+            id: p.id,
+            name: p.name.trim(),
+            channelName: (p.channelName || '').trim(),
+            channelUrl: (p.channelUrl || '').trim(),
+            groupId: p.groupId,
+            slotOrder: Number(p.slotOrder || 1),
+            avatarUrl: (p.avatarUrl || '').trim(),
+            bannerUrl: (p.bannerUrl || '').trim(),
+            youtubeUrl: (p.youtubeUrl || '').trim(),
+            thumbnailUrl: (p.thumbnailUrl || '').trim(),
+            editTitle: (p.editTitle || '').trim(),
+            description: (p.description || '').trim(),
+            isDemo: Boolean(p.isDemo),
+            qualified: Boolean(p.qualified),
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: participantsTable.id,
+            set: {
+              name: p.name.trim(),
+              channelName: (p.channelName || '').trim(),
+              channelUrl: (p.channelUrl || '').trim(),
+              groupId: p.groupId,
+              slotOrder: Number(p.slotOrder || 1),
+              avatarUrl: (p.avatarUrl || '').trim(),
+              bannerUrl: (p.bannerUrl || '').trim(),
+              youtubeUrl: (p.youtubeUrl || '').trim(),
+              thumbnailUrl: (p.thumbnailUrl || '').trim(),
+              editTitle: (p.editTitle || '').trim(),
+              description: (p.description || '').trim(),
+              isDemo: Boolean(p.isDemo),
+              qualified: Boolean(p.qualified),
+              updatedAt: now,
+            },
+          });
+      });
+      await writeAuditLog(actorEmail, 'save_participant', 'participant', p.id, `Participante ${p.name} salvo no Grupo ${p.groupId.toUpperCase()}.`);
+      return { ok: true };
+    }
+
+    case 'delete-participant': {
+      const id = String(payload['participantId'] || '');
+      if (!id) throw new HttpError(400, 'ID do participante ausente.');
+      await db.delete(participantsTable).where(eq(participantsTable.id, id));
+      await writeAuditLog(actorEmail, 'delete_participant', 'participant', id, `Participante ${id} removido.`);
+      return { ok: true };
+    }
+
+    case 'save-participants-batch': {
+      const list = Array.isArray(payload['participants']) ? (payload['participants'] as Participant[]) : [];
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        for (const p of list) {
+          if (!p?.id) continue;
+          await tx
+            .update(participantsTable)
+            .set({
+              groupId: p.groupId,
+              slotOrder: Number(p.slotOrder || 1),
+              youtubeUrl: (p.youtubeUrl || '').trim(),
+              editTitle: (p.editTitle || '').trim(),
+              thumbnailUrl: (p.thumbnailUrl || '').trim(),
+              avatarUrl: (p.avatarUrl || '').trim(),
+              channelName: (p.channelName || '').trim(),
+              channelUrl: (p.channelUrl || '').trim(),
+              qualified: Boolean(p.qualified),
+              updatedAt: now,
+            })
+            .where(eq(participantsTable.id, p.id));
+        }
+      });
+      await writeAuditLog(actorEmail, 'save_participants_batch', 'participant', 'batch', `Atualização em lote de ${list.length} participantes/vídeos.`);
+      return { ok: true };
+    }
+
+    case 'clear-demo-participants': {
+      await db.delete(participantsTable).where(eq(participantsTable.isDemo, true));
+      await writeAuditLog(actorEmail, 'clear_demo_participants', 'participant', 'demo', 'Participantes de exemplo removidos.');
+      return { ok: true };
+    }
+
+    case 'publish-result': {
+      const contestId = String(payload['contestId'] || '');
+      if (!contestId) throw new HttpError(400, 'ID do grupo/confronto ausente.');
+
+      const [groupRows, matchupRows, allParticipants, voteRows] = await Promise.all([
+        db.select().from(groupsTable).where(eq(groupsTable.id, contestId)).limit(1),
+        db.select().from(matchupsTable).where(eq(matchupsTable.id, contestId)).limit(1),
+        db.select().from(participantsTable),
+        db.select().from(votesTable).where(eq(votesTable.groupId, contestId)),
+      ]);
+
+      const groupRow = groupRows[0];
+      const matchupRow = matchupRows[0];
+      if (!groupRow && !matchupRow) {
+        throw new HttpError(404, 'Grupo ou confronto não encontrado.');
+      }
+
+      const voteCounts = new Map<string, number>();
+      for (const v of voteRows) {
+        voteCounts.set(v.participantId, (voteCounts.get(v.participantId) || 0) + 1);
+      }
+
+      const contestParticipants = groupRow
+        ? allParticipants.filter((p) => p.groupId === groupRow.id && !p.isDemo)
+        : allParticipants.filter(
+            (p) => p.id === matchupRow!.participantAId || p.id === matchupRow!.participantBId,
+          );
+
+      const totalVotes = contestParticipants.reduce((acc, p) => acc + (voteCounts.get(p.id) || 0), 0);
+      const qualifiedCount = groupRow ? Number(groupRow.qualifiedCount || 2) : 1;
+
+      const sorted = [...contestParticipants].sort((a, b) => {
+        const va = voteCounts.get(a.id) || 0;
+        const vb = voteCounts.get(b.id) || 0;
+        if (vb !== va) return vb - va;
+        return a.slotOrder - b.slotOrder;
+      });
+
+      const standings: StandingEntry[] = sorted.map((p, idx) => {
+        const v = voteCounts.get(p.id) || 0;
+        return {
+          participantId: p.id,
+          participantName: p.name,
+          editTitle: p.editTitle,
+          votes: v,
+          percentage: totalVotes > 0 ? Number(((v / totalVotes) * 100).toFixed(1)) : 0,
+          qualified: idx < qualifiedCount,
+          rank: idx + 1,
+        };
+      });
+
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        await tx
+          .insert(publishedResultsTable)
+          .values({
+            id: contestId,
+            groupId: contestId,
+            published: true,
+            totalVotes,
+            standings: standings as unknown as Array<Record<string, unknown>>,
+            publishedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: publishedResultsTable.id,
+            set: {
+              published: true,
+              totalVotes,
+              standings: standings as unknown as Array<Record<string, unknown>>,
+              publishedAt: now,
+            },
+          });
+
+        if (groupRow) {
+          await tx
+            .update(groupsTable)
+            .set({ resultsPublished: true, votingStatus: 'closed', updatedAt: now })
+            .where(eq(groupsTable.id, groupRow.id));
+
+          for (const st of standings) {
+            await tx
+              .update(participantsTable)
+              .set({ qualified: st.qualified, updatedAt: now })
+              .where(eq(participantsTable.id, st.participantId));
+          }
+
+          // Update Round of 16 seeds fed by this group letter
+          const letterUpper = groupRow.letter.toUpperCase();
+          for (const [mId, seed] of Object.entries(ROUND_OF_16_SEEDS)) {
+            if (seed.groupA === letterUpper && standings[seed.rankA]) {
+              await tx
+                .update(matchupsTable)
+                .set({ participantAId: standings[seed.rankA].participantId, updatedAt: now })
+                .where(eq(matchupsTable.id, mId));
+            }
+            if (seed.groupB === letterUpper && standings[seed.rankB]) {
+              await tx
+                .update(matchupsTable)
+                .set({ participantBId: standings[seed.rankB].participantId, updatedAt: now })
+                .where(eq(matchupsTable.id, mId));
+            }
+          }
+        } else if (matchupRow) {
+          const winnerId = standings[0]?.participantId || '';
+          await tx
+            .update(matchupsTable)
+            .set({ resultsPublished: true, votingStatus: 'closed', winnerId, updatedAt: now })
+            .where(eq(matchupsTable.id, matchupRow.id));
+        }
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        'publish_result',
+        groupRow ? 'group' : 'matchup',
+        contestId,
+        `Resultado oficial de ${contestId.toUpperCase()} publicado (${totalVotes} votos).`,
+      );
+      return { ok: true, standings, totalVotes };
+    }
+
+    case 'unpublish-result': {
+      const contestId = String(payload['contestId'] || '');
+      if (!contestId) throw new HttpError(400, 'ID do grupo/confronto ausente.');
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        await tx
+          .update(publishedResultsTable)
+          .set({ published: false })
+          .where(eq(publishedResultsTable.groupId, contestId));
+        await tx
+          .update(groupsTable)
+          .set({ resultsPublished: false, updatedAt: now })
+          .where(eq(groupsTable.id, contestId));
+        await tx
+          .update(matchupsTable)
+          .set({ resultsPublished: false, updatedAt: now })
+          .where(eq(matchupsTable.id, contestId));
+      });
+      await writeAuditLog(
+        actorEmail,
+        'unpublish_result',
+        'contest',
+        contestId,
+        `Resultados de ${contestId.toUpperCase()} colocados novamente em sigilo.`,
+      );
+      return { ok: true };
+    }
+
+    case 'clear-contest-votes': {
+      const contestId = String(payload['contestId'] || '');
+      const confirmClearToken = String(payload['confirmClearToken'] || '');
+      if (!contestId || confirmClearToken !== 'CONFIRMAR_LIMPEZA') {
+        throw new HttpError(400, 'Confirmação dupla obrigatória para zerar votos.');
+      }
+      await db.transaction(async (tx) => {
+        await tx.delete(votesTable).where(eq(votesTable.groupId, contestId));
+        await tx.delete(voterReceiptsTable).where(eq(voterReceiptsTable.groupId, contestId));
+        await tx.delete(publishedResultsTable).where(eq(publishedResultsTable.groupId, contestId));
+        await tx
+          .update(groupsTable)
+          .set({ resultsPublished: false, updatedAt: new Date() })
+          .where(eq(groupsTable.id, contestId));
+      });
+      await writeAuditLog(
+        actorEmail,
+        'clear_votes',
+        'contest',
+        contestId,
+        `Votos do confronto/grupo ${contestId.toUpperCase()} zerados manualmente.`,
+      );
+      return { ok: true };
+    }
+
+    case 'review-registration': {
+      const regId = String(payload['registrationId'] || '');
+      const decision = payload['decision'] === 'approved' ? 'approved' : 'rejected';
+      const targetGroupId = String(payload['groupId'] || '').trim().toLowerCase();
+      if (!regId) throw new HttpError(400, 'ID da inscrição ausente.');
+
+      const regRows = await db
+        .select()
+        .from(registrationsTable)
+        .where(eq(registrationsTable.id, regId))
+        .limit(1);
+      const reg = regRows[0];
+      if (!reg) throw new HttpError(404, 'Inscrição não encontrada.');
+
+      const now = new Date();
+      if (decision === 'rejected') {
+        await db
+          .update(registrationsTable)
+          .set({ status: 'rejected', reviewedBy: actorEmail, updatedAt: now })
+          .where(eq(registrationsTable.id, regId));
+        await writeAuditLog(actorEmail, 'reject_registration', 'registration', regId, `Inscrição de ${reg.name} recusada.`);
+        return { ok: true };
+      }
+
+      const [allGroups, allParticipants] = await Promise.all([
+        db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+        db.select().from(participantsTable),
+      ]);
+
+      let chosenGroupId = targetGroupId;
+      if (!chosenGroupId || !allGroups.some((g) => g.id === chosenGroupId)) {
+        // Pick balanced group with fewest real participants
+        const sortedGroups = [...allGroups].sort((a, b) => {
+          const ca = allParticipants.filter((p) => p.groupId === a.id && !p.isDemo).length;
+          const cb = allParticipants.filter((p) => p.groupId === b.id && !p.isDemo).length;
+          return ca - cb;
+        });
+        chosenGroupId = sortedGroups[0]?.id || 'a';
+      }
+
+      const groupReal = allParticipants.filter((p) => p.groupId === chosenGroupId && !p.isDemo);
+      const groupDemos = allParticipants
+        .filter((p) => p.groupId === chosenGroupId && p.isDemo)
+        .sort((a, b) => a.slotOrder - b.slotOrder);
+      const slotOrder = groupDemos[0]?.slotOrder || groupReal.length + 1;
+      const participantId = `part_${crypto.randomBytes(5).toString('hex')}`;
+
+      await db.transaction(async (tx) => {
+        if (groupDemos[0]) {
+          await tx.delete(participantsTable).where(eq(participantsTable.id, groupDemos[0].id));
+        }
+        await tx.insert(participantsTable).values({
+          id: participantId,
+          name: reg.name,
+          channelName: reg.channelHandle || reg.name,
+          channelUrl: reg.channelUrl,
+          groupId: chosenGroupId,
+          slotOrder,
+          avatarUrl: reg.avatarUrl || '',
+          bannerUrl: '',
+          youtubeUrl: '',
+          thumbnailUrl: '',
+          editTitle: `Edição de ${reg.name}`,
+          description: reg.notes || '',
+          isDemo: false,
+          qualified: false,
+          updatedAt: now,
+        });
+
+        await tx
+          .update(registrationsTable)
+          .set({
+            status: 'approved',
+            assignedGroupId: chosenGroupId,
+            assignedParticipantId: participantId,
+            reviewedBy: actorEmail,
+            updatedAt: now,
+          })
+          .where(eq(registrationsTable.id, regId));
+
+        await tx
+          .update(channelRegistryTable)
+          .set({ hasCompeted: true, updatedAt: now })
+          .where(eq(channelRegistryTable.channelUrl, reg.channelUrl));
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        'approve_registration',
+        'registration',
+        regId,
+        `Inscrição de ${reg.name} aprovada no Grupo ${chosenGroupId.toUpperCase()}.`,
+      );
+      return { ok: true, participantId, groupId: chosenGroupId };
+    }
+
+    case 'delete-registration': {
+      const id = String(payload['registrationId'] || '');
+      if (!id) throw new HttpError(400, 'ID da inscrição ausente.');
+      await db.delete(registrationsTable).where(eq(registrationsTable.id, id));
+      await writeAuditLog(actorEmail, 'delete_registration', 'registration', id, `Registro ${id} excluído.`);
+      return { ok: true };
+    }
+
+    case 'update-pre-registration': {
+      const id = String(payload['preRegistrationId'] || '');
+      const status = String(payload['status'] || 'waiting');
+      if (!id) throw new HttpError(400, 'ID ausente.');
+      await db
+        .update(preRegistrationsTable)
+        .set({ status, updatedAt: new Date() })
+        .where(eq(preRegistrationsTable.id, id));
+      await writeAuditLog(actorEmail, 'update_pre_registration', 'pre_registration', id, `Pré-inscrição marcada como ${status}.`);
+      return { ok: true };
+    }
+
+    case 'delete-pre-registration': {
+      const id = String(payload['preRegistrationId'] || '');
+      if (!id) throw new HttpError(400, 'ID ausente.');
+      await db.delete(preRegistrationsTable).where(eq(preRegistrationsTable.id, id));
+      await writeAuditLog(actorEmail, 'delete_pre_registration', 'pre_registration', id, `Pré-inscrição ${id} removida.`);
+      return { ok: true };
+    }
+
+    case 'create-announcement': {
+      const title = String(payload['title'] || '').trim().slice(0, 120);
+      const message = String(payload['message'] || '').trim().slice(0, 500);
+      if (!title || !message) throw new HttpError(400, 'Título e mensagem do anúncio são obrigatórios.');
+      const id = `ann_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      const expiresAtStr = typeof payload['expiresAt'] === 'string' && payload['expiresAt'].trim() ? payload['expiresAt'].trim() : '';
+      const expiresAt = expiresAtStr ? new Date(expiresAtStr) : null;
+      const now = new Date();
+      await db.insert(liveAnnouncementsTable).values({
+        id,
+        badge: String(payload['badge'] || 'Ao vivo').trim().slice(0, 40) || 'Ao vivo',
+        title,
+        message,
+        ctaLabel: String(payload['ctaLabel'] || '').trim().slice(0, 60),
+        ctaRoute: sanitizeSafeRouteOrUrl(payload['ctaRoute'], '/grupos'),
+        pinned: Boolean(payload['pinned']),
+        status: 'active',
+        expiresAt: expiresAt && !Number.isNaN(expiresAt.getTime()) ? expiresAt : null,
+        likesCount: 0,
+        lastLikerId: '',
+        authorName: String(payload['authorName'] || 'JP Edits (@JPEdits00)').trim().slice(0, 80),
+        createdAt: now,
+        updatedAt: now,
+      });
+      await writeAuditLog(actorEmail, 'create_announcement', 'announcement', id, `Anúncio ao vivo criado: "${title}".`);
+      return { ok: true, id };
+    }
+
+    case 'update-announcement': {
+      const id = String(payload['announcementId'] || '');
+      if (!id) throw new HttpError(400, 'ID do anúncio ausente.');
+      const expiresAtStr = typeof payload['expiresAt'] === 'string' && payload['expiresAt'].trim() ? payload['expiresAt'].trim() : '';
+      const expiresAt = expiresAtStr ? new Date(expiresAtStr) : null;
+      await db
+        .update(liveAnnouncementsTable)
+        .set({
+          badge: String(payload['badge'] || 'Ao vivo').trim().slice(0, 40) || 'Ao vivo',
+          title: String(payload['title'] || '').trim().slice(0, 120),
+          message: String(payload['message'] || '').trim().slice(0, 500),
+          ctaLabel: String(payload['ctaLabel'] || '').trim().slice(0, 60),
+          ctaRoute: sanitizeSafeRouteOrUrl(payload['ctaRoute'], '/grupos'),
+          pinned: Boolean(payload['pinned']),
+          expiresAt: expiresAt && !Number.isNaN(expiresAt.getTime()) ? expiresAt : null,
+          updatedAt: new Date(),
+        })
+        .where(eq(liveAnnouncementsTable.id, id));
+      await writeAuditLog(actorEmail, 'update_announcement', 'announcement', id, `Anúncio ${id} editado.`);
+      return { ok: true };
+    }
+
+    case 'toggle-pin-announcement': {
+      const id = String(payload['announcementId'] || '');
+      const pinned = Boolean(payload['pinned']);
+      await db
+        .update(liveAnnouncementsTable)
+        .set({ pinned, updatedAt: new Date() })
+        .where(eq(liveAnnouncementsTable.id, id));
+      await writeAuditLog(actorEmail, 'toggle_pin_announcement', 'announcement', id, pinned ? 'Anúncio fixado no topo.' : 'Anúncio desafixado.');
+      return { ok: true };
+    }
+
+    case 'close-announcement': {
+      const id = String(payload['announcementId'] || '');
+      const now = new Date();
+      await db
+        .update(liveAnnouncementsTable)
+        .set({ status: 'closed', pinned: false, closedAt: now, updatedAt: now })
+        .where(eq(liveAnnouncementsTable.id, id));
+      await writeAuditLog(actorEmail, 'close_announcement', 'announcement', id, `Anúncio movido para o histórico de encerrados.`);
+      return { ok: true };
+    }
+
+    case 'reopen-announcement': {
+      const id = String(payload['announcementId'] || '');
+      await db
+        .update(liveAnnouncementsTable)
+        .set({ status: 'active', closedAt: null, expiresAt: null, updatedAt: new Date() })
+        .where(eq(liveAnnouncementsTable.id, id));
+      await writeAuditLog(actorEmail, 'reopen_announcement', 'announcement', id, `Anúncio reaberto ao vivo.`);
+      return { ok: true };
+    }
+
+    case 'delete-announcement': {
+      const id = String(payload['announcementId'] || '');
+      await db.transaction(async (tx) => {
+        await tx.delete(liveAnnouncementLikesTable).where(eq(liveAnnouncementLikesTable.announcementId, id));
+        await tx.delete(liveAnnouncementsTable).where(eq(liveAnnouncementsTable.id, id));
+      });
+      await writeAuditLog(actorEmail, 'delete_announcement', 'announcement', id, `Anúncio ${id} excluído permanentemente.`);
+      return { ok: true };
+    }
+
+    case 'delete-chat-message': {
+      const id = String(payload['messageId'] || '');
+      const hard = Boolean(payload['hardDelete']);
+      if (!id) throw new HttpError(400, 'ID da mensagem ausente.');
+      if (hard) {
+        await db.delete(liveChatMessagesTable).where(eq(liveChatMessagesTable.id, id));
+      } else {
+        await db
+          .update(liveChatMessagesTable)
+          .set({ deletedAt: new Date(), deletedBy: actorEmail })
+          .where(eq(liveChatMessagesTable.id, id));
+      }
+      await writeAuditLog(actorEmail, 'delete_chat_message', 'chat_message', id, `Mensagem removida do chat.`);
+      return { ok: true };
+    }
+
+    case 'post-admin-chat-message': {
+      const msg = String(payload['message'] || '').trim().slice(0, 280);
+      const channelName = String(payload['channelName'] || 'JP Edits').trim().slice(0, 48);
+      const userUuid = String(payload['userUuid'] || `admin_${crypto.createHash('sha1').update(actorEmail).digest('hex').slice(0, 12)}`);
+      const created = await sendChatMessageInDb({
+        userUuid,
+        channelName,
+        channelUrl: String(payload['channelUrl'] || 'https://www.youtube.com/@JPEdits00'),
+        message: msg,
+        isAdmin: true,
+      });
+      return { ok: true, message: created };
+    }
+
+    case 'save-chat-role': {
+      const rolePayload = payload['role'] as Partial<ChatRole>;
+      if (!rolePayload?.name?.trim() || !rolePayload?.displayTag?.trim()) {
+        throw new HttpError(400, 'Nome do cargo e tag visual são obrigatórios.');
+      }
+      const id =
+        rolePayload.id && /^[a-zA-Z0-9_\-]{2,48}$/.test(rolePayload.id)
+          ? rolePayload.id
+          : `role_${crypto.randomBytes(4).toString('hex')}`;
+      const name = rolePayload.name.trim().slice(0, 40);
+      const displayTag = rolePayload.displayTag.trim().slice(0, 24);
+      const color = sanitizeHexColor(rolePayload.color, '#fbbf24');
+      const priority = Math.max(0, Math.min(999, Number(rolePayload.priority ?? 10)));
+      const perms = (rolePayload.permissions || {}) as Record<string, boolean>;
+      const now = new Date();
+      await db
+        .insert(chatRolesTable)
+        .values({
+          id,
+          name,
+          color,
+          displayTag,
+          priority,
+          permissions: perms,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: chatRolesTable.id,
+          set: {
+            name,
+            color,
+            displayTag,
+            priority,
+            permissions: perms,
+            updatedAt: now,
+          },
+        });
+      await writeAuditLog(actorEmail, 'save_chat_role', 'chat_role', id, `Cargo "${name}" [${displayTag}] salvo.`);
+      return { ok: true, id };
+    }
+
+    case 'delete-chat-role': {
+      const id = String(payload['roleId'] || '');
+      if (!id) throw new HttpError(400, 'ID do cargo ausente.');
+      await db.transaction(async (tx) => {
+        await tx.delete(chatUserRolesTable).where(eq(chatUserRolesTable.roleId, id));
+        await tx.delete(chatRolesTable).where(eq(chatRolesTable.id, id));
+      });
+      await writeAuditLog(actorEmail, 'delete_chat_role', 'chat_role', id, `Cargo ${id} excluído.`);
+      return { ok: true };
+    }
+
+    case 'assign-user-roles': {
+      const userUuid = String(payload['userUuid'] || '').trim();
+      const roleIds = Array.isArray(payload['roleIds']) ? (payload['roleIds'] as string[]) : [];
+      if (!userUuid) throw new HttpError(400, 'UUID do usuário ausente.');
+      await db.transaction(async (tx) => {
+        await tx.delete(chatUserRolesTable).where(eq(chatUserRolesTable.userUuid, userUuid));
+        for (const rId of roleIds) {
+          if (!rId) continue;
+          await tx
+            .insert(chatUserRolesTable)
+            .values({
+              id: `${userUuid}_${rId}`,
+              userUuid,
+              roleId: rId,
+              assignedBy: actorEmail,
+              assignedAt: new Date(),
+            })
+            .onConflictDoNothing();
+        }
+      });
+      await writeAuditLog(
+        actorEmail,
+        'assign_user_roles',
+        'chat_user',
+        userUuid,
+        `Cargos atualizados para usuário ${userUuid} (${roleIds.length} cargo(s)).`,
+      );
+      return { ok: true };
+    }
+
+    case 'punish-chat-user': {
+      const userUuid = String(payload['userUuid'] || '').trim();
+      const type = payload['type'] === 'ban' ? 'ban' : 'mute';
+      const reason = String(payload['reason'] || '').trim().slice(0, 240);
+      const durationMinutes = Number(payload['durationMinutes'] || 0);
+      if (!userUuid) throw new HttpError(400, 'UUID do usuário ausente.');
+
+      const now = new Date();
+      const expiresAt =
+        durationMinutes > 0 ? new Date(now.getTime() + durationMinutes * 60_000) : null;
+      const punId = `pun_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(chatPunishmentsTable)
+          .set({ active: false, revokedAt: now, revokedBy: 'replaced_by_new_action' })
+          .where(
+            and(
+              eq(chatPunishmentsTable.userUuid, userUuid),
+              eq(chatPunishmentsTable.type, type),
+              eq(chatPunishmentsTable.active, true),
+            ),
+          );
+
+        await tx.insert(chatPunishmentsTable).values({
+          id: punId,
+          userUuid,
+          type,
+          reason,
+          expiresAt,
+          active: true,
+          issuedBy: actorEmail,
+          createdAt: now,
+        });
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        `punish_${type}`,
+        'chat_user',
+        userUuid,
+        `${type === 'ban' ? 'Banimento' : 'Mute'} aplicado em ${userUuid} (${durationMinutes > 0 ? `${durationMinutes} min` : 'Permanente'}).`,
+      );
+      return { ok: true, id: punId };
+    }
+
+    case 'revoke-punishment': {
+      const punishmentId = String(payload['punishmentId'] || '');
+      const userUuid = String(payload['userUuid'] || '');
+      const type = payload['type'] === 'ban' ? 'ban' : payload['type'] === 'mute' ? 'mute' : null;
+      const now = new Date();
+      if (punishmentId) {
+        await db
+          .update(chatPunishmentsTable)
+          .set({ active: false, revokedAt: now, revokedBy: actorEmail })
+          .where(eq(chatPunishmentsTable.id, punishmentId));
+      } else if (userUuid && type) {
+        await db
+          .update(chatPunishmentsTable)
+          .set({ active: false, revokedAt: now, revokedBy: actorEmail })
+          .where(
+            and(
+              eq(chatPunishmentsTable.userUuid, userUuid),
+              eq(chatPunishmentsTable.type, type),
+              eq(chatPunishmentsTable.active, true),
+            ),
+          );
+      } else {
+        throw new HttpError(400, 'Informe a punição ou UUID do usuário para revogar.');
+      }
+      await writeAuditLog(
+        actorEmail,
+        'revoke_punishment',
+        'chat_punishment',
+        punishmentId || userUuid,
+        `Punição revogada para ${userUuid || punishmentId}.`,
+      );
+      return { ok: true };
+    }
+
+    case 'add-admin': {
+      const email = String(payload['email'] || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) throw new HttpError(400, 'E-mail inválido.');
+      const role = payload['role'] === 'super_admin' ? 'super_admin' : 'admin';
+      await db
+        .insert(adminsTable)
+        .values({ email, uid: '', role })
+        .onConflictDoUpdate({
+          target: adminsTable.email,
+          set: { role },
+        });
+      await writeAuditLog(actorEmail, 'add_admin', 'admin', email, `Administrador ${email} adicionado (${role}).`);
+      return { ok: true };
+    }
+
+    case 'remove-admin': {
+      const email = String(payload['email'] || '').trim().toLowerCase();
+      if (!email || email === BOOTSTRAPPED_ADMIN_EMAIL) {
+        throw new HttpError(400, 'O administrador principal não pode ser removido.');
+      }
+      await db.delete(adminsTable).where(eq(adminsTable.email, email));
+      await writeAuditLog(actorEmail, 'remove_admin', 'admin', email, `Administrador ${email} removido.`);
+      return { ok: true };
+    }
+
+    case 'migrate-firestore': {
+      const report = await migrateFirestorePayloadToDb(actorEmail, payload['snapshot'] as Record<string, unknown>);
+      return { ok: true, report };
+    }
+
+    case 'export-backup': {
+      const fullState = await getAdminFullState();
+      const [votes, receipts, nameHist] = await Promise.all([
+        db.select().from(votesTable),
+        db.select().from(voterReceiptsTable),
+        db.select().from(chatNameHistoryTable),
+      ]);
+      return {
+        ok: true,
+        backup: {
+          exportedAt: new Date().toISOString(),
+          ...fullState,
+          votes,
+          voterReceipts: receipts,
+          chatNameHistory: nameHist,
+        },
+      };
+    }
+
+    case 'delete-group': {
+      const groupId = String(payload['groupId'] || '').trim();
+      if (!groupId) throw new HttpError(400, 'ID do grupo ausente.');
+      await db.delete(groupsTable).where(eq(groupsTable.id, groupId));
+      await writeAuditLog(actorEmail, 'delete_group', 'group', groupId, `Grupo ${groupId.toUpperCase()} removido.`);
+      return { ok: true };
+    }
+
+    case 'reset-demo-participants': {
+      const demoPool = buildDemoParticipants();
+      const [allGroups, allParticipants] = await Promise.all([
+        db.select().from(groupsTable),
+        db.select().from(participantsTable),
+      ]);
+      const realByGroup = new Set(allParticipants.filter((p) => !p.isDemo).map((p) => p.groupId));
+      await db.transaction(async (tx) => {
+        for (const g of allGroups) {
+          if (realByGroup.has(g.id)) continue;
+          const defaults = demoPool.filter((d) => d.groupId === g.id);
+          for (const d of defaults) {
+            await tx
+              .insert(participantsTable)
+              .values({
+                id: d.id,
+                name: d.name,
+                channelName: d.channelName || '',
+                channelUrl: d.channelUrl || '',
+                groupId: d.groupId,
+                slotOrder: d.slotOrder,
+                avatarUrl: d.avatarUrl,
+                bannerUrl: d.bannerUrl || '',
+                youtubeUrl: d.youtubeUrl,
+                thumbnailUrl: d.thumbnailUrl || '',
+                editTitle: d.editTitle,
+                description: d.description,
+                isDemo: true,
+                qualified: false,
+                updatedAt: new Date(),
+              })
+              .onConflictDoUpdate({
+                target: participantsTable.id,
+                set: {
+                  name: d.name,
+                  groupId: d.groupId,
+                  slotOrder: d.slotOrder,
+                  isDemo: true,
+                  updatedAt: new Date(),
+                },
+              });
+          }
+        }
+      });
+      await writeAuditLog(actorEmail, 'reset_demo_participants', 'participant', 'demo', 'Espaços de exemplo restaurados nos grupos vazios.');
+      return { ok: true };
+    }
+
+    case 'apply-group-draw': {
+      const assignments = Array.isArray(payload['assignments'])
+        ? (payload['assignments'] as Array<{ participantId: string; groupId: string; slotOrder: number }>)
+        : [];
+      const removeIds = Array.isArray(payload['removeIds']) ? (payload['removeIds'] as string[]) : [];
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        for (const a of assignments) {
+          if (!a?.participantId || !a?.groupId) continue;
+          await tx
+            .update(participantsTable)
+            .set({
+              groupId: a.groupId,
+              slotOrder: Number(a.slotOrder || 1),
+              updatedAt: now,
+            })
+            .where(eq(participantsTable.id, a.participantId));
+        }
+        for (const rId of removeIds) {
+          if (!rId) continue;
+          await tx.delete(participantsTable).where(eq(participantsTable.id, rId));
+        }
+      });
+      await writeAuditLog(
+        actorEmail,
+        'apply_group_draw',
+        'group_draw',
+        'all',
+        `Sorteio dos grupos aplicado (${assignments.length} alocações).`,
+      );
+      return { ok: true };
+    }
+
+    case 'update-avatars-batch': {
+      const participantUpdates = Array.isArray(payload['participantUpdates'])
+        ? (payload['participantUpdates'] as Array<{ id: string; avatarUrl: string; channelName?: string }>)
+        : [];
+      const registrationUpdates = Array.isArray(payload['registrationUpdates'])
+        ? (payload['registrationUpdates'] as Array<{ id: string; avatarUrl: string }>)
+        : [];
+      const preRegistrationUpdates = Array.isArray(payload['preRegistrationUpdates'])
+        ? (payload['preRegistrationUpdates'] as Array<{ id: string; avatarUrl: string }>)
+        : [];
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        for (const pu of participantUpdates) {
+          if (!pu?.id) continue;
+          const setPatch: Record<string, unknown> = {
+            avatarUrl: pu.avatarUrl || '',
+            updatedAt: now,
+          };
+          if (pu.channelName) setPatch['channelName'] = pu.channelName;
+          await tx.update(participantsTable).set(setPatch).where(eq(participantsTable.id, pu.id));
+        }
+        for (const ru of registrationUpdates) {
+          if (!ru?.id) continue;
+          await tx
+            .update(registrationsTable)
+            .set({ avatarUrl: ru.avatarUrl || '', updatedAt: now })
+            .where(eq(registrationsTable.id, ru.id));
+        }
+        for (const pru of preRegistrationUpdates) {
+          if (!pru?.id) continue;
+          await tx
+            .update(preRegistrationsTable)
+            .set({ avatarUrl: pru.avatarUrl || '', updatedAt: now })
+            .where(eq(preRegistrationsTable.id, pru.id));
+        }
+      });
+      await writeAuditLog(
+        actorEmail,
+        'update_avatars_batch',
+        'media',
+        'avatars',
+        `Fotos atualizadas (${participantUpdates.length} participantes, ${registrationUpdates.length} inscritos, ${preRegistrationUpdates.length} pré-inscritos).`,
+      );
+      return { ok: true };
+    }
+
+    case 'update-videos-batch': {
+      const updates = Array.isArray(payload['updates'])
+        ? (payload['updates'] as Array<{ id: string; youtubeUrl: string; editTitle?: string; thumbnailUrl?: string }>)
+        : [];
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        for (const u of updates) {
+          if (!u?.id) continue;
+          await tx
+            .update(participantsTable)
+            .set({
+              youtubeUrl: (u.youtubeUrl || '').trim(),
+              editTitle: (u.editTitle || '').trim(),
+              thumbnailUrl: (u.thumbnailUrl || '').trim(),
+              updatedAt: now,
+            })
+            .where(eq(participantsTable.id, u.id));
+        }
+      });
+      await writeAuditLog(actorEmail, 'update_videos_batch', 'participant', 'videos', `${updates.length} vídeo(s) atualizados.`);
+      return { ok: true };
+    }
+
+    case 'bulk-update-groups-status': {
+      const votingStatus = String(payload['votingStatus'] || 'open');
+      const now = new Date();
+      await db
+        .update(groupsTable)
+        .set({
+          votingStatus,
+          ...(votingStatus !== 'closed' ? { resultsPublished: false } : {}),
+          updatedAt: now,
+        });
+      await writeAuditLog(actorEmail, 'bulk_groups_status', 'group', 'all', `Status de todos os grupos definido como ${votingStatus}.`);
+      return { ok: true };
+    }
+
+    case 'bulk-update-groups-schedule': {
+      const votingStatus = String(payload['votingStatus'] || 'scheduled');
+      const votingOpensAt = String(payload['votingOpensAt'] || '');
+      const votingClosesAt = String(payload['votingClosesAt'] || '');
+      const votingOpensAtMs = votingOpensAt ? Date.parse(votingOpensAt) || 0 : 0;
+      const votingClosesAtMs = votingClosesAt ? Date.parse(votingClosesAt) || 0 : 0;
+      const allowVoteChange = Boolean(payload['allowVoteChange']);
+      await db.update(groupsTable).set({
+        votingStatus,
+        votingOpensAt,
+        votingClosesAt,
+        votingOpensAtMs,
+        votingClosesAtMs,
+        allowVoteChange,
+        resultsPublished: false,
+        updatedAt: new Date(),
+      });
+      await writeAuditLog(actorEmail, 'bulk_groups_schedule', 'group', 'all', `Horário em lote atualizado nos grupos (${votingStatus}).`);
+      return { ok: true };
+    }
+
+    case 'bulk-update-matchups-schedule': {
+      const stage = String(payload['stage'] || 'all');
+      const votingStatus = String(payload['votingStatus'] || 'scheduled');
+      const votingOpensAt = String(payload['votingOpensAt'] || '');
+      const votingClosesAt = String(payload['votingClosesAt'] || '');
+      const votingOpensAtMs = votingOpensAt ? Date.parse(votingOpensAt) || 0 : 0;
+      const votingClosesAtMs = votingClosesAt ? Date.parse(votingClosesAt) || 0 : 0;
+      const allowVoteChange = Boolean(payload['allowVoteChange']);
+
+      const existingMatchups = await db.select().from(matchupsTable);
+      if (existingMatchups.length === 0) {
+        const init = buildInitialMatchups();
+        for (const m of init) {
+          await db.insert(matchupsTable).values({
+            id: m.id,
+            stage: m.stage,
+            matchOrder: m.matchOrder,
+            label: m.label,
+            participantAId: m.participantAId,
+            participantBId: m.participantBId,
+            votingStatus: m.votingStatus,
+            votingOpensAt: m.votingOpensAt,
+            votingClosesAt: m.votingClosesAt,
+            votingOpensAtMs: 0,
+            votingClosesAtMs: 0,
+            allowVoteChange: false,
+            resultsPublished: false,
+            winnerId: '',
+          }).onConflictDoNothing();
+        }
+      }
+
+      const setObj = {
+        votingStatus,
+        votingOpensAt,
+        votingClosesAt,
+        votingOpensAtMs,
+        votingClosesAtMs,
+        allowVoteChange,
+        ...(votingStatus !== 'closed' ? { resultsPublished: false } : {}),
+        updatedAt: new Date(),
+      };
+      if (stage === 'all') {
+        await db.update(matchupsTable).set(setObj);
+      } else {
+        await db.update(matchupsTable).set(setObj).where(eq(matchupsTable.stage, stage));
+      }
+      await writeAuditLog(actorEmail, 'bulk_matchups_schedule', 'matchup', stage, `Horário do mata-mata atualizado (${stage}: ${votingStatus}).`);
+      return { ok: true };
+    }
+
+    case 'publish-all-groups-sync-bracket': {
+      const [allGroups, allParticipants, voteAgg] = await Promise.all([
+        db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+        db.select().from(participantsTable),
+        db
+          .select({
+            groupId: votesTable.groupId,
+            participantId: votesTable.participantId,
+            total: sql<number>`count(*)::int`,
+          })
+          .from(votesTable)
+          .groupBy(votesTable.groupId, votesTable.participantId),
+      ]);
+
+      const countByGroupAndPart = new Map<string, Map<string, number>>();
+      for (const row of voteAgg) {
+        let m = countByGroupAndPart.get(row.groupId);
+        if (!m) {
+          m = new Map<string, number>();
+          countByGroupAndPart.set(row.groupId, m);
+        }
+        m.set(row.participantId, row.total);
+      }
+
+      const now = new Date();
+      const standingsByLetter = new Map<string, StandingEntry[]>();
+
+      await db.transaction(async (tx) => {
+        for (const g of allGroups) {
+          const members = allParticipants.filter((p) => p.groupId === g.id && !p.isDemo);
+          const vc = countByGroupAndPart.get(g.id) || new Map<string, number>();
+          const totalVotes = members.reduce((acc, p) => acc + (vc.get(p.id) || 0), 0);
+          const sorted = [...members].sort((a, b) => {
+            const va = vc.get(a.id) || 0;
+            const vb = vc.get(b.id) || 0;
+            return vb - va || a.slotOrder - b.slotOrder;
+          });
+          const qCount = Number(g.qualifiedCount || 2);
+          const standings: StandingEntry[] = sorted.map((p, idx) => {
+            const v = vc.get(p.id) || 0;
+            return {
+              participantId: p.id,
+              participantName: p.name,
+              editTitle: p.editTitle,
+              votes: v,
+              percentage: totalVotes > 0 ? Number(((v / totalVotes) * 100).toFixed(1)) : 0,
+              qualified: idx < qCount,
+              rank: idx + 1,
+            };
+          });
+          standingsByLetter.set(g.letter.toUpperCase(), standings);
+
+          await tx
+            .insert(publishedResultsTable)
+            .values({
+              id: g.id,
+              groupId: g.id,
+              published: true,
+              totalVotes,
+              standings: standings as unknown as Array<Record<string, unknown>>,
+              publishedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: publishedResultsTable.id,
+              set: {
+                published: true,
+                totalVotes,
+                standings: standings as unknown as Array<Record<string, unknown>>,
+                publishedAt: now,
+              },
+            });
+
+          await tx
+            .update(groupsTable)
+            .set({ resultsPublished: true, votingStatus: 'closed', updatedAt: now })
+            .where(eq(groupsTable.id, g.id));
+
+          for (const st of standings) {
+            await tx
+              .update(participantsTable)
+              .set({ qualified: st.qualified, updatedAt: now })
+              .where(eq(participantsTable.id, st.participantId));
+          }
+        }
+
+        for (const [mId, seed] of Object.entries(ROUND_OF_16_SEEDS)) {
+          const stA = standingsByLetter.get(seed.groupA)?.[seed.rankA];
+          const stB = standingsByLetter.get(seed.groupB)?.[seed.rankB];
+          await tx
+            .update(matchupsTable)
+            .set({
+              participantAId: stA?.participantId || '',
+              participantBId: stB?.participantId || '',
+              updatedAt: now,
+            })
+            .where(eq(matchupsTable.id, mId));
+        }
+      });
+
+      await writeAuditLog(actorEmail, 'publish_all_sync_bracket', 'championship', 'all', 'Todos os 8 grupos apurados, publicados e sincronizados com as Oitavas de Final.');
+      return { ok: true };
+    }
+
+    case 'unpublish-all-results': {
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        await tx.update(publishedResultsTable).set({ published: false });
+        await tx.update(groupsTable).set({ resultsPublished: false, updatedAt: now });
+        await tx.update(matchupsTable).set({ resultsPublished: false, updatedAt: now });
+      });
+      await writeAuditLog(actorEmail, 'unpublish_all_results', 'championship', 'all', 'Todos os resultados colocados novamente em sigilo.');
+      return { ok: true };
+    }
+
+    case 'clear-contest-votes-scope': {
+      const confirmClearToken = String(payload['confirmClearToken'] || '');
+      if (confirmClearToken !== 'CONFIRMAR_LIMPEZA') {
+        throw new HttpError(400, 'Confirmação dupla obrigatória para zerar votos.');
+      }
+      const scopeAll = payload['contestIds'] === 'all';
+      const ids = Array.isArray(payload['contestIds']) ? (payload['contestIds'] as string[]) : [];
+      const now = new Date();
+
+      await db.transaction(async (tx) => {
+        if (scopeAll) {
+          await tx.delete(votesTable);
+          await tx.delete(voterReceiptsTable);
+          await tx.delete(publishedResultsTable);
+          await tx.update(groupsTable).set({ resultsPublished: false, updatedAt: now });
+          await tx.update(matchupsTable).set({ resultsPublished: false, winnerId: '', updatedAt: now });
+          await tx.update(participantsTable).set({ qualified: false, updatedAt: now });
+        } else {
+          for (const cid of ids) {
+            if (!cid) continue;
+            await tx.delete(votesTable).where(eq(votesTable.groupId, cid));
+            await tx.delete(voterReceiptsTable).where(eq(voterReceiptsTable.groupId, cid));
+            await tx.delete(publishedResultsTable).where(eq(publishedResultsTable.groupId, cid));
+            await tx.update(groupsTable).set({ resultsPublished: false, updatedAt: now }).where(eq(groupsTable.id, cid));
+            await tx.update(matchupsTable).set({ resultsPublished: false, winnerId: '', updatedAt: now }).where(eq(matchupsTable.id, cid));
+          }
+        }
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        'clear_votes_scope',
+        'votes',
+        scopeAll ? 'all' : ids.join(','),
+        scopeAll ? 'Todos os votos do campeonato foram zerados manualmente.' : `Votos zerados para: ${ids.join(', ')}.`,
+      );
+      return { ok: true };
+    }
+
+    case 'init-matchups': {
+      const init = buildInitialMatchups();
+      for (const m of init) {
+        await db
+          .insert(matchupsTable)
+          .values({
+            id: m.id,
+            stage: m.stage,
+            matchOrder: m.matchOrder,
+            label: m.label,
+            participantAId: m.participantAId,
+            participantBId: m.participantBId,
+            votingStatus: m.votingStatus,
+            votingOpensAt: m.votingOpensAt,
+            votingClosesAt: m.votingClosesAt,
+            votingOpensAtMs: 0,
+            votingClosesAtMs: 0,
+            allowVoteChange: false,
+            resultsPublished: false,
+            winnerId: '',
+          })
+          .onConflictDoNothing();
+      }
+      await writeAuditLog(actorEmail, 'init_matchups', 'matchup', 'all', '15 confrontos do mata-mata garantidos no banco.');
+      return { ok: true };
+    }
+
+    case 'populate-round-of-16': {
+      const [allGroups, allParticipants, voteAgg] = await Promise.all([
+        db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+        db.select().from(participantsTable),
+        db
+          .select({
+            groupId: votesTable.groupId,
+            participantId: votesTable.participantId,
+            total: sql<number>`count(*)::int`,
+          })
+          .from(votesTable)
+          .groupBy(votesTable.groupId, votesTable.participantId),
+      ]);
+
+      const countByGroupAndPart = new Map<string, Map<string, number>>();
+      for (const row of voteAgg) {
+        let m = countByGroupAndPart.get(row.groupId);
+        if (!m) {
+          m = new Map<string, number>();
+          countByGroupAndPart.set(row.groupId, m);
+        }
+        m.set(row.participantId, row.total);
+      }
+
+      const standingsByLetter = new Map<string, string[]>();
+      const now = new Date();
+
+      await db.transaction(async (tx) => {
+        for (const g of allGroups) {
+          const members = allParticipants.filter((p) => p.groupId === g.id && !p.isDemo);
+          const vc = countByGroupAndPart.get(g.id) || new Map<string, number>();
+          const sorted = [...members].sort((a, b) => {
+            const va = vc.get(a.id) || 0;
+            const vb = vc.get(b.id) || 0;
+            return vb - va || a.slotOrder - b.slotOrder;
+          });
+          standingsByLetter.set(g.letter.toUpperCase(), sorted.map((p) => p.id));
+          const qCount = Number(g.qualifiedCount || 2);
+          for (let idx = 0; idx < sorted.length; idx++) {
+            await tx
+              .update(participantsTable)
+              .set({ qualified: idx < qCount, updatedAt: now })
+              .where(eq(participantsTable.id, sorted[idx].id));
+          }
+        }
+
+        for (const [mId, seed] of Object.entries(ROUND_OF_16_SEEDS)) {
+          const pA = standingsByLetter.get(seed.groupA)?.[seed.rankA] || '';
+          const pB = standingsByLetter.get(seed.groupB)?.[seed.rankB] || '';
+          await tx
+            .update(matchupsTable)
+            .set({ participantAId: pA, participantBId: pB, updatedAt: now })
+            .where(eq(matchupsTable.id, mId));
+        }
+      });
+
+      await writeAuditLog(actorEmail, 'populate_round_of_16', 'matchup', 'o1-o8', '16 classificados puxados para as Oitavas de Final.');
+      return { ok: true };
+    }
+
+    case 'advance-winner': {
+      const matchupId = String(payload['matchupId'] || '');
+      const winnerId = String(payload['winnerId'] || '');
+      if (!matchupId || !winnerId) throw new HttpError(400, 'Confronto e vencedor são obrigatórios.');
+      const now = new Date();
+      await db.transaction(async (tx) => {
+        await tx
+          .update(matchupsTable)
+          .set({ winnerId, updatedAt: now })
+          .where(eq(matchupsTable.id, matchupId));
+
+        const next = SERVER_NEXT_MATCHUP_MAP[matchupId];
+        if (next) {
+          await tx
+            .update(matchupsTable)
+            .set(
+              next.slot === 'A'
+                ? { participantAId: winnerId, updatedAt: now }
+                : { participantBId: winnerId, updatedAt: now },
+            )
+            .where(eq(matchupsTable.id, next.targetId));
+        }
+      });
+      await writeAuditLog(actorEmail, 'advance_winner', 'matchup', matchupId, `Vencedor ${winnerId} definido em ${matchupId.toUpperCase()}.`);
+      return { ok: true };
+    }
+
+    case 'approve-registration-only': {
+      const regId = String(payload['registrationId'] || '');
+      if (!regId) throw new HttpError(400, 'ID da inscrição ausente.');
+      const regRows = await db.select().from(registrationsTable).where(eq(registrationsTable.id, regId)).limit(1);
+      const reg = regRows[0];
+      if (!reg) throw new HttpError(404, 'Inscrição não encontrada.');
+      const now = new Date();
+      const chosenAvatar = String(payload['verifiedAvatarUrl'] || reg.avatarUrl || '');
+      const chosenUrl = String(payload['verifiedChannelUrl'] || reg.channelUrl || '');
+      const norm = normalizeChannelSlug(chosenUrl || reg.channelUrl);
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(registrationsTable)
+          .set({
+            status: 'approved',
+            assignedGroupId: '',
+            assignedParticipantId: '',
+            reviewedBy: actorEmail,
+            avatarUrl: chosenAvatar,
+            channelUrl: norm.channelUrl,
+            channelHandle: norm.channelHandle,
+            updatedAt: now,
+          })
+          .where(eq(registrationsTable.id, regId));
+
+        await tx
+          .insert(channelRegistryTable)
+          .values({
+            id: norm.channelKey,
+            channelKey: norm.channelKey,
+            channelUrl: norm.channelUrl,
+            channelHandle: norm.channelHandle,
+            editorName: reg.name,
+            avatarUrl: chosenAvatar,
+            editions: [],
+            hasCompeted: true,
+            registeredCount: 1,
+            firstRegisteredAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: channelRegistryTable.id,
+            set: {
+              hasCompeted: true,
+              avatarUrl: chosenAvatar,
+              editorName: reg.name,
+              updatedAt: now,
+            },
+          });
+      });
+
+      await writeAuditLog(actorEmail, 'approve_registration_waiting', 'registration', regId, `${reg.name} aprovado para sorteio.`);
+      return { ok: true };
+    }
+
+    case 'approve-registration-draw-batch': {
+      const assignments = Array.isArray(payload['assignments'])
+        ? (payload['assignments'] as Array<{ registrationId: string; groupId: string }>)
+        : [];
+      const [allRegs, allParticipants] = await Promise.all([
+        db.select().from(registrationsTable),
+        db.select().from(participantsTable),
+      ]);
+      const regMap = new Map(allRegs.map((r) => [r.id, r]));
+      const now = new Date();
+
+      await db.transaction(async (tx) => {
+        for (const item of assignments) {
+          const reg = regMap.get(item.registrationId);
+          if (!reg) continue;
+          const groupId = item.groupId || 'a';
+          const groupDemos = allParticipants
+            .filter((p) => p.groupId === groupId && p.isDemo)
+            .sort((a, b) => a.slotOrder - b.slotOrder);
+          const groupReal = allParticipants.filter((p) => p.groupId === groupId && !p.isDemo);
+          const chosenDemo = groupDemos.shift();
+          const slotOrder = chosenDemo ? chosenDemo.slotOrder : groupReal.length + 1;
+          const participantId = `part_${crypto.randomBytes(5).toString('hex')}`;
+
+          if (chosenDemo) {
+            await tx.delete(participantsTable).where(eq(participantsTable.id, chosenDemo.id));
+          }
+
+          await tx.insert(participantsTable).values({
+            id: participantId,
+            name: reg.name,
+            channelName: reg.channelHandle || reg.name,
+            channelUrl: reg.channelUrl,
+            groupId,
+            slotOrder,
+            avatarUrl: reg.avatarUrl || '',
+            bannerUrl: '',
+            youtubeUrl: '',
+            thumbnailUrl: '',
+            editTitle: `Edição de ${reg.name}`,
+            description: reg.notes || '',
+            isDemo: false,
+            qualified: false,
+            updatedAt: now,
+          });
+
+          allParticipants.push({
+            id: participantId,
+            name: reg.name,
+            channelName: reg.channelHandle || reg.name,
+            channelUrl: reg.channelUrl,
+            groupId,
+            slotOrder,
+            avatarUrl: reg.avatarUrl || '',
+            bannerUrl: '',
+            youtubeUrl: '',
+            thumbnailUrl: '',
+            editTitle: `Edição de ${reg.name}`,
+            description: reg.notes || '',
+            isDemo: false,
+            qualified: false,
+            updatedAt: now,
+          });
+
+          await tx
+            .update(registrationsTable)
+            .set({
+              status: 'approved',
+              assignedGroupId: groupId,
+              assignedParticipantId: participantId,
+              reviewedBy: actorEmail,
+              updatedAt: now,
+            })
+            .where(eq(registrationsTable.id, reg.id));
+        }
+      });
+
+      await writeAuditLog(actorEmail, 'batch_draw_registrations', 'registration', 'batch', `${assignments.length} aprovado(s) sorteados e alocados nos grupos.`);
+      return { ok: true };
+    }
+
+    case 'reopen-registration': {
+      const regId = String(payload['registrationId'] || '');
+      if (!regId) throw new HttpError(400, 'ID da inscrição ausente.');
+      await db
+        .update(registrationsTable)
+        .set({ status: 'pending', updatedAt: new Date() })
+        .where(eq(registrationsTable.id, regId));
+      await writeAuditLog(actorEmail, 'reopen_registration', 'registration', regId, 'Inscrição reaberta como pendente.');
+      return { ok: true };
+    }
+
+    case 'update-registration': {
+      const regId = String(payload['registrationId'] || '');
+      const name = String(payload['name'] || '').trim();
+      const channelInput = String(payload['channelInput'] || '').trim();
+      const notes = String(payload['notes'] || '').trim().slice(0, 400);
+      const avatarUrl = String(payload['avatarUrl'] || '').trim();
+      if (!regId || !name || !channelInput) {
+        throw new HttpError(400, 'Nome e canal do YouTube são obrigatórios.');
+      }
+      const norm = normalizeChannelSlug(channelInput);
+      const regRows = await db.select().from(registrationsTable).where(eq(registrationsTable.id, regId)).limit(1);
+      const existing = regRows[0];
+      if (!existing) throw new HttpError(404, 'Inscrição não encontrada.');
+      const now = new Date();
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(registrationsTable)
+          .set({
+            name,
+            channelUrl: norm.channelUrl,
+            channelHandle: norm.channelHandle,
+            notes,
+            ...(avatarUrl ? { avatarUrl } : {}),
+            updatedAt: now,
+          })
+          .where(eq(registrationsTable.id, regId));
+
+        if (existing.assignedParticipantId) {
+          await tx
+            .update(participantsTable)
+            .set({
+              name,
+              channelUrl: norm.channelUrl,
+              channelName: norm.channelHandle || name,
+              description: notes,
+              ...(avatarUrl ? { avatarUrl } : {}),
+              updatedAt: now,
+            })
+            .where(eq(participantsTable.id, existing.assignedParticipantId));
+        }
+      });
+
+      await writeAuditLog(actorEmail, 'update_registration', 'registration', regId, `Inscrição de ${name} editada.`);
+      return { ok: true };
+    }
+
+    case 'sync-channel-registry': {
+      const edition = String(payload['edition'] || 'Edição Atual');
+      const [allParts, allRegs, allPre] = await Promise.all([
+        db.select().from(participantsTable),
+        db.select().from(registrationsTable),
+        db.select().from(preRegistrationsTable),
+      ]);
+      const now = new Date();
+      let syncedCount = 0;
+
+      const upsertEntry = async (
+        rawChannel: string,
+        editorName: string,
+        avatarUrl: string,
+        hasCompeted: boolean,
+      ) => {
+        if (!rawChannel.trim()) return;
+        let norm;
+        try {
+          norm = normalizeChannelSlug(rawChannel);
+        } catch {
+          return;
+        }
+        const existing = await db
+          .select()
+          .from(channelRegistryTable)
+          .where(eq(channelRegistryTable.id, norm.channelKey))
+          .limit(1);
+        const curEditions = existing[0]?.editions || [];
+        const nextEditions = curEditions.includes(edition) ? curEditions : [...curEditions, edition];
+        await db
+          .insert(channelRegistryTable)
+          .values({
+            id: norm.channelKey,
+            channelKey: norm.channelKey,
+            channelUrl: norm.channelUrl,
+            channelHandle: norm.channelHandle,
+            editorName,
+            avatarUrl,
+            editions: nextEditions,
+            hasCompeted,
+            registeredCount: 1,
+            firstRegisteredAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: channelRegistryTable.id,
+            set: {
+              editorName: editorName || existing[0]?.editorName || '',
+              avatarUrl: avatarUrl || existing[0]?.avatarUrl || '',
+              hasCompeted: Boolean(existing[0]?.hasCompeted) || hasCompeted,
+              editions: nextEditions,
+              updatedAt: now,
+            },
+          });
+        syncedCount += 1;
+      };
+
+      for (const p of allParts) {
+        if (!p.isDemo && p.channelUrl) {
+          await upsertEntry(p.channelUrl, p.name, p.avatarUrl, true);
+        }
+      }
+      for (const r of allRegs) {
+        await upsertEntry(r.channelUrl, r.name, r.avatarUrl, r.status === 'approved');
+      }
+      for (const pr of allPre) {
+        await upsertEntry(pr.channelUrl, pr.name, pr.avatarUrl, false);
+      }
+
+      await writeAuditLog(actorEmail, 'sync_channel_registry', 'channel_registry', 'all', `${syncedCount} registros sincronizados no Banco de Canais.`);
+      return { ok: true, count: syncedCount };
+    }
+
+    case 'archive-closed-registrations': {
+      const edition = String(payload['edition'] || 'Edição Passada');
+      const allRegs = await db.select().from(registrationsTable);
+      const now = new Date();
+      for (const r of allRegs) {
+        try {
+          const norm = normalizeChannelSlug(r.channelUrl);
+          await db
+            .insert(channelRegistryTable)
+            .values({
+              id: norm.channelKey,
+              channelKey: norm.channelKey,
+              channelUrl: norm.channelUrl,
+              channelHandle: norm.channelHandle,
+              editorName: r.name,
+              avatarUrl: r.avatarUrl,
+              editions: [edition],
+              hasCompeted: r.status === 'approved',
+              registeredCount: 1,
+              firstRegisteredAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoNothing();
+        } catch {
+          // skip malformed
+        }
+      }
+      await db.delete(registrationsTable);
+      await writeAuditLog(actorEmail, 'archive_registrations', 'registration', 'all', `${allRegs.length} inscrições arquivadas no Banco de Canais e fila limpa.`);
+      return { ok: true };
+    }
+
+    case 'set-prereg-status-and-sync': {
+      const id = String(payload['preRegistrationId'] || '');
+      const status = String(payload['status'] || 'waiting');
+      if (!id) throw new HttpError(400, 'ID da pré-inscrição ausente.');
+      await db
+        .update(preRegistrationsTable)
+        .set({ status, updatedAt: new Date() })
+        .where(eq(preRegistrationsTable.id, id));
+
+      const [confirmedRows, cfgRows] = await Promise.all([
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(preRegistrationsTable)
+          .where(eq(preRegistrationsTable.status, 'confirmed')),
+        db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+      ]);
+      const confirmedCount = confirmedRows[0]?.count ?? 0;
+      const cfg = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+      const limit = Number(cfg.preRegistrationLimit || 0);
+      const shouldClose = limit > 0 && confirmedCount >= limit;
+      await saveConfigInDb({
+        actorEmail,
+        configPatch: {
+          preRegistrationCount: confirmedCount,
+          ...(shouldClose ? { preRegistrationOpen: false } : {}),
+        },
+        forceOverwrite: true,
+      });
+      await writeAuditLog(actorEmail, 'sync_prereg_status', 'pre_registration', id, `Pré-inscrição -> ${status} (${confirmedCount} confirmados).`);
+      return { ok: true, confirmedCount };
+    }
+
+    case 'delete-prereg-and-sync': {
+      const id = String(payload['preRegistrationId'] || '');
+      if (!id) throw new HttpError(400, 'ID da pré-inscrição ausente.');
+      await db.delete(preRegistrationsTable).where(eq(preRegistrationsTable.id, id));
+      const confirmedRows = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(preRegistrationsTable)
+        .where(eq(preRegistrationsTable.status, 'confirmed'));
+      const confirmedCount = confirmedRows[0]?.count ?? 0;
+      await saveConfigInDb({
+        actorEmail,
+        configPatch: { preRegistrationCount: confirmedCount },
+        forceOverwrite: true,
+      });
+      await writeAuditLog(actorEmail, 'delete_prereg', 'pre_registration', id, `Pré-inscrição ${id} excluída (${confirmedCount} confirmados).`);
+      return { ok: true, confirmedCount };
+    }
+
+    case 'clear-all-chat-messages': {
+      const res = await db.delete(liveChatMessagesTable).returning({ id: liveChatMessagesTable.id });
+      await writeAuditLog(actorEmail, 'clear_all_chat', 'chat_message', 'all', `${res.length} mensagens removidas do chat.`);
+      return { ok: true, count: res.length };
+    }
+
+    default:
+      throw new HttpError(400, `Ação administrativa desconhecida: ${action}`);
+  }
+}
+
+export async function migrateFirestorePayloadToDb(
+  actorEmail: string,
+  snapshot: Record<string, unknown> | undefined,
+): Promise<MigrationReport> {
+  if (!snapshot || typeof snapshot !== 'object') {
+    throw new HttpError(400, 'Snapshot de migração do Firestore ausente ou inválido.');
+  }
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const warnings: string[] = [];
+
+  const counts = {
+    configMigrated: false,
+    groups: 0,
+    matchups: 0,
+    participants: 0,
+    votesInserted: 0,
+    votesExistingSkipped: 0,
+    receiptsInserted: 0,
+    publishedResults: 0,
+    registrations: 0,
+    preRegistrations: 0,
+    channelRegistry: 0,
+    announcements: 0,
+    announcementLikes: 0,
+    chatMessages: 0,
+    admins: 0,
+  };
+
+  const toDateSafe = (val: unknown): Date => {
+    if (typeof val === 'string') {
+      const d = new Date(val);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    if (typeof val === 'number' && val > 0) {
+      return new Date(val);
+    }
+    if (val && typeof val === 'object') {
+      const sec = (val as { seconds?: number; _seconds?: number }).seconds ?? (val as { _seconds?: number })._seconds;
+      if (typeof sec === 'number') return new Date(sec * 1000);
+    }
+    return new Date();
+  };
+
+  await db.transaction(async (tx) => {
+    if (snapshot['config'] && typeof snapshot['config'] === 'object') {
+      const cfgRaw = snapshot['config'] as Record<string, unknown>;
+      const normalized = mergeWithDefaultConfig(cfgRaw, 1);
+      await tx
+        .insert(championshipConfigTable)
+        .values({
+          id: 'main',
+          version: 1,
+          data: normalized as unknown as Record<string, unknown>,
+          updatedBy: `migration:${actorEmail}`,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: championshipConfigTable.id,
+          set: {
+            data: normalized as unknown as Record<string, unknown>,
+            updatedBy: `migration:${actorEmail}`,
+            updatedAt: new Date(),
+          },
+        });
+      counts.configMigrated = true;
+    }
+
+    const groupsArr = Array.isArray(snapshot['groups']) ? (snapshot['groups'] as Array<Record<string, unknown>>) : [];
+    for (const g of groupsArr) {
+      const id = String(g['id'] || '').trim();
+      if (!id) continue;
+      await tx
+        .insert(groupsTable)
+        .values({
+          id,
+          letter: String(g['letter'] || id.toUpperCase()),
+          name: String(g['name'] || `Grupo ${id.toUpperCase()}`),
+          sortOrder: Number(g['order'] || 1),
+          votingStatus: String(g['votingStatus'] || 'open'),
+          votingOpensAt: String(g['votingOpensAt'] || ''),
+          votingClosesAt: String(g['votingClosesAt'] || ''),
+          votingOpensAtMs: Number(g['votingOpensAtMs'] || 0),
+          votingClosesAtMs: Number(g['votingClosesAtMs'] || 0),
+          allowVoteChange: Boolean(g['allowVoteChange']),
+          resultsPublished: Boolean(g['resultsPublished']),
+          qualifiedCount: Number(g['qualifiedCount'] || 2),
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: groupsTable.id,
+          set: {
+            letter: String(g['letter'] || id.toUpperCase()),
+            name: String(g['name'] || `Grupo ${id.toUpperCase()}`),
+            sortOrder: Number(g['order'] || 1),
+            votingStatus: String(g['votingStatus'] || 'open'),
+            votingOpensAt: String(g['votingOpensAt'] || ''),
+            votingClosesAt: String(g['votingClosesAt'] || ''),
+            votingOpensAtMs: Number(g['votingOpensAtMs'] || 0),
+            votingClosesAtMs: Number(g['votingClosesAtMs'] || 0),
+            allowVoteChange: Boolean(g['allowVoteChange']),
+            resultsPublished: Boolean(g['resultsPublished']),
+            qualifiedCount: Number(g['qualifiedCount'] || 2),
+            updatedAt: new Date(),
+          },
+        });
+      counts.groups += 1;
+    }
+
+    const matchupsArr = Array.isArray(snapshot['matchups']) ? (snapshot['matchups'] as Array<Record<string, unknown>>) : [];
+    for (const m of matchupsArr) {
+      const id = String(m['id'] || '').trim();
+      if (!id) continue;
+      await tx
+        .insert(matchupsTable)
+        .values({
+          id,
+          stage: String(m['stage'] || 'round_of_16'),
+          matchOrder: Number(m['matchOrder'] || 1),
+          label: String(m['label'] || id),
+          participantAId: String(m['participantAId'] || ''),
+          participantBId: String(m['participantBId'] || ''),
+          votingStatus: String(m['votingStatus'] || 'scheduled'),
+          votingOpensAt: String(m['votingOpensAt'] || ''),
+          votingClosesAt: String(m['votingClosesAt'] || ''),
+          votingOpensAtMs: Number(m['votingOpensAtMs'] || 0),
+          votingClosesAtMs: Number(m['votingClosesAtMs'] || 0),
+          allowVoteChange: Boolean(m['allowVoteChange']),
+          resultsPublished: Boolean(m['resultsPublished']),
+          winnerId: String(m['winnerId'] || ''),
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: matchupsTable.id,
+          set: {
+            participantAId: String(m['participantAId'] || ''),
+            participantBId: String(m['participantBId'] || ''),
+            votingStatus: String(m['votingStatus'] || 'scheduled'),
+            votingOpensAt: String(m['votingOpensAt'] || ''),
+            votingClosesAt: String(m['votingClosesAt'] || ''),
+            votingOpensAtMs: Number(m['votingOpensAtMs'] || 0),
+            votingClosesAtMs: Number(m['votingClosesAtMs'] || 0),
+            allowVoteChange: Boolean(m['allowVoteChange']),
+            resultsPublished: Boolean(m['resultsPublished']),
+            winnerId: String(m['winnerId'] || ''),
+            updatedAt: new Date(),
+          },
+        });
+      counts.matchups += 1;
+    }
+
+    const participantsArr = Array.isArray(snapshot['participants']) ? (snapshot['participants'] as Array<Record<string, unknown>>) : [];
+    for (const p of participantsArr) {
+      const id = String(p['id'] || '').trim();
+      if (!id) continue;
+      await tx
+        .insert(participantsTable)
+        .values({
+          id,
+          name: String(p['name'] || 'Editor'),
+          channelName: String(p['channelName'] || ''),
+          channelUrl: String(p['channelUrl'] || ''),
+          groupId: String(p['groupId'] || 'a'),
+          slotOrder: Number(p['slotOrder'] || 1),
+          avatarUrl: String(p['avatarUrl'] || ''),
+          bannerUrl: String(p['bannerUrl'] || ''),
+          youtubeUrl: String(p['youtubeUrl'] || ''),
+          thumbnailUrl: String(p['thumbnailUrl'] || ''),
+          editTitle: String(p['editTitle'] || ''),
+          description: String(p['description'] || ''),
+          isDemo: Boolean(p['isDemo']),
+          qualified: Boolean(p['qualified']),
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: participantsTable.id,
+          set: {
+            name: String(p['name'] || 'Editor'),
+            channelName: String(p['channelName'] || ''),
+            channelUrl: String(p['channelUrl'] || ''),
+            groupId: String(p['groupId'] || 'a'),
+            slotOrder: Number(p['slotOrder'] || 1),
+            avatarUrl: String(p['avatarUrl'] || ''),
+            bannerUrl: String(p['bannerUrl'] || ''),
+            youtubeUrl: String(p['youtubeUrl'] || ''),
+            thumbnailUrl: String(p['thumbnailUrl'] || ''),
+            editTitle: String(p['editTitle'] || ''),
+            description: String(p['description'] || ''),
+            isDemo: Boolean(p['isDemo']),
+            qualified: Boolean(p['qualified']),
+            updatedAt: new Date(),
+          },
+        });
+      counts.participants += 1;
+    }
+
+    // Votes: NEVER overwrite or wipe existing votes! Insert idempotently.
+    const votesArr = Array.isArray(snapshot['votes']) ? (snapshot['votes'] as Array<Record<string, unknown>>) : [];
+    for (const v of votesArr) {
+      const groupId = String(v['groupId'] || '').trim();
+      const participantId = String(v['participantId'] || '').trim();
+      const voterId = String(v['voterId'] || '').trim();
+      if (!groupId || !participantId || !voterId) continue;
+      const id = String(v['id'] || `${groupId}_${voterId}`);
+      const inserted = await tx
+        .insert(votesTable)
+        .values({
+          id,
+          groupId,
+          participantId,
+          voterId,
+          challengeProof: String(v['challengeProof'] || ''),
+          createdAt: toDateSafe(v['createdAt']),
+          updatedAt: toDateSafe(v['updatedAt'] || v['createdAt']),
+        })
+        .onConflictDoNothing()
+        .returning({ id: votesTable.id });
+      if (inserted.length > 0) {
+        counts.votesInserted += 1;
+      } else {
+        counts.votesExistingSkipped += 1;
+      }
+    }
+
+    const receiptsArr = Array.isArray(snapshot['voterReceipts']) ? (snapshot['voterReceipts'] as Array<Record<string, unknown>>) : [];
+    for (const r of receiptsArr) {
+      const groupId = String(r['groupId'] || '').trim();
+      const participantId = String(r['participantId'] || '').trim();
+      const voterId = String(r['voterId'] || '').trim();
+      if (!groupId || !participantId || !voterId) continue;
+      const id = String(r['id'] || `${groupId}_${voterId}`);
+      const inserted = await tx
+        .insert(voterReceiptsTable)
+        .values({
+          id,
+          groupId,
+          participantId,
+          voterId,
+          votedAt: toDateSafe(r['votedAt']),
+        })
+        .onConflictDoNothing()
+        .returning({ id: voterReceiptsTable.id });
+      if (inserted.length > 0) counts.receiptsInserted += 1;
+    }
+
+    // Backfill any migrated votes that did not have a voterReceipts document so returning voters cannot vote again
+    for (const v of votesArr) {
+      const groupId = String(v['groupId'] || '').trim();
+      const participantId = String(v['participantId'] || '').trim();
+      const voterId = String(v['voterId'] || '').trim();
+      if (!groupId || !participantId || !voterId) continue;
+      const id = String(v['id'] || `${groupId}_${voterId}`);
+      const inserted = await tx
+        .insert(voterReceiptsTable)
+        .values({
+          id,
+          groupId,
+          participantId,
+          voterId,
+          votedAt: toDateSafe(v['createdAt'] || v['updatedAt']),
+        })
+        .onConflictDoNothing()
+        .returning({ id: voterReceiptsTable.id });
+      if (inserted.length > 0) counts.receiptsInserted += 1;
+    }
+
+    const resultsArr = Array.isArray(snapshot['publishedResults']) ? (snapshot['publishedResults'] as Array<Record<string, unknown>>) : [];
+    for (const res of resultsArr) {
+      const id = String(res['id'] || res['groupId'] || '').trim();
+      if (!id) continue;
+      await tx
+        .insert(publishedResultsTable)
+        .values({
+          id,
+          groupId: String(res['groupId'] || id),
+          published: Boolean(res['published']),
+          totalVotes: Number(res['totalVotes'] || 0),
+          standings: Array.isArray(res['standings']) ? (res['standings'] as Array<Record<string, unknown>>) : [],
+          publishedAt: toDateSafe(res['publishedAt']),
+        })
+        .onConflictDoUpdate({
+          target: publishedResultsTable.id,
+          set: {
+            published: Boolean(res['published']),
+            totalVotes: Number(res['totalVotes'] || 0),
+            standings: Array.isArray(res['standings']) ? (res['standings'] as Array<Record<string, unknown>>) : [],
+            publishedAt: toDateSafe(res['publishedAt']),
+          },
+        });
+      counts.publishedResults += 1;
+    }
+
+    const regsArr = Array.isArray(snapshot['registrations']) ? (snapshot['registrations'] as Array<Record<string, unknown>>) : [];
+    for (const reg of regsArr) {
+      const id = String(reg['id'] || '').trim();
+      if (!id) continue;
+      await tx
+        .insert(registrationsTable)
+        .values({
+          id,
+          name: String(reg['name'] || 'Editor'),
+          channelUrl: String(reg['channelUrl'] || ''),
+          channelHandle: String(reg['channelHandle'] || ''),
+          avatarUrl: String(reg['avatarUrl'] || ''),
+          contactInfo: String(reg['contactInfo'] || ''),
+          notes: String(reg['notes'] || ''),
+          status: String(reg['status'] || 'pending'),
+          assignedGroupId: String(reg['assignedGroupId'] || ''),
+          assignedParticipantId: String(reg['assignedParticipantId'] || ''),
+          reviewedBy: String(reg['reviewedBy'] || ''),
+          createdAt: toDateSafe(reg['createdAt']),
+          updatedAt: toDateSafe(reg['updatedAt'] || reg['createdAt']),
+        })
+        .onConflictDoNothing();
+      counts.registrations += 1;
+    }
+
+    const preRegsArr = Array.isArray(snapshot['preRegistrations']) ? (snapshot['preRegistrations'] as Array<Record<string, unknown>>) : [];
+    for (const pr of preRegsArr) {
+      const id = String(pr['id'] || '').trim();
+      if (!id) continue;
+      await tx
+        .insert(preRegistrationsTable)
+        .values({
+          id,
+          name: String(pr['name'] || 'Editor'),
+          channelUrl: String(pr['channelUrl'] || ''),
+          channelHandle: String(pr['channelHandle'] || ''),
+          avatarUrl: String(pr['avatarUrl'] || ''),
+          notes: String(pr['notes'] || ''),
+          firstTimePriority: Boolean(pr['firstTimePriority']),
+          editionTag: String(pr['editionTag'] || ''),
+          status: String(pr['status'] || 'waiting'),
+          createdAt: toDateSafe(pr['createdAt']),
+          updatedAt: toDateSafe(pr['updatedAt'] || pr['createdAt']),
+        })
+        .onConflictDoNothing();
+      counts.preRegistrations += 1;
+    }
+
+    const chanArr = Array.isArray(snapshot['channelRegistry']) ? (snapshot['channelRegistry'] as Array<Record<string, unknown>>) : [];
+    for (const ch of chanArr) {
+      const id = String(ch['id'] || ch['channelKey'] || '').trim();
+      if (!id) continue;
+      await tx
+        .insert(channelRegistryTable)
+        .values({
+          id,
+          channelKey: String(ch['channelKey'] || id),
+          channelUrl: String(ch['channelUrl'] || ''),
+          channelHandle: String(ch['channelHandle'] || ''),
+          editorName: String(ch['editorName'] || ''),
+          avatarUrl: String(ch['avatarUrl'] || ''),
+          editions: Array.isArray(ch['editions']) ? (ch['editions'] as string[]) : [],
+          hasCompeted: Boolean(ch['hasCompeted']),
+          registeredCount: Number(ch['registeredCount'] || 1),
+          firstRegisteredAt: toDateSafe(ch['firstRegisteredAt']),
+          updatedAt: toDateSafe(ch['updatedAt']),
+        })
+        .onConflictDoNothing();
+      counts.channelRegistry += 1;
+    }
+
+    const annArr = Array.isArray(snapshot['liveAnnouncements']) ? (snapshot['liveAnnouncements'] as Array<Record<string, unknown>>) : [];
+    for (const a of annArr) {
+      const id = String(a['id'] || '').trim();
+      if (!id) continue;
+      await tx
+        .insert(liveAnnouncementsTable)
+        .values({
+          id,
+          badge: String(a['badge'] || 'Ao vivo'),
+          title: String(a['title'] || ''),
+          message: String(a['message'] || ''),
+          ctaLabel: String(a['ctaLabel'] || ''),
+          ctaRoute: String(a['ctaRoute'] || ''),
+          pinned: Boolean(a['pinned']),
+          status: a['status'] === 'closed' ? 'closed' : 'active',
+          likesCount: Number(a['likesCount'] || 0),
+          lastLikerId: String(a['lastLikerId'] || ''),
+          authorName: String(a['authorName'] || 'JP Edits (@JPEdits00)'),
+          createdAt: toDateSafe(a['createdAt']),
+          updatedAt: toDateSafe(a['updatedAt'] || a['createdAt']),
+        })
+        .onConflictDoNothing();
+      counts.announcements += 1;
+    }
+
+    const likeArr = Array.isArray(snapshot['liveAnnouncementLikes']) ? (snapshot['liveAnnouncementLikes'] as Array<Record<string, unknown>>) : [];
+    for (const l of likeArr) {
+      const announcementId = String(l['announcementId'] || '').trim();
+      const likerId = String(l['likerId'] || l['visitorId'] || '').trim();
+      if (!announcementId || !likerId) continue;
+      const id = String(l['id'] || `${announcementId}_${likerId}`);
+      await tx
+        .insert(liveAnnouncementLikesTable)
+        .values({
+          id,
+          announcementId,
+          likerId,
+          createdAt: toDateSafe(l['createdAt'] || l['likedAt']),
+        })
+        .onConflictDoNothing();
+      counts.announcementLikes += 1;
+    }
+
+    const chatArr = Array.isArray(snapshot['liveChatMessages']) ? (snapshot['liveChatMessages'] as Array<Record<string, unknown>>) : [];
+    for (const m of chatArr) {
+      const id = String(m['id'] || '').trim();
+      const userUuid = String(m['userUuid'] || m['senderDeviceId'] || '').trim();
+      const channelName = String(m['channelName'] || 'Editor').trim();
+      if (!id) continue;
+      if (userUuid) {
+        await tx
+          .insert(chatUsersTable)
+          .values({
+            userUuid,
+            currentName: channelName,
+            channelUrl: String(m['channelUrl'] || ''),
+            avatarUrl: String(m['avatarUrl'] || ''),
+            firstSeenAt: toDateSafe(m['createdAt']),
+            lastSeenAt: toDateSafe(m['createdAt']),
+          })
+          .onConflictDoNothing();
+      }
+      await tx
+        .insert(liveChatMessagesTable)
+        .values({
+          id,
+          userUuid,
+          channelName,
+          channelUrl: String(m['channelUrl'] || ''),
+          avatarUrl: String(m['avatarUrl'] || ''),
+          message: String(m['message'] || ''),
+          senderDeviceId: String(m['senderDeviceId'] || userUuid),
+          isAdminBadge: Boolean(m['isAdminBadge']),
+          rolesSnapshot: [],
+          createdAt: toDateSafe(m['createdAt']),
+        })
+        .onConflictDoNothing();
+      counts.chatMessages += 1;
+    }
+
+    const adminsArr = Array.isArray(snapshot['admins']) ? (snapshot['admins'] as Array<Record<string, unknown>>) : [];
+    for (const ad of adminsArr) {
+      const email = String(ad['email'] || '').trim().toLowerCase();
+      if (!email) continue;
+      await tx
+        .insert(adminsTable)
+        .values({
+          email,
+          uid: String(ad['uid'] || ''),
+          role: ad['role'] === 'super_admin' ? 'super_admin' : 'admin',
+          createdAt: toDateSafe(ad['createdAt']),
+        })
+        .onConflictDoNothing();
+      counts.admins += 1;
+    }
+  });
+
+  const pool = getPool();
+  const groupTotalsRes = await pool.query<{ group_id: string; total: number }>(
+    `SELECT group_id, COUNT(*)::int AS total FROM votes GROUP BY group_id ORDER BY group_id ASC`,
+  );
+
+  await writeAuditLog(
+    actorEmail,
+    'migrate_firestore',
+    'migration',
+    'firestore_import',
+    `Migração Firestore -> PostgreSQL concluída (${counts.votesInserted} votos importados, ${counts.participants} participantes).`,
+    { counts },
+  );
+
+  return {
+    ok: true,
+    counts,
+    groupVoteTotals: groupTotalsRes.rows.map((r) => ({ groupId: r.group_id, votes: r.total })),
+    warnings,
+  };
+}

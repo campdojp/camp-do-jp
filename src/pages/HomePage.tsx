@@ -22,7 +22,7 @@ import { VideoThumbnail } from '../components/VideoThumbnail';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { isSafeHttpUrl } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
-import { fetchVoterReceipt, getDeviceVoterIdSync } from '../services/votingService';
+import { fetchAllVoterReceipts } from '../services/votingService';
 import type {
   AuthSessionState,
   ChampionshipConfig,
@@ -93,16 +93,12 @@ export function HomePage({
     let active = true;
     async function checkReceipts() {
       if (isPreviewDemo || groups.length === 0) return;
-      const voterId = getDeviceVoterIdSync();
-      const entries = await Promise.all(
-        groups.map(async (g) => {
-          const receipt = await fetchVoterReceipt(g.id, voterId);
-          return [g.id, Boolean(receipt)] as const;
-        }),
-      );
+      const receiptsMap = await fetchAllVoterReceipts();
       if (!active) return;
       const next: Record<string, boolean> = {};
-      for (const [gid, ok] of entries) next[gid] = ok;
+      for (const g of groups) {
+        next[g.id] = Boolean(receiptsMap[g.id]);
+      }
       setVotedGroupIds(next);
     }
     void checkReceipts();
@@ -120,7 +116,14 @@ export function HomePage({
 
   const registrationMode = resolveRegistrationMode(config, nowMs);
   const preRegSlots = resolvePreRegistrationSlots(config, nowMs);
-  const votingFocusActive = Boolean(config.votingFocusMode ?? config.preRegistrationHidden);
+  const votingFocusActive = Boolean(
+    config.votingFocusEnabled || config.votingFocusMode || config.preRegistrationHidden,
+  );
+  const focusGroup = useMemo(() => {
+    if (!config.votingFocusEnabled || groups.length === 0) return null;
+    const targetId = (config.votingFocusGroupId || 'a').trim().toLowerCase();
+    return groups.find((g) => g.id.toLowerCase() === targetId) || groups[0] || null;
+  }, [config.votingFocusEnabled, config.votingFocusGroupId, groups]);
   const knockoutUnlocked = isKnockoutStageUnlocked(
     config,
     groups,
@@ -421,6 +424,145 @@ export function HomePage({
           )}
         </div>
       </section>
+
+      {/* 1.5 Independent Foco da Votação Spotlight (highlights 1 chosen group + shortcuts to other open groups) */}
+      {focusGroup && (
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
+          {(() => {
+            const focusPubState = getGroupPublicState(focusGroup, isPreviewDemo, nowMs);
+            const focusVoted = Boolean(votedGroupIds[focusGroup.id]);
+            const focusAllMembers = participants
+              .filter((p) => p.groupId === focusGroup.id)
+              .sort((a, b) => a.slotOrder - b.slotOrder);
+            const focusReal = focusAllMembers.filter((p) => !p.isDemo);
+            const focusMembers = focusReal.length > 0 ? focusReal : focusAllMembers;
+            const otherOpenGroups = openGroups.filter((g) => g.id !== focusGroup.id);
+
+            return (
+              <div className="studio-panel-accent rounded-sm p-5 sm:p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-amber-400/20 pb-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular uppercase">
+                      <span className="px-2 py-0.5 bg-amber-400 text-zinc-950 font-bold rounded-sm">
+                        Foco da Votação
+                      </span>
+                      <span className="text-amber-300 font-semibold">
+                        Chave {focusGroup.letter}
+                      </span>
+                      <span className="text-zinc-600">·</span>
+                      <span
+                        className={
+                          focusPubState.kind === 'open'
+                            ? 'text-emerald-400 font-semibold'
+                            : 'text-zinc-300'
+                        }
+                      >
+                        {focusPubState.label}
+                      </span>
+                    </div>
+                    <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                      {focusGroup.name} em Destaque
+                    </h2>
+                    <p className="text-xs text-zinc-300">
+                      Assista às edições desta chave selecionada pela organização e registre seu voto secreto.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/grupos/${focusGroup.id}`)}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+                  >
+                    <Vote className="w-4 h-4 shrink-0" />
+                    <span>
+                      {focusVoted
+                        ? `Ver meu voto no ${focusGroup.name}`
+                        : focusPubState.kind === 'open'
+                          ? `Votar no ${focusGroup.name}`
+                          : `Abrir ${focusGroup.name}`}
+                    </span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </div>
+
+                {focusMembers.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    {focusMembers.slice(0, 4).map((member) => (
+                      <article
+                        key={member.id}
+                        className="border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 rounded-sm overflow-hidden flex flex-col justify-between transition-colors"
+                      >
+                        <div>
+                          <VideoThumbnail
+                            participant={member}
+                            onWatch={() => setTheaterParticipant(member)}
+                          />
+                          <div className="p-3 space-y-1.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <ParticipantAvatar
+                                name={member.name}
+                                channelName={member.channelName?.trim() || member.name}
+                                avatarUrl={member.avatarUrl}
+                                channelUrl={member.channelUrl}
+                                youtubeUrl={member.youtubeUrl}
+                                sizeClass="w-7 h-7"
+                              />
+                              <p className="font-display text-sm font-bold text-white truncate">
+                                {member.name}
+                              </p>
+                            </div>
+                            <p className="text-xs text-zinc-300 line-clamp-1">{member.editTitle}</p>
+                          </div>
+                        </div>
+
+                        <div className="px-3 pb-3 pt-2 border-t border-zinc-800/70 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setTheaterParticipant(member)}
+                            className="min-h-[36px] inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-white"
+                          >
+                            <Play className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Assistir</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/grupos/${focusGroup.id}`)}
+                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                          >
+                            <Vote className="w-3.5 h-3.5" />
+                            <span>Votar</span>
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+
+                {otherOpenGroups.length > 0 && (
+                  <div className="pt-2 border-t border-zinc-800/80 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-zinc-400 font-medium mr-1">
+                      Outros grupos abertos agora:
+                    </span>
+                    {otherOpenGroups.map((og) => (
+                      <button
+                        key={og.id}
+                        type="button"
+                        onClick={() => navigate(`/grupos/${og.id}`)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] border border-zinc-700 bg-[#08080a] hover:border-amber-400/60 hover:text-amber-300 text-zinc-200 rounded-sm transition-colors whitespace-nowrap"
+                      >
+                        <span className="font-mono-tabular font-semibold">{og.name}</span>
+                        {votedGroupIds[og.id] && (
+                          <CheckCircle2 className="w-3 h-3 text-amber-400" />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </section>
+      )}
 
       {/* 2. Live Announcements & Chat (shown near top only when NOT in Voting Focus mode) */}
       {!votingFocusActive && (

@@ -11,14 +11,16 @@ export type AdminTab =
   | 'overview'
   | 'participants'
   | 'videos'
-  | 'registrations'
-  | 'partners'
-  | 'announcements'
-  | 'draw'
-  | 'groups'
-  | 'knockout'
   | 'voting'
-  | 'settings';
+  | 'bracket'
+  | 'chat'
+  | 'roles'
+  | 'moderation'
+  | 'announcements'
+  | 'settings'
+  | 'audit';
+
+export type AdminNavigateFn = (tab: AdminTab, subTab?: string) => void;
 
 export type AdminActionRunner = (
   key: string,

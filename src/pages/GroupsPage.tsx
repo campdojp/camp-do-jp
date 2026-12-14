@@ -9,7 +9,7 @@ import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { useRouter } from '../context/RouterContext';
 import {
-  fetchVoterReceipt,
+  fetchAllVoterReceipts,
   getOrInitVoterSession,
   type VoterSession,
 } from '../services/votingService';
@@ -62,19 +62,15 @@ export function GroupsPage({
       if (isPreviewDemo || groups.length === 0) return;
       setLoadingReceipts(true);
       try {
-        const session = await getOrInitVoterSession();
+        const [session, allReceipts] = await Promise.all([
+          getOrInitVoterSession(),
+          fetchAllVoterReceipts(),
+        ]);
         if (!active) return;
         setVoterSession(session);
-        const results = await Promise.all(
-          groups.map(async (g) => ({
-            groupId: g.id,
-            receipt: await fetchVoterReceipt(g.id, session.voterId),
-          })),
-        );
-        if (!active) return;
         const map: Record<string, VoterReceipt | null> = {};
-        for (const item of results) {
-          map[item.groupId] = item.receipt;
+        for (const g of groups) {
+          map[g.id] = allReceipts[g.id] || null;
         }
         setReceiptsByGroup(map);
       } catch (err) {
@@ -84,6 +80,9 @@ export function GroupsPage({
       }
     }
     void loadSessionAndReceipts();
+    return () => {
+      active = false;
+    };
   }, [groups, isPreviewDemo]);
 
   const nowMs = useNowTick(1000);

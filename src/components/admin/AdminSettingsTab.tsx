@@ -1,5 +1,5 @@
-import { BookOpen, Clock, FileText, Plus, Shield, Sliders, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { BookOpen, Clock, FileText, Plus, Shield, Sliders, Trash2, Youtube } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import {
   addAdminUser,
   ensureChampionshipInitialized,
@@ -14,6 +14,7 @@ import type {
   RegistrationMode,
 } from '../../types/championship';
 import { resolveRegistrationMode } from '../../utils/votingRules';
+import { AdminPartnersTab } from './AdminAnnouncementsPartnersTabs';
 import {
   type AdminActionRunner,
   parseDatetimeLocalInput,
@@ -22,28 +23,48 @@ import {
 
 interface AdminSettingsTabProps {
   authSession: AuthSessionState;
+  actorRole?: 'super_admin' | 'admin' | null;
   configDraft: ChampionshipConfig;
   setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
   admins: AdminUser[];
   isPreviewDemo: boolean;
   busyAction: string | null;
   runAction: AdminActionRunner;
+  onSyncAllAvatars: (scope?: 'all' | 'partners') => Promise<void>;
+  requestedSubSection?: string | null;
 }
 
 export function AdminSettingsTab({
   authSession,
+  actorRole,
   configDraft,
   setConfigDraft,
   admins,
   isPreviewDemo,
   busyAction,
   runAction,
+  onSyncAllAvatars,
+  requestedSubSection,
 }: AdminSettingsTabProps) {
-  const [newAdminUid, setNewAdminUid] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminRole, setNewAdminRole] = useState<'admin' | 'super_admin'>('admin');
   const [settingsSubSection, setSettingsSubSection] = useState<
-    'identity' | 'timeline' | 'regulation' | 'admins'
+    'identity' | 'timeline' | 'regulation' | 'partners' | 'admins'
   >('identity');
+
+  useEffect(() => {
+    if (
+      requestedSubSection === 'identity' ||
+      requestedSubSection === 'timeline' ||
+      requestedSubSection === 'regulation' ||
+      requestedSubSection === 'partners' ||
+      requestedSubSection === 'admins'
+    ) {
+      setSettingsSubSection(requestedSubSection);
+    }
+  }, [requestedSubSection]);
+
+  const canManageAdmins = authSession.isBootstrappedAdmin || actorRole === 'super_admin';
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,7 +113,12 @@ export function AdminSettingsTab({
             { id: 'identity', label: 'Identidade & Visibilidade', icon: FileText },
             { id: 'timeline', label: 'Fases na Home', icon: Clock },
             { id: 'regulation', label: 'Regulamento (01–08)', icon: BookOpen },
-            ...(authSession.isBootstrappedAdmin
+            {
+              id: 'partners',
+              label: `Organizador & Parceiros (${(configDraft.partnerYoutubers || []).length})`,
+              icon: Youtube,
+            },
+            ...(canManageAdmins
               ? [{ id: 'admins', label: `Admins (${admins.length})`, icon: Shield }]
               : []),
           ].map((sec) => {
@@ -104,7 +130,7 @@ export function AdminSettingsTab({
                 type="button"
                 onClick={() =>
                   setSettingsSubSection(
-                    sec.id as 'identity' | 'timeline' | 'regulation' | 'admins',
+                    sec.id as 'identity' | 'timeline' | 'regulation' | 'partners' | 'admins',
                   )
                 }
                 className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
@@ -121,7 +147,16 @@ export function AdminSettingsTab({
         </div>
       </div>
 
-      {settingsSubSection !== 'admins' ? (
+      {settingsSubSection === 'partners' ? (
+        <AdminPartnersTab
+          configDraft={configDraft}
+          setConfigDraft={setConfigDraft}
+          isPreviewDemo={isPreviewDemo}
+          busyAction={busyAction}
+          runAction={runAction}
+          onSyncAllAvatars={onSyncAllAvatars}
+        />
+      ) : settingsSubSection !== 'admins' ? (
         <form onSubmit={handleSaveSettings} noValidate className="studio-panel rounded-sm p-6 space-y-6">
           {settingsSubSection === 'identity' && (
             <>
@@ -520,25 +555,18 @@ export function AdminSettingsTab({
           </div>
         </form>
       ) : (
-        authSession.isBootstrappedAdmin && (
+        canManageAdmins && (
           <div className="studio-panel rounded-sm p-6 space-y-5">
             <div>
               <h3 className="font-display text-lg font-semibold text-white">
                 Administradores Autorizados
               </h3>
               <p className="text-xs text-zinc-500 mt-1">
-                Adicione outros UIDs do Firebase Auth para delegar acesso administrativo.
+                Adicione e-mails Google verificados para conceder acesso administrativo via login.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <input
-                type="text"
-                value={newAdminUid}
-                onChange={(e) => setNewAdminUid(e.target.value)}
-                placeholder="UID do usuário Firebase"
-                className="px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white font-mono-tabular"
-              />
               <input
                 type="email"
                 value={newAdminEmail}
@@ -546,15 +574,25 @@ export function AdminSettingsTab({
                 placeholder="E-mail Google verificado"
                 className="px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
               />
+              <select
+                value={newAdminRole}
+                onChange={(e) =>
+                  setNewAdminRole(e.target.value === 'super_admin' ? 'super_admin' : 'admin')
+                }
+                aria-label="Nível de permissão do administrador"
+                className="px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+              >
+                <option value="admin">Administrador (Operação)</option>
+                <option value="super_admin">Super Administrador (Total)</option>
+              </select>
               <button
                 type="button"
-                disabled={!newAdminUid.trim() || !newAdminEmail.trim() || Boolean(busyAction)}
+                disabled={!newAdminEmail.trim() || Boolean(busyAction)}
                 onClick={() =>
                   void runAction(
                     'add-admin',
                     async () => {
-                      await addAdminUser(newAdminUid, newAdminEmail, 'admin');
-                      setNewAdminUid('');
+                      await addAdminUser(newAdminEmail, newAdminEmail, newAdminRole);
                       setNewAdminEmail('');
                     },
                     'Administrador adicionado com sucesso.',
@@ -569,17 +607,22 @@ export function AdminSettingsTab({
             {admins.length > 0 && (
               <div className="divide-y divide-zinc-800 border-t border-zinc-800 text-xs">
                 {admins.map((adm) => (
-                  <div key={adm.uid} className="py-3 flex items-center justify-between gap-4">
+                  <div
+                    key={adm.email || adm.uid}
+                    className="py-3 flex items-center justify-between gap-4"
+                  >
                     <div>
-                      <p className="text-zinc-200">{adm.email}</p>
-                      <p className="font-mono-tabular text-[11px] text-zinc-500">{adm.uid}</p>
+                      <p className="text-zinc-200 font-medium">{adm.email}</p>
+                      <p className="font-mono-tabular text-[11px] text-amber-400">
+                        {adm.role === 'super_admin' ? 'super_admin' : 'admin'}
+                      </p>
                     </div>
                     <button
                       type="button"
                       onClick={() =>
                         void runAction(
-                          `rm-adm-${adm.uid}`,
-                          () => removeAdminUser(adm.uid),
+                          `rm-adm-${adm.email || adm.uid}`,
+                          () => removeAdminUser(adm.email || adm.uid),
                           'Administrador removido.',
                         )
                       }

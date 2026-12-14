@@ -23,12 +23,15 @@ import {
 } from '../../services/championshipService';
 import {
   clearAllLiveChatMessages,
+  closeLiveAnnouncement,
   createLiveAnnouncement,
   deleteLiveAnnouncement,
   deleteLiveChatMessage,
+  reopenLiveAnnouncement,
   subscribeLiveAnnouncements,
   subscribeLiveChatMessages,
   togglePinLiveAnnouncement,
+  updateLiveAnnouncement,
 } from '../../services/communityService';
 import { lookupYouTubeMetadata } from '../../services/youtubeLookupService';
 import type {
@@ -39,8 +42,13 @@ import type {
 } from '../../types/championship';
 import { AnnouncementBanner } from '../AnnouncementBanner';
 import { ParticipantAvatar } from '../ParticipantAvatar';
-import { AdminChatModerationPanel } from './AdminChatModerationPanel';
-import { type AdminActionRunner, type AdminTab, looksLikeYouTubeInput } from './adminUtils';
+import {
+  type AdminActionRunner,
+  type AdminNavigateFn,
+  looksLikeYouTubeInput,
+  parseDatetimeLocalInput,
+  toDatetimeLocalValue,
+} from './adminUtils';
 
 interface AdminPartnersTabProps {
   configDraft: ChampionshipConfig;
@@ -679,7 +687,7 @@ interface AdminAnnouncementsTabProps {
   isPreviewDemo: boolean;
   busyAction: string | null;
   runAction: AdminActionRunner;
-  onNavigateTab: (tab: AdminTab) => void;
+  onNavigateTab: AdminNavigateFn;
 }
 
 export function AdminAnnouncementsTab({
@@ -692,14 +700,17 @@ export function AdminAnnouncementsTab({
 }: AdminAnnouncementsTabProps) {
   const [confirmDeleteAnnouncement, setConfirmDeleteAnnouncement] = useState(false);
 
-  // Live Feed Announcements (with Likes)
+  // Live Feed Announcements (with Likes, Edit, Expiration, Active/Closed History)
   const [liveFeed, setLiveFeed] = useState<LiveAnnouncement[]>([]);
+  const [liveEditingId, setLiveEditingId] = useState<string | null>(null);
   const [liveBadge, setLiveBadge] = useState('Ao Vivo');
   const [liveTitle, setLiveTitle] = useState('');
   const [liveMessage, setLiveMessage] = useState('');
   const [liveCtaLabel, setLiveCtaLabel] = useState('Votar Agora');
   const [liveCtaRoute, setLiveCtaRoute] = useState('/grupos');
+  const [liveExpiresAt, setLiveExpiresAt] = useState('');
   const [livePinned, setLivePinned] = useState(false);
+  const [feedFilter, setFeedFilter] = useState<'active' | 'closed'>('active');
 
   // Live Chat Stream (Moderation)
   const [chatMessages, setChatMessages] = useState<LiveChatMessage[]>([]);
@@ -1090,28 +1101,65 @@ export function AdminAnnouncementsTab({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!liveTitle.trim()) return;
+            if (!liveTitle.trim() || !liveMessage.trim()) return;
             void runAction(
-              'create-live-ann',
+              liveEditingId ? `edit-live-ann-${liveEditingId}` : 'create-live-ann',
               async () => {
                 if (isPreviewDemo) await ensureChampionshipInitialized(false);
-                await createLiveAnnouncement({
-                  badge: liveBadge,
-                  title: liveTitle,
-                  message: liveMessage,
-                  ctaLabel: liveCtaLabel,
-                  ctaRoute: liveCtaRoute,
-                  pinned: livePinned,
-                });
+                if (liveEditingId) {
+                  await updateLiveAnnouncement({
+                    announcementId: liveEditingId,
+                    badge: liveBadge,
+                    title: liveTitle,
+                    message: liveMessage,
+                    ctaLabel: liveCtaLabel,
+                    ctaRoute: liveCtaRoute,
+                    pinned: livePinned,
+                    expiresAt: liveExpiresAt || undefined,
+                  });
+                } else {
+                  await createLiveAnnouncement({
+                    badge: liveBadge,
+                    title: liveTitle,
+                    message: liveMessage,
+                    ctaLabel: liveCtaLabel,
+                    ctaRoute: liveCtaRoute,
+                    pinned: livePinned,
+                    expiresAt: liveExpiresAt || undefined,
+                  });
+                }
+                setLiveEditingId(null);
                 setLiveTitle('');
                 setLiveMessage('');
+                setLiveExpiresAt('');
                 setLivePinned(false);
               },
-              'Anúncio ao vivo publicado com curtidas ativadas!',
+              liveEditingId
+                ? 'Anúncio ao vivo atualizado com sucesso!'
+                : 'Anúncio ao vivo publicado com curtidas ativadas!',
             );
           }}
           className="border border-zinc-800/80 bg-[#08080a] p-4 rounded-sm space-y-4 text-xs"
         >
+          {liveEditingId && (
+            <div className="flex items-center justify-between gap-2 text-amber-300 border-b border-zinc-800 pb-2">
+              <span className="font-semibold">Editando anúncio existente</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setLiveEditingId(null);
+                  setLiveTitle('');
+                  setLiveMessage('');
+                  setLiveExpiresAt('');
+                  setLivePinned(false);
+                }}
+                className="text-zinc-400 hover:text-white"
+              >
+                Cancelar edição
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-zinc-400 mb-1">Etiqueta</label>
@@ -1128,6 +1176,7 @@ export function AdminAnnouncementsTab({
               <label className="block text-zinc-400 mb-1">Título do aviso ao vivo *</label>
               <input
                 type="text"
+                required
                 maxLength={120}
                 value={liveTitle}
                 onChange={(e) => setLiveTitle(e.target.value)}
@@ -1138,10 +1187,11 @@ export function AdminAnnouncementsTab({
           </div>
 
           <div>
-            <label className="block text-zinc-400 mb-1">Mensagem (opcional)</label>
+            <label className="block text-zinc-400 mb-1">Mensagem / Detalhes *</label>
             <textarea
               rows={2}
-              maxLength={600}
+              required
+              maxLength={500}
               value={liveMessage}
               onChange={(e) => setLiveMessage(e.target.value)}
               placeholder="Detalhes do aviso para aparecer no feed ao vivo..."
@@ -1149,7 +1199,7 @@ export function AdminAnnouncementsTab({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
             <div>
               <label className="block text-zinc-400 mb-1">Texto do botão (opcional)</label>
               <input
@@ -1174,6 +1224,15 @@ export function AdminAnnouncementsTab({
                 <option value="">Sem link</option>
               </select>
             </div>
+            <div>
+              <label className="block text-zinc-400 mb-1">Expira em (opcional)</label>
+              <input
+                type="datetime-local"
+                value={toDatetimeLocalValue(liveExpiresAt)}
+                onChange={(e) => setLiveExpiresAt(parseDatetimeLocalInput(e.target.value).iso)}
+                className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+              />
+            </div>
             <div className="flex items-center justify-between gap-3">
               <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
                 <input
@@ -1182,85 +1241,176 @@ export function AdminAnnouncementsTab({
                   onChange={(e) => setLivePinned(e.target.checked)}
                   className="accent-amber-400 w-4 h-4"
                 />
-                <span>Fixar no topo</span>
+                <span>Fixar</span>
               </label>
               <button
                 type="submit"
-                disabled={Boolean(busyAction) || !liveTitle.trim()}
+                disabled={Boolean(busyAction) || !liveTitle.trim() || !liveMessage.trim()}
                 className="min-h-[40px] px-4 py-2 font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap"
               >
-                Publicar no Feed
+                {liveEditingId ? 'Salvar Edição' : 'Publicar no Feed'}
               </button>
             </div>
           </div>
         </form>
 
-        {liveFeed.length > 0 && (
+        {/* Active vs Closed Switcher */}
+        <div className="flex items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setFeedFilter('active')}
+            className={`px-3 py-1.5 rounded-sm font-semibold ${
+              feedFilter === 'active'
+                ? 'bg-zinc-100 text-zinc-950'
+                : 'border border-zinc-800 text-zinc-400 hover:text-white'
+            }`}
+          >
+            Ativos ({liveFeed.filter((i) => i.status !== 'closed').length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFeedFilter('closed')}
+            className={`px-3 py-1.5 rounded-sm font-semibold ${
+              feedFilter === 'closed'
+                ? 'bg-zinc-100 text-zinc-950'
+                : 'border border-zinc-800 text-zinc-400 hover:text-white'
+            }`}
+          >
+            Encerrados ({liveFeed.filter((i) => i.status === 'closed').length})
+          </button>
+        </div>
+
+        {liveFeed.filter((i) => (feedFilter === 'closed' ? i.status === 'closed' : i.status !== 'closed'))
+          .length > 0 && (
           <div className="space-y-2.5">
-            {liveFeed.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 border border-zinc-800/80 bg-[#111115] rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <span className="font-mono-tabular text-amber-400 uppercase">
-                      {item.badge}
-                    </span>
-                    <span className="text-zinc-600">·</span>
-                    <span className="inline-flex items-center gap-1 font-mono-tabular text-zinc-300">
-                      <Heart className="w-3 h-3 text-amber-400 fill-amber-400" />
-                      {item.likesCount || 0} curtidas
-                    </span>
-                    {item.pinned && (
+            {liveFeed
+              .filter((i) => (feedFilter === 'closed' ? i.status === 'closed' : i.status !== 'closed'))
+              .map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 border border-zinc-800/80 bg-[#111115] rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-mono-tabular text-amber-400 uppercase">
+                        {item.badge}
+                      </span>
+                      <span className="text-zinc-600">·</span>
+                      <span className="inline-flex items-center gap-1 font-mono-tabular text-zinc-300">
+                        <Heart className="w-3 h-3 text-amber-400 fill-amber-400" />
+                        {item.likesCount || 0} curtidas
+                      </span>
+                      {item.pinned && (
+                        <>
+                          <span className="text-zinc-600">·</span>
+                          <span className="text-amber-300 font-semibold">Fixado</span>
+                        </>
+                      )}
+                      {item.expiresAt && (
+                        <>
+                          <span className="text-zinc-600">·</span>
+                          <span className="text-zinc-400 font-mono-tabular">
+                            Expira: {new Date(item.expiresAt).toLocaleString('pt-BR')}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <p className="font-semibold text-white truncate">{item.title}</p>
+                    {item.message && <p className="text-zinc-400 line-clamp-2">{item.message}</p>}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveEditingId(item.id);
+                        setLiveBadge(item.badge);
+                        setLiveTitle(item.title);
+                        setLiveMessage(item.message);
+                        setLiveCtaLabel(item.ctaLabel || '');
+                        setLiveCtaRoute(item.ctaRoute || '/grupos');
+                        setLiveExpiresAt(item.expiresAt || '');
+                        setLivePinned(Boolean(item.pinned));
+                      }}
+                      className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 border border-zinc-700 text-zinc-200 hover:border-zinc-500 rounded-sm"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                      <span>Editar</span>
+                    </button>
+
+                    {item.status === 'closed' ? (
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() =>
+                          void runAction(
+                            `reopen-ann-${item.id}`,
+                            () => reopenLiveAnnouncement(item.id),
+                            'Anúncio reaberto ao vivo!',
+                          )
+                        }
+                        className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 border border-emerald-700/60 text-emerald-300 hover:border-emerald-500 rounded-sm"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Reabrir</span>
+                      </button>
+                    ) : (
                       <>
-                        <span className="text-zinc-600">·</span>
-                        <span className="text-amber-300 font-semibold">Fixado</span>
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() =>
+                            void runAction(
+                              `pin-ann-${item.id}`,
+                              () => togglePinLiveAnnouncement(item, !item.pinned),
+                              item.pinned ? 'Aviso desafixado.' : 'Aviso fixado no topo do feed!',
+                            )
+                          }
+                          className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 border rounded-sm ${
+                            item.pinned
+                              ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                              : 'border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                          <span>{item.pinned ? 'Fixado' : 'Fixar'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() =>
+                            void runAction(
+                              `close-ann-${item.id}`,
+                              () => closeLiveAnnouncement(item.id),
+                              'Anúncio movido para encerrados.',
+                            )
+                          }
+                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 border border-zinc-700 text-zinc-300 hover:border-amber-400/60 rounded-sm"
+                        >
+                          <EyeOff className="w-3.5 h-3.5" />
+                          <span>Encerrar</span>
+                        </button>
                       </>
                     )}
-                  </div>
-                  <p className="font-semibold text-white truncate">{item.title}</p>
-                  {item.message && <p className="text-zinc-400 line-clamp-2">{item.message}</p>}
-                </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() =>
-                      void runAction(
-                        `pin-ann-${item.id}`,
-                        () => togglePinLiveAnnouncement(item, !item.pinned),
-                        item.pinned ? 'Aviso desafixado.' : 'Aviso fixado no topo do feed!',
-                      )
-                    }
-                    className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 border rounded-sm ${
-                      item.pinned
-                        ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
-                        : 'border-zinc-700 text-zinc-300 hover:border-zinc-500'
-                    }`}
-                  >
-                    <Pin className="w-3.5 h-3.5" />
-                    <span>{item.pinned ? 'Fixado' : 'Fixar'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() =>
-                      void runAction(
-                        `del-ann-${item.id}`,
-                        () => deleteLiveAnnouncement(item.id),
-                        'Aviso removido do feed.',
-                      )
-                    }
-                    aria-label={`Excluir ${item.title}`}
-                    className="min-h-[36px] p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          `del-ann-${item.id}`,
+                          () => deleteLiveAnnouncement(item.id),
+                          'Aviso removido do feed.',
+                        )
+                      }
+                      aria-label={`Excluir ${item.title}`}
+                      className="min-h-[36px] p-2 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-sm"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
           </div>
         )}
       </div>
@@ -1492,9 +1642,6 @@ export function AdminAnnouncementsTab({
         </div>
       </div>
 
-      {/* Moderação Avançada (Silenciamento, Banimento & Cargos Personalizados) */}
-      <AdminChatModerationPanel busyAction={busyAction} runAction={runAction} />
-
       {/* Shortcut to Dedicated Parceiros Tab */}
       <div className="studio-panel p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
@@ -1512,13 +1659,22 @@ export function AdminAnnouncementsTab({
             lista em um só lugar.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigateTab('partners')}
-          className="min-h-[40px] px-4 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap shrink-0"
-        >
-          Abrir Aba Parceiros →
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('chat')}
+            className="min-h-[40px] px-4 py-2.5 text-xs font-semibold border border-zinc-700 hover:border-zinc-500 text-zinc-100 rounded-sm whitespace-nowrap"
+          >
+            Abrir Aba Chat →
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('settings', 'partners')}
+            className="min-h-[40px] px-4 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap"
+          >
+            Parceiros em Config. Gerais →
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -39,6 +39,7 @@ interface AdminKnockoutTabProps {
   matchupsPersisted: boolean;
   participants: Participant[];
   votes: VoteRecord[];
+  votesByContest: Record<string, Record<string, number>>;
   isPreviewDemo: boolean;
   busyAction: string | null;
   nowMs: number;
@@ -53,7 +54,7 @@ export function AdminKnockoutTab({
   matchups,
   matchupsPersisted,
   participants,
-  votes,
+  votesByContest,
   isPreviewDemo,
   busyAction,
   nowMs,
@@ -151,7 +152,7 @@ export function AdminKnockoutTab({
                 'populate-r16',
                 async () => {
                   await ensureMatchupsReady();
-                  await populateRoundOf16FromGroups(groups, participants, votes, matchups);
+                  await populateRoundOf16FromGroups(groups, participants, votesByContest, matchups);
                 },
                 '16 classificados dos grupos (1º e 2º de A–H) preenchidos nas Oitavas de Final.',
               )
@@ -211,7 +212,7 @@ export function AdminKnockoutTab({
         {matchups
           .filter((m) => m.stage === stageFilter)
           .map((m) => {
-            const { totalVotes, standings } = computeMatchupStandings(m, participants, votes);
+            const { totalVotes, standings } = computeMatchupStandings(m, participants, votesByContest);
             const partA = participants.find((p) => p.id === m.participantAId);
             const partB = participants.find((p) => p.id === m.participantBId);
 
@@ -270,7 +271,7 @@ export function AdminKnockoutTab({
                           `m-pub-${m.id}`,
                           async () => {
                             await ensureMatchupsReady();
-                            await publishMatchupResults(m, participants, votes, !m.resultsPublished);
+                            await publishMatchupResults(m, participants, votesByContest, !m.resultsPublished);
                           },
                           m.resultsPublished
                             ? `Resultado de ${m.label} ocultado.`

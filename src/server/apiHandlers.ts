@@ -1,7 +1,25 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { adminAuth, getFirebaseAdminStatus, hasAdminDbCredentials } from '../lib/firebase-admin.js';
-import { getModerationStatusForCaller } from './moderationStore.js';
+import { getLastDatabaseError, isDatabaseConfigured } from '../db/index.js';
+import { adminAuth } from '../lib/firebase-admin.js';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  HttpError,
+  checkChannelRegistryInDb,
+  executeAdminAction,
+  getCommunityFeed,
+  getPublicChampionshipState,
+  getUserHistoryForAdmin,
+  getAdminFullState,
+  getVoterReceiptsMap,
+  hasVoterHistoryInDb,
+  isEmailAuthorizedAdmin,
+  sendChatMessageInDb,
+  submitPreRegistrationInDb,
+  submitRegistrationInDb,
+  submitVoteInDb,
+  toggleAnnouncementLikeInDb,
+} from './dbService.js';
 
 export interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -32,7 +50,6 @@ interface StatelessChallengePayload {
   expiresAt: number;
 }
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'eujotapelima@gmail.com';
 const EPHEMERAL_DEV_SECRET = crypto.randomBytes(32).toString('hex');
 
 const ipRateMap = new Map<string, RateBucket>();
@@ -58,13 +75,6 @@ function pruneStores() {
 
 setInterval(pruneStores, 60_000).unref?.();
 
-function getExtraAdminEmails(): string[] {
-  return (process.env['ADMIN_EMAILS'] || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-}
-
 function resolveHmacSecret(): string {
   const envSecret = process.env['VOTING_HMAC_SECRET']?.trim();
   if (envSecret && envSecret.length >= 16) {
@@ -86,7 +96,10 @@ function sendJson(res: ApiResponse, statusCode: number, payload: unknown) {
   res.end(JSON.stringify(payload));
 }
 
-async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
+async function readJsonBody(
+  req: ApiRequest,
+  maxBytes = 256_000,
+): Promise<Record<string, unknown>> {
   if (req.body && typeof req.body === 'object') {
     return req.body as Record<string, unknown>;
   }
@@ -98,16 +111,23 @@ async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
     }
   }
   if (req.readableEnded) return {};
-  return await new Promise<Record<string, unknown>>((resolve) => {
+  return await new Promise<Record<string, unknown>>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let totalBytes = 0;
+    let exceeded = false;
     req.on('data', (chunk: Buffer) => {
       totalBytes += chunk.length;
-      if (totalBytes <= 102_400) {
+      if (totalBytes <= maxBytes) {
         chunks.push(chunk);
+      } else {
+        exceeded = true;
       }
     });
     req.on('end', () => {
+      if (exceeded) {
+        reject(new HttpError(413, 'Tamanho máximo da requisição excedido.'));
+        return;
+      }
       try {
         const raw = Buffer.concat(chunks).toString('utf8').trim();
         resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {});
@@ -271,39 +291,185 @@ export function verifySameOriginRequest(req: ApiRequest, res: ApiResponse): bool
   return true;
 }
 
-export function handleHealth(_req: ApiRequest, res: ApiResponse) {
-  const adminStatus = getFirebaseAdminStatus();
-  sendJson(res, 200, {
-    status: 'ok',
-    service: 'camp-jp',
-    adminDbConfigured: adminStatus.hasServiceAccount,
-    projectId: adminStatus.projectId,
-    databaseId: adminStatus.databaseId,
-  });
+function getQueryParams(req: ApiRequest): URLSearchParams {
+  try {
+    const rawUrl = req.url || '/';
+    const idx = rawUrl.indexOf('?');
+    return new URLSearchParams(idx >= 0 ? rawUrl.slice(idx + 1) : '');
+  } catch {
+    return new URLSearchParams();
+  }
 }
 
-export function handleVoterSession(req: ApiRequest, res: ApiResponse) {
+function setResponseCookies(res: ApiResponse, cookiesList: string[]) {
+  res.setHeader('Set-Cookie', cookiesList);
+}
+
+const LEGACY_VOTER_ID_REGEX = /^v_[a-f0-9]{16,40}$/i;
+
+function extractLegacyVoterId(req: ApiRequest, cookies?: Record<string, string>): string | null {
+  const parsedCookies = cookies || parseCookies(req.headers.cookie);
+  const fromHeader =
+    typeof req.headers['x-legacy-voter-id'] === 'string'
+      ? req.headers['x-legacy-voter-id'].trim()
+      : '';
+  if (fromHeader && LEGACY_VOTER_ID_REGEX.test(fromHeader)) {
+    return fromHeader;
+  }
+  const fromCookie = (parsedCookies['campjp_device_id'] || '').trim();
+  if (fromCookie && LEGACY_VOTER_ID_REGEX.test(fromCookie)) {
+    return fromCookie;
+  }
+  return null;
+}
+
+async function resolveOrCreateVisitorIdentity(req: ApiRequest, res: ApiResponse): Promise<{
+  voterId: string;
+  sessionToken: string;
+  userUuid: string;
+  uuidToken: string;
+  legacyVoterId: string | null;
+}> {
   const secret = resolveHmacSecret();
   const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies['campjp_voter'];
-  const headerToken =
-    typeof req.headers['x-voter-token'] === 'string' ? req.headers['x-voter-token'] : undefined;
+  const legacyVoterId = extractLegacyVoterId(req, cookies);
 
+  const voterCookie = cookies['campjp_voter'];
+  const voterHeader =
+    typeof req.headers['x-voter-token'] === 'string' ? req.headers['x-voter-token'] : undefined;
   let voterId =
-    (cookieToken ? verifySignedToken(cookieToken, secret) : null) ||
-    (headerToken ? verifySignedToken(headerToken, secret) : null);
+    (voterCookie ? verifySignedToken(voterCookie, secret) : null) ||
+    (voterHeader ? verifySignedToken(voterHeader, secret) : null);
+
+  // Preserve returning voters from the previous Firebase version so they keep receipts and cannot vote twice
+  if (legacyVoterId && legacyVoterId !== voterId) {
+    try {
+      if (await hasVoterHistoryInDb(legacyVoterId)) {
+        voterId = legacyVoterId;
+      }
+    } catch {
+      // Ignore transient lookup issues; submitVoteInDb still enforces legacyVoterId deduplication
+    }
+  }
 
   if (!voterId) {
     voterId = `v_${crypto.randomBytes(16).toString('hex')}`;
   }
+  const sessionToken = `${voterId}.${signValue(voterId, secret)}`;
 
-  const signed = `${voterId}.${signValue(voterId, secret)}`;
-  setVoterCookie(res, signed);
+  const uuidCookie = cookies['campjp_uuid'];
+  const uuidHeader =
+    typeof req.headers['x-visitor-token'] === 'string' ? req.headers['x-visitor-token'] : undefined;
+  let userUuid =
+    (uuidCookie ? verifySignedToken(uuidCookie, secret) : null) ||
+    (uuidHeader ? verifySignedToken(uuidHeader, secret) : null);
 
+  if (!userUuid) {
+    userUuid = `u_${crypto.randomUUID().replace(/-/g, '')}`;
+  }
+  const uuidToken = `${userUuid}.${signValue(userUuid, secret)}`;
+
+  setResponseCookies(res, [
+    `campjp_voter=${encodeURIComponent(sessionToken)}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=None; Partitioned`,
+    `campjp_uuid=${encodeURIComponent(uuidToken)}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=None; Partitioned`,
+  ]);
+
+  return { voterId, sessionToken, userUuid, uuidToken, legacyVoterId };
+}
+
+function handleCaughtError(res: ApiResponse, err: unknown, fallbackMsg: string) {
+  if (err instanceof HttpError) {
+    sendJson(res, err.statusCode, { error: err.message, ...(err.details || {}) });
+    return;
+  }
+  console.error(fallbackMsg, err);
+  sendJson(res, 500, { error: err instanceof Error ? err.message : fallbackMsg });
+}
+
+export function handleHealth(_req: ApiRequest, res: ApiResponse) {
   sendJson(res, 200, {
-    voterId,
-    sessionToken: signed,
+    status: 'ok',
+    service: 'camp-jp',
+    dbConfigured: isDatabaseConfigured(),
+    dbError: getLastDatabaseError(),
+    serverTimeMs: Date.now(),
   });
+}
+
+export async function handleVoterSession(req: ApiRequest, res: ApiResponse) {
+  try {
+    const identity = await resolveOrCreateVisitorIdentity(req, res);
+    if (req.method === 'POST') {
+      if (!verifySameOriginRequest(req, res)) return;
+      const ip = getClientIp(req);
+      if (!checkRateLimit(ipRateMap, `votesubmit:${ip}`, 30, 60_000)) {
+        sendJson(res, 429, { error: 'Muitas tentativas de voto em sequência. Aguarde um instante.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const contestId = typeof body['contestId'] === 'string' ? body['contestId'] : typeof body['groupId'] === 'string' ? body['groupId'] : '';
+      const participantId = typeof body['participantId'] === 'string' ? body['participantId'] : '';
+      const challengeProof = typeof body['challengeProof'] === 'string' ? body['challengeProof'] : '';
+      const headerOrBodyToken =
+        typeof body['sessionToken'] === 'string'
+          ? verifySignedToken(body['sessionToken'], resolveHmacSecret())
+          : null;
+      const effectiveVoterId =
+        identity.legacyVoterId && identity.voterId === identity.legacyVoterId
+          ? identity.legacyVoterId
+          : headerOrBodyToken || identity.voterId;
+
+      if (!isValidId(contestId) || !isValidId(participantId)) {
+        sendJson(res, 400, { error: 'Dados do confronto ou participante inválidos.' });
+        return;
+      }
+
+      const receipt = await submitVoteInDb({
+        contestId,
+        participantId,
+        voterId: effectiveVoterId,
+        legacyVoterId: identity.legacyVoterId,
+        challengeProof,
+      });
+      sendJson(res, 200, {
+        ok: true,
+        voterId: receipt.voterId || effectiveVoterId,
+        userUuid: identity.userUuid,
+        receipt,
+      });
+      return;
+    }
+
+    const query = getQueryParams(req);
+    const contestId = query.get('contestId') || undefined;
+    const includeReceipts = query.get('receipts') === '1' || Boolean(contestId);
+
+    if (includeReceipts) {
+      const receiptsData = await getVoterReceiptsMap(
+        identity.voterId,
+        contestId,
+        identity.legacyVoterId,
+      );
+      sendJson(res, 200, {
+        voterId: identity.voterId,
+        sessionToken: identity.sessionToken,
+        userUuid: identity.userUuid,
+        uuidToken: identity.uuidToken,
+        receipt: receiptsData.receipt,
+        receiptsByContest: receiptsData.receiptsByContest,
+      });
+      return;
+    }
+
+    sendJson(res, 200, {
+      voterId: identity.voterId,
+      sessionToken: identity.sessionToken,
+      userUuid: identity.userUuid,
+      uuidToken: identity.uuidToken,
+    });
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao processar sessão de votação.');
+  }
 }
 
 export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
@@ -333,9 +499,25 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
   const voterFromCookie = cookies['campjp_voter']
     ? verifySignedToken(cookies['campjp_voter'], secret)
     : null;
+  const voterFromHeader =
+    typeof req.headers['x-voter-token'] === 'string'
+      ? verifySignedToken(req.headers['x-voter-token'], secret)
+      : null;
   const voterFromBody =
     typeof sessionToken === 'string' ? verifySignedToken(sessionToken, secret) : null;
-  let voterId = voterFromCookie || voterFromBody;
+  const legacyVoterId = extractLegacyVoterId(req, cookies);
+  let voterId = voterFromCookie || voterFromHeader || voterFromBody;
+
+  if (legacyVoterId && legacyVoterId !== voterId) {
+    try {
+      if (await hasVoterHistoryInDb(legacyVoterId)) {
+        voterId = legacyVoterId;
+        setVoterCookie(res, `${voterId}.${signValue(voterId, secret)}`);
+      }
+    } catch {
+      // Ignore transient check
+    }
+  }
 
   if (!voterId) {
     voterId = `v_${crypto.randomBytes(16).toString('hex')}`;
@@ -453,7 +635,11 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
     challengeGroupId = groupId;
   }
 
-  const effectiveVoterId = voterFromCookie || voterFromBody || challengeVoterId;
+  const voterFromHeader =
+    typeof req.headers['x-voter-token'] === 'string'
+      ? verifySignedToken(req.headers['x-voter-token'], secret)
+      : null;
+  const effectiveVoterId = voterFromCookie || voterFromHeader || voterFromBody || challengeVoterId;
   if (!effectiveVoterId || effectiveVoterId !== challengeVoterId || groupId !== challengeGroupId) {
     sendJson(res, 403, { error: 'Sessão de dispositivo incompatível. Atualize a página e tente novamente.' });
     return;
@@ -464,22 +650,6 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
       error: 'Muitas tentativas seguidas neste dispositivo. Aguarde alguns segundos.',
     });
     return;
-  }
-
-  if (hasAdminDbCredentials()) {
-    try {
-      const modStatus = await getModerationStatusForCaller({
-        senderDeviceId: effectiveVoterId,
-      });
-      if (modStatus.banned && modStatus.banRecord) {
-        sendJson(res, 403, {
-          error: `Este dispositivo/usuário está banido da votação. Motivo: ${modStatus.banRecord.reason}`,
-        });
-        return;
-      }
-    } catch {
-      // Do not block voting if moderation lookup fails transiently
-    }
   }
 
   if (typeof votingOpensAt === 'string' && votingOpensAt.trim().length > 0) {
@@ -530,24 +700,243 @@ export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
     const decoded = await adminAuth.verifyIdToken(token);
     const email = (decoded.email || '').toLowerCase();
     const verified = decoded.email_verified === true;
-    const isAllowedByEnv =
-      email === BOOTSTRAPPED_ADMIN_EMAIL || getExtraAdminEmails().includes(email);
-
     if (!verified) {
       sendJson(res, 403, { authorized: false, error: 'E-mail administrativo não verificado.' });
       return;
     }
-
+    const adminInfo = await isEmailAuthorizedAdmin(email);
     sendJson(res, 200, {
-      authorized: isAllowedByEnv,
+      authorized: adminInfo.authorized,
+      role: adminInfo.role,
       uid: decoded.uid,
       email,
       emailVerified: verified,
-      isBootstrappedAdmin: email === BOOTSTRAPPED_ADMIN_EMAIL,
+      isBootstrappedAdmin: adminInfo.isBootstrapped,
     });
   } catch (error) {
     console.error('Erro ao validar token administrativo:', error);
     sendJson(res, 401, { authorized: false, error: 'Sessão administrativa expirada ou inválida.' });
+  }
+}
+
+async function requireAdminIdentity(
+  req: ApiRequest,
+  res: ApiResponse,
+): Promise<{ email: string; uid: string; role: 'super_admin' | 'admin' } | null> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    sendJson(res, 401, { error: 'Autenticação administrativa necessária.' });
+    return null;
+  }
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    sendJson(res, 401, { error: 'Token administrativo inválido.' });
+    return null;
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    const email = (decoded.email || '').toLowerCase();
+    if (decoded.email_verified !== true) {
+      sendJson(res, 403, { error: 'E-mail administrativo não verificado.' });
+      return null;
+    }
+    const adminInfo = await isEmailAuthorizedAdmin(email);
+    if (!adminInfo.authorized || !adminInfo.role) {
+      sendJson(res, 403, { error: 'Esta conta não tem permissão administrativa.' });
+      return null;
+    }
+    return { email, uid: decoded.uid, role: adminInfo.role };
+  } catch (err) {
+    console.error('Falha ao validar sessão administrativa:', err);
+    sendJson(res, 401, { error: 'Sessão administrativa expirada. Faça login novamente.' });
+    return null;
+  }
+}
+
+export async function handlePublicState(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== 'GET') {
+    sendJson(res, 405, { error: 'Método não permitido.' });
+    return;
+  }
+  try {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const state = await getPublicChampionshipState(false);
+    sendJson(res, 200, state);
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao carregar estado público do campeonato.');
+  }
+}
+
+export async function handleRegistrations(req: ApiRequest, res: ApiResponse) {
+  try {
+    if (req.method === 'GET') {
+      const query = getQueryParams(req);
+      const channelUrl = query.get('channelUrl') || '';
+      if (!channelUrl) {
+        sendJson(res, 400, { error: 'Informe channelUrl para consultar o registro.' });
+        return;
+      }
+      const record = await checkChannelRegistryInDb(channelUrl);
+      sendJson(res, 200, { record });
+      return;
+    }
+
+    if (req.method === 'POST') {
+      if (!verifySameOriginRequest(req, res)) return;
+      const ip = getClientIp(req);
+      if (!checkRateLimit(ipRateMap, `reg:${ip}`, 15, 60_000)) {
+        sendJson(res, 429, { error: 'Muitas tentativas em sequência. Aguarde um minuto.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const action = String(body['action'] || 'register');
+      if (action === 'pre-register') {
+        const record = await submitPreRegistrationInDb({
+          name: String(body['name'] || ''),
+          channelInput: String(body['channelInput'] || body['channelUrl'] || ''),
+          avatarUrl: typeof body['avatarUrl'] === 'string' ? body['avatarUrl'] : '',
+          notes: typeof body['notes'] === 'string' ? body['notes'] : '',
+          firstTimePriority: body['firstTimePriority'] !== false,
+          editionTag: typeof body['editionTag'] === 'string' ? body['editionTag'] : 'Edição de Ano Novo',
+        });
+        sendJson(res, 200, { ok: true, record });
+        return;
+      }
+      const record = await submitRegistrationInDb({
+        name: String(body['name'] || ''),
+        channelInput: String(body['channelInput'] || body['channelUrl'] || ''),
+        avatarUrl: typeof body['avatarUrl'] === 'string' ? body['avatarUrl'] : '',
+        contactInfo: typeof body['contactInfo'] === 'string' ? body['contactInfo'] : '',
+        notes: typeof body['notes'] === 'string' ? body['notes'] : '',
+        editionTag: typeof body['editionTag'] === 'string' ? body['editionTag'] : '',
+      });
+      sendJson(res, 200, { ok: true, record });
+      return;
+    }
+
+    sendJson(res, 405, { error: 'Método não permitido.' });
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao processar inscrição.');
+  }
+}
+
+export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
+  try {
+    const identity = await resolveOrCreateVisitorIdentity(req, res);
+
+    if (req.method === 'GET') {
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      const query = getQueryParams(req);
+      const includeClosed = query.get('includeClosed') !== '0';
+      const feed = await getCommunityFeed({
+        userUuid: identity.userUuid,
+        includeClosedAnnouncements: includeClosed,
+      });
+      sendJson(res, 200, {
+        ...feed,
+        visitorUuid: identity.userUuid,
+        uuidToken: identity.uuidToken,
+      });
+      return;
+    }
+
+    if (req.method === 'POST') {
+      if (!verifySameOriginRequest(req, res)) return;
+      const body = await readJsonBody(req);
+      const action = String(body['action'] || '');
+
+      if (action === 'toggle-like') {
+        const ip = getClientIp(req);
+        if (!checkRateLimit(ipRateMap, `like:${ip}`, 40, 60_000)) {
+          sendJson(res, 429, { error: 'Aguarde alguns segundos antes de curtir novamente.' });
+          return;
+        }
+        const announcementId = String(body['announcementId'] || '').trim();
+        if (!announcementId) {
+          sendJson(res, 400, { error: 'Anúncio não informado.' });
+          return;
+        }
+        const result = await toggleAnnouncementLikeInDb(announcementId, identity.userUuid);
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (action === 'send-message') {
+        const ip = getClientIp(req);
+        if (!checkRateLimit(ipRateMap, `chat:${ip}`, 30, 60_000)) {
+          sendJson(res, 429, { error: 'Limite temporário de envios atingido.' });
+          return;
+        }
+        let isAdmin = false;
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith('Bearer ')) {
+          try {
+            const decoded = await adminAuth.verifyIdToken(authHeader.slice('Bearer '.length).trim());
+            if (decoded.email_verified === true && decoded.email) {
+              const info = await isEmailAuthorizedAdmin(decoded.email);
+              isAdmin = info.authorized;
+            }
+          } catch {
+            isAdmin = false;
+          }
+        }
+        const message = await sendChatMessageInDb({
+          userUuid: identity.userUuid,
+          channelName: String(body['channelName'] || ''),
+          channelUrl: typeof body['channelUrl'] === 'string' ? body['channelUrl'] : '',
+          avatarUrl: typeof body['avatarUrl'] === 'string' ? body['avatarUrl'] : '',
+          message: String(body['message'] || ''),
+          isAdmin,
+        });
+        sendJson(res, 200, { ok: true, message, visitorUuid: identity.userUuid });
+        return;
+      }
+
+      sendJson(res, 400, { error: 'Ação de comunidade inválida.' });
+      return;
+    }
+
+    sendJson(res, 405, { error: 'Método não permitido.' });
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao processar comunidade.');
+  }
+}
+
+export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
+  try {
+    const admin = await requireAdminIdentity(req, res);
+    if (!admin) return;
+
+    if (req.method === 'GET') {
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      const query = getQueryParams(req);
+      const inspectUuid = query.get('userUuid');
+      if (inspectUuid) {
+        const history = await getUserHistoryForAdmin(inspectUuid);
+        sendJson(res, 200, history);
+        return;
+      }
+      const data = await getAdminFullState();
+      sendJson(res, 200, { ...data, actorEmail: admin.email, actorRole: admin.role });
+      return;
+    }
+
+    if (req.method === 'POST') {
+      if (!verifySameOriginRequest(req, res)) return;
+      const body = await readJsonBody(req, 6_000_000);
+      const action = String(body['action'] || '').trim();
+      if (!action) {
+        sendJson(res, 400, { error: 'Ação administrativa não informada.' });
+        return;
+      }
+      const result = await executeAdminAction(admin.email, action, body);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    sendJson(res, 405, { error: 'Método não permitido.' });
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao processar ação administrativa.');
   }
 }
 

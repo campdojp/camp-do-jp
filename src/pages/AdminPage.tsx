@@ -1,7 +1,11 @@
 import {
   AlertCircle,
+  Award,
   BarChart2,
   CheckCircle2,
+  ClipboardList,
+  Cloud,
+  CloudOff,
   Database,
   Dices,
   ExternalLink,
@@ -10,50 +14,59 @@ import {
   Film,
   GitBranch,
   Layers,
+  Loader2,
   Lock,
   LogOut,
   Megaphone,
+  MessageSquare,
   RefreshCw,
-  Shield,
+  ShieldAlert,
   Sliders,
-  UserPlus,
   Users,
   Vote,
-  Youtube,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DramaticDrawStage,
   type DramaticDrawQueueItem,
 } from '../components/DramaticDrawStage';
-import {
-  AdminAnnouncementsTab,
-  AdminPartnersTab,
-} from '../components/admin/AdminAnnouncementsPartnersTabs';
+import { AdminAnnouncementsTab } from '../components/admin/AdminAnnouncementsPartnersTabs';
+import { AdminAuditTab } from '../components/admin/AdminAuditTab';
+import { AdminChatTab } from '../components/admin/AdminChatTab';
 import { AdminDrawTab, AdminGroupsTab } from '../components/admin/AdminDrawGroupsTabs';
 import { AdminKnockoutTab } from '../components/admin/AdminKnockoutTab';
 import { GroupEditorModal, ParticipantEditorModal } from '../components/admin/AdminModals';
+import { AdminModerationTab } from '../components/admin/AdminModerationTab';
 import { AdminOverviewTab } from '../components/admin/AdminOverviewTab';
 import { AdminParticipantsTab } from '../components/admin/AdminParticipantsTab';
 import { AdminRegistrationsTab } from '../components/admin/AdminRegistrationsTab';
+import { AdminRolesTab } from '../components/admin/AdminRolesTab';
 import { AdminSettingsTab } from '../components/admin/AdminSettingsTab';
 import { AdminVideosTab } from '../components/admin/AdminVideosTab';
 import { AdminVotingTab } from '../components/admin/AdminVotingTab';
 import {
   type AdminTab,
   formatAdminError,
+  formatTimestamp,
   looksLikeYouTubeInput,
   secureShuffle,
 } from '../components/admin/adminUtils';
+import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { useRouter } from '../context/RouterContext';
+import { useAutoSave } from '../hooks/useAutoSave';
+import {
+  AdminApiError,
+  type AdminDashboardResponse,
+  fetchAdminDashboard,
+  normalizeAdminDashboardResponse,
+} from '../services/adminApiClient';
 import { signInAdmin, signInAdminWithRedirect, signOutAdmin } from '../services/authService';
 import {
+  applyGroupDrawAssignments,
   batchUpdateParticipantAvatars,
   deleteParticipant,
   ensureChampionshipInitialized,
-  fetchAdmins,
-  fetchAllVotesForAdmin,
   initializeChampionshipInFirestore,
   removeExampleParticipants,
   saveChampionshipConfig,
@@ -64,9 +77,6 @@ import {
   batchAssignApprovedDrawToGroups,
   batchUpdatePreRegistrationAvatars,
   batchUpdateRegistrationAvatars,
-  fetchChannelRegistryForAdmin,
-  fetchPreRegistrationsForAdmin,
-  fetchRegistrationsForAdmin,
   pickRandomAvailableGroupId,
 } from '../services/registrationService';
 import {
@@ -75,16 +85,11 @@ import {
   resolveMissingChannelAvatarsBatch,
 } from '../services/youtubeLookupService';
 import type {
-  AdminUser,
   AuthSessionState,
   ChampionshipConfig,
-  ChannelRegistryRecord,
   Group,
   Matchup,
   Participant,
-  PreRegistrationRecord,
-  RegistrationRecord,
-  VoteRecord,
   YouTubeLookupResult,
 } from '../types/championship';
 import { useNowTick } from '../utils/votingRules';
@@ -97,8 +102,36 @@ interface AdminPageProps {
   matchupsPersisted: boolean;
   participants: Participant[];
   isPreviewDemo: boolean;
+  dbConfigured?: boolean;
   onRefreshData: () => Promise<void>;
 }
+
+const EMPTY_DASHBOARD: AdminDashboardResponse = {
+  state: {
+    config: {} as ChampionshipConfig,
+    groups: [],
+    matchups: [],
+    participants: [],
+    publishedResults: [],
+    isPreviewDemo: false,
+    matchupsPersisted: false,
+    dbConfigured: false,
+    serverTimeMs: 0,
+  },
+  votesByContest: {},
+  totalVotesByContest: {},
+  recentVotes: [],
+  registrations: [],
+  preRegistrations: [],
+  channelRegistry: [],
+  announcements: [],
+  chatMessages: [],
+  chatRoles: [],
+  chatUsers: [],
+  chatPunishments: [],
+  admins: [],
+  auditLogs: [],
+};
 
 export function AdminPage({
   authSession,
@@ -108,13 +141,29 @@ export function AdminPage({
   matchupsPersisted,
   participants,
   isPreviewDemo,
+  dbConfigured = true,
   onRefreshData,
 }: AdminPageProps) {
   const { navigate } = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
-  const [votes, setVotes] = useState<VoteRecord[]>([]);
-  const [admins, setAdmins] = useState<AdminUser[]>([]);
-  const [loadingVotes, setLoadingVotes] = useState(false);
+  const [participantsSubTab, setParticipantsSubTab] = useState<'roster' | 'registrations' | 'registry'>('roster');
+  const [bracketSubTab, setBracketSubTab] = useState<'draw' | 'groups' | 'knockout'>('draw');
+  const [settingsSubRequest, setSettingsSubRequest] = useState<string | null>(null);
+  const [inspectedUserUuid, setInspectedUserUuid] = useState<string>('');
+  const [registrySearch, setRegistrySearch] = useState('');
+
+  const [dashboard, setDashboard] = useState<AdminDashboardResponse>(EMPTY_DASHBOARD);
+  const safeRegistrations = Array.isArray(dashboard?.registrations) ? dashboard.registrations : [];
+  const safePreRegistrations = Array.isArray(dashboard?.preRegistrations) ? dashboard.preRegistrations : [];
+  const safeChannelRegistry = Array.isArray(dashboard?.channelRegistry) ? dashboard.channelRegistry : [];
+  const safeChatPunishments = Array.isArray(dashboard?.chatPunishments) ? dashboard.chatPunishments : [];
+  const safeChatMessages = Array.isArray(dashboard?.chatMessages) ? dashboard.chatMessages : [];
+  const safeChatRoles = Array.isArray(dashboard?.chatRoles) ? dashboard.chatRoles : [];
+  const safeAnnouncements = Array.isArray(dashboard?.announcements) ? dashboard.announcements : [];
+  const safeParticipants = Array.isArray(participants) ? participants : [];
+  const [actorRole, setActorRole] = useState<'super_admin' | 'admin' | null>(null);
+  const [dbConfiguredState, setDbConfiguredState] = useState<boolean>(dbConfigured);
+  const [loadingAdmin, setLoadingAdmin] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -134,25 +183,33 @@ export function AdminPage({
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
 
-  // Config & Regulation Draft State (protected against background avatar-sync overwrites)
+  // Config Draft State synced with PostgreSQL + Real Auto-Save
+  const [serverConfig, setServerConfig] = useState<ChampionshipConfig>(config);
   const [configDraft, setConfigDraftState] = useState<ChampionshipConfig>(config);
   const configDirtyRef = useRef(false);
-  const setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>> = (updater) => {
-    configDirtyRef.current = true;
-    setConfigDraftState(updater);
-  };
+
+  const setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>> = useCallback(
+    (updater) => {
+      configDirtyRef.current = true;
+      setConfigDraftState(updater);
+    },
+    [],
+  );
+
   useEffect(() => {
+    setServerConfig(config);
     if (!configDirtyRef.current && !busyAction) {
       setConfigDraftState(config);
     }
   }, [config, busyAction]);
 
+  useEffect(() => {
+    setDbConfiguredState(dbConfigured);
+  }, [dbConfigured]);
+
   const nowMs = useNowTick(1000);
 
-  // Registrations Queue + New Year Pre-Registrations + Persistent Channel Registry State
-  const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
-  const [preRegistrations, setPreRegistrations] = useState<PreRegistrationRecord[]>([]);
-  const [channelRegistry, setChannelRegistry] = useState<ChannelRegistryRecord[]>([]);
+  // Registrations verification maps
   const [regVerifyMap, setRegVerifyMap] = useState<Record<string, YouTubeLookupResult>>({});
   const [regCustomAvatarMap, setRegCustomAvatarMap] = useState<Record<string, string>>({});
 
@@ -180,47 +237,96 @@ export function AdminPage({
   );
   const [dramaticReplaceDemoIds, setDramaticReplaceDemoIds] = useState<string[]>([]);
 
-  const loadAdminRecords = async () => {
+  const loadAdminRecords = useCallback(async () => {
     if (!authSession.isAdmin) return;
-    setLoadingVotes(true);
+    setLoadingAdmin(true);
     try {
-      const [vList, aList, rList, preList, regDbList] = await Promise.all([
-        fetchAllVotesForAdmin().catch(() => null),
-        fetchAdmins().catch(() => []),
-        fetchRegistrationsForAdmin().catch(() => []),
-        fetchPreRegistrationsForAdmin().catch(() => []),
-        fetchChannelRegistryForAdmin().catch(() => []),
-      ]);
-      if (vList !== null) setVotes(vList);
-      setAdmins(aList);
-      setRegistrations(rList);
-      setPreRegistrations(preList);
-      setChannelRegistry(regDbList);
+      const dash = await fetchAdminDashboard();
+      const dashRecord = dash as AdminDashboardResponse & {
+        actorRole?: 'super_admin' | 'admin';
+      };
+      setDashboard(normalizeAdminDashboardResponse(dash as unknown as Record<string, unknown>));
+      setActorRole(dashRecord.actorRole || null);
+      setDbConfiguredState(dash.state?.dbConfigured !== false);
+      if (dash.state?.config?.title) {
+        setServerConfig(dash.state.config);
+        if (!configDirtyRef.current) {
+          setConfigDraftState(dash.state.config);
+        }
+      }
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao carregar votos e administradores.',
-      });
+      if (err instanceof AdminApiError && err.status === 503) {
+        setDbConfiguredState(false);
+      } else {
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Erro ao carregar dados administrativos.',
+        });
+      }
     } finally {
-      setLoadingVotes(false);
+      setLoadingAdmin(false);
     }
-  };
+  }, [authSession.isAdmin]);
 
   useEffect(() => {
     if (authSession.ready && authSession.isAdmin) {
       void loadAdminRecords();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession.ready, authSession.isAdmin, isPreviewDemo]);
+  }, [authSession.ready, authSession.isAdmin, isPreviewDemo, loadAdminRecords]);
 
+  // Real Backend-Confirmed Auto-Save Hook
+  const autoSave = useAutoSave({
+    enabled: authSession.isAdmin && dbConfiguredState && !isPreviewDemo,
+    draft: configDraft,
+    serverConfig,
+    debounceMs: 650,
+    onSaved: (confirmed) => {
+      configDirtyRef.current = false;
+      setServerConfig(confirmed);
+      setConfigDraftState(confirmed);
+      void onRefreshData();
+    },
+    onConflict: (latestServerConfig) => {
+      setFeedback({
+        type: 'error',
+        text: 'As configurações mudaram em outro acesso. Clique em "Forçar gravação" na barra superior ou atualize os dados.',
+      });
+      setServerConfig(latestServerConfig);
+    },
+  });
+
+  const handleNavigate = (tab: AdminTab, subTab?: string) => {
+    setActiveTab(tab);
+    if (tab === 'participants' && (subTab === 'roster' || subTab === 'registrations' || subTab === 'registry')) {
+      setParticipantsSubTab(subTab);
+    }
+    if (tab === 'bracket' && (subTab === 'draw' || subTab === 'groups' || subTab === 'knockout')) {
+      setBracketSubTab(subTab);
+    }
+    if (tab === 'settings' && subTab) {
+      setSettingsSubRequest(subTab);
+    }
+  };
+
+  // Exact server vote stats across ALL votes (not limited to recentVotes)
   const stats = useMemo(() => {
-    const totalVotes = votes.length;
     const votesByGroup = new Map<string, number>();
     const votesByParticipant = new Map<string, number>();
+    let totalVotes = 0;
 
-    for (const v of votes) {
-      votesByGroup.set(v.groupId, (votesByGroup.get(v.groupId) || 0) + 1);
-      votesByParticipant.set(v.participantId, (votesByParticipant.get(v.participantId) || 0) + 1);
+    for (const [contestId, contestTotal] of Object.entries(dashboard.totalVotesByContest || {})) {
+      const count = Number(contestTotal) || 0;
+      totalVotes += count;
+      votesByGroup.set(contestId, count);
+    }
+
+    for (const contestCounts of Object.values(dashboard.votesByContest || {})) {
+      for (const [participantId, count] of Object.entries(contestCounts)) {
+        votesByParticipant.set(
+          participantId,
+          (votesByParticipant.get(participantId) || 0) + (Number(count) || 0),
+        );
+      }
     }
 
     let topParticipant: { participant: Participant; votes: number } | null = null;
@@ -249,7 +355,7 @@ export function AdminPage({
       topGroup,
       maxGroupVotes,
     };
-  }, [votes, groups, participants]);
+  }, [dashboard.totalVotesByContest, dashboard.votesByContest, groups, participants]);
 
   // Automatic debounced recognition whenever a YouTube channel or video URL is pasted in Participant modal
   useEffect(() => {
@@ -318,7 +424,7 @@ export function AdminPage({
             <h1 className="font-display text-2xl font-bold text-white">Painel Administrativo</h1>
             <p className="text-xs text-zinc-400 leading-relaxed">
               Acesse com sua conta Google autorizada para gerenciar participantes, canais, vídeos,
-              janelas de votação e publicação de resultados.
+              janelas de votação, chat ao vivo e publicação de resultados.
             </p>
           </div>
 
@@ -359,7 +465,7 @@ export function AdminPage({
       <div className="max-w-lg mx-auto px-4 pt-20">
         <div className="studio-panel p-8 rounded-sm space-y-5">
           <div className="flex items-center gap-2 text-xs text-zinc-300">
-            <Shield className="w-4 h-4 text-amber-400" />
+            <ShieldAlert className="w-4 h-4 text-amber-400" />
             <span>Acesso não autorizado</span>
           </div>
           <h1 className="font-display text-2xl font-bold text-white">
@@ -410,20 +516,22 @@ export function AdminPage({
   };
 
   const handleSyncAllAvatars = async (scope: 'all' | 'partners' = 'all') => {
-    const partnerList = configDraft.partnerYoutubers || [];
+    const partnerList = Array.isArray(configDraft.partnerYoutubers) ? configDraft.partnerYoutubers : [];
     const targetParticipants =
       scope === 'partners'
         ? []
-        : participants.filter(
+        : safeParticipants.filter(
             (p) => !p.isDemo && (Boolean(p.channelUrl?.trim()) || Boolean(p.youtubeUrl?.trim())),
           );
     const targetPartners = partnerList.filter((partner) => Boolean(partner.channelUrl?.trim()));
     const targetRegistrations =
-      scope === 'partners' ? [] : registrations.filter((r) => Boolean(r.channelUrl?.trim()));
+      scope === 'partners'
+        ? []
+        : safeRegistrations.filter((r) => Boolean(r.channelUrl?.trim()));
     const targetPreRegistrations =
       scope === 'partners'
         ? []
-        : preRegistrations.filter((pre) => Boolean(pre.channelUrl?.trim()));
+        : safePreRegistrations.filter((pre) => Boolean(pre.channelUrl?.trim()));
 
     const batchItems = [
       ...targetParticipants.map((p) => ({
@@ -665,7 +773,8 @@ export function AdminPage({
     setIsDrawing(true);
 
     if (switchToDrawTab) {
-      setActiveTab('draw');
+      setActiveTab('bracket');
+      setBracketSubTab('draw');
     }
 
     const randBytes = new Uint32Array(2);
@@ -722,7 +831,7 @@ export function AdminPage({
   };
 
   const openDramaticDrawStage = (sourceOverride?: 'participants' | 'approved_waiting') => {
-    const approvedWaiting = registrations.filter(
+    const approvedWaiting = safeRegistrations.filter(
       (r) => r.status === 'approved' && !r.assignedGroupId,
     );
     const chosenSource =
@@ -889,30 +998,25 @@ export function AdminPage({
             adminEmail: authSession.user?.email || 'admin',
           });
         } else {
-          await applyGroupDrawAssignmentsFallback();
+          await applyGroupDrawAssignments(
+            dramaticQueue.map((item) => ({
+              participantId: item.itemId,
+              groupId: item.groupId,
+              slotOrder: item.slotOrder,
+            })),
+            participants,
+          );
+          if (dramaticReplaceDemoIds.length > 0) {
+            const toRemove = participants.filter((p) => dramaticReplaceDemoIds.includes(p.id));
+            if (toRemove.length > 0) {
+              await removeExampleParticipants(toRemove);
+            }
+          }
         }
         setDramaticDrawOpen(false);
       },
       `Sorteio (${dramaticSeed}) salvo e anunciado oficialmente nos 8 grupos!`,
     );
-
-    async function applyGroupDrawAssignmentsFallback() {
-      const { applyGroupDrawAssignments } = await import('../services/championshipService');
-      await applyGroupDrawAssignments(
-        dramaticQueue.map((item) => ({
-          participantId: item.itemId,
-          groupId: item.groupId,
-          slotOrder: item.slotOrder,
-        })),
-        participants,
-      );
-      if (dramaticReplaceDemoIds.length > 0) {
-        const toRemove = participants.filter((p) => dramaticReplaceDemoIds.includes(p.id));
-        if (toRemove.length > 0) {
-          await removeExampleParticipants(toRemove);
-        }
-      }
-    }
   };
 
   const saveParticipantInternal = async (
@@ -1033,63 +1137,107 @@ export function AdminPage({
     setEditingGroup(null);
   };
 
-  const pendingRegistrationsCount = registrations.filter((r) => r.status === 'pending').length;
-  const realParticipantsList = participants.filter((p) => !p.isDemo);
+  const pendingRegistrationsCount = safeRegistrations.filter(
+    (r) => r.status === 'pending',
+  ).length;
+  const realParticipantsList = safeParticipants.filter((p) => !p.isDemo);
   const missingVideosCount = realParticipantsList.filter((p) => !p.youtubeUrl?.trim()).length;
+  const activePunishmentsCount = safeChatPunishments.filter((p) => p.active).length;
 
+  // 11 Organized Admin Areas
   const navGroups: Array<{
     section: string;
     items: Array<{ id: AdminTab; label: string; icon: typeof BarChart2; badge: number }>;
   }> = [
     {
-      section: 'Operação Diária',
+      section: 'Operação do Torneio',
       items: [
         { id: 'overview', label: 'Visão Geral', icon: BarChart2, badge: 0 },
         {
-          id: 'registrations',
-          label: 'Inscrições & Pré',
-          icon: UserPlus,
+          id: 'participants',
+          label: 'Participantes',
+          icon: Users,
           badge: pendingRegistrationsCount,
         },
-        { id: 'participants', label: 'Participantes', icon: Users, badge: 0 },
         {
           id: 'videos',
-          label: 'Vídeos das Edits',
+          label: 'Vídeos',
           icon: Film,
           badge: missingVideosCount,
         },
+        { id: 'voting', label: 'Votações', icon: Vote, badge: 0 },
+        { id: 'bracket', label: 'Chaveamento', icon: GitBranch, badge: 0 },
       ],
     },
     {
-      section: 'Torneio & Votação',
+      section: 'Comunidade & Moderação',
       items: [
-        { id: 'voting', label: 'Votação & Horários', icon: Shield, badge: 0 },
-        { id: 'draw', label: 'Sorteio (A–H)', icon: Dices, badge: 0 },
-        { id: 'groups', label: 'Grupos', icon: Layers, badge: 0 },
-        { id: 'knockout', label: 'Chaveamento', icon: GitBranch, badge: 0 },
-      ],
-    },
-    {
-      section: 'Conteúdo & Regras',
-      items: [
+        {
+          id: 'chat',
+          label: 'Chat',
+          icon: MessageSquare,
+          badge: safeChatMessages.filter((m) => !m.deletedAt).length,
+        },
+        {
+          id: 'roles',
+          label: 'Cargos e permissões',
+          icon: Award,
+          badge: safeChatRoles.length,
+        },
+        {
+          id: 'moderation',
+          label: 'Moderação',
+          icon: ShieldAlert,
+          badge: activePunishmentsCount,
+        },
         {
           id: 'announcements',
-          label: 'Anúncios',
+          label: 'Anúncios ao vivo',
           icon: Megaphone,
-          badge: config.announcement?.enabled ? 1 : 0,
+          badge: safeAnnouncements.filter((a) => a.status !== 'closed').length,
         },
+      ],
+    },
+    {
+      section: 'Sistema & Auditoria',
+      items: [
+        { id: 'settings', label: 'Configurações gerais', icon: Sliders, badge: 0 },
         {
-          id: 'partners',
-          label: 'Parceiros & Org.',
-          icon: Youtube,
-          badge: configDraft.partnerYoutubers?.length || 0,
+          id: 'audit',
+          label: 'Histórico administrativo',
+          icon: ClipboardList,
+          badge: 0,
         },
-        { id: 'settings', label: 'Site, Regras & Admins', icon: Sliders, badge: 0 },
       ],
     },
   ];
 
   const flatNavItems = navGroups.flatMap((g) => g.items);
+
+  const votingFocusActive = Boolean(
+    configDraft.votingFocusEnabled ??
+      configDraft.votingFocusMode ??
+      configDraft.preRegistrationHidden,
+  );
+  const focusGroupId = configDraft.votingFocusGroupId || groups[0]?.id || 'a';
+
+  const filteredChannelRegistry = safeChannelRegistry.filter((c) => {
+    const q = registrySearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.editorName.toLowerCase().includes(q) ||
+      c.channelHandle.toLowerCase().includes(q) ||
+      c.channelUrl.toLowerCase().includes(q)
+    );
+  });
+
+  const savedTimeFormatted = autoSave.lastSavedAt
+    ? new Date(autoSave.lastSavedAt).toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    : null;
 
   return (
     <motion.div
@@ -1099,7 +1247,7 @@ export function AdminPage({
       className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-6"
     >
       {/* Top Admin Studio Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-5">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-zinc-800/80 pb-5">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
             <span className="font-mono-tabular text-amber-400">Painel de Controle</span>
@@ -1114,6 +1262,56 @@ export function AdminPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Persistent Real Auto-Save Visual Indicator */}
+          {!dbConfiguredState ? (
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-300 rounded-sm">
+              <CloudOff className="w-3.5 h-3.5 shrink-0" />
+              <span>Banco Pendente (Configure DATABASE_URL)</span>
+            </div>
+          ) : autoSave.status === 'saving' ? (
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-zinc-700 bg-[#121216] text-amber-300 rounded-sm">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span>Salvando...</span>
+            </div>
+          ) : autoSave.status === 'reconnecting' ? (
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-200 rounded-sm">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span>Reconectando...</span>
+            </div>
+          ) : autoSave.status === 'error' ? (
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-red-800/70 bg-red-950/30 text-red-200 rounded-sm">
+              <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+              <span>Erro ao salvar</span>
+              <button
+                type="button"
+                onClick={() => void autoSave.flushNow(configDraft, true)}
+                className="px-2 py-0.5 bg-red-500 hover:bg-red-400 text-white font-semibold rounded-sm"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : (
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-emerald-800/60 bg-emerald-950/20 text-emerald-200 rounded-sm">
+              <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                {autoSave.status === 'saved' && savedTimeFormatted
+                  ? `Salvo automaticamente às ${savedTimeFormatted}`
+                  : autoSave.hasUnsavedChanges
+                    ? 'Alterações detectadas...'
+                    : 'Salvo no PostgreSQL'}
+              </span>
+              {autoSave.hasUnsavedChanges && (
+                <button
+                  type="button"
+                  onClick={() => void autoSave.flushNow(configDraft, true)}
+                  className="px-2 py-0.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold rounded-sm"
+                >
+                  Salvar agora
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => navigate('/')}
@@ -1125,15 +1323,15 @@ export function AdminPage({
 
           <button
             type="button"
-            disabled={loadingVotes || Boolean(busyAction)}
+            disabled={loadingAdmin || Boolean(busyAction)}
             onClick={() => {
               configDirtyRef.current = false;
               void Promise.allSettled([onRefreshData(), loadAdminRecords()]);
             }}
             className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingVotes ? 'animate-spin' : ''}`} />
-            <span>Atualizar dados</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingAdmin ? 'animate-spin' : ''}`} />
+            <span>Atualizar</span>
           </button>
 
           <button
@@ -1175,20 +1373,17 @@ export function AdminPage({
         </div>
       )}
 
-      {/* First-Run Firestore Initialization Prompt */}
-      {isPreviewDemo && (
+      {/* First-Run Initialization Prompt */}
+      {isPreviewDemo && dbConfiguredState && (
         <div className="studio-panel-accent p-6 rounded-sm flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-medium text-amber-300">
               <Database className="w-4 h-4" />
-              <span>1º Passo · Ativar Campeonato no Banco de Dados</span>
+              <span>1º Passo · Inicializar Campeonato no PostgreSQL</span>
             </div>
             <p className="text-sm text-zinc-100 font-medium">
-              Clique ao lado para ativar os 8 grupos (já abertos para votação) e liberar os votos
-              públicos imediatamente.
-            </p>
-            <p className="text-xs text-zinc-400">
-              Depois é só editar cada participante para trocar pelo canal e vídeo real do YouTube.
+              Ative os 8 grupos oficiais no banco ou importe seus dados do Firestore na aba Visão
+              Geral.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -1199,28 +1394,14 @@ export function AdminPage({
                 void runAction(
                   'seed-demo',
                   () => initializeChampionshipInFirestore(true),
-                  'Campeonato ativado! Os 8 grupos já estão abertos para votação.',
+                  'Campeonato ativado no PostgreSQL!',
                 )
               }
               className="min-h-[44px] px-5 py-3 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors"
             >
               {busyAction === 'seed-demo'
                 ? 'Ativando...'
-                : 'Ativar Campeonato Agora (8 Grupos + 32 Vagas)'}
-            </button>
-            <button
-              type="button"
-              disabled={Boolean(busyAction)}
-              onClick={() =>
-                void runAction(
-                  'seed-empty',
-                  () => initializeChampionshipInFirestore(false),
-                  'Campeonato ativado com os 8 grupos vazios.',
-                )
-              }
-              className="min-h-[44px] px-3.5 py-2.5 text-xs font-medium text-zinc-300 hover:text-white border border-zinc-700 hover:border-zinc-500 rounded-sm transition-colors"
-            >
-              Criar grupos vazios
+                : 'Ativar Campeonato (8 Grupos)'}
             </button>
           </div>
         </div>
@@ -1229,7 +1410,7 @@ export function AdminPage({
       {/* Always-visible Compact Live KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 studio-panel rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 text-xs">
         <div className="p-4">
-          <p className="text-zinc-500">Votos registrados</p>
+          <p className="text-zinc-500">Votos reais</p>
           <p className="font-mono-tabular text-2xl font-semibold text-white mt-1">
             {stats.totalVotes}
           </p>
@@ -1258,81 +1439,111 @@ export function AdminPage({
         </div>
       </div>
 
-      {/* Quick 1-Click Foco na Votação Strip */}
-      {(() => {
-        const votingFocusActive = Boolean(
-          configDraft.votingFocusMode ?? configDraft.preRegistrationHidden,
-        );
-        return (
-          <div
-            className={`rounded-sm border p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
+      {/* Quick 1-Click Independent Foco da Votação Strip */}
+      <div
+        className={`rounded-sm border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+          votingFocusActive
+            ? 'border-amber-400/70 bg-[#14120c]'
+            : 'border-zinc-800/80 bg-[#0b0b0e]'
+        }`}
+      >
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+            <Vote className="w-4 h-4 shrink-0" />
+            <span>
+              Foco da Votação Independente:{' '}
+              {votingFocusActive ? 'ATIVO NA TELA INICIAL' : 'DESATIVADO'}
+            </span>
+          </div>
+          <p className="text-xs text-zinc-300 max-w-2xl leading-relaxed">
+            Escolha 1 grupo para destacar no topo da tela inicial com acesso rápido às demais chaves
+            abertas — sem alterar votos, horários ou status de nenhuma chave.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <select
+            aria-label="Grupo em destaque no Foco da Votação"
+            disabled={Boolean(busyAction)}
+            value={focusGroupId}
+            onChange={(e) => {
+              const nextGroupId = e.target.value;
+              const nextConfig: ChampionshipConfig = {
+                ...configDraft,
+                votingFocusGroupId: nextGroupId,
+              };
+              setConfigDraft(nextConfig);
+              void runAction(
+                'top-focus-group',
+                async () => {
+                  if (isPreviewDemo) {
+                    await ensureChampionshipInitialized(false, nextConfig);
+                  } else {
+                    await saveChampionshipConfig(nextConfig);
+                  }
+                },
+                `Grupo do Foco alterado para ${
+                  groups.find((g) => g.id === nextGroupId)?.name || nextGroupId.toUpperCase()
+                }.`,
+              );
+            }}
+            className="min-h-[44px] px-3 py-2 text-xs bg-[#121216] border border-zinc-700 rounded-sm text-white"
+          >
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                Destacar: {g.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => {
+              const nextFocus = !votingFocusActive;
+              const nextConfig: ChampionshipConfig = {
+                ...configDraft,
+                votingFocusEnabled: nextFocus,
+                votingFocusMode: nextFocus,
+                votingFocusGroupId: focusGroupId,
+                preRegistrationHidden: nextFocus,
+              };
+              setConfigDraft(nextConfig);
+              void runAction(
+                'toggle-voting-focus-bar',
+                async () => {
+                  if (isPreviewDemo) {
+                    await ensureChampionshipInitialized(false, nextConfig);
+                  } else {
+                    await saveChampionshipConfig(nextConfig);
+                  }
+                },
+                nextFocus
+                  ? 'Foco da Votação ATIVADO e salvo! A tela inicial agora destaca o grupo selecionado.'
+                  : 'Foco da Votação desativado.',
+              );
+            }}
+            className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
               votingFocusActive
-                ? 'border-amber-400/70 bg-[#14120c]'
-                : 'border-zinc-800/80 bg-[#0b0b0e]'
+                ? 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-zinc-950'
+                : 'bg-[#121216] hover:border-amber-400/70 border-zinc-700 text-zinc-100'
             }`}
           >
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                <Vote className="w-4 h-4 shrink-0" />
-                <span>
-                  Modo Foco na Votação:{' '}
-                  {votingFocusActive ? 'ATIVO NA TELA INICIAL' : 'DESATIVADO'}
-                </span>
-              </div>
-              <p className="text-xs text-zinc-300 max-w-2xl leading-relaxed">
-                Ative com 1 clique para esconder avisos de pré-inscrição da página inicial e colocar
-                a votação dos grupos e vídeos dos editores no topo. Todas as pré-inscrições
-                continuam salvas.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              disabled={Boolean(busyAction)}
-              onClick={() => {
-                const nextFocus = !votingFocusActive;
-                const nextConfig: ChampionshipConfig = {
-                  ...configDraft,
-                  votingFocusMode: nextFocus,
-                  preRegistrationHidden: nextFocus,
-                };
-                setConfigDraft(nextConfig);
-                void runAction(
-                  'toggle-voting-focus-bar',
-                  async () => {
-                    if (isPreviewDemo) {
-                      await ensureChampionshipInitialized(false, nextConfig);
-                    } else {
-                      await saveChampionshipConfig(nextConfig);
-                    }
-                  },
-                  nextFocus
-                    ? 'Foco na Votação ATIVADO e salvo! A tela inicial agora destaca grupos e vídeos.'
-                    : 'Foco na Votação desativado — pré-inscrição visível novamente conforme agendamento.',
-                );
-              }}
-              className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
-                votingFocusActive
-                  ? 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-zinc-950'
-                  : 'bg-[#121216] hover:border-amber-400/70 border-zinc-700 text-zinc-100'
-              }`}
-            >
-              {votingFocusActive ? (
-                <EyeOff className="w-4 h-4 shrink-0" />
-              ) : (
-                <Eye className="w-4 h-4 shrink-0" />
-              )}
-              <span>
-                {busyAction === 'toggle-voting-focus-bar'
-                  ? 'Salvando...'
-                  : votingFocusActive
-                    ? 'Foco na Votação ATIVO (Clique p/ Desativar)'
-                    : 'Ativar Foco na Votação'}
-              </span>
-            </button>
-          </div>
-        );
-      })()}
+            {votingFocusActive ? (
+              <EyeOff className="w-4 h-4 shrink-0" />
+            ) : (
+              <Eye className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {busyAction === 'toggle-voting-focus-bar'
+                ? 'Salvando...'
+                : votingFocusActive
+                  ? 'Foco ATIVO (Desativar)'
+                  : 'Ativar Foco da Votação'}
+            </span>
+          </button>
+        </div>
+      </div>
 
       {/* Main Categorized Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
@@ -1371,7 +1582,7 @@ export function AdminPage({
           })}
         </nav>
 
-        {/* Desktop Categorized Sidebar */}
+        {/* Desktop Categorized Sidebar (11 Areas) */}
         <aside className="hidden lg:block lg:col-span-3 studio-panel rounded-sm p-3 space-y-5">
           {navGroups.map((group) => (
             <div key={group.section} className="space-y-1">
@@ -1416,31 +1627,184 @@ export function AdminPage({
         <div className="lg:col-span-9 space-y-6 min-w-0">
           {activeTab === 'overview' && (
             <AdminOverviewTab
+              dbConfigured={dbConfiguredState}
               groups={groups}
-              participants={participants}
-              votes={votes}
+              participants={safeParticipants}
+              votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
               stats={stats}
-              registrationsCount={registrations.length}
+              registrationsCount={safeRegistrations.length}
               pendingRegistrationsCount={pendingRegistrationsCount}
-              preRegistrationsCount={preRegistrations.length}
-              onNavigateTab={setActiveTab}
+              preRegistrationsCount={safePreRegistrations.length}
+              onNavigateTab={handleNavigate}
+              onDataMigrated={async () => {
+                await Promise.allSettled([onRefreshData(), loadAdminRecords()]);
+              }}
             />
           )}
 
           {activeTab === 'participants' && (
-            <AdminParticipantsTab
-              groups={groups}
-              participants={participants}
-              stats={stats}
-              isPreviewDemo={isPreviewDemo}
-              busyAction={busyAction}
-              isDrawing={isDrawing}
-              runAction={runAction}
-              onSyncAllAvatars={handleSyncAllAvatars}
-              onTriggerFairDrawPreview={triggerFairDrawPreview}
-              onOpenParticipantEditor={openParticipantEditor}
-              onOpenNewParticipantForGroup={openNewParticipantForGroup}
-            />
+            <div className="space-y-6">
+              <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    {
+                      id: 'roster',
+                      label: `Competidores (${safeParticipants.length})`,
+                      icon: Users,
+                    },
+                    {
+                      id: 'registrations',
+                      label: `Inscrições & Pré (${safeRegistrations.length} · ${pendingRegistrationsCount} pend.)`,
+                      icon: Layers,
+                    },
+                    {
+                      id: 'registry',
+                      label: `Banco de Canais (${safeChannelRegistry.length})`,
+                      icon: Database,
+                    },
+                  ] as const
+                ).map((sub) => {
+                  const Icon = sub.icon;
+                  const active = participantsSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setParticipantsSubTab(sub.id)}
+                      className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm font-semibold transition-colors ${
+                        active
+                          ? 'bg-zinc-100 text-zinc-950'
+                          : 'text-zinc-400 hover:text-white hover:bg-[#121216]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{sub.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {participantsSubTab === 'roster' && (
+                <AdminParticipantsTab
+                  groups={groups}
+                  participants={safeParticipants}
+                  stats={stats}
+                  isPreviewDemo={isPreviewDemo}
+                  busyAction={busyAction}
+                  isDrawing={isDrawing}
+                  runAction={runAction}
+                  onSyncAllAvatars={handleSyncAllAvatars}
+                  onTriggerFairDrawPreview={triggerFairDrawPreview}
+                  onOpenParticipantEditor={openParticipantEditor}
+                  onOpenNewParticipantForGroup={openNewParticipantForGroup}
+                />
+              )}
+
+              {participantsSubTab === 'registrations' && (
+                <AdminRegistrationsTab
+                  authSession={authSession}
+                  config={config}
+                  configDraft={configDraft}
+                  setConfigDraft={setConfigDraft}
+                  groups={groups}
+                  participants={safeParticipants}
+                  registrations={safeRegistrations}
+                  preRegistrations={safePreRegistrations}
+                  channelRegistry={safeChannelRegistry}
+                  isPreviewDemo={isPreviewDemo}
+                  busyAction={busyAction}
+                  nowMs={nowMs}
+                  runAction={runAction}
+                  onNotify={setFeedback}
+                  onOpenDramaticDrawStage={openDramaticDrawStage}
+                  onOpenParticipantEditor={openParticipantEditor}
+                  regVerifyMap={regVerifyMap}
+                  setRegVerifyMap={setRegVerifyMap}
+                  regCustomAvatarMap={regCustomAvatarMap}
+                  setRegCustomAvatarMap={setRegCustomAvatarMap}
+                />
+              )}
+
+              {participantsSubTab === 'registry' && (
+                <div className="studio-panel p-6 rounded-sm space-y-4 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+                    <div>
+                      <h2 className="font-display text-lg font-bold text-white">
+                        Banco Permanente de Canais
+                      </h2>
+                      <p className="text-zinc-400">
+                        Histórico de canais já inscritos no CAMP JP para validação de veteranos e
+                        prioridade.
+                      </p>
+                    </div>
+                    <input
+                      type="search"
+                      value={registrySearch}
+                      onChange={(e) => setRegistrySearch(e.target.value)}
+                      placeholder="Buscar canal ou @..."
+                      className="w-full sm:w-64 min-h-[40px] px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                    />
+                  </div>
+
+                  {filteredChannelRegistry.length === 0 ? (
+                    <p className="text-zinc-500 py-6 text-center">
+                      Nenhum canal registrado no banco permanente ainda.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left">
+                        <thead className="border-b border-zinc-800 text-zinc-500 bg-[#08080a]">
+                          <tr>
+                            <th className="px-4 py-2.5 font-medium">Canal / Editor</th>
+                            <th className="px-4 py-2.5 font-medium">Edições</th>
+                            <th className="px-4 py-2.5 font-medium">Status</th>
+                            <th className="px-4 py-2.5 font-medium text-right">Atualizado</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-800/70">
+                          {filteredChannelRegistry.map((rec) => (
+                            <tr key={rec.id} className="hover:bg-[#121216]">
+                              <td className="px-4 py-3">
+                                <div className="flex items-center gap-2.5">
+                                  <ParticipantAvatar
+                                    name={rec.editorName}
+                                    channelName={rec.channelHandle}
+                                    avatarUrl={rec.avatarUrl}
+                                    channelUrl={rec.channelUrl}
+                                    sizeClass="w-8 h-8"
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="font-semibold text-white truncate">
+                                      {rec.editorName}
+                                    </p>
+                                    <p className="text-[11px] text-zinc-400 truncate">
+                                      {rec.channelHandle || rec.channelUrl}
+                                    </p>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="px-4 py-3 font-mono-tabular text-zinc-300">
+                                {rec.editions?.join(', ') || '—'} ({rec.registeredCount}x)
+                              </td>
+                              <td className="px-4 py-3">
+                                {rec.hasCompeted ? (
+                                  <span className="text-amber-300 font-medium">Veterano</span>
+                                ) : (
+                                  <span className="text-emerald-400 font-medium">Cadastrado</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 font-mono-tabular text-zinc-400 text-right">
+                                {formatTimestamp(rec.updatedAt || rec.firstRegisteredAt)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {activeTab === 'videos' && (
@@ -1453,39 +1817,144 @@ export function AdminPage({
             />
           )}
 
-          {activeTab === 'registrations' && (
-            <AdminRegistrationsTab
-              authSession={authSession}
-              config={config}
+          {activeTab === 'voting' && (
+            <AdminVotingTab
               configDraft={configDraft}
               setConfigDraft={setConfigDraft}
               groups={groups}
+              matchups={matchups}
+              matchupsPersisted={matchupsPersisted}
               participants={participants}
-              registrations={registrations}
-              preRegistrations={preRegistrations}
-              channelRegistry={channelRegistry}
+              votes={dashboard.recentVotes}
+              votesByContest={dashboard.votesByContest}
+              totalVotesByContest={dashboard.totalVotesByContest}
               isPreviewDemo={isPreviewDemo}
               busyAction={busyAction}
               nowMs={nowMs}
               runAction={runAction}
-              onNotify={setFeedback}
-              onOpenDramaticDrawStage={openDramaticDrawStage}
-              onOpenParticipantEditor={openParticipantEditor}
-              regVerifyMap={regVerifyMap}
-              setRegVerifyMap={setRegVerifyMap}
-              regCustomAvatarMap={regCustomAvatarMap}
-              setRegCustomAvatarMap={setRegCustomAvatarMap}
             />
           )}
 
-          {activeTab === 'partners' && (
-            <AdminPartnersTab
+          {activeTab === 'bracket' && (
+            <div className="space-y-6">
+              <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    { id: 'draw', label: 'Sorteio A–H', icon: Dices },
+                    { id: 'groups', label: `Grupos (${groups.length})`, icon: Layers },
+                    { id: 'knockout', label: 'Mata-Mata (Oitavas → Final)', icon: GitBranch },
+                  ] as const
+                ).map((sub) => {
+                  const Icon = sub.icon;
+                  const active = bracketSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setBracketSubTab(sub.id)}
+                      className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm font-semibold transition-colors ${
+                        active
+                          ? 'bg-zinc-100 text-zinc-950'
+                          : 'text-zinc-400 hover:text-white hover:bg-[#121216]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{sub.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {bracketSubTab === 'draw' && (
+                <AdminDrawTab
+                  groups={groups}
+                  participants={participants}
+                  registrations={dashboard.registrations}
+                  isPreviewDemo={isPreviewDemo}
+                  busyAction={busyAction}
+                  runAction={runAction}
+                  drawMode={drawMode}
+                  setDrawMode={setDrawMode}
+                  drawSource={drawSource}
+                  setDrawSource={setDrawSource}
+                  drawDraft={drawDraft}
+                  drawRemovedIds={drawRemovedIds}
+                  drawSeed={drawSeed}
+                  isDrawing={isDrawing}
+                  onTriggerFairDrawPreview={triggerFairDrawPreview}
+                  onOpenDramaticDrawStage={openDramaticDrawStage}
+                />
+              )}
+
+              {bracketSubTab === 'groups' && (
+                <AdminGroupsTab
+                  groups={groups}
+                  participants={participants}
+                  isPreviewDemo={isPreviewDemo}
+                  busyAction={busyAction}
+                  isDrawing={isDrawing}
+                  runAction={runAction}
+                  onTriggerFairDrawPreview={triggerFairDrawPreview}
+                  onOpenParticipantEditor={openParticipantEditor}
+                  onOpenGroupModal={(g) => {
+                    setEditingGroup(g);
+                    setIsGroupModalOpen(true);
+                  }}
+                />
+              )}
+
+              {bracketSubTab === 'knockout' && (
+                <AdminKnockoutTab
+                  config={config}
+                  configDraft={configDraft}
+                  setConfigDraft={setConfigDraft}
+                  groups={groups}
+                  matchups={matchups}
+                  matchupsPersisted={matchupsPersisted}
+                  participants={participants}
+                  votes={dashboard.recentVotes}
+                  votesByContest={dashboard.votesByContest}
+                  isPreviewDemo={isPreviewDemo}
+                  busyAction={busyAction}
+                  nowMs={nowMs}
+                  runAction={runAction}
+                />
+              )}
+            </div>
+          )}
+
+          {activeTab === 'chat' && (
+            <AdminChatTab
               configDraft={configDraft}
               setConfigDraft={setConfigDraft}
-              isPreviewDemo={isPreviewDemo}
+              chatMessages={safeChatMessages}
+              chatRoles={safeChatRoles}
               busyAction={busyAction}
               runAction={runAction}
-              onSyncAllAvatars={handleSyncAllAvatars}
+              onInspectUser={(uuid) => {
+                setInspectedUserUuid(uuid);
+                setActiveTab('moderation');
+              }}
+            />
+          )}
+
+          {activeTab === 'roles' && (
+            <AdminRolesTab
+              chatRoles={safeChatRoles}
+              chatUsers={Array.isArray(dashboard?.chatUsers) ? dashboard.chatUsers : []}
+              busyAction={busyAction}
+              runAction={runAction}
+            />
+          )}
+
+          {activeTab === 'moderation' && (
+            <AdminModerationTab
+              chatUsers={Array.isArray(dashboard?.chatUsers) ? dashboard.chatUsers : []}
+              chatPunishments={safeChatPunishments}
+              inspectedUuid={inspectedUserUuid}
+              setInspectedUuid={setInspectedUserUuid}
+              busyAction={busyAction}
+              runAction={runAction}
             />
           )}
 
@@ -1496,90 +1965,28 @@ export function AdminPage({
               isPreviewDemo={isPreviewDemo}
               busyAction={busyAction}
               runAction={runAction}
-              onNavigateTab={setActiveTab}
-            />
-          )}
-
-          {activeTab === 'draw' && (
-            <AdminDrawTab
-              groups={groups}
-              participants={participants}
-              registrations={registrations}
-              isPreviewDemo={isPreviewDemo}
-              busyAction={busyAction}
-              runAction={runAction}
-              drawMode={drawMode}
-              setDrawMode={setDrawMode}
-              drawSource={drawSource}
-              setDrawSource={setDrawSource}
-              drawDraft={drawDraft}
-              drawRemovedIds={drawRemovedIds}
-              drawSeed={drawSeed}
-              isDrawing={isDrawing}
-              onTriggerFairDrawPreview={triggerFairDrawPreview}
-              onOpenDramaticDrawStage={openDramaticDrawStage}
-            />
-          )}
-
-          {activeTab === 'groups' && (
-            <AdminGroupsTab
-              groups={groups}
-              participants={participants}
-              isPreviewDemo={isPreviewDemo}
-              busyAction={busyAction}
-              isDrawing={isDrawing}
-              runAction={runAction}
-              onTriggerFairDrawPreview={triggerFairDrawPreview}
-              onOpenParticipantEditor={openParticipantEditor}
-              onOpenGroupModal={(g) => {
-                setEditingGroup(g);
-                setIsGroupModalOpen(true);
-              }}
-            />
-          )}
-
-          {activeTab === 'knockout' && (
-            <AdminKnockoutTab
-              config={config}
-              configDraft={configDraft}
-              setConfigDraft={setConfigDraft}
-              groups={groups}
-              matchups={matchups}
-              matchupsPersisted={matchupsPersisted}
-              participants={participants}
-              votes={votes}
-              isPreviewDemo={isPreviewDemo}
-              busyAction={busyAction}
-              nowMs={nowMs}
-              runAction={runAction}
-            />
-          )}
-
-          {activeTab === 'voting' && (
-            <AdminVotingTab
-              configDraft={configDraft}
-              setConfigDraft={setConfigDraft}
-              groups={groups}
-              matchups={matchups}
-              matchupsPersisted={matchupsPersisted}
-              participants={participants}
-              votes={votes}
-              isPreviewDemo={isPreviewDemo}
-              busyAction={busyAction}
-              nowMs={nowMs}
-              runAction={runAction}
+              onNavigateTab={handleNavigate}
             />
           )}
 
           {activeTab === 'settings' && (
             <AdminSettingsTab
               authSession={authSession}
+              actorRole={actorRole}
               configDraft={configDraft}
               setConfigDraft={setConfigDraft}
-              admins={admins}
+              admins={Array.isArray(dashboard?.admins) ? dashboard.admins : []}
               isPreviewDemo={isPreviewDemo}
               busyAction={busyAction}
               runAction={runAction}
+              onSyncAllAvatars={handleSyncAllAvatars}
+              requestedSubSection={settingsSubRequest}
+            />
+          )}
+
+          {activeTab === 'audit' && (
+            <AdminAuditTab
+              auditLogs={Array.isArray(dashboard?.auditLogs) ? dashboard.auditLogs : []}
             />
           )}
         </div>

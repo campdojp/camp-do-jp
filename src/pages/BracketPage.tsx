@@ -27,7 +27,7 @@ import {
 } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import {
-  fetchVoterReceipt,
+  fetchAllVoterReceipts,
   getOrInitVoterSession,
   type VoterSession,
 } from '../services/votingService';
@@ -139,20 +139,16 @@ export function BracketPage({
       }
       setLoadingReceipts(true);
       try {
-        const session = await getOrInitVoterSession();
+        const [session, allReceipts] = await Promise.all([
+          getOrInitVoterSession(),
+          fetchAllVoterReceipts(),
+        ]);
         if (!active) return;
         setVoterSession(session);
-        const results = await Promise.all(
-          stageMatchups.map(async (m) => ({
-            id: m.id,
-            receipt: await fetchVoterReceipt(m.id, session.voterId),
-          })),
-        );
-        if (!active) return;
         setReceiptsByContest((prev) => {
           const next = { ...prev };
-          for (const item of results) {
-            next[item.id] = item.receipt;
+          for (const m of stageMatchups) {
+            next[m.id] = allReceipts[m.id] || null;
           }
           return next;
         });
@@ -163,6 +159,9 @@ export function BracketPage({
       }
     }
     void loadReceipts();
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [knockoutUnlocked, selectedStage, isPreviewDemo, matchupsPersisted, matchups.length]);
 

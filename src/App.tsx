@@ -10,7 +10,6 @@ import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
-import { testConnection } from './lib/firebase';
 import { AdminPage } from './pages/AdminPage';
 import { BracketPage } from './pages/BracketPage';
 import { GroupDetailPage } from './pages/GroupDetailPage';
@@ -46,6 +45,7 @@ function AppShell() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isPreviewDemo, setIsPreviewDemo] = useState(false);
   const [matchupsPersisted, setMatchupsPersisted] = useState(false);
+  const [dbConfigured, setDbConfigured] = useState(true);
   const [config, setConfig] = useState<ChampionshipConfig>(DEFAULT_CHAMPIONSHIP_CONFIG);
   const [groups, setGroups] = useState<Group[]>([]);
   const [matchups, setMatchups] = useState<Matchup[]>([]);
@@ -111,7 +111,6 @@ function AppShell() {
   }, []);
 
   useEffect(() => {
-    void testConnection();
     return subscribeAuthSession((session) => {
       setAuthSession(session);
     });
@@ -125,6 +124,7 @@ function AppShell() {
       const bundle = await fetchChampionshipBundle(authSession.isAdmin);
       setIsPreviewDemo(bundle.isPreviewDemo);
       setMatchupsPersisted(bundle.matchupsPersisted);
+      setDbConfigured(bundle.dbConfigured !== false);
       setConfig(bundle.config);
       setGroups(bundle.groups);
       setMatchups(bundle.matchups);
@@ -322,6 +322,7 @@ function AppShell() {
           matchupsPersisted={matchupsPersisted}
           participants={participants}
           isPreviewDemo={isPreviewDemo}
+          dbConfigured={dbConfigured}
           onRefreshData={refreshData}
         />
       );

@@ -110,6 +110,7 @@ export const DEFAULT_STAGE_HISTORY: StageRecord[] = [
 
 export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   id: 'main',
+  version: 1,
   title: 'CAMP JP',
   organizer: 'JP Edits (@JPEdits00)',
   edition: 'Temporada Oficial · Edição 01',
@@ -133,6 +134,8 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   preRegistrationOpensAtMs: 0,
   preRegistrationHidden: false,
   votingFocusMode: false,
+  votingFocusEnabled: false,
+  votingFocusGroupId: 'a',
   preRegistrationTitle: 'Pré-Inscrição · Edição de Ano Novo',
   preRegistrationDescription:
     'Garanta seu lugar na fila de prioridade da Edição de Ano Novo do CAMP JP. Editores que ainda não competiram nesta edição têm prioridade!',
@@ -149,6 +152,7 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   partnerYoutubers: [],
   showPartnersCorner: true,
   liveChatEnabled: true,
+  liveChatOpen: true,
   liveChatLocked: false,
   liveChatSlowModeSeconds: 10,
 };

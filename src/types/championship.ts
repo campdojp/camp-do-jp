@@ -106,6 +106,7 @@ export interface ChannelRegistryRecord {
 
 export interface ChampionshipConfig {
   id?: string;
+  version?: number;
   title: string;
   organizer: string;
   edition: string;
@@ -128,6 +129,8 @@ export interface ChampionshipConfig {
   preRegistrationOpensAtMs?: number;
   preRegistrationHidden?: boolean;
   votingFocusMode?: boolean;
+  votingFocusEnabled?: boolean;
+  votingFocusGroupId?: string;
   preRegistrationTitle?: string;
   preRegistrationDescription?: string;
   knockoutUnlocked?: boolean;
@@ -135,6 +138,7 @@ export interface ChampionshipConfig {
   partnerYoutubers?: PartnerYouTuber[];
   showPartnersCorner?: boolean;
   liveChatEnabled?: boolean;
+  liveChatOpen?: boolean;
   liveChatLocked?: boolean;
   liveChatSlowModeSeconds?: number;
   updatedAt?: unknown;
@@ -267,6 +271,9 @@ export interface LiveAnnouncement {
   ctaLabel: string;
   ctaRoute: string;
   pinned: boolean;
+  status?: 'active' | 'closed';
+  expiresAt?: string | null;
+  closedAt?: string | null;
   likesCount: number;
   lastLikerId?: string;
   authorName: string;
@@ -274,71 +281,113 @@ export interface LiveAnnouncement {
   updatedAt?: unknown;
 }
 
+export interface ChatRolePermissions {
+  canSendWhenLocked?: boolean;
+  canBypassSlowMode?: boolean;
+  canDeleteMessages?: boolean;
+  canMuteUsers?: boolean;
+  highlightMessages?: boolean;
+}
+
 export interface ChatRole {
   id: string;
   name: string;
   color: string;
-  displayOrder: number;
-  createdAtMs?: number;
-  updatedAtMs?: number;
-  createdBy?: string;
+  displayTag: string;
+  priority: number;
+  permissions: ChatRolePermissions;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
-export interface ChatUserRoleAssignment {
+export interface ChatRoleBadge {
   id: string;
-  targetKey: string;
-  targetLabel: string;
-  roleIds: string[];
-  updatedAtMs?: number;
-  updatedBy?: string;
-}
-
-export interface ChatMuteRecord {
-  id: string;
-  targetKey: string;
-  targetLabel: string;
-  reason: string;
-  permanent: boolean;
-  durationMinutes: number;
-  expiresAtMs: number;
-  moderatorUid: string;
-  moderatorEmail: string;
-  createdAtMs: number;
-  active: boolean;
-}
-
-export interface ChatBanRecord {
-  id: string;
-  targetKey: string;
-  targetLabel: string;
-  reason: string;
-  permanent: boolean;
-  durationMinutes: number;
-  expiresAtMs: number;
-  moderatorUid: string;
-  moderatorEmail: string;
-  createdAtMs: number;
-  active: boolean;
-}
-
-export interface ModerationStatusSummary {
-  muted: boolean;
-  muteRecord?: ChatMuteRecord | null;
-  banned: boolean;
-  banRecord?: ChatBanRecord | null;
+  name: string;
+  color: string;
+  displayTag: string;
+  priority: number;
 }
 
 export interface LiveChatMessage {
   id: string;
+  userUuid?: string;
   channelName: string;
-  channelKey?: string;
   channelUrl?: string;
   avatarUrl?: string;
   message: string;
   senderDeviceId: string;
-  senderUid?: string;
   isAdminBadge: boolean;
-  roleIds?: string[];
+  roles?: ChatRoleBadge[];
+  deletedAt?: string | null;
+  deletedBy?: string;
   createdAt?: unknown;
-  createdAtMs?: number;
 }
+
+export interface ChatNameHistoryEntry {
+  id: number;
+  userUuid: string;
+  previousName: string;
+  newName: string;
+  changedAt: string;
+}
+
+export interface ChatPunishment {
+  id: string;
+  userUuid: string;
+  type: 'mute' | 'ban';
+  reason: string;
+  expiresAt: string | null;
+  active: boolean;
+  issuedBy: string;
+  createdAt: string;
+  revokedAt?: string | null;
+  revokedBy?: string;
+}
+
+export interface ChatUserRecord {
+  userUuid: string;
+  currentName: string;
+  channelUrl: string;
+  avatarUrl: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  roles: ChatRoleBadge[];
+  activeMute: ChatPunishment | null;
+  activeBan: ChatPunishment | null;
+  messageCount?: number;
+}
+
+export interface AdminAuditLog {
+  id: number;
+  actorEmail: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  summary: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface MigrationReport {
+  ok: boolean;
+  counts: {
+    configMigrated: boolean;
+    groups: number;
+    matchups: number;
+    participants: number;
+    votesInserted: number;
+    votesExistingSkipped: number;
+    receiptsInserted: number;
+    publishedResults: number;
+    registrations: number;
+    preRegistrations: number;
+    channelRegistry: number;
+    announcements: number;
+    announcementLikes: number;
+    chatMessages: number;
+    admins: number;
+  };
+  groupVoteTotals: Array<{ groupId: string; votes: number }>;
+  warnings: string[];
+}
+

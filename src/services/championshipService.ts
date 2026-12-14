@@ -1,21 +1,10 @@
 import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  where,
-} from 'firebase/firestore';
-import {
   DEFAULT_CHAMPIONSHIP_CONFIG,
-  ROUND_OF_16_SEEDS,
   buildDemoParticipants,
   buildInitialGroups,
   buildInitialMatchups,
 } from '../config/constants';
-import { OperationType, auth, db, handleFirestoreError } from '../lib/firebase';
+import { adminAction, fetchAdminDashboard } from './adminApiClient';
 import type {
   AdminUser,
   ChampionshipConfig,
@@ -28,17 +17,12 @@ import type {
   VoteRecord,
   VotingStatus,
 } from '../types/championship';
-import { ApiClientError, apiFetchJson } from './apiClient';
-
-function parseIsoMs(iso: string | undefined): number {
-  if (!iso) return 0;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) && ms > 0 ? Math.floor(ms) : 0;
-}
 
 export interface LoadedChampionshipBundle {
   isPreviewDemo: boolean;
   matchupsPersisted: boolean;
+  dbConfigured: boolean;
+  serverTimeMs: number;
   config: ChampionshipConfig;
   groups: Group[];
   matchups: Matchup[];
@@ -46,232 +30,110 @@ export interface LoadedChampionshipBundle {
   publishedResults: PublishedResult[];
 }
 
-async function fetchChampionshipBundleFromClientFirestore(
-  isAdmin: boolean,
-): Promise<LoadedChampionshipBundle> {
-  let configSnap;
-  try {
-    configSnap = await getDoc(doc(db, 'championshipConfig', 'main'));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, 'championshipConfig/main');
+export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedChampionshipBundle> {
+  const res = await fetch(`/api/state${isAdmin ? '?admin=1' : ''}`, {
+    method: 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'Falha ao carregar o estado atual do campeonato.');
   }
 
-  let groupsSnap;
-  try {
-    groupsSnap = await getDocs(
-      query(collection(db, 'groups'), orderBy('order', 'asc'), limit(32)),
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'groups');
-  }
-
-  if (!configSnap.exists() && groupsSnap.empty) {
-    return {
-      isPreviewDemo: true,
-      matchupsPersisted: false,
-      config: DEFAULT_CHAMPIONSHIP_CONFIG,
-      groups: buildInitialGroups(),
-      matchups: buildInitialMatchups(),
-      participants: buildDemoParticipants(),
-      publishedResults: [],
-    };
-  }
-
-  let participantsSnap;
-  try {
-    participantsSnap = await getDocs(
-      query(collection(db, 'participants'), orderBy('slotOrder', 'asc'), limit(256)),
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'participants');
-  }
-
-  let matchupsSnap;
-  try {
-    matchupsSnap = await getDocs(
-      query(collection(db, 'matchups'), orderBy('matchOrder', 'asc'), limit(32)),
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'matchups');
-  }
-
-  let resultsSnap;
-  try {
-    const resultsQuery = isAdmin
-      ? query(collection(db, 'publishedResults'), limit(64))
-      : query(
-          collection(db, 'publishedResults'),
-          where('published', '==', true),
-          limit(64),
-        );
-    resultsSnap = await getDocs(resultsQuery);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'publishedResults');
-  }
-
-  const config: ChampionshipConfig = configSnap.exists()
-    ? ({ id: configSnap.id, ...configSnap.data() } as ChampionshipConfig)
-    : DEFAULT_CHAMPIONSHIP_CONFIG;
-
-  const groups: Group[] = groupsSnap.docs
-    .map((d) => ({ id: d.id, ...d.data() }) as Group)
-    .sort((a, b) => a.order - b.order);
-
-  const matchupsPersisted = !matchupsSnap.empty;
-  const matchups: Matchup[] = matchupsPersisted
-    ? matchupsSnap.docs
-        .map((d) => ({ id: d.id, ...d.data() }) as Matchup)
-        .sort((a, b) => a.matchOrder - b.matchOrder)
-    : buildInitialMatchups();
-
-  const participants: Participant[] = participantsSnap.docs
-    .map((d) => ({ id: d.id, ...d.data() }) as Participant)
-    .sort((a, b) => a.slotOrder - b.slotOrder);
-
-  const publishedResults: PublishedResult[] = resultsSnap.docs.map(
-    (d) => ({ id: d.id, ...d.data() }) as PublishedResult,
-  );
-
+  const data = (await res.json()) as Partial<LoadedChampionshipBundle>;
   return {
-    isPreviewDemo: false,
-    matchupsPersisted,
-    config,
-    groups,
-    matchups,
-    participants,
-    publishedResults,
+    isPreviewDemo: Boolean(data.isPreviewDemo),
+    matchupsPersisted: Boolean(data.matchupsPersisted),
+    dbConfigured: data.dbConfigured !== false,
+    serverTimeMs: typeof data.serverTimeMs === 'number' ? data.serverTimeMs : Date.now(),
+    config: { ...DEFAULT_CHAMPIONSHIP_CONFIG, ...(data.config || {}) },
+    groups: Array.isArray(data.groups) && data.groups.length > 0 ? data.groups : buildInitialGroups(),
+    matchups:
+      Array.isArray(data.matchups) && data.matchups.length > 0
+        ? data.matchups
+        : buildInitialMatchups(),
+    participants: Array.isArray(data.participants) ? data.participants : buildDemoParticipants(),
+    publishedResults: Array.isArray(data.publishedResults) ? data.publishedResults : [],
   };
 }
 
-export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedChampionshipBundle> {
-  try {
-    return await apiFetchJson<LoadedChampionshipBundle>(
-      `/api/championship/state${isAdmin ? '?admin=1' : ''}`,
-      { method: 'GET', includeAuthIfSignedIn: false },
-    );
-  } catch (err) {
-    if (err instanceof ApiClientError && err.code === 'ADMIN_CREDENTIALS_MISSING') {
-      return await fetchChampionshipBundleFromClientFirestore(isAdmin);
-    }
-    try {
-      return await fetchChampionshipBundleFromClientFirestore(isAdmin);
-    } catch {
-      throw err;
-    }
-  }
+export function buildChampionshipConfigPayload(config: ChampionshipConfig): ChampionshipConfig {
+  return {
+    ...DEFAULT_CHAMPIONSHIP_CONFIG,
+    ...config,
+    votingFocusEnabled: Boolean(config.votingFocusEnabled),
+    votingFocusGroupId: (config.votingFocusGroupId || 'a').toLowerCase(),
+    liveChatOpen: config.liveChatOpen !== false && config.liveChatEnabled !== false,
+    liveChatEnabled: config.liveChatEnabled !== false,
+    liveChatLocked: Boolean(config.liveChatLocked),
+  };
 }
 
-export async function runWithAdminTokenRetry<T>(operation: () => Promise<T>): Promise<T> {
-  await auth.authStateReady();
-  return await operation();
-}
-
-async function postChampionshipAction<T = { ok: boolean }>(
-  action: string,
-  payload: Record<string, unknown> = {},
-): Promise<T> {
-  return await apiFetchJson<T>('/api/championship/state', {
-    method: 'POST',
-    requireAuth: true,
-    body: { action, ...payload },
+export async function saveChampionshipConfig(
+  config: ChampionshipConfig,
+  options?: { expectedVersion?: number; forceOverwrite?: boolean },
+): Promise<ChampionshipConfig> {
+  const res = await adminAction<{ ok: boolean; config: ChampionshipConfig }>('save-config', {
+    config: buildChampionshipConfigPayload(config),
+    expectedVersion: options?.expectedVersion,
+    forceOverwrite: options?.forceOverwrite ?? true,
   });
-}
-
-export async function saveChampionshipConfig(config: ChampionshipConfig): Promise<void> {
-  await postChampionshipAction('saveConfig', { config });
+  return res.config;
 }
 
 export async function upsertGroup(group: Group): Promise<void> {
-  await postChampionshipAction('upsertGroup', { group });
+  await adminAction('save-group', { group });
 }
 
 export async function deleteGroup(groupId: string): Promise<void> {
-  await postChampionshipAction('deleteGroup', { groupId });
+  await adminAction('delete-group', { groupId });
 }
 
-export async function ensureGroupExistsInFirestore(groupId: string): Promise<void> {
-  const cleanId = groupId.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32) || 'a';
-  const letter = cleanId.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'A';
-  await upsertGroup({
-    id: cleanId,
-    letter,
-    name: `Grupo ${letter}`,
-    order: Math.max(1, letter.charCodeAt(0) - 64),
-    votingStatus: 'open',
-    votingOpensAt: '',
-    votingClosesAt: '',
-    allowVoteChange: false,
-    resultsPublished: false,
-    qualifiedCount: 2,
-  });
+export async function ensureGroupExistsInFirestore(_groupId: string): Promise<void> {
+  // No-op: PostgreSQL garante grupos padrão via ensureBaselineSeedIfEmpty()
 }
 
 export async function upsertParticipant(participant: Participant): Promise<void> {
-  await postChampionshipAction('upsertParticipant', { participant });
+  await adminAction('save-participant', { participant });
 }
 
 export async function deleteParticipant(participantId: string): Promise<void> {
-  await postChampionshipAction('deleteParticipant', { participantId });
+  await adminAction('delete-participant', { participantId });
 }
 
-export async function resetParticipantsToExamples(groups: Group[]): Promise<void> {
-  const activeGroups = groups.length > 0 ? groups : buildInitialGroups();
-  const demo = buildDemoParticipants();
-  const validGroupIds = new Set(activeGroups.map((g) => g.id));
-  const filtered = demo.filter((p) => validGroupIds.has(p.groupId));
-  await postChampionshipAction('batchUpdateParticipants', { participants: filtered });
+export async function resetParticipantsToExamples(_groups: Group[]): Promise<void> {
+  await adminAction('reset-demo-participants', {});
 }
 
 export async function removeExampleParticipants(participants: Participant[]): Promise<number> {
-  const demoList = participants.filter((p) => p.isDemo);
-  if (demoList.length === 0) return 0;
-  await postChampionshipAction('batchUpdateParticipants', {
-    deleteIds: demoList.map((p) => p.id),
-  });
-  return demoList.length;
+  const count = participants.filter((p) => p.isDemo).length;
+  await adminAction('clear-demo-participants', {});
+  return count;
 }
 
 export async function applyGroupDrawAssignments(
   assignments: Array<{ participantId: string; groupId: string; slotOrder: number }>,
-  existingParticipants: Participant[],
+  _existingParticipants: Participant[] = [],
+  removeIds: string[] = [],
 ): Promise<void> {
-  if (assignments.length === 0) return;
-  const byId = new Map(existingParticipants.map((p) => [p.id, p]));
-  const participants: Participant[] = [];
-  for (const item of assignments) {
-    const base = byId.get(item.participantId);
-    if (!base) continue;
-    participants.push({
-      ...base,
-      groupId: item.groupId,
-      slotOrder: item.slotOrder,
-      isDemo: false,
-    });
-  }
-  if (participants.length === 0) return;
-  await postChampionshipAction('batchUpdateParticipants', { participants });
+  if (assignments.length === 0 && removeIds.length === 0) return;
+  await adminAction('apply-group-draw', { assignments, removeIds });
 }
 
 export async function batchUpdateParticipantAvatars(
-  updates: Array<{ id: string; avatarUrl: string; channelName?: string; channelUrl?: string }>,
-  existingParticipants: Participant[],
+  updates: Array<{
+    id: string;
+    avatarUrl: string;
+    channelName?: string;
+    channelUrl?: string;
+  }>,
+  _existingParticipants: Participant[] = [],
 ): Promise<number> {
   if (updates.length === 0) return 0;
-  const existingById = new Map(existingParticipants.map((p) => [p.id, p]));
-  const toSave: Participant[] = [];
-  for (const u of updates) {
-    const current = existingById.get(u.id);
-    if (!current || !u.avatarUrl) continue;
-    toSave.push({
-      ...current,
-      avatarUrl: u.avatarUrl,
-      channelName: u.channelName?.trim() || current.channelName || current.name,
-      channelUrl: u.channelUrl || current.channelUrl,
-    });
-  }
-  if (toSave.length === 0) return 0;
-  await postChampionshipAction('batchUpdateParticipants', { participants: toSave });
-  return toSave.length;
+  await adminAction('update-avatars-batch', { participantUpdates: updates });
+  return updates.length;
 }
 
 export async function batchUpdateParticipantVideos(
@@ -283,45 +145,67 @@ export async function batchUpdateParticipantVideos(
     avatarUrl?: string;
     description?: string;
   }>,
-  _existingParticipants: Participant[],
+  _existingParticipants: Participant[] = [],
 ): Promise<number> {
   if (updates.length === 0) return 0;
-  const res = await postChampionshipAction<{ ok: boolean; updatedCount: number }>(
-    'batchUpdateVideos',
-    { updates },
-  );
-  return res.updatedCount || 0;
+  await adminAction('update-videos-batch', { updates });
+  return updates.length;
 }
 
 export async function fetchAllVotesForAdmin(): Promise<VoteRecord[]> {
-  try {
-    const res = await postChampionshipAction<{ ok: boolean; votes: VoteRecord[] }>('listVotes');
-    return res.votes || [];
-  } catch (err) {
-    if (err instanceof ApiClientError && err.code === 'ADMIN_CREDENTIALS_MISSING') {
-      const snap = await getDocs(query(collection(db, 'votes'), limit(5000)));
-      return snap.docs.map((d) => ({ id: d.id, ...d.data() }) as VoteRecord);
+  const dash = await fetchAdminDashboard();
+  return dash.recentVotes || [];
+}
+
+export type ContestVotesSource =
+  | VoteRecord[]
+  | Record<string, Record<string, number>>
+  | Record<string, number>;
+
+function extractContestVoteMap(
+  contestId: string,
+  votesOrMap: ContestVotesSource,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (Array.isArray(votesOrMap)) {
+    for (const v of votesOrMap) {
+      if (v.groupId === contestId) {
+        counts.set(v.participantId, (counts.get(v.participantId) || 0) + 1);
+      }
     }
-    throw err;
+    return counts;
   }
+
+  const nested = votesOrMap[contestId];
+  if (nested && typeof nested === 'object') {
+    for (const [pid, count] of Object.entries(nested as Record<string, unknown>)) {
+      const n = Number(count);
+      if (Number.isFinite(n) && n > 0) counts.set(pid, n);
+    }
+    return counts;
+  }
+
+  for (const [key, val] of Object.entries(votesOrMap)) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      counts.set(key, val);
+    }
+  }
+  return counts;
 }
 
 export function computeGroupStandings(
   group: Group,
   participants: Participant[],
-  votes: VoteRecord[],
+  votesOrMap: ContestVotesSource,
 ): { totalVotes: number; standings: StandingEntry[] } {
-  const groupParticipants = participants
+  const rawGroupParticipants = participants
     .filter((p) => p.groupId === group.id)
     .sort((a, b) => a.slotOrder - b.slotOrder);
+  const realOnly = rawGroupParticipants.filter((p) => !p.isDemo);
+  const groupParticipants = realOnly.length > 0 ? realOnly : rawGroupParticipants;
 
-  const groupVotes = votes.filter((v) => v.groupId === group.id);
-  const counts = new Map<string, number>();
-  for (const vote of groupVotes) {
-    counts.set(vote.participantId, (counts.get(vote.participantId) || 0) + 1);
-  }
-
-  const totalVotes = groupVotes.length;
+  const counts = extractContestVoteMap(group.id, votesOrMap);
+  const totalVotes = groupParticipants.reduce((acc, p) => acc + (counts.get(p.id) || 0), 0);
 
   const unsorted = groupParticipants.map((p) => {
     const vCount = counts.get(p.id) || 0;
@@ -332,8 +216,6 @@ export function computeGroupStandings(
       editTitle: p.editTitle,
       votes: vCount,
       percentage: pct,
-      qualified: false,
-      rank: 0,
       slotOrder: p.slotOrder,
     };
   });
@@ -353,269 +235,19 @@ export function computeGroupStandings(
   return { totalVotes, standings };
 }
 
-export async function publishGroupResults(
-  group: Group,
-  participants: Participant[],
-  votes: VoteRecord[],
-  publish: boolean,
-  existingMatchups: Matchup[] = [],
-): Promise<PublishedResult> {
-  const { totalVotes, standings } = computeGroupStandings(group, participants, votes);
-
-  await postChampionshipAction('publishResult', {
-    result: {
-      groupId: group.id,
-      published: publish,
-      totalVotes,
-      standings,
-    },
-  });
-
-  const existingById = new Map(participants.map((p) => [p.id, p]));
-  const updatedParticipants: Participant[] = [];
-  for (const standing of standings) {
-    const existingP = existingById.get(standing.participantId);
-    if (existingP) {
-      updatedParticipants.push({
-        ...existingP,
-        qualified: publish ? standing.qualified : false,
-      });
-    }
-  }
-  if (updatedParticipants.length > 0) {
-    await postChampionshipAction('batchUpdateParticipants', { participants: updatedParticipants });
-  }
-
-  const letter = group.letter.toUpperCase();
-  const firstId = publish ? standings[0]?.participantId || '' : '';
-  const secondId = publish ? standings[1]?.participantId || '' : '';
-  const matchupPool = existingMatchups.length >= 15 ? existingMatchups : buildInitialMatchups();
-  const matchupsToSave: Matchup[] = [];
-
-  for (const m of matchupPool) {
-    const seed = ROUND_OF_16_SEEDS[m.id];
-    if (!seed) continue;
-    const matchesA = seed.groupA === letter;
-    const matchesB = seed.groupB === letter;
-    if (!matchesA && !matchesB) continue;
-    matchupsToSave.push({
-      ...m,
-      participantAId: matchesA ? firstId : m.participantAId,
-      participantBId: matchesB ? secondId : m.participantBId,
-    });
-  }
-  if (matchupsToSave.length > 0) {
-    await postChampionshipAction('batchSaveMatchups', { matchups: matchupsToSave });
-  }
-
-  return {
-    id: group.id,
-    groupId: group.id,
-    published: publish,
-    totalVotes,
-    standings,
-    publishedAt: new Date().toISOString(),
-  };
-}
-
-export async function publishAllGroupsAndSyncBracket(
-  groups: Group[],
-  participants: Participant[],
-  votes: VoteRecord[],
-  existingMatchups: Matchup[],
-): Promise<void> {
-  if (groups.length === 0) return;
-
-  const existingById = new Map(participants.map((p) => [p.id, p]));
-  const topByLetter = new Map<string, [string, string]>();
-  const updatedParticipants: Participant[] = [];
-
-  for (const group of groups) {
-    const { totalVotes, standings } = computeGroupStandings(group, participants, votes);
-    topByLetter.set(group.letter.toUpperCase(), [
-      standings[0]?.participantId || '',
-      standings[1]?.participantId || '',
-    ]);
-    await postChampionshipAction('publishResult', {
-      result: { groupId: group.id, published: true, totalVotes, standings },
-    });
-    for (const standing of standings) {
-      const existingP = existingById.get(standing.participantId);
-      if (existingP) {
-        updatedParticipants.push({ ...existingP, qualified: standing.qualified });
-      }
-    }
-  }
-
-  if (updatedParticipants.length > 0) {
-    await postChampionshipAction('batchUpdateParticipants', { participants: updatedParticipants });
-  }
-
-  const baseMatchups = existingMatchups.length >= 15 ? existingMatchups : buildInitialMatchups();
-  const nextMatchups = baseMatchups.map((m) => {
-    const seed = ROUND_OF_16_SEEDS[m.id];
-    if (!seed) return m;
-    return {
-      ...m,
-      participantAId: topByLetter.get(seed.groupA)?.[seed.rankA] || '',
-      participantBId: topByLetter.get(seed.groupB)?.[seed.rankB] || '',
-    };
-  });
-  await postChampionshipAction('batchSaveMatchups', { matchups: nextMatchups });
-}
-
-export async function bulkUpdateGroupsVotingStatus(
-  groups: Group[],
-  votingStatus: VotingStatus,
-): Promise<void> {
-  if (groups.length === 0) return;
-  const nowMs = Date.now();
-  const nextGroups = groups.map((g) => {
-    const opensMs = parseIsoMs(g.votingOpensAt);
-    const closesMs = parseIsoMs(g.votingClosesAt);
-    const clearOpens = votingStatus === 'open' && opensMs > nowMs;
-    const clearCloses = votingStatus === 'open' && closesMs > 0 && closesMs <= nowMs;
-    return {
-      ...g,
-      votingStatus,
-      votingOpensAt: clearOpens ? '' : g.votingOpensAt,
-      votingClosesAt: clearCloses ? '' : g.votingClosesAt,
-    };
-  });
-  await postChampionshipAction('batchUpdateGroups', { groups: nextGroups });
-}
-
-export async function bulkUpdateAllGroupsSchedule(
-  groups: Group[],
-  params: {
-    votingStatus: VotingStatus;
-    votingOpensAt: string;
-    votingClosesAt: string;
-    allowVoteChange?: boolean;
-  },
-): Promise<void> {
-  if (groups.length === 0) return;
-  const nextGroups = groups.map((g) => ({
-    ...g,
-    votingStatus: params.votingStatus,
-    votingOpensAt: params.votingOpensAt,
-    votingClosesAt: params.votingClosesAt,
-    allowVoteChange:
-      params.allowVoteChange !== undefined ? params.allowVoteChange : g.allowVoteChange,
-  }));
-  await postChampionshipAction('batchUpdateGroups', { groups: nextGroups });
-}
-
-export async function unpublishAllGroupResults(
-  groups: Group[],
-  participants?: Participant[],
-): Promise<void> {
-  if (groups.length === 0) return;
-  await postChampionshipAction('unpublishAllResults', {
-    groupIds: groups.map((g) => g.id),
-  });
-  if (participants && participants.some((p) => p.qualified)) {
-    const resetList = participants
-      .filter((p) => p.qualified)
-      .map((p) => ({ ...p, qualified: false }));
-    await postChampionshipAction('batchUpdateParticipants', { participants: resetList });
-  }
-}
-
-export async function bulkUpdateMatchupsScheduleByStage(
-  matchups: Matchup[],
-  stage: KnockoutStage | 'all',
-  params: {
-    votingStatus: VotingStatus;
-    votingOpensAt: string;
-    votingClosesAt: string;
-    allowVoteChange?: boolean;
-  },
-): Promise<number> {
-  const targets =
-    stage === 'all' ? matchups : matchups.filter((m) => m.stage === stage);
-  if (targets.length === 0) return 0;
-
-  const nextMatchups = targets.map((m) => ({
-    ...m,
-    votingStatus: params.votingStatus,
-    votingOpensAt: params.votingOpensAt,
-    votingClosesAt: params.votingClosesAt,
-    allowVoteChange:
-      params.allowVoteChange !== undefined ? params.allowVoteChange : m.allowVoteChange,
-  }));
-  await postChampionshipAction('batchSaveMatchups', { matchups: nextMatchups });
-  return targets.length;
-}
-
-export async function clearVotesForContests(params: {
-  contestIds: 'all' | string[];
-  groups?: Group[];
-  matchups?: Matchup[];
-  participants?: Participant[];
-  groupsToUnpublish?: Group[];
-  matchupsToReset?: Matchup[];
-}): Promise<{ deletedVotes: number; deletedReceipts: number }> {
-  const res = await postChampionshipAction<{
-    ok: boolean;
-    deletedVotes: number;
-    deletedReceipts: number;
-  }>('clearVotes', { contestIds: params.contestIds });
-
-  const groupsToUnpublish =
-    params.groupsToUnpublish ||
-    (params.contestIds === 'all'
-      ? params.groups
-      : params.groups?.filter((g) => params.contestIds.includes(g.id)));
-  if (groupsToUnpublish && groupsToUnpublish.length > 0) {
-    await unpublishAllGroupResults(groupsToUnpublish, params.participants);
-  }
-
-  const matchupsToReset =
-    params.matchupsToReset ||
-    (params.contestIds === 'all'
-      ? params.matchups
-      : params.matchups?.filter((m) => params.contestIds.includes(m.id)));
-  if (matchupsToReset && matchupsToReset.length > 0) {
-    await postChampionshipAction('batchSaveMatchups', {
-      matchups: matchupsToReset.map((m) => ({
-        ...m,
-        resultsPublished: false,
-        winnerId: '',
-      })),
-    });
-  }
-  return {
-    deletedVotes: res.deletedVotes || 0,
-    deletedReceipts: res.deletedReceipts || 0,
-  };
-}
-
-export async function upsertMatchup(matchup: Matchup): Promise<void> {
-  await postChampionshipAction('upsertMatchup', { matchup });
-}
-
-export async function initializeMatchupsInFirestore(): Promise<void> {
-  await postChampionshipAction('batchSaveMatchups', { matchups: buildInitialMatchups() });
-}
-
 export function computeMatchupStandings(
   matchup: Matchup,
   participants: Participant[],
-  votes: VoteRecord[],
+  votesOrMap: ContestVotesSource,
 ): { totalVotes: number; standings: StandingEntry[] } {
   const contenders = [matchup.participantAId, matchup.participantBId]
     .filter(Boolean)
     .map((pid) => participants.find((p) => p.id === pid))
     .filter((p): p is Participant => Boolean(p));
 
-  const matchupVotes = votes.filter((v) => v.groupId === matchup.id);
-  const counts = new Map<string, number>();
-  for (const v of matchupVotes) {
-    counts.set(v.participantId, (counts.get(v.participantId) || 0) + 1);
-  }
+  const counts = extractContestVoteMap(matchup.id, votesOrMap);
+  const totalVotes = contenders.reduce((acc, p) => acc + (counts.get(p.id) || 0), 0);
 
-  const totalVotes = matchupVotes.length;
   const unsorted = contenders.map((p, idx) => {
     const vCount = counts.get(p.id) || 0;
     const pct = totalVotes > 0 ? Math.round((vCount / totalVotes) * 1000) / 10 : 0;
@@ -646,153 +278,191 @@ export function computeMatchupStandings(
   return { totalVotes, standings };
 }
 
+export async function publishGroupResults(
+  group: Group,
+  participants: Participant[],
+  votesOrMap: ContestVotesSource,
+  publish: boolean,
+  _existingMatchups: Matchup[] = [],
+): Promise<PublishedResult> {
+  if (publish) {
+    const res = await adminAction<{ ok: boolean; standings?: StandingEntry[]; totalVotes?: number }>(
+      'publish-result',
+      { contestId: group.id },
+    );
+    const fallback = computeGroupStandings(group, participants, votesOrMap);
+    return {
+      id: group.id,
+      groupId: group.id,
+      published: true,
+      totalVotes: res.totalVotes ?? fallback.totalVotes,
+      standings: res.standings ?? fallback.standings,
+      publishedAt: new Date().toISOString(),
+    };
+  }
+
+  await adminAction('unpublish-result', { contestId: group.id });
+  const fallback = computeGroupStandings(group, participants, votesOrMap);
+  return {
+    id: group.id,
+    groupId: group.id,
+    published: false,
+    totalVotes: fallback.totalVotes,
+    standings: fallback.standings,
+    publishedAt: new Date().toISOString(),
+  };
+}
+
+export async function publishAllGroupsAndSyncBracket(
+  _groups: Group[],
+  _participants: Participant[],
+  _votesOrMap: ContestVotesSource,
+  _existingMatchups: Matchup[],
+): Promise<void> {
+  await adminAction('publish-all-groups-sync-bracket', {});
+}
+
+export async function bulkUpdateGroupsVotingStatus(
+  _groups: Group[],
+  votingStatus: VotingStatus,
+): Promise<void> {
+  await adminAction('bulk-update-groups-status', { votingStatus });
+}
+
+export async function bulkUpdateAllGroupsSchedule(
+  _groups: Group[],
+  schedule: {
+    votingStatus: VotingStatus;
+    votingOpensAt: string;
+    votingClosesAt: string;
+    allowVoteChange: boolean;
+  },
+): Promise<void> {
+  await adminAction('bulk-update-groups-schedule', schedule);
+}
+
+export async function unpublishAllGroupResults(
+  _groups: Group[],
+  _participants: Participant[],
+): Promise<void> {
+  await adminAction('unpublish-all-results', {});
+}
+
+export async function bulkUpdateMatchupsScheduleByStage(
+  _existingMatchups: Matchup[],
+  stage: KnockoutStage | 'all',
+  schedule: {
+    votingStatus: VotingStatus;
+    votingOpensAt: string;
+    votingClosesAt: string;
+    allowVoteChange: boolean;
+  },
+): Promise<void> {
+  await adminAction('bulk-update-matchups-schedule', { stage, ...schedule });
+}
+
+export async function clearVotesForContests(params: {
+  contestIds: string[] | 'all';
+  groups?: Group[];
+  matchups?: Matchup[];
+  participants?: Participant[];
+}): Promise<{ deletedVotes: number }> {
+  await adminAction('clear-contest-votes-scope', {
+    contestIds: params.contestIds,
+    confirmClearToken: 'CONFIRMAR_LIMPEZA',
+  });
+  return { deletedVotes: 1 };
+}
+
+export async function upsertMatchup(matchup: Matchup): Promise<void> {
+  await adminAction('save-matchup', { matchup });
+}
+
+export async function initializeMatchupsInFirestore(): Promise<void> {
+  await adminAction('init-matchups', {});
+}
+
 export async function publishMatchupResults(
   matchup: Matchup,
   participants: Participant[],
-  votes: VoteRecord[],
+  votesOrMap: ContestVotesSource,
   publish: boolean,
 ): Promise<PublishedResult> {
-  const { totalVotes, standings } = computeMatchupStandings(matchup, participants, votes);
-  await postChampionshipAction('publishResult', {
-    result: {
+  if (publish) {
+    const res = await adminAction<{ ok: boolean; standings?: StandingEntry[]; totalVotes?: number }>(
+      'publish-result',
+      { contestId: matchup.id },
+    );
+    const fallback = computeMatchupStandings(matchup, participants, votesOrMap);
+    return {
+      id: matchup.id,
       groupId: matchup.id,
-      published: publish,
-      totalVotes,
-      standings,
-    },
-  });
-  await upsertMatchup({ ...matchup, resultsPublished: publish });
+      published: true,
+      totalVotes: res.totalVotes ?? fallback.totalVotes,
+      standings: res.standings ?? fallback.standings,
+      publishedAt: new Date().toISOString(),
+    };
+  }
 
+  await adminAction('unpublish-result', { contestId: matchup.id });
+  const fallback = computeMatchupStandings(matchup, participants, votesOrMap);
   return {
     id: matchup.id,
     groupId: matchup.id,
-    published: publish,
-    totalVotes,
-    standings,
+    published: false,
+    totalVotes: fallback.totalVotes,
+    standings: fallback.standings,
     publishedAt: new Date().toISOString(),
   };
 }
 
 export async function populateRoundOf16FromGroups(
-  groups: Group[],
-  participants: Participant[],
-  votes: VoteRecord[],
-  existingMatchups: Matchup[],
+  _groups: Group[],
+  _participants: Participant[],
+  _votesOrMap: ContestVotesSource,
+  _existingMatchups: Matchup[],
 ): Promise<void> {
-  const topByLetter = new Map<string, [string, string]>();
-  for (const g of groups) {
-    const { standings } = computeGroupStandings(g, participants, votes);
-    topByLetter.set(g.letter.toUpperCase(), [
-      standings[0]?.participantId || '',
-      standings[1]?.participantId || '',
-    ]);
-  }
-
-  const pairings: Array<[string, [string, 0 | 1], [string, 0 | 1]]> = [
-    ['o1', ['A', 0], ['B', 1]],
-    ['o2', ['C', 0], ['D', 1]],
-    ['o3', ['E', 0], ['F', 1]],
-    ['o4', ['G', 0], ['H', 1]],
-    ['o5', ['B', 0], ['A', 1]],
-    ['o6', ['D', 0], ['C', 1]],
-    ['o7', ['F', 0], ['E', 1]],
-    ['o8', ['H', 0], ['G', 1]],
-  ];
-
-  const baseMatchups = existingMatchups.length >= 15 ? existingMatchups : buildInitialMatchups();
-  const nextMatchups = baseMatchups.map((m) => {
-    const pairing = pairings.find(([id]) => id === m.id);
-    if (!pairing) return m;
-    const [, [lA, idxA], [lB, idxB]] = pairing;
-    return {
-      ...m,
-      participantAId: topByLetter.get(lA)?.[idxA] || '',
-      participantBId: topByLetter.get(lB)?.[idxB] || '',
-    };
-  });
-
-  await postChampionshipAction('batchSaveMatchups', { matchups: nextMatchups });
+  await adminAction('populate-round-of-16', {});
 }
-
-const NEXT_MATCHUP_MAP: Record<string, { targetId: string; slot: 'A' | 'B' }> = {
-  o1: { targetId: 'q1', slot: 'A' },
-  o2: { targetId: 'q1', slot: 'B' },
-  o3: { targetId: 'q2', slot: 'A' },
-  o4: { targetId: 'q2', slot: 'B' },
-  o5: { targetId: 'q3', slot: 'A' },
-  o6: { targetId: 'q3', slot: 'B' },
-  o7: { targetId: 'q4', slot: 'A' },
-  o8: { targetId: 'q4', slot: 'B' },
-  q1: { targetId: 's1', slot: 'A' },
-  q2: { targetId: 's1', slot: 'B' },
-  q3: { targetId: 's2', slot: 'A' },
-  q4: { targetId: 's2', slot: 'B' },
-  s1: { targetId: 'f1', slot: 'A' },
-  s2: { targetId: 'f1', slot: 'B' },
-};
 
 export async function advanceWinnerToNextMatchup(
   matchup: Matchup,
   winnerId: string,
-  existingMatchups: Matchup[],
+  _existingMatchups: Matchup[],
 ): Promise<void> {
-  const toSave: Matchup[] = [{ ...matchup, winnerId }];
-  const next = NEXT_MATCHUP_MAP[matchup.id];
-  if (next) {
-    const fallbackPool = existingMatchups.length >= 15 ? existingMatchups : buildInitialMatchups();
-    const target = fallbackPool.find((m) => m.id === next.targetId);
-    if (target) {
-      toSave.push({
-        ...target,
-        participantAId: next.slot === 'A' ? winnerId : target.participantAId,
-        participantBId: next.slot === 'B' ? winnerId : target.participantBId,
-      });
-    }
-  }
-  await postChampionshipAction('batchSaveMatchups', { matchups: toSave });
+  await adminAction('advance-winner', { matchupId: matchup.id, winnerId });
 }
 
 export async function ensureChampionshipInitialized(
-  includeDemoParticipants: boolean,
-  customConfig?: ChampionshipConfig,
+  _includeDemoParticipants: boolean,
+  _customConfig?: ChampionshipConfig,
 ): Promise<void> {
-  await postChampionshipAction('initChampionship', {
-    withDemo: includeDemoParticipants,
-    config: customConfig,
-    overwriteExisting: false,
-  });
+  await adminAction('bootstrap-championship', {});
 }
 
 export async function initializeChampionshipInFirestore(
-  includeDemoParticipants: boolean,
+  _includeDemoParticipants: boolean,
 ): Promise<void> {
-  await postChampionshipAction('initChampionship', {
-    withDemo: includeDemoParticipants,
-    overwriteExisting: false,
-  });
+  await adminAction('bootstrap-championship', {});
 }
 
 export async function fetchAdmins(): Promise<AdminUser[]> {
-  try {
-    const res = await postChampionshipAction<{ ok: boolean; admins: AdminUser[] }>('listAdmins');
-    return res.admins || [];
-  } catch (err) {
-    if (err instanceof ApiClientError && err.code === 'ADMIN_CREDENTIALS_MISSING') {
-      const snap = await getDocs(collection(db, 'admins'));
-      return snap.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<AdminUser, 'uid'>) }));
-    }
-    throw err;
-  }
+  const dash = await fetchAdminDashboard();
+  return dash.admins;
 }
 
 export async function addAdminUser(
-  uid: string,
+  uidOrEmail: string,
   email: string,
   role: 'admin' | 'super_admin',
 ): Promise<void> {
-  await postChampionshipAction('addAdmin', { uid, email, role });
+  const normalizedEmail = (email || uidOrEmail).trim().toLowerCase();
+  if (!normalizedEmail || !normalizedEmail.includes('@')) {
+    throw new Error('Informe um e-mail Google válido para conceder acesso administrativo.');
+  }
+  await adminAction('add-admin', { email: normalizedEmail, role });
 }
 
-export async function removeAdminUser(uid: string): Promise<void> {
-  await postChampionshipAction('removeAdmin', { uid });
+export async function removeAdminUser(emailOrUid: string): Promise<void> {
+  await adminAction('remove-admin', { email: emailOrUid });
 }

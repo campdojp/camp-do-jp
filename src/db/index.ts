@@ -1,0 +1,325 @@
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import * as schema from './schema.js';
+
+export type CampDb = NodePgDatabase<typeof schema>;
+
+let poolInstance: Pool | null = null;
+let dbInstance: CampDb | null = null;
+let schemaInitPromise: Promise<void> | null = null;
+let lastDbError: string | null = null;
+
+export function getDatabaseUrl(): string {
+  return (process.env['DATABASE_URL'] || '').trim();
+}
+
+export function isDatabaseConfigured(): boolean {
+  return getDatabaseUrl().length > 0;
+}
+
+export function getLastDatabaseError(): string | null {
+  return lastDbError;
+}
+
+function shouldUseSsl(connectionString: string): boolean {
+  const lower = connectionString.toLowerCase();
+  if (lower.includes('sslmode=disable')) return false;
+  if (lower.includes('localhost') || lower.includes('127.0.0.1')) return false;
+  return true;
+}
+
+export function getPool(): Pool {
+  const connectionString = getDatabaseUrl();
+  if (!connectionString) {
+    throw new Error('DATABASE_URL não configurada no ambiente.');
+  }
+  if (!poolInstance) {
+    poolInstance = new Pool({
+      connectionString,
+      max: 6,
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 10_000,
+      ssl: shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : undefined,
+    });
+    poolInstance.on('error', (err) => {
+      lastDbError = err instanceof Error ? err.message : String(err);
+      console.error('Erro inesperado no pool PostgreSQL:', err);
+    });
+  }
+  return poolInstance;
+}
+
+export function getDb(): CampDb {
+  if (!dbInstance) {
+    dbInstance = drizzle(getPool(), { schema });
+  }
+  return dbInstance;
+}
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS championship_config (
+  id TEXT PRIMARY KEY,
+  version INTEGER NOT NULL DEFAULT 1,
+  data JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS groups (
+  id TEXT PRIMARY KEY,
+  letter TEXT NOT NULL,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 1,
+  voting_status TEXT NOT NULL DEFAULT 'open',
+  voting_opens_at TEXT NOT NULL DEFAULT '',
+  voting_closes_at TEXT NOT NULL DEFAULT '',
+  voting_opens_at_ms BIGINT NOT NULL DEFAULT 0,
+  voting_closes_at_ms BIGINT NOT NULL DEFAULT 0,
+  allow_vote_change BOOLEAN NOT NULL DEFAULT FALSE,
+  results_published BOOLEAN NOT NULL DEFAULT FALSE,
+  qualified_count INTEGER NOT NULL DEFAULT 2,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS matchups (
+  id TEXT PRIMARY KEY,
+  stage TEXT NOT NULL,
+  match_order INTEGER NOT NULL DEFAULT 1,
+  label TEXT NOT NULL,
+  participant_a_id TEXT NOT NULL DEFAULT '',
+  participant_b_id TEXT NOT NULL DEFAULT '',
+  voting_status TEXT NOT NULL DEFAULT 'scheduled',
+  voting_opens_at TEXT NOT NULL DEFAULT '',
+  voting_closes_at TEXT NOT NULL DEFAULT '',
+  voting_opens_at_ms BIGINT NOT NULL DEFAULT 0,
+  voting_closes_at_ms BIGINT NOT NULL DEFAULT 0,
+  allow_vote_change BOOLEAN NOT NULL DEFAULT FALSE,
+  results_published BOOLEAN NOT NULL DEFAULT FALSE,
+  winner_id TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS participants (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  channel_name TEXT NOT NULL DEFAULT '',
+  channel_url TEXT NOT NULL DEFAULT '',
+  group_id TEXT NOT NULL,
+  slot_order INTEGER NOT NULL DEFAULT 1,
+  avatar_url TEXT NOT NULL DEFAULT '',
+  banner_url TEXT NOT NULL DEFAULT '',
+  youtube_url TEXT NOT NULL DEFAULT '',
+  thumbnail_url TEXT NOT NULL DEFAULT '',
+  edit_title TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  is_demo BOOLEAN NOT NULL DEFAULT FALSE,
+  qualified BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS votes (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  voter_id TEXT NOT NULL,
+  challenge_proof TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS votes_group_voter_idx ON votes (group_id, voter_id);
+
+CREATE TABLE IF NOT EXISTS voter_receipts (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  voter_id TEXT NOT NULL,
+  voted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS voter_receipts_group_voter_idx ON voter_receipts (group_id, voter_id);
+
+CREATE TABLE IF NOT EXISTS published_results (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  published BOOLEAN NOT NULL DEFAULT FALSE,
+  total_votes INTEGER NOT NULL DEFAULT 0,
+  standings JSONB NOT NULL DEFAULT '[]'::jsonb,
+  published_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS registrations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  channel_url TEXT NOT NULL,
+  channel_handle TEXT NOT NULL,
+  avatar_url TEXT NOT NULL DEFAULT '',
+  contact_info TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  assigned_group_id TEXT NOT NULL DEFAULT '',
+  assigned_participant_id TEXT NOT NULL DEFAULT '',
+  reviewed_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS pre_registrations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  channel_url TEXT NOT NULL,
+  channel_handle TEXT NOT NULL,
+  avatar_url TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  first_time_priority BOOLEAN NOT NULL DEFAULT TRUE,
+  edition_tag TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'waiting',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS channel_registry (
+  id TEXT PRIMARY KEY,
+  channel_key TEXT NOT NULL,
+  channel_url TEXT NOT NULL,
+  channel_handle TEXT NOT NULL,
+  editor_name TEXT NOT NULL,
+  avatar_url TEXT NOT NULL DEFAULT '',
+  editions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  has_competed BOOLEAN NOT NULL DEFAULT FALSE,
+  registered_count INTEGER NOT NULL DEFAULT 1,
+  first_registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS live_announcements (
+  id TEXT PRIMARY KEY,
+  badge TEXT NOT NULL DEFAULT 'Ao vivo',
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  cta_label TEXT NOT NULL DEFAULT '',
+  cta_route TEXT NOT NULL DEFAULT '',
+  pinned BOOLEAN NOT NULL DEFAULT FALSE,
+  status TEXT NOT NULL DEFAULT 'active',
+  expires_at TIMESTAMPTZ,
+  closed_at TIMESTAMPTZ,
+  likes_count INTEGER NOT NULL DEFAULT 0,
+  last_liker_id TEXT NOT NULL DEFAULT '',
+  author_name TEXT NOT NULL DEFAULT 'JP Edits (@JPEdits00)',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS live_announcement_likes (
+  id TEXT PRIMARY KEY,
+  announcement_id TEXT NOT NULL,
+  liker_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS live_ann_likes_unique_idx ON live_announcement_likes (announcement_id, liker_id);
+
+CREATE TABLE IF NOT EXISTS chat_users (
+  user_uuid TEXT PRIMARY KEY,
+  current_name TEXT NOT NULL DEFAULT '',
+  channel_url TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '',
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS chat_name_history (
+  id SERIAL PRIMARY KEY,
+  user_uuid TEXT NOT NULL,
+  previous_name TEXT NOT NULL,
+  new_name TEXT NOT NULL,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS chat_name_history_uuid_idx ON chat_name_history (user_uuid, changed_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_roles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '#fbbf24',
+  display_tag TEXT NOT NULL,
+  priority INTEGER NOT NULL DEFAULT 10,
+  permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS chat_user_roles (
+  id TEXT PRIMARY KEY,
+  user_uuid TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  assigned_by TEXT NOT NULL DEFAULT '',
+  assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS chat_user_roles_unique_idx ON chat_user_roles (user_uuid, role_id);
+
+CREATE TABLE IF NOT EXISTS chat_punishments (
+  id TEXT PRIMARY KEY,
+  user_uuid TEXT NOT NULL,
+  type TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  expires_at TIMESTAMPTZ,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  issued_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  revoked_at TIMESTAMPTZ,
+  revoked_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS chat_punishments_uuid_idx ON chat_punishments (user_uuid, active);
+
+CREATE TABLE IF NOT EXISTS live_chat_messages (
+  id TEXT PRIMARY KEY,
+  user_uuid TEXT NOT NULL DEFAULT '',
+  channel_name TEXT NOT NULL,
+  channel_url TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL,
+  sender_device_id TEXT NOT NULL DEFAULT '',
+  is_admin_badge BOOLEAN NOT NULL DEFAULT FALSE,
+  roles_snapshot JSONB NOT NULL DEFAULT '[]'::jsonb,
+  deleted_at TIMESTAMPTZ,
+  deleted_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS live_chat_messages_created_idx ON live_chat_messages (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS admins (
+  email TEXT PRIMARY KEY,
+  uid TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'admin',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id SERIAL PRIMARY KEY,
+  actor_email TEXT NOT NULL,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS admin_audit_logs_created_idx ON admin_audit_logs (created_at DESC);
+`;
+
+export async function ensureSchemaInitialized(): Promise<void> {
+  if (!isDatabaseConfigured()) {
+    throw new Error('DATABASE_URL não configurada no ambiente.');
+  }
+  if (!schemaInitPromise) {
+    schemaInitPromise = (async () => {
+      try {
+        const pool = getPool();
+        await pool.query(SCHEMA_SQL);
+        lastDbError = null;
+      } catch (err) {
+        schemaInitPromise = null;
+        lastDbError = err instanceof Error ? err.message : String(err);
+        throw err;
+      }
+    })();
+  }
+  return schemaInitPromise;
+}

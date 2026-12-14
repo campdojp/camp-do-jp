@@ -1,91 +1,222 @@
-import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { OperationType, db, handleFirestoreError } from '../lib/firebase';
 import type { ContestTarget, VoterReceipt } from '../types/championship';
 import { getVotingStatusInfo } from '../utils/votingRules';
 
 export interface VoterSession {
   voterId: string;
+  sessionToken?: string;
+  userUuid?: string;
+  uuidToken?: string;
 }
 
-const DEVICE_ID_STORAGE_KEY = 'campjp_device_id_v2';
-const DEVICE_ID_COOKIE_KEY = 'campjp_device_id';
-let cachedVoterId: string | null = null;
+const VOTER_TOKEN_STORAGE_KEY = 'campjp_voter_token_v3';
+const UUID_TOKEN_STORAGE_KEY = 'campjp_uuid_token_v3';
+const FALLBACK_VOTER_ID_KEY = 'campjp_voter_id_v3';
+const LEGACY_DEVICE_ID_KEY = 'campjp_device_id_v2';
+const LEGACY_DEVICE_COOKIE_KEY = 'campjp_device_id';
+const LEGACY_VOTER_ID_REGEX = /^v_[a-f0-9]{16,40}$/i;
 
-function generateDeviceVoterId(): string {
+let cachedSession: VoterSession | null = null;
+let cachedReceiptsByContest: Record<string, VoterReceipt> = {};
+
+function readStoredString(key: string): string | null {
+  try {
+    const val = window.localStorage.getItem(key);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredString(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or restricted iframe storage
+  }
+}
+
+function readLegacyCookieVoterId(): string | null {
+  try {
+    const match = document.cookie
+      .split(';')
+      .map((part) => part.trim())
+      .find((part) => part.startsWith(`${LEGACY_DEVICE_COOKIE_KEY}=`));
+    if (!match) return null;
+    const raw = decodeURIComponent(match.slice(LEGACY_DEVICE_COOKIE_KEY.length + 1)).trim();
+    return LEGACY_VOTER_ID_REGEX.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getLegacyDeviceVoterIdSync(): string | null {
+  const fromStorage = readStoredString(LEGACY_DEVICE_ID_KEY);
+  if (fromStorage && LEGACY_VOTER_ID_REGEX.test(fromStorage)) {
+    return fromStorage;
+  }
+  return readLegacyCookieVoterId();
+}
+
+function generateFallbackVoterId(): string {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `v_${hex}`;
 }
 
-function readCookieDeviceId(): string | null {
-  try {
-    const match = document.cookie
-      .split(';')
-      .map((part) => part.trim())
-      .find((part) => part.startsWith(`${DEVICE_ID_COOKIE_KEY}=`));
-    if (!match) return null;
-    const raw = decodeURIComponent(match.slice(DEVICE_ID_COOKIE_KEY.length + 1));
-    return /^v_[a-f0-9]{16,40}$/i.test(raw) ? raw : null;
-  } catch {
-    return null;
-  }
-}
-
-function persistDeviceId(voterId: string): void {
-  try {
-    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, voterId);
-  } catch {
-    // Ignore storage quota / privacy mode
-  }
-  try {
-    document.cookie = `${DEVICE_ID_COOKIE_KEY}=${encodeURIComponent(voterId)}; Path=/; Max-Age=31536000; SameSite=Lax`;
-  } catch {
-    // Ignore cookie restrictions
-  }
-}
-
 export function getDeviceVoterIdSync(): string {
-  if (cachedVoterId) return cachedVoterId;
-
-  let existing: string | null = null;
-  try {
-    const stored = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
-    if (stored && /^v_[a-f0-9]{16,40}$/i.test(stored)) {
-      existing = stored;
-    }
-  } catch {
-    // Ignore
+  if (cachedSession?.voterId) return cachedSession.voterId;
+  const token = readStoredString(VOTER_TOKEN_STORAGE_KEY);
+  if (token) {
+    const rawId = token.split('.')[0];
+    if (rawId && rawId.startsWith('v_')) return rawId;
   }
+  const legacyId = getLegacyDeviceVoterIdSync();
+  if (legacyId) return legacyId;
 
-  if (!existing) {
-    existing = readCookieDeviceId();
+  const existingFallback = readStoredString(FALLBACK_VOTER_ID_KEY);
+  if (existingFallback && LEGACY_VOTER_ID_REGEX.test(existingFallback)) {
+    return existingFallback;
   }
+  const generated = generateFallbackVoterId();
+  writeStoredString(FALLBACK_VOTER_ID_KEY, generated);
+  return generated;
+}
 
-  const finalId = existing || generateDeviceVoterId();
-  cachedVoterId = finalId;
-  persistDeviceId(finalId);
-  return finalId;
+export function getCachedVisitorUuidSync(): string {
+  if (cachedSession?.userUuid) return cachedSession.userUuid;
+  const token = readStoredString(UUID_TOKEN_STORAGE_KEY);
+  if (token) {
+    const rawUuid = token.split('.')[0];
+    if (rawUuid && rawUuid.startsWith('u_')) return rawUuid;
+  }
+  return '';
+}
+
+export function getVisitorIdentityHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const voterToken = cachedSession?.sessionToken || readStoredString(VOTER_TOKEN_STORAGE_KEY);
+  const uuidToken = cachedSession?.uuidToken || readStoredString(UUID_TOKEN_STORAGE_KEY);
+  const legacyVoterId = getLegacyDeviceVoterIdSync();
+  if (voterToken) headers['x-voter-token'] = voterToken;
+  if (uuidToken) headers['x-visitor-token'] = uuidToken;
+  if (legacyVoterId) headers['x-legacy-voter-id'] = legacyVoterId;
+  return headers;
+}
+
+export function updateCachedVisitorTokens(payload: {
+  voterId?: string;
+  sessionToken?: string;
+  userUuid?: string;
+  uuidToken?: string;
+}): void {
+  const nextVoterId = payload.voterId || cachedSession?.voterId || getDeviceVoterIdSync();
+  const nextSessionToken = payload.sessionToken || cachedSession?.sessionToken || readStoredString(VOTER_TOKEN_STORAGE_KEY) || undefined;
+  const nextUuid = payload.userUuid || cachedSession?.userUuid || getCachedVisitorUuidSync() || undefined;
+  const nextUuidToken = payload.uuidToken || cachedSession?.uuidToken || readStoredString(UUID_TOKEN_STORAGE_KEY) || undefined;
+
+  cachedSession = {
+    voterId: nextVoterId,
+    sessionToken: nextSessionToken,
+    userUuid: nextUuid,
+    uuidToken: nextUuidToken,
+  };
+  if (nextSessionToken) writeStoredString(VOTER_TOKEN_STORAGE_KEY, nextSessionToken);
+  if (nextUuidToken) writeStoredString(UUID_TOKEN_STORAGE_KEY, nextUuidToken);
+  if (nextVoterId) writeStoredString(FALLBACK_VOTER_ID_KEY, nextVoterId);
 }
 
 export async function getOrInitVoterSession(): Promise<VoterSession> {
-  return { voterId: getDeviceVoterIdSync() };
+  try {
+    const res = await fetch('/api/voter/session?receipts=1', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: getVisitorIdentityHeaders(),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        voterId?: string;
+        sessionToken?: string;
+        userUuid?: string;
+        uuidToken?: string;
+        receiptsByContest?: Record<string, VoterReceipt>;
+      };
+      updateCachedVisitorTokens(data);
+      if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
+        cachedReceiptsByContest = { ...data.receiptsByContest };
+      }
+      if (cachedSession) return cachedSession;
+    }
+  } catch {
+    // Fallback below if offline temporarily
+  }
+
+  return {
+    voterId: getDeviceVoterIdSync(),
+    sessionToken: readStoredString(VOTER_TOKEN_STORAGE_KEY) || undefined,
+    userUuid: getCachedVisitorUuidSync() || undefined,
+    uuidToken: readStoredString(UUID_TOKEN_STORAGE_KEY) || undefined,
+  };
+}
+
+export async function fetchAllVoterReceipts(voterId?: string): Promise<Record<string, VoterReceipt>> {
+  try {
+    const qs = new URLSearchParams({ receipts: '1' });
+    if (voterId) qs.set('voterId', voterId);
+    const res = await fetch(`/api/voter/session?${qs.toString()}`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: getVisitorIdentityHeaders(),
+    });
+    if (!res.ok) return { ...cachedReceiptsByContest };
+    const data = (await res.json()) as {
+      voterId?: string;
+      sessionToken?: string;
+      userUuid?: string;
+      uuidToken?: string;
+      receiptsByContest?: Record<string, VoterReceipt>;
+    };
+    updateCachedVisitorTokens(data);
+    if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
+      cachedReceiptsByContest = { ...data.receiptsByContest };
+    }
+    return { ...cachedReceiptsByContest };
+  } catch {
+    return { ...cachedReceiptsByContest };
+  }
 }
 
 export async function fetchVoterReceipt(
   contestId: string,
-  voterId: string,
+  voterId?: string,
 ): Promise<VoterReceipt | null> {
-  const receiptId = `${contestId}_${voterId}`;
   try {
-    const snap = await getDoc(doc(db, 'voterReceipts', receiptId));
-    if (!snap.exists()) return null;
-    return { id: snap.id, ...snap.data() } as VoterReceipt;
-  } catch (error) {
-    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
-      return null;
+    const qs = new URLSearchParams({ contestId, receipts: '1' });
+    if (voterId) qs.set('voterId', voterId);
+    const res = await fetch(`/api/voter/session?${qs.toString()}`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: getVisitorIdentityHeaders(),
+    });
+    if (!res.ok) return cachedReceiptsByContest[contestId] || null;
+    const data = (await res.json()) as {
+      voterId?: string;
+      sessionToken?: string;
+      userUuid?: string;
+      uuidToken?: string;
+      receipt?: VoterReceipt | null;
+      receiptsByContest?: Record<string, VoterReceipt>;
+    };
+    updateCachedVisitorTokens(data);
+    if (data.receiptsByContest) {
+      cachedReceiptsByContest = { ...cachedReceiptsByContest, ...data.receiptsByContest };
     }
-    handleFirestoreError(error, OperationType.GET, `voterReceipts/${receiptId}`);
+    return data.receipt || cachedReceiptsByContest[contestId] || null;
+  } catch {
+    return cachedReceiptsByContest[contestId] || null;
   }
 }
 
@@ -95,7 +226,7 @@ export async function submitDirectVote(params: {
   session: VoterSession | null;
   isUpdate: boolean;
 }): Promise<VoterReceipt> {
-  const { contest, participantId, isUpdate } = params;
+  const { contest, participantId } = params;
   const statusInfo = getVotingStatusInfo(contest);
   if (statusInfo.effectiveStatus !== 'open') {
     throw new Error(
@@ -105,56 +236,93 @@ export async function submitDirectVote(params: {
     );
   }
 
-  const voterId = params.session?.voterId || getDeviceVoterIdSync();
-  const docId = `${contest.id}_${voterId}`;
-  const voteRef = doc(db, 'votes', docId);
-  const receiptRef = doc(db, 'voterReceipts', docId);
-  const batch = writeBatch(db);
-
-  if (isUpdate) {
-    batch.update(voteRef, {
-      participantId,
-      updatedAt: serverTimestamp(),
-    });
-    batch.update(receiptRef, {
-      participantId,
-      votedAt: serverTimestamp(),
-    });
-  } else {
-    batch.set(voteRef, {
-      groupId: contest.id,
-      participantId,
-      voterId,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(receiptRef, {
-      groupId: contest.id,
-      participantId,
-      voterId,
-      votedAt: serverTimestamp(),
-    });
+  let activeSession = params.session;
+  if (!activeSession?.sessionToken) {
+    activeSession = await getOrInitVoterSession();
   }
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    const msg = error instanceof Error ? error.message.toLowerCase() : '';
-    if (msg.includes('permission') || msg.includes('already-exists')) {
-      throw new Error(
-        isUpdate
-          ? 'A alteração de voto não está habilitada ou este confronto foi encerrado.'
-          : 'Este dispositivo já registrou seu voto neste confronto ou a votação foi encerrada.',
-      );
-    }
-    handleFirestoreError(error, OperationType.WRITE, `votes/${docId}`);
-  }
-
-  return {
-    id: docId,
-    groupId: contest.id,
-    participantId,
-    voterId,
-    votedAt: new Date().toISOString(),
+  const identityHeaders = {
+    'Content-Type': 'application/json',
+    ...getVisitorIdentityHeaders(),
   };
+
+  // Step 1: Request challenge nonce
+  const challengeRes = await fetch('/api/voting/challenge', {
+    method: 'POST',
+    credentials: 'include',
+    headers: identityHeaders,
+    body: JSON.stringify({
+      groupId: contest.id,
+      sessionToken: activeSession.sessionToken,
+    }),
+  });
+  const challengeJson = (await challengeRes.json().catch(() => ({}))) as {
+    nonce?: string;
+    voterId?: string;
+    challengeToken?: string;
+    error?: string;
+  };
+  if (!challengeRes.ok || !challengeJson.nonce) {
+    throw new Error(challengeJson.error || 'Não foi possível iniciar a validação do voto.');
+  }
+
+  // Step 2: Verify challenge and get HMAC proof
+  const verifyRes = await fetch('/api/voting/verify', {
+    method: 'POST',
+    credentials: 'include',
+    headers: identityHeaders,
+    body: JSON.stringify({
+      nonce: challengeJson.nonce,
+      groupId: contest.id,
+      participantId,
+      sessionToken: activeSession.sessionToken,
+      challengeToken: challengeJson.challengeToken,
+      votingOpensAt: contest.votingOpensAt || '',
+      votingClosesAt: contest.votingClosesAt || '',
+    }),
+  });
+  const verifyJson = (await verifyRes.json().catch(() => ({}))) as {
+    voterId?: string;
+    challengeProof?: string;
+    error?: string;
+  };
+  if (!verifyRes.ok || !verifyJson.challengeProof) {
+    throw new Error(verifyJson.error || 'Não foi possível validar o voto deste dispositivo.');
+  }
+
+  // Step 3: Persist vote atomically in PostgreSQL
+  const submitRes = await fetch('/api/voter/session', {
+    method: 'POST',
+    credentials: 'include',
+    headers: identityHeaders,
+    body: JSON.stringify({
+      contestId: contest.id,
+      participantId,
+      challengeProof: verifyJson.challengeProof,
+      sessionToken: activeSession.sessionToken,
+    }),
+  });
+  const submitJson = (await submitRes.json().catch(() => ({}))) as {
+    ok?: boolean;
+    voterId?: string;
+    userUuid?: string;
+    receipt?: VoterReceipt;
+    error?: string;
+  };
+
+  if (!submitRes.ok || !submitJson.receipt) {
+    throw new Error(
+      submitJson.error ||
+        (params.isUpdate
+          ? 'A alteração de voto não está habilitada ou este confronto foi encerrado.'
+          : 'Não foi possível registrar seu voto no servidor.'),
+    );
+  }
+
+  updateCachedVisitorTokens({
+    voterId: submitJson.voterId || verifyJson.voterId || activeSession.voterId,
+    userUuid: submitJson.userUuid,
+  });
+  cachedReceiptsByContest[contest.id] = submitJson.receipt;
+  return submitJson.receipt;
 }
