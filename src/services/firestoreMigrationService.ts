@@ -250,9 +250,36 @@ export function downloadJsonBackup(filenamePrefix: string, data: unknown): void 
 
 export async function runFirestoreMigrationToPostgres(
   snapshot: Record<string, unknown>,
+  collectionErrors: Array<{ collection: string; message: string }> = [],
 ): Promise<MigrationReport> {
+  if (collectionErrors.length > 0) {
+    const names = collectionErrors.map((item) => item.collection).join(', ');
+    throw new Error(`Migração bloqueada: não foi possível ler todas as coleções do Firestore (${names}). Faça uma nova leitura antes de migrar.`);
+  }
+
+  const requiredCollections = [
+    'groups',
+    'matchups',
+    'participants',
+    'votes',
+    'voterReceipts',
+    'publishedResults',
+    'registrations',
+    'preRegistrations',
+    'channelRegistry',
+    'liveAnnouncements',
+    'liveAnnouncementLikes',
+    'liveChatMessages',
+    'admins',
+  ];
+  const missingCollections = requiredCollections.filter((name) => !Array.isArray(snapshot[name]));
+  if (missingCollections.length > 0) {
+    throw new Error(`Migração bloqueada: o snapshot está incompleto (${missingCollections.join(', ')}). Faça uma nova leitura do Firestore.`);
+  }
+
   const res = await adminAction<{ ok: boolean; report: MigrationReport }>('migrate-firestore', {
     snapshot,
+    collectionErrors,
   });
   return res.report;
 }

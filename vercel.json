@@ -6,6 +6,22 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/championship/state",
+      "destination": "/api/state?__handler=championship"
+    },
+    {
+      "source": "/api/community/chat",
+      "destination": "/api/community?__handler=chat"
+    },
+    {
+      "source": "/api/community/moderation",
+      "destination": "/api/community?__handler=moderation"
+    },
+    {
+      "source": "/api/registrations/manage",
+      "destination": "/api/registrations?__handler=manage"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

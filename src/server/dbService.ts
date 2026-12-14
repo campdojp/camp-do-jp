@@ -997,8 +997,7 @@ export async function submitPreRegistrationInDb(params: {
           avatarUrl: avatarUrl || regHist[0].avatarUrl,
           editions,
           registeredCount: Number(regHist[0].registeredCount || 1) + 1,
-          updatedAt: now,
-        })
+          updatedAt: now,        })
         .where(eq(channelRegistryTable.id, channelKey));
     } else {
       await tx.insert(channelRegistryTable).values({
@@ -1997,8 +1996,7 @@ export async function executeAdminAction(
       await writeAuditLog(
         actorEmail,
         'bootstrap_championship',
-        'championship',
-        'main',
+        'championship',        'main',
         'Campeonato ativado com estrutura base de grupos e vagas de exemplo.',
       );
       return { ok: true };
@@ -2819,6 +2817,16 @@ export async function executeAdminAction(
     }
 
     case 'migrate-firestore': {
+      if (!Array.isArray(payload['collectionErrors'])) {
+        throw new HttpError(400, 'Versão do assistente de migração desatualizada. Atualize a página e faça uma nova leitura do Firestore.');
+      }
+      const collectionErrors = payload['collectionErrors'] as Array<{ collection?: unknown }>;
+      if (collectionErrors.length > 0) {
+        const names = collectionErrors
+          .map((item) => String(item?.collection || 'coleção desconhecida'))
+          .join(', ');
+        throw new HttpError(409, `Migração bloqueada: o snapshot tem falhas de leitura (${names}). Faça uma nova leitura completa do Firestore.`);
+      }
       const report = await migrateFirestorePayloadToDb(actorEmail, payload['snapshot'] as Record<string, unknown>);
       return { ok: true, report };
     }
@@ -2987,8 +2995,7 @@ export async function executeAdminAction(
           if (!u?.id) continue;
           await tx
             .update(participantsTable)
-            .set({
-              youtubeUrl: (u.youtubeUrl || '').trim(),
+            .set({              youtubeUrl: (u.youtubeUrl || '').trim(),
               editTitle: (u.editTitle || '').trim(),
               thumbnailUrl: (u.thumbnailUrl || '').trim(),
               updatedAt: now,
@@ -3722,9 +3729,63 @@ export async function migrateFirestorePayloadToDb(
   if (!snapshot || typeof snapshot !== 'object') {
     throw new HttpError(400, 'Snapshot de migração do Firestore ausente ou inválido.');
   }
+  const requiredCollections = [
+    'groups', 'matchups', 'participants', 'votes', 'voterReceipts',
+    'publishedResults', 'registrations', 'preRegistrations', 'channelRegistry',
+    'liveAnnouncements', 'liveAnnouncementLikes', 'liveChatMessages', 'admins',
+  ];
+  const missingCollections = requiredCollections.filter((name) => !Array.isArray(snapshot[name]));
+  if (missingCollections.length > 0) {
+    throw new HttpError(400, `Snapshot incompleto. Coleções ausentes: ${missingCollections.join(', ')}.`);
+  }
+  if (!snapshot['config'] || typeof snapshot['config'] !== 'object') {
+    throw new HttpError(409, 'Migração bloqueada: as configurações principais do Firestore não foram encontradas. Nenhum dado foi importado.');
+  }
+  const snapshotVotes = snapshot['votes'] as Array<Record<string, unknown>>;
+  const malformedVotes = snapshotVotes.filter((vote) =>
+    !String(vote['groupId'] || '').trim() ||
+    !String(vote['participantId'] || '').trim() ||
+    !String(vote['voterId'] || '').trim()
+  );
+  if (malformedVotes.length > 0) {
+    throw new HttpError(409, `Migração bloqueada: ${malformedVotes.length} voto(s) não possuem groupId, participantId ou voterId. Nenhum dado foi importado.`);
+  }
+  const snapshotGroups = snapshot['groups'] as Array<Record<string, unknown>>;
+  const snapshotMatchups = snapshot['matchups'] as Array<Record<string, unknown>>;
+  const snapshotParticipants = snapshot['participants'] as Array<Record<string, unknown>>;
+  const groupIds = new Set(snapshotGroups.map((group) => String(group['id'] || '').trim()).filter(Boolean));
+  const matchupById = new Map(snapshotMatchups.map((matchup) => [String(matchup['id'] || '').trim(), matchup]));
+  const participantById = new Map(snapshotParticipants.map((participant) => [String(participant['id'] || '').trim(), participant]));
+  const invalidVoteReferences = snapshotVotes.filter((vote) => {
+    const groupId = String(vote['groupId'] || '').trim();
+    const participantId = String(vote['participantId'] || '').trim();
+    const participant = participantById.get(participantId);
+    if (!participant) return true;
+    if (groupIds.has(groupId)) return String(participant['groupId'] || '').trim() !== groupId;
+    const matchup = matchupById.get(groupId);
+    if (!matchup) return true;
+    return (
+      String(matchup['participantAId'] || '').trim() !== participantId &&
+      String(matchup['participantBId'] || '').trim() !== participantId
+    );
+  });
+  if (invalidVoteReferences.length > 0) {
+    throw new HttpError(409, `Migração bloqueada: ${invalidVoteReferences.length} voto(s) apontam para grupo, confronto ou participante inválido. Confira o snapshot antes de importar. Nenhum dado foi importado.`);
+  }
   await ensureSchemaInitialized();
   const db = getDb();
   const warnings: string[] = [];
+
+  // The first page load may create empty bootstrap config/groups/matchups.
+  // Replace those bootstrap rows only while no real participants or votes exist.
+  // After operational data exists, every repeated import becomes insert-only.
+  const [existingParticipantCount, existingVoteCount] = await Promise.all([
+    db.select({ count: sql<number>`count(*)::int` }).from(participantsTable),
+    db.select({ count: sql<number>`count(*)::int` }).from(votesTable),
+  ]);
+  const canReplaceBootstrapRows =
+    (existingParticipantCount[0]?.count ?? 0) === 0 &&
+    (existingVoteCount[0]?.count ?? 0) === 0;
 
   const counts = {
     configMigrated: false,
@@ -3763,64 +3824,79 @@ export async function migrateFirestorePayloadToDb(
     if (snapshot['config'] && typeof snapshot['config'] === 'object') {
       const cfgRaw = snapshot['config'] as Record<string, unknown>;
       const normalized = mergeWithDefaultConfig(cfgRaw, 1);
-      await tx
-        .insert(championshipConfigTable)
-        .values({
-          id: 'main',
-          version: 1,
-          data: normalized as unknown as Record<string, unknown>,
-          updatedBy: `migration:${actorEmail}`,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: championshipConfigTable.id,
-          set: {
-            data: normalized as unknown as Record<string, unknown>,
-            updatedBy: `migration:${actorEmail}`,
-            updatedAt: new Date(),
-          },
-        });
-      counts.configMigrated = true;
+      const configValues = {
+        id: 'main',
+        version: 1,
+        data: normalized as unknown as Record<string, unknown>,
+        updatedBy: `migration:${actorEmail}`,
+        updatedAt: new Date(),
+      };
+      if (canReplaceBootstrapRows) {
+        await tx
+          .insert(championshipConfigTable)
+          .values(configValues)
+          .onConflictDoUpdate({
+            target: championshipConfigTable.id,
+            set: {
+              data: configValues.data,
+              updatedBy: configValues.updatedBy,
+              updatedAt: configValues.updatedAt,
+            },
+          });
+        counts.configMigrated = true;
+      } else {
+        const inserted = await tx
+          .insert(championshipConfigTable)
+          .values(configValues)
+          .onConflictDoNothing()
+          .returning({ id: championshipConfigTable.id });
+        counts.configMigrated = inserted.length > 0;
+      }
     }
 
     const groupsArr = Array.isArray(snapshot['groups']) ? (snapshot['groups'] as Array<Record<string, unknown>>) : [];
     for (const g of groupsArr) {
       const id = String(g['id'] || '').trim();
       if (!id) continue;
-      await tx
-        .insert(groupsTable)
-        .values({
-          id,
-          letter: String(g['letter'] || id.toUpperCase()),
-          name: String(g['name'] || `Grupo ${id.toUpperCase()}`),
-          sortOrder: Number(g['order'] || 1),
-          votingStatus: String(g['votingStatus'] || 'open'),
-          votingOpensAt: String(g['votingOpensAt'] || ''),
-          votingClosesAt: String(g['votingClosesAt'] || ''),
-          votingOpensAtMs: Number(g['votingOpensAtMs'] || 0),
-          votingClosesAtMs: Number(g['votingClosesAtMs'] || 0),
-          allowVoteChange: Boolean(g['allowVoteChange']),
-          resultsPublished: Boolean(g['resultsPublished']),
-          qualifiedCount: Number(g['qualifiedCount'] || 2),
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: groupsTable.id,
-          set: {
-            letter: String(g['letter'] || id.toUpperCase()),
-            name: String(g['name'] || `Grupo ${id.toUpperCase()}`),
-            sortOrder: Number(g['order'] || 1),
-            votingStatus: String(g['votingStatus'] || 'open'),
-            votingOpensAt: String(g['votingOpensAt'] || ''),
-            votingClosesAt: String(g['votingClosesAt'] || ''),
-            votingOpensAtMs: Number(g['votingOpensAtMs'] || 0),
-            votingClosesAtMs: Number(g['votingClosesAtMs'] || 0),
-            allowVoteChange: Boolean(g['allowVoteChange']),
-            resultsPublished: Boolean(g['resultsPublished']),
-            qualifiedCount: Number(g['qualifiedCount'] || 2),
-            updatedAt: new Date(),
-          },
-        });
+      const groupValues = {
+        id,
+        letter: String(g['letter'] || id.toUpperCase()),
+        name: String(g['name'] || `Grupo ${id.toUpperCase()}`),
+        sortOrder: Number(g['order'] || 1),
+        votingStatus: String(g['votingStatus'] || 'open'),
+        votingOpensAt: String(g['votingOpensAt'] || ''),
+        votingClosesAt: String(g['votingClosesAt'] || ''),
+        votingOpensAtMs: Number(g['votingOpensAtMs'] || 0),
+        votingClosesAtMs: Number(g['votingClosesAtMs'] || 0),
+        allowVoteChange: Boolean(g['allowVoteChange']),
+        resultsPublished: Boolean(g['resultsPublished']),
+        qualifiedCount: Number(g['qualifiedCount'] || 2),
+        updatedAt: new Date(),
+      };
+      if (canReplaceBootstrapRows) {
+        await tx
+          .insert(groupsTable)
+          .values(groupValues)
+          .onConflictDoUpdate({
+            target: groupsTable.id,
+            set: {
+              letter: groupValues.letter,
+              name: groupValues.name,
+              sortOrder: groupValues.sortOrder,
+              votingStatus: groupValues.votingStatus,
+              votingOpensAt: groupValues.votingOpensAt,
+              votingClosesAt: groupValues.votingClosesAt,
+              votingOpensAtMs: groupValues.votingOpensAtMs,
+              votingClosesAtMs: groupValues.votingClosesAtMs,
+              allowVoteChange: groupValues.allowVoteChange,
+              resultsPublished: groupValues.resultsPublished,
+              qualifiedCount: groupValues.qualifiedCount,
+              updatedAt: groupValues.updatedAt,
+            },
+          });
+      } else {
+        await tx.insert(groupsTable).values(groupValues).onConflictDoNothing();
+      }
       counts.groups += 1;
     }
 
@@ -3828,41 +3904,46 @@ export async function migrateFirestorePayloadToDb(
     for (const m of matchupsArr) {
       const id = String(m['id'] || '').trim();
       if (!id) continue;
-      await tx
-        .insert(matchupsTable)
-        .values({
-          id,
-          stage: String(m['stage'] || 'round_of_16'),
-          matchOrder: Number(m['matchOrder'] || 1),
-          label: String(m['label'] || id),
-          participantAId: String(m['participantAId'] || ''),
-          participantBId: String(m['participantBId'] || ''),
-          votingStatus: String(m['votingStatus'] || 'scheduled'),
-          votingOpensAt: String(m['votingOpensAt'] || ''),
-          votingClosesAt: String(m['votingClosesAt'] || ''),
-          votingOpensAtMs: Number(m['votingOpensAtMs'] || 0),
-          votingClosesAtMs: Number(m['votingClosesAtMs'] || 0),
-          allowVoteChange: Boolean(m['allowVoteChange']),
-          resultsPublished: Boolean(m['resultsPublished']),
-          winnerId: String(m['winnerId'] || ''),
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: matchupsTable.id,
-          set: {
-            participantAId: String(m['participantAId'] || ''),
-            participantBId: String(m['participantBId'] || ''),
-            votingStatus: String(m['votingStatus'] || 'scheduled'),
-            votingOpensAt: String(m['votingOpensAt'] || ''),
-            votingClosesAt: String(m['votingClosesAt'] || ''),
-            votingOpensAtMs: Number(m['votingOpensAtMs'] || 0),
-            votingClosesAtMs: Number(m['votingClosesAtMs'] || 0),
-            allowVoteChange: Boolean(m['allowVoteChange']),
-            resultsPublished: Boolean(m['resultsPublished']),
-            winnerId: String(m['winnerId'] || ''),
-            updatedAt: new Date(),
-          },
-        });
+      const matchupValues = {
+        id,
+        stage: String(m['stage'] || 'round_of_16'),
+        matchOrder: Number(m['matchOrder'] || 1),
+        label: String(m['label'] || id),
+        participantAId: String(m['participantAId'] || ''),
+        participantBId: String(m['participantBId'] || ''),
+        votingStatus: String(m['votingStatus'] || 'scheduled'),
+        votingOpensAt: String(m['votingOpensAt'] || ''),
+        votingClosesAt: String(m['votingClosesAt'] || ''),
+        votingOpensAtMs: Number(m['votingOpensAtMs'] || 0),
+        votingClosesAtMs: Number(m['votingClosesAtMs'] || 0),
+        allowVoteChange: Boolean(m['allowVoteChange']),
+        resultsPublished: Boolean(m['resultsPublished']),
+        winnerId: String(m['winnerId'] || ''),
+        updatedAt: new Date(),
+      };
+      if (canReplaceBootstrapRows) {
+        await tx
+          .insert(matchupsTable)
+          .values(matchupValues)
+          .onConflictDoUpdate({
+            target: matchupsTable.id,
+            set: {
+              participantAId: matchupValues.participantAId,
+              participantBId: matchupValues.participantBId,
+              votingStatus: matchupValues.votingStatus,
+              votingOpensAt: matchupValues.votingOpensAt,
+              votingClosesAt: matchupValues.votingClosesAt,
+              votingOpensAtMs: matchupValues.votingOpensAtMs,
+              votingClosesAtMs: matchupValues.votingClosesAtMs,
+              allowVoteChange: matchupValues.allowVoteChange,
+              resultsPublished: matchupValues.resultsPublished,
+              winnerId: matchupValues.winnerId,
+              updatedAt: matchupValues.updatedAt,
+            },
+          });
+      } else {
+        await tx.insert(matchupsTable).values(matchupValues).onConflictDoNothing();
+      }
       counts.matchups += 1;
     }
 
@@ -3889,25 +3970,7 @@ export async function migrateFirestorePayloadToDb(
           qualified: Boolean(p['qualified']),
           updatedAt: new Date(),
         })
-        .onConflictDoUpdate({
-          target: participantsTable.id,
-          set: {
-            name: String(p['name'] || 'Editor'),
-            channelName: String(p['channelName'] || ''),
-            channelUrl: String(p['channelUrl'] || ''),
-            groupId: String(p['groupId'] || 'a'),
-            slotOrder: Number(p['slotOrder'] || 1),
-            avatarUrl: String(p['avatarUrl'] || ''),
-            bannerUrl: String(p['bannerUrl'] || ''),
-            youtubeUrl: String(p['youtubeUrl'] || ''),
-            thumbnailUrl: String(p['thumbnailUrl'] || ''),
-            editTitle: String(p['editTitle'] || ''),
-            description: String(p['description'] || ''),
-            isDemo: Boolean(p['isDemo']),
-            qualified: Boolean(p['qualified']),
-            updatedAt: new Date(),
-          },
-        });
+        .onConflictDoNothing();
       counts.participants += 1;
     }
 
@@ -3931,8 +3994,7 @@ export async function migrateFirestorePayloadToDb(
           updatedAt: toDateSafe(v['updatedAt'] || v['createdAt']),
         })
         .onConflictDoNothing()
-        .returning({ id: votesTable.id });
-      if (inserted.length > 0) {
+        .returning({ id: votesTable.id });      if (inserted.length > 0) {
         counts.votesInserted += 1;
       } else {
         counts.votesExistingSkipped += 1;
@@ -3995,15 +4057,7 @@ export async function migrateFirestorePayloadToDb(
           standings: Array.isArray(res['standings']) ? (res['standings'] as Array<Record<string, unknown>>) : [],
           publishedAt: toDateSafe(res['publishedAt']),
         })
-        .onConflictDoUpdate({
-          target: publishedResultsTable.id,
-          set: {
-            published: Boolean(res['published']),
-            totalVotes: Number(res['totalVotes'] || 0),
-            standings: Array.isArray(res['standings']) ? (res['standings'] as Array<Record<string, unknown>>) : [],
-            publishedAt: toDateSafe(res['publishedAt']),
-          },
-        });
+        .onConflictDoNothing();
       counts.publishedResults += 1;
     }
 
