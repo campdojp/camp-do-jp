@@ -5,10 +5,14 @@ import dotenv from 'dotenv';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import {
+  handleAdminEndpoint,
   handleAdminVerify,
+  handleCommunity,
   handleHealth,
+  handlePublicState,
   handlePublicYouTubeAvatarsBatch,
   handlePublicYouTubeChannelPreview,
+  handleRegistrations,
   handleVoterSession,
   handleVotingChallenge,
   handleVotingVerify,
@@ -29,14 +33,18 @@ const IS_PROD = process.env['NODE_ENV'] === 'production';
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '100kb' }));
+  app.use(express.json({ limit: '6mb' }));
 
   app.get('/api/health', (req, res) => {
     handleHealth(req, res);
   });
 
-  app.get('/api/voter/session', (req, res) => {
-    handleVoterSession(req, res);
+  app.get('/api/state', async (req, res) => {
+    await handlePublicState(req, res);
+  });
+
+  app.all('/api/voter/session', async (req, res) => {
+    await handleVoterSession(req, res);
   });
 
   app.post('/api/voting/challenge', async (req, res) => {
@@ -47,8 +55,20 @@ async function startServer() {
     await handleVotingVerify(req, res);
   });
 
+  app.all('/api/registrations', async (req, res) => {
+    await handleRegistrations(req, res);
+  });
+
+  app.all('/api/community', async (req, res) => {
+    await handleCommunity(req, res);
+  });
+
   app.get('/api/admin/verify', async (req, res) => {
     await handleAdminVerify(req, res);
+  });
+
+  app.all('/api/admin', async (req, res) => {
+    await handleAdminEndpoint(req, res);
   });
 
   app.post('/api/youtube/lookup', async (req, res) => {
