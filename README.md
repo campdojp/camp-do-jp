@@ -1,96 +1,93 @@
-# CAMP JP — Plataforma Oficial do Campeonato de Edição (JP Edits)
+# CAMP JP — Plataforma Oficial do Campeonato de Edição
 
-Aplicação web completa para gestão, exibição e votação oficial do **CAMP JP**, campeonato de edição de vídeos organizado pela **JP Edits**, estruturado com **8 grupos (A–H)** e **32 participantes**.
+Aplicação web do **CAMP JP**, organizado pela JP Edits. O projeto reúne a experiência pública do campeonato, inscrições, grupos, chaveamento, votação e ferramentas administrativas.
 
-## Arquitetura do Projeto
+## Arquitetura atual
 
-```text
-├── server.ts                  # Servidor Express + Vite SSR/SPA + rotas de votação e auth admin
-├── firestore.rules            # Regras de segurança do Cloud Firestore (Eight Pillars)
-├── firebase-blueprint.json    # Blueprint de entidades e coleções Firestore
-├── firebase-applet-config.json# Configuração pública do projeto Firebase provisionado
-├── vercel.json                # Configuração de build e rewrites para deploy na Vercel
-├── src/
-│   ├── App.tsx                # Roteador SPA, hidratação e ErrorBoundary
-│   ├── config/constants.ts    # Configurações iniciais, dados demonstrativos e parser YouTube
-│   ├── context/RouterContext.tsx
-│   ├── lib/
-│   │   ├── firebase.ts        # SDK cliente Firebase (Auth + Firestore + tratamento de erros)
-│   │   └── firebase-admin.ts  # Verificador de ID tokens no backend (sem dependência de IAM)
-│   ├── services/
-│   │   ├── authService.ts     # Autenticação administrativa via Google + verificação no servidor
-│   │   ├── championshipService.ts # CRUD de grupos, participantes, votos e publicação
-│   │   ├── votingService.ts   # Fluxo de desafio humano + assinatura HMAC + commit atômico
-│   │   └── youtubeLookupService.ts # Importação de metadados de canais e vídeos do YouTube
-│   ├── types/championship.ts  # Interfaces TypeScript do domínio
-│   ├── utils/votingRules.ts   # Regras de janela de votação e formatação
-│   ├── components/            # Navbar, Footer, YouTubePlayer, Modal de Votação, etc.
-│   └── pages/                 # Home, Grupos, Grupo Individual, Participante, Resultados, Regulamento, Admin
-```
+- **Frontend:** React + TypeScript + Vite.
+- **API de produção:** funções serverless em `api/`, compatíveis com a Vercel.
+- **Servidor local:** Express em `server.ts`, com Vite em modo de desenvolvimento.
+- **Persistência operacional:** PostgreSQL externo (Neon ou Supabase), acessado pelo backend por `DATABASE_URL` e Drizzle ORM.
+- **Autenticação administrativa:** Firebase Authentication. O Firebase não é o banco operacional da versão PostgreSQL.
+- **Migração:** o Firestore legado é lido pelo assistente administrativo para exportar um snapshot e importar os dados para PostgreSQL.
 
-## Instalação Local
+Os vídeos dos participantes são preservados como metadados e links do YouTube nos registros de participantes (por exemplo, `youtubeUrl`, `thumbnailUrl`, `editTitle` e `description`). O projeto não transfere arquivos de vídeo hospedados em serviços externos.
+
+## Instalação local
+
+Requer Node.js 20 ou superior.
 
 ```bash
-npm install
+npm install --legacy-peer-deps
 cp .env.example .env
 npm run dev
 ```
 
-A aplicação sobe na porta **3000** (`http://localhost:3000`).
+O servidor local usa a porta `3000` por padrão: `http://localhost:3000`.
 
-## Variáveis de Ambiente (`.env`)
-
-Consulte `.env.example`:
-
-- `APP_URL`: URL pública da aplicação em produção.
-- `ADMIN_EMAILS`: lista separada por vírgulas de e-mails Google adicionais autorizados no backend (além do proprietário configurado).
-- `VOTING_HMAC_SECRET`: segredo de servidor (>= 16 caracteres) para assinar cookies de sessão de votação (`campjp_voter`) e provas de desafio. Em desenvolvimento sem definição, o servidor gera uma chave aleatória em memória.
-- `YOUTUBE_API_KEY` (opcional): chave da YouTube Data API v3 usada exclusivamente no backend (`POST /api/youtube/lookup`) para importar automaticamente foto, banner, nome do canal e miniatura do vídeo no painel administrativo. Sem essa chave, o servidor utiliza fallback via YouTube oEmbed e metadados públicos de canais permitidos.
-
-> Nunca exponha segredos com prefixo `VITE_`. Todas as validações sensíveis ocorrem no servidor Express (`server.ts`) e nas regras do Firestore (`firestore.rules`).
-
-## Banco de Dados e Segurança (Firebase Firestore & Auth)
-
-1. A aplicação já está conectada ao projeto Firebase configurado em `firebase-applet-config.json` e com `firestore.rules` implantadas.
-2. **Coleções principais**:
-   - `championshipConfig/main`: edição, status geral, histórico de etapas e regulamento editável.
-   - `groups/{groupId}`: chaves A–H, status da votação (`scheduled | open | closed`), horários, permissão de alteração de voto e flag de resultados publicados.
-   - `participants/{participantId}`: nome do editor, nome/URL do canal, foto do canal (`avatarUrl`), banner opcional (`bannerUrl`), título da edição, link do YouTube, miniatura (`thumbnailUrl`), descrição e grupo.
-   - `votes/{groupId}_{voterId}`: leitura restrita exclusivamente a administradores autenticados; a chave composta garante no máximo 1 voto por identificador em cada grupo.
-   - `voterReceipts/{groupId}_{voterId}`: recibo individual não listável para o navegador confirmar seu próprio voto.
-   - `publishedResults/{groupId}`: apuração oficial liberada pelo administrador (`published == true`).
-   - `admins/{uid}`: administradores adicionais gerenciados pelo proprietário.
-3. Antes de compartilhar amplamente em produção, recomenda-se revisar e testar `firestore.rules` diretamente no Console do Firebase.
-
-## Sistema de Votação e Limitações Documentadas
-
-- **Fluxo**: O visitante assiste às edições do grupo -> solicita confirmação -> resolve desafio matemático gerado no servidor (`POST /api/voting/challenge`) -> o servidor valida o desafio, janela de horário e limites de taxa por IP/sessão (`POST /api/voting/verify`) -> gravação atômica em `votes` e `voterReceipts`.
-- **Contagem**: Os votos são contabilizados a partir dos documentos individuais em `/votes`; o navegador nunca envia totais ou percentuais.
-- **Limitações de identificação anônima**: Como a votação é aberta ao público sem exigência de login ou verificação civil, o identificador persistente por cookie `HttpOnly` assinado e controle de taxa reduz duplicidades casuais e bots, mas **não garante que um dispositivo ou navegador equivalha a uma única pessoa física** (limpeza de cookies, modo anônimo ou troca de rede podem gerar novo identificador).
-
-## Como Publicar o Site para Todos
-
-### Opção 1: Publicação Direta pelo AI Studio (Mais Rápida)
-
-1. Clique no botão **Publish** na barra superior do AI Studio (ou pelo botão exibido no chat).
-2. Após gerar a URL pública (ex.: `https://seu-app.run.app`), copie o domínio gerado.
-3. No **Firebase Console** (`Authentication → Settings → Authorized domains`), clique em **Add domain** e adicione o domínio publicado para que o login administrativo com Google (`eujotapelima@gmail.com`) funcione na versão pública.
-4. Acesse `/admin` no site publicado, entre com sua conta Google, inicialize os grupos (ou cadastre diretamente os participantes) e toda alteração salva já fica ao vivo para qualquer visitante.
-
-### Opção 2: Conectar ao GitHub (`camp-jp`) e Publicar na Vercel
-
-1. Crie um repositório vazio chamado `camp-jp` em [github.com/new](https://github.com/new).
-2. No diretório do projeto, execute:
+Para validar a versão de produção localmente:
 
 ```bash
-git init
-git add .
-git commit -m "feat: plataforma oficial CAMP JP"
-git branch -M main
-git remote add origin https://github.com/SEU_USUARIO/camp-jp.git
-git push -u origin main
+npm run build
+npm start
 ```
 
-3. Acesse [vercel.com/new](https://vercel.com/new) e importe o repositório `camp-jp`.
-4. Em **Settings → Environment Variables**, configure `VOTING_HMAC_SECRET`, `APP_URL`, `ADMIN_EMAILS` (opcional) e `YOUTUBE_API_KEY` (opcional).
-5. No **Firebase Console** (`Authentication → Settings → Authorized domains`), adicione o domínio `.vercel.app` gerado.
+## Variáveis de ambiente
+
+Configure os valores no `.env` local e em **Vercel → Project → Settings → Environment Variables**. Nunca publique o arquivo `.env` nem coloque segredos em variáveis com prefixo `VITE_`.
+
+| Variável | Obrigatória | Uso |
+| --- | --- | --- |
+| `DATABASE_URL` | **Sim, para persistência** | String de conexão PostgreSQL do Neon ou Supabase. Deve permanecer privada no backend. |
+| `VOTING_HMAC_SECRET` | Recomendável em produção | Segredo do servidor para assinar a identidade/sessão anônima de votação e as provas do desafio. Use um valor aleatório forte. |
+| `APP_URL` | Recomendável em produção | URL pública do site, usada nas validações de origem. |
+| `ADMIN_EMAILS` | Opcional | E-mails adicionais autorizados, separados por vírgula. O e-mail principal configurado no backend continua autorizado. |
+| `YOUTUBE_API_KEY` | Opcional | Chave server-side da YouTube Data API para enriquecer metadados de canais e vídeos. Há mecanismos alternativos quando ela não está configurada. |
+
+O arquivo `.env.example` contém apenas espaços reservados. Não substitua esses espaços por credenciais reais antes de criar o `.env` local ou cadastrar as variáveis na Vercel.
+
+## Banco de dados e migração do Firestore
+
+1. Crie ou selecione o banco PostgreSQL de destino e configure `DATABASE_URL` na Vercel.
+2. Publique a versão do código com o assistente de migração.
+3. Entre no painel administrativo com uma conta Google autorizada.
+4. Em **Visão geral**, use **Ler Dados do Firestore**.
+5. Confira os totais de grupos, participantes, votos por grupo, inscrições e demais coleções.
+6. Baixe o backup JSON do Firestore e guarde-o fora do repositório.
+7. Só execute a migração quando todas as coleções tiverem sido lidas sem erros e os totais estiverem coerentes.
+8. Após a importação, confira os totais no PostgreSQL e exporte também um backup do novo banco.
+
+### Proteções da migração
+
+- A migração exige um snapshot completo das coleções esperadas e bloqueia snapshots com falhas de leitura.
+- Votos individuais são inseridos de forma idempotente; conflitos não substituem votos já existentes.
+- Registros já existentes no PostgreSQL não são sobrescritos em uma repetição da migração.
+- Configurações, grupos e confrontos de inicialização podem ser atualizados com os dados do Firestore somente enquanto ainda não existirem participantes nem votos operacionais no PostgreSQL.
+- A migração não apaga tabelas, votos ou recibos.
+
+**Importante:** não execute a migração repetidamente sem conferir o relatório. O assistente é desenhado para evitar duplicação e sobrescrita, mas a conferência dos totais antes e depois continua sendo obrigatória.
+
+## Publicação na Vercel
+
+1. Importe o repositório `campdojp/camp-do-jp` na Vercel.
+2. Use o framework Vite, `npm install --legacy-peer-deps` como comando de instalação e `npm run build` como comando de build. O diretório de saída é `dist`.
+3. Cadastre as variáveis de ambiente da tabela acima, especialmente `DATABASE_URL` e `VOTING_HMAC_SECRET`.
+4. No Firebase Authentication, adicione o domínio público da Vercel aos domínios autorizados para login Google.
+5. Faça o deploy e valide `/api/health`, a página inicial, o login administrativo, a leitura dos dados e a votação em ambiente controlado.
+
+## Estrutura principal
+
+```text
+api/                  # Entradas serverless da Vercel
+src/components/       # Componentes públicos e administrativos
+src/db/               # Schema Drizzle, conexão e inicialização PostgreSQL
+src/lib/              # Inicialização Firebase e verificação de identidade
+src/pages/            # Páginas públicas e painel administrativo
+src/server/           # Regras de negócio e handlers de API
+src/services/         # Clientes de API, autenticação, votação e migração
+src/types/            # Tipos do domínio
+src/utils/            # Regras e utilitários
+server.ts             # Servidor Express para desenvolvimento/local
+vercel.json           # Build e roteamento da Vercel
+firestore.rules       # Regras do Firestore legado
+```
