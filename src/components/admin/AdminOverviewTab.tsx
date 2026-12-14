@@ -84,10 +84,21 @@ export function AdminOverviewTab({
 
   const handleRunMigration = async () => {
     if (!snapshotSummary) return;
+    if (snapshotSummary.collectionErrors.length > 0) {
+      setMigrationError('Migração bloqueada: algumas coleções não foram lidas. Corrija o acesso e clique em “Ler Dados do Firestore” novamente.');
+      return;
+    }
+    const confirmed = window.confirm(
+      'Confirma a importação dos dados lidos do Firestore para o PostgreSQL? A migração não apaga votos existentes e não substitui registros que já existem no PostgreSQL.'
+    );
+    if (!confirmed) return;
     setMigratingPg(true);
     setMigrationError(null);
     try {
-      const report = await runFirestoreMigrationToPostgres(snapshotSummary.snapshot);
+      const report = await runFirestoreMigrationToPostgres(
+        snapshotSummary.snapshot,
+        snapshotSummary.collectionErrors,
+      );
       setMigrationReport(report);
       await onDataMigrated();
     } catch (err) {
@@ -221,7 +232,7 @@ export function AdminOverviewTab({
 
                 <button
                   type="button"
-                  disabled={!dbConfigured || migratingPg}
+                  disabled={!dbConfigured || migratingPg || snapshotSummary.collectionErrors.length > 0}
                   onClick={() => void handleRunMigration()}
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-45"
                 >
@@ -266,6 +277,10 @@ export function AdminOverviewTab({
                   </p>
                 ))}
               </div>
+            )}
+
+            {snapshotSummary.collectionErrors.length > 0 && (
+              <p className="text-red-300 font-semibold">A migração está desativada até que todas as coleções sejam lidas sem erros.</p>
             )}
 
             {snapshotSummary.groupVoteTotals.length > 0 && (
