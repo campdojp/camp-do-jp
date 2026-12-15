@@ -441,7 +441,6 @@ function AppShell() {
       </section>
     </main>
   );
-  );
 }
 
 export default function App() {
