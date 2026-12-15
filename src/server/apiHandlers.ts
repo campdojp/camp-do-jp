@@ -100,6 +100,14 @@ async function readJsonBody(
   req: ApiRequest,
   maxBytes = 256_000,
 ): Promise<Record<string, unknown>> {
+  if (Buffer.isBuffer(req.body)) {
+    const raw = req.body.toString('utf8').trim();
+    try {
+      return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
   if (req.body && typeof req.body === 'object') {
     return req.body as Record<string, unknown>;
   }
@@ -735,7 +743,38 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
   });
 }
 
+function classifyAdminTokenError(error: unknown): {
+  statusCode: number;
+  code: string;
+  message: string;
+} {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  if (code === 'auth/id-token-expired' || code === 'auth/user-disabled' || code === 'auth/id-token-revoked') {
+    return {
+      statusCode: 401,
+      code,
+      message: 'Sessão administrativa expirada ou revogada. Faça login novamente.',
+    };
+  }
+  if (code.startsWith('auth/')) {
+    return {
+      statusCode: 401,
+      code,
+      message: 'Token de autenticação inválido para este projeto Firebase.',
+    };
+  }
+  return {
+    statusCode: 503,
+    code: code || 'ADMIN_VERIFY_UNAVAILABLE',
+    message: 'Falha temporária ao validar a sessão administrativa no servidor.',
+  };
+}
+
 export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     sendJson(res, 401, { authorized: false, error: 'Token de autenticação ausente.' });
@@ -748,14 +787,32 @@ export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
+  let decoded;
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    const email = (decoded.email || '').toLowerCase();
-    const verified = decoded.email_verified === true;
-    if (!verified) {
-      sendJson(res, 403, { authorized: false, error: 'E-mail administrativo não verificado.' });
-      return;
-    }
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch (error) {
+    console.error('Erro ao validar token administrativo:', error);
+    const classified = classifyAdminTokenError(error);
+    sendJson(res, classified.statusCode, {
+      authorized: false,
+      code: classified.code,
+      error: classified.message,
+    });
+    return;
+  }
+
+  const email = (decoded.email || '').toLowerCase();
+  const verified = decoded.email_verified === true;
+  if (!email) {
+    sendJson(res, 403, { authorized: false, error: 'Conta sem e-mail associado.' });
+    return;
+  }
+  if (!verified) {
+    sendJson(res, 403, { authorized: false, error: 'E-mail administrativo não verificado.' });
+    return;
+  }
+
+  try {
     const adminInfo = await isEmailAuthorizedAdmin(email);
     sendJson(res, 200, {
       authorized: adminInfo.authorized,
@@ -766,8 +823,11 @@ export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
       isBootstrappedAdmin: adminInfo.isBootstrapped,
     });
   } catch (error) {
-    console.error('Erro ao validar token administrativo:', error);
-    sendJson(res, 401, { authorized: false, error: 'Sessão administrativa expirada ou inválida.' });
+    console.error('Erro ao consultar autorização administrativa:', error);
+    sendJson(res, 500, {
+      authorized: false,
+      error: 'Erro ao verificar permissões administrativas no servidor.',
+    });
   }
 }
 
@@ -775,6 +835,7 @@ async function requireAdminIdentity(
   req: ApiRequest,
   res: ApiResponse,
 ): Promise<{ email: string; uid: string; role: 'super_admin' | 'admin' } | null> {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     sendJson(res, 401, { error: 'Autenticação administrativa necessária.' });
@@ -785,24 +846,29 @@ async function requireAdminIdentity(
     sendJson(res, 401, { error: 'Token administrativo inválido.' });
     return null;
   }
+
+  let decoded;
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    const email = (decoded.email || '').toLowerCase();
-    if (decoded.email_verified !== true) {
-      sendJson(res, 403, { error: 'E-mail administrativo não verificado.' });
-      return null;
-    }
-    const adminInfo = await isEmailAuthorizedAdmin(email);
-    if (!adminInfo.authorized || !adminInfo.role) {
-      sendJson(res, 403, { error: 'Esta conta não tem permissão administrativa.' });
-      return null;
-    }
-    return { email, uid: decoded.uid, role: adminInfo.role };
+    decoded = await adminAuth.verifyIdToken(token);
   } catch (err) {
     console.error('Falha ao validar sessão administrativa:', err);
-    sendJson(res, 401, { error: 'Sessão administrativa expirada. Faça login novamente.' });
+    const classified = classifyAdminTokenError(err);
+    sendJson(res, classified.statusCode, { code: classified.code, error: classified.message });
     return null;
   }
+
+  const email = (decoded.email || '').toLowerCase();
+  if (!email || decoded.email_verified !== true) {
+    sendJson(res, 403, { error: 'E-mail administrativo não verificado.' });
+    return null;
+  }
+
+  const adminInfo = await isEmailAuthorizedAdmin(email);
+  if (!adminInfo.authorized || !adminInfo.role) {
+    sendJson(res, 403, { error: 'Esta conta não tem permissão administrativa.' });
+    return null;
+  }
+  return { email, uid: decoded.uid, role: adminInfo.role };
 }
 
 export async function handlePublicState(req: ApiRequest, res: ApiResponse) {
@@ -1599,29 +1665,8 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
     return;
   }
 
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    sendJson(res, 401, { error: 'Autenticação administrativa necessária.' });
-    return;
-  }
-
-  const token = authHeader.slice('Bearer '.length).trim();
-  try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    const email = (decoded.email || '').toLowerCase();
-    if (decoded.email_verified !== true || !email) {
-      sendJson(res, 403, { error: 'E-mail administrativo não verificado.' });
-      return;
-    }
-    const adminInfo = await isEmailAuthorizedAdmin(email);
-    if (!adminInfo.authorized) {
-      sendJson(res, 403, { error: 'Esta conta não tem permissão administrativa.' });
-      return;
-    }
-  } catch {
-    sendJson(res, 401, { error: 'Sessão administrativa inválida.' });
-    return;
-  }
+  const admin = await requireAdminIdentity(req, res);
+  if (!admin) return;
 
   const body = await readJsonBody(req);
   const { channelUrl = '', videoUrl = '' } = body as {

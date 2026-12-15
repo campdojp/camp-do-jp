@@ -1,4 +1,4 @@
-import type { ChampionshipConfig } from '../types/championship';
+import type { ChampionshipConfig } from '../types/championship.js';
 
 export const MIN_VOTING_FOCUS_INTERVAL_MINUTES = 1;
 export const MAX_VOTING_FOCUS_INTERVAL_MINUTES = 1440;

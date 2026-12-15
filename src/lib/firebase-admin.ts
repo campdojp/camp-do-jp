@@ -9,11 +9,21 @@ interface AppletConfig {
   firestoreDatabaseId?: string;
 }
 
+const DEFAULT_PROJECT_ID = 'gen-lang-client-0974544160';
+const DEFAULT_DATABASE_ID = 'ai-studio-210578af-ccf0-4119-aa21-b72595e42a37';
+
 function readAppletConfig(): AppletConfig {
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../firebase-applet-config.json'),
+    path.resolve(process.cwd(), '../firebase-applet-config.json'),
   ];
+  if (typeof __dirname === 'string') {
+    candidates.push(
+      path.resolve(__dirname, '../../firebase-applet-config.json'),
+      path.resolve(__dirname, '../firebase-applet-config.json'),
+      path.resolve(__dirname, 'firebase-applet-config.json'),
+    );
+  }
   for (const filePath of candidates) {
     try {
       if (fs.existsSync(filePath)) {
@@ -32,7 +42,7 @@ function resolveProjectId(): string {
   return (
     process.env['FIREBASE_PROJECT_ID']?.trim() ||
     appletConfig.projectId ||
-    'gen-lang-client-0974544160'
+    DEFAULT_PROJECT_ID
   );
 }
 
@@ -40,7 +50,7 @@ function resolveDatabaseId(): string {
   return (
     process.env['FIREBASE_DATABASE_ID']?.trim() ||
     appletConfig.firestoreDatabaseId ||
-    '(default)'
+    DEFAULT_DATABASE_ID
   );
 }
 
@@ -108,27 +118,41 @@ const serviceAccount = resolveServiceAccount();
 const projectId = resolveProjectId();
 const databaseId = resolveDatabaseId();
 
-const adminApp: App = getApps().length
-  ? getApp()
-  : serviceAccount
-    ? initializeApp({
-        credential: cert(serviceAccount),
-        projectId: serviceAccount.projectId || projectId,
-      })
-    : initializeApp({
-        projectId,
-      });
+function createAdminApp(): { app: App; hasCert: boolean } {
+  if (getApps().length > 0) {
+    return { app: getApp(), hasCert: Boolean(serviceAccount) };
+  }
+  if (serviceAccount) {
+    try {
+      return {
+        app: initializeApp({
+          credential: cert(serviceAccount),
+          projectId: serviceAccount.projectId || projectId,
+        }),
+        hasCert: true,
+      };
+    } catch (err) {
+      console.error('Falha ao inicializar credencial Firebase Admin; usando fallback por projectId:', err);
+    }
+  }
+  return {
+    app: initializeApp({ projectId }),
+    hasCert: false,
+  };
+}
+
+const { app: adminApp, hasCert } = createAdminApp();
 
 export const adminAuth = getAuth(adminApp);
 
 let cachedDb: Firestore | null = null;
 
 export function hasAdminDbCredentials(): boolean {
-  return Boolean(serviceAccount);
+  return hasCert;
 }
 
 export function getAdminDb(): Firestore {
-  if (!serviceAccount) {
+  if (!hasCert) {
     throw new AdminCredentialsMissingError();
   }
   if (!cachedDb) {
@@ -154,6 +178,6 @@ export function getFirebaseAdminStatus() {
   return {
     projectId,
     databaseId,
-    hasServiceAccount: Boolean(serviceAccount),
+    hasServiceAccount: hasCert,
   };
 }
