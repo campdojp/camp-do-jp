@@ -15,6 +15,11 @@ import {
   isDatabaseConfigured,
 } from '../db/index.js';
 import {
+  applyManualFocusPatch,
+  computeAutoFocusCatchUp,
+  sanitizeVotingFocusIntervalMinutes,
+} from './votingFocusRotation.js';
+import {
   adminAuditLogsTable,
   adminsTable,
   championshipConfigTable,
@@ -158,10 +163,40 @@ export function mergeWithDefaultConfig(
       typeof input['votingFocusEnabled'] === 'boolean'
         ? input['votingFocusEnabled']
         : Boolean(input['votingFocusMode']),
+    votingFocusMode:
+      typeof input['votingFocusEnabled'] === 'boolean'
+        ? input['votingFocusEnabled']
+        : Boolean(input['votingFocusMode']),
     votingFocusGroupId:
       typeof input['votingFocusGroupId'] === 'string' && input['votingFocusGroupId'].trim()
         ? input['votingFocusGroupId'].trim().toLowerCase()
         : 'a',
+    votingFocusAutoRotate: Boolean(input['votingFocusAutoRotate']),
+    votingFocusAutoPaused: Boolean(input['votingFocusAutoPaused']),
+    votingFocusIntervalMinutes: sanitizeVotingFocusIntervalMinutes(
+      input['votingFocusIntervalMinutes'],
+      10,
+    ),
+    votingFocusNextSwitchAt:
+      typeof input['votingFocusNextSwitchAt'] === 'string' ? input['votingFocusNextSwitchAt'] : '',
+    votingFocusNextSwitchAtMs:
+      typeof input['votingFocusNextSwitchAtMs'] === 'number' &&
+      Number.isFinite(input['votingFocusNextSwitchAtMs']) &&
+      input['votingFocusNextSwitchAtMs'] > 0
+        ? Math.round(input['votingFocusNextSwitchAtMs'])
+        : 0,
+    votingFocusRemainingMs:
+      typeof input['votingFocusRemainingMs'] === 'number' &&
+      Number.isFinite(input['votingFocusRemainingMs']) &&
+      input['votingFocusRemainingMs'] > 0
+        ? Math.round(input['votingFocusRemainingMs'])
+        : 0,
+    votingFocusLastSwitchedAtMs:
+      typeof input['votingFocusLastSwitchedAtMs'] === 'number' &&
+      Number.isFinite(input['votingFocusLastSwitchedAtMs']) &&
+      input['votingFocusLastSwitchedAtMs'] > 0
+        ? Math.round(input['votingFocusLastSwitchedAtMs'])
+        : 0,
     liveChatEnabled: input['liveChatEnabled'] !== false,
     liveChatOpen:
       typeof input['liveChatOpen'] === 'boolean'
@@ -175,6 +210,83 @@ export function mergeWithDefaultConfig(
   };
 
   return merged;
+}
+
+const VOTING_FOCUS_CONFIG_KEYS = new Set([
+  'votingFocusEnabled',
+  'votingFocusMode',
+  'votingFocusGroupId',
+  'votingFocusAutoRotate',
+  'votingFocusAutoPaused',
+  'votingFocusIntervalMinutes',
+  'votingFocusNextSwitchAt',
+  'votingFocusNextSwitchAtMs',
+  'votingFocusRemainingMs',
+  'votingFocusLastSwitchedAtMs',
+]);
+
+async function advanceVotingFocusIfDueInDb(params: {
+  config: ChampionshipConfig;
+  cfgVersion: number;
+  orderedGroupIds: string[];
+}): Promise<ChampionshipConfig> {
+  const { config, cfgVersion, orderedGroupIds } = params;
+  const catchUp = computeAutoFocusCatchUp({
+    config,
+    orderedGroupIds,
+    nowMs: Date.now(),
+  });
+  if (!catchUp) return config;
+
+  const nextVersion = cfgVersion + 1;
+  const updatedConfig: ChampionshipConfig = {
+    ...config,
+    version: nextVersion,
+    votingFocusGroupId: catchUp.nextGroupId,
+    votingFocusNextSwitchAtMs: catchUp.nextSwitchAtMs,
+    votingFocusNextSwitchAt: catchUp.nextSwitchAt,
+    votingFocusLastSwitchedAtMs: catchUp.lastSwitchedAtMs,
+  };
+
+  const db = getDb();
+  const now = new Date();
+  const updatedRows = await db
+    .update(championshipConfigTable)
+    .set({
+      version: nextVersion,
+      data: updatedConfig as unknown as Record<string, unknown>,
+      updatedAt: now,
+      updatedBy: 'auto_focus_scheduler',
+    })
+    .where(
+      and(
+        eq(championshipConfigTable.id, 'main'),
+        eq(championshipConfigTable.version, cfgVersion),
+      ),
+    )
+    .returning();
+
+  if (updatedRows[0]) {
+    return {
+      ...mergeWithDefaultConfig(updatedRows[0].data, updatedRows[0].version),
+      updatedAt: updatedRows[0].updatedAt.toISOString(),
+    };
+  }
+
+  const freshRows = await db
+    .select()
+    .from(championshipConfigTable)
+    .where(eq(championshipConfigTable.id, 'main'))
+    .limit(1);
+
+  if (freshRows[0]) {
+    return {
+      ...mergeWithDefaultConfig(freshRows[0].data, freshRows[0].version),
+      updatedAt: freshRows[0].updatedAt.toISOString(),
+    };
+  }
+
+  return config;
 }
 
 export async function isEmailAuthorizedAdmin(emailRaw: string): Promise<{
@@ -440,8 +552,13 @@ export async function getPublicChampionshipState(includeUnpublishedResults = fal
   ]);
 
   const cfgRow = cfgRows[0];
-  const config = mergeWithDefaultConfig(cfgRow?.data, cfgRow?.version ?? 1);
+  const rawConfig = mergeWithDefaultConfig(cfgRow?.data, cfgRow?.version ?? 1);
   const groups = groupRows.map(mapGroupRow);
+  const config = await advanceVotingFocusIfDueInDb({
+    config: rawConfig,
+    cfgVersion: cfgRow?.version ?? 1,
+    orderedGroupIds: groups.map((g) => g.id),
+  });
   const matchups = matchupRows.map(mapMatchupRow);
   const dbParticipants = participantRows.map(mapParticipantRow);
   const hasRealParticipants = dbParticipants.some((p) => !p.isDemo);
@@ -1866,8 +1983,19 @@ export async function saveConfigInDb(params: {
 
     const current = rows[0];
     const currentVersion = current?.version ?? 1;
+    const patchCopy = { ...params.configPatch };
+    delete patchCopy['id'];
+    delete patchCopy['version'];
+    delete patchCopy['updatedAt'];
+
+    const patchKeys = Object.keys(patchCopy);
+    const touchesVotingFocus = patchKeys.some((k) => VOTING_FOCUS_CONFIG_KEYS.has(k));
+    const canAutoMergeSchedulerVersion =
+      current?.updatedBy === 'auto_focus_scheduler' && !touchesVotingFocus;
+
     if (
       !params.forceOverwrite &&
+      !canAutoMergeSchedulerVersion &&
       typeof params.expectedVersion === 'number' &&
       params.expectedVersion > 0 &&
       currentVersion !== params.expectedVersion
@@ -1884,16 +2012,38 @@ export async function saveConfigInDb(params: {
       );
     }
 
-    const patchCopy = { ...params.configPatch };
-    delete patchCopy['id'];
-    delete patchCopy['version'];
-    delete patchCopy['updatedAt'];
-
     const existingData = (current?.data || DEFAULT_CHAMPIONSHIP_CONFIG) as Record<string, unknown>;
-    const mergedRaw = {
+    let mergedRaw: Record<string, unknown> = {
       ...existingData,
       ...patchCopy,
     };
+
+    if (touchesVotingFocus) {
+      const currentMerged = mergeWithDefaultConfig(existingData, currentVersion);
+      const groupRows = await tx
+        .select({ id: groupsTable.id })
+        .from(groupsTable)
+        .orderBy(asc(groupsTable.sortOrder));
+      const focusNormalized = applyManualFocusPatch({
+        current: currentMerged,
+        patch: patchCopy as Partial<ChampionshipConfig>,
+        orderedGroupIds: groupRows.map((g) => g.id),
+        nowMs: Date.now(),
+      });
+      mergedRaw = {
+        ...mergedRaw,
+        votingFocusEnabled: focusNormalized.votingFocusEnabled,
+        votingFocusMode: focusNormalized.votingFocusMode,
+        votingFocusGroupId: focusNormalized.votingFocusGroupId,
+        votingFocusAutoRotate: focusNormalized.votingFocusAutoRotate,
+        votingFocusAutoPaused: focusNormalized.votingFocusAutoPaused,
+        votingFocusIntervalMinutes: focusNormalized.votingFocusIntervalMinutes,
+        votingFocusNextSwitchAt: focusNormalized.votingFocusNextSwitchAt,
+        votingFocusNextSwitchAtMs: focusNormalized.votingFocusNextSwitchAtMs,
+        votingFocusRemainingMs: focusNormalized.votingFocusRemainingMs,
+        votingFocusLastSwitchedAtMs: focusNormalized.votingFocusLastSwitchedAtMs,
+      };
+    }
 
     const nextVersion = currentVersion + 1;
     const normalized = mergeWithDefaultConfig(mergedRaw, nextVersion);
@@ -1938,6 +2088,7 @@ export async function executeAdminAction(
   actorEmail: string,
   action: string,
   payload: Record<string, unknown>,
+  actorRole: 'super_admin' | 'admin' = 'admin',
 ): Promise<Record<string, unknown>> {
   if (!isDatabaseConfigured()) {
     throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
@@ -1960,6 +2111,92 @@ export async function executeAdminAction(
         expectedVersion,
         forceOverwrite,
       });
+      return { ok: true, config: saved };
+    }
+
+    case 'update-voting-focus': {
+      const patchRaw =
+        payload['patch'] && typeof payload['patch'] === 'object'
+          ? (payload['patch'] as Partial<ChampionshipConfig>)
+          : {};
+      const saved = await db.transaction(async (tx) => {
+        const [cfgRows, groupRows] = await Promise.all([
+          tx
+            .select()
+            .from(championshipConfigTable)
+            .where(eq(championshipConfigTable.id, 'main'))
+            .limit(1),
+          tx.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+        ]);
+
+        const currentRow = cfgRows[0];
+        const currentVersion = currentRow?.version ?? 1;
+        const currentCfg = mergeWithDefaultConfig(currentRow?.data, currentVersion);
+        const orderedGroupIds = groupRows.map((g) => g.id);
+        const now = new Date();
+
+        const nextCfg = applyManualFocusPatch({
+          current: currentCfg,
+          patch: patchRaw,
+          orderedGroupIds,
+          nowMs: now.getTime(),
+        });
+
+        const nextVersion = currentVersion + 1;
+        const normalized = mergeWithDefaultConfig(
+          nextCfg as unknown as Record<string, unknown>,
+          nextVersion,
+        );
+
+        await tx
+          .insert(championshipConfigTable)
+          .values({
+            id: 'main',
+            version: nextVersion,
+            data: normalized as unknown as Record<string, unknown>,
+            updatedAt: now,
+            updatedBy: actorEmail,
+          })
+          .onConflictDoUpdate({
+            target: championshipConfigTable.id,
+            set: {
+              version: nextVersion,
+              data: normalized as unknown as Record<string, unknown>,
+              updatedAt: now,
+              updatedBy: actorEmail,
+            },
+          });
+
+        const focusGroupSafe = (normalized.votingFocusGroupId || 'a').toLowerCase();
+        const activeGroupName =
+          groupRows.find((g) => g.id === focusGroupSafe)?.name ||
+          focusGroupSafe.toUpperCase();
+        const statusSummary = !normalized.votingFocusEnabled
+          ? 'Foco da Votação desativado'
+          : normalized.votingFocusAutoRotate
+            ? normalized.votingFocusAutoPaused
+              ? `${activeGroupName} · alternância automática pausada (${normalized.votingFocusIntervalMinutes} min)`
+              : `${activeGroupName} · alternância automática a cada ${normalized.votingFocusIntervalMinutes} min`
+            : `${activeGroupName} · foco manual ativo`;
+
+        await tx.insert(adminAuditLogsTable).values({
+          actorEmail,
+          action: 'update_voting_focus',
+          entityType: 'championship_config',
+          entityId: 'main',
+          summary: `Foco da Votação atualizado: ${statusSummary}.`,
+          metadata: {
+            patch: patchRaw as Record<string, unknown>,
+            version: nextVersion,
+          },
+        });
+
+        return {
+          ...normalized,
+          updatedAt: now.toISOString(),
+        };
+      });
+
       return { ok: true, config: saved };
     }
 
@@ -2794,6 +3031,9 @@ export async function executeAdminAction(
     }
 
     case 'add-admin': {
+      if (actorRole !== 'super_admin' && actorEmail.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL) {
+        throw new HttpError(403, 'Apenas o administrador principal (Super Admin) pode adicionar administradores.');
+      }
       const email = String(payload['email'] || '').trim().toLowerCase();
       if (!email || !email.includes('@')) throw new HttpError(400, 'E-mail inválido.');
       const role = payload['role'] === 'super_admin' ? 'super_admin' : 'admin';
@@ -2809,6 +3049,9 @@ export async function executeAdminAction(
     }
 
     case 'remove-admin': {
+      if (actorRole !== 'super_admin' && actorEmail.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL) {
+        throw new HttpError(403, 'Apenas o administrador principal (Super Admin) pode remover administradores.');
+      }
       const email = String(payload['email'] || '').trim().toLowerCase();
       if (!email || email === BOOTSTRAPPED_ADMIN_EMAIL) {
         throw new HttpError(400, 'O administrador principal não pode ser removido.');
@@ -3483,6 +3726,36 @@ export async function executeAdminAction(
               updatedAt: now,
             })
             .where(eq(registrationsTable.id, reg.id));
+
+          try {
+            const norm = normalizeChannelSlug(reg.channelUrl);
+            await tx
+              .insert(channelRegistryTable)
+              .values({
+                id: norm.channelKey,
+                channelKey: norm.channelKey,
+                channelUrl: norm.channelUrl,
+                channelHandle: norm.channelHandle,
+                editorName: reg.name,
+                avatarUrl: reg.avatarUrl || '',
+                editions: [],
+                hasCompeted: true,
+                registeredCount: 1,
+                firstRegisteredAt: now,
+                updatedAt: now,
+              })
+              .onConflictDoUpdate({
+                target: channelRegistryTable.id,
+                set: {
+                  hasCompeted: true,
+                  avatarUrl: reg.avatarUrl || undefined,
+                  editorName: reg.name,
+                  updatedAt: now,
+                },
+              });
+          } catch {
+            // Ignore malformed channel URL on registry update
+          }
         }
       });
 
@@ -3722,6 +3995,15 @@ export async function migrateFirestorePayloadToDb(
   if (!snapshot || typeof snapshot !== 'object') {
     throw new HttpError(400, 'Snapshot de migração do Firestore ausente ou inválido.');
   }
+  const collectionErrors = Array.isArray(snapshot['collectionErrors'])
+    ? (snapshot['collectionErrors'] as unknown[]).filter(Boolean)
+    : [];
+  if (collectionErrors.length > 0) {
+    throw new HttpError(
+      400,
+      `Migração bloqueada: ${collectionErrors.length} coleção(ões) retornaram erro de leitura no Firestore. Corrija as permissões antes de migrar.`,
+    );
+  }
   await ensureSchemaInitialized();
   const db = getDb();
   const warnings: string[] = [];
@@ -3741,6 +4023,11 @@ export async function migrateFirestorePayloadToDb(
     announcements: 0,
     announcementLikes: 0,
     chatMessages: 0,
+    chatRoles: 0,
+    chatUserRoles: 0,
+    chatPunishments: 0,
+    chatUsers: 0,
+    chatNameHistory: 0,
     admins: 0,
   };
 
@@ -3775,6 +4062,7 @@ export async function migrateFirestorePayloadToDb(
         .onConflictDoUpdate({
           target: championshipConfigTable.id,
           set: {
+            version: sql`${championshipConfigTable.version} + 1`,
             data: normalized as unknown as Record<string, unknown>,
             updatedBy: `migration:${actorEmail}`,
             updatedAt: new Date(),
@@ -3892,19 +4180,19 @@ export async function migrateFirestorePayloadToDb(
         .onConflictDoUpdate({
           target: participantsTable.id,
           set: {
-            name: String(p['name'] || 'Editor'),
-            channelName: String(p['channelName'] || ''),
-            channelUrl: String(p['channelUrl'] || ''),
-            groupId: String(p['groupId'] || 'a'),
+            name: sql`COALESCE(NULLIF(EXCLUDED.name, ''), ${participantsTable.name})`,
+            channelName: sql`COALESCE(NULLIF(EXCLUDED.channel_name, ''), ${participantsTable.channelName})`,
+            channelUrl: sql`COALESCE(NULLIF(EXCLUDED.channel_url, ''), ${participantsTable.channelUrl})`,
+            groupId: sql`COALESCE(NULLIF(EXCLUDED.group_id, ''), ${participantsTable.groupId})`,
             slotOrder: Number(p['slotOrder'] || 1),
-            avatarUrl: String(p['avatarUrl'] || ''),
-            bannerUrl: String(p['bannerUrl'] || ''),
-            youtubeUrl: String(p['youtubeUrl'] || ''),
-            thumbnailUrl: String(p['thumbnailUrl'] || ''),
-            editTitle: String(p['editTitle'] || ''),
-            description: String(p['description'] || ''),
+            avatarUrl: sql`COALESCE(NULLIF(EXCLUDED.avatar_url, ''), ${participantsTable.avatarUrl})`,
+            bannerUrl: sql`COALESCE(NULLIF(EXCLUDED.banner_url, ''), ${participantsTable.bannerUrl})`,
+            youtubeUrl: sql`COALESCE(NULLIF(EXCLUDED.youtube_url, ''), ${participantsTable.youtubeUrl})`,
+            thumbnailUrl: sql`COALESCE(NULLIF(EXCLUDED.thumbnail_url, ''), ${participantsTable.thumbnailUrl})`,
+            editTitle: sql`COALESCE(NULLIF(EXCLUDED.edit_title, ''), ${participantsTable.editTitle})`,
+            description: sql`COALESCE(NULLIF(EXCLUDED.description, ''), ${participantsTable.description})`,
             isDemo: Boolean(p['isDemo']),
-            qualified: Boolean(p['qualified']),
+            qualified: sql`(${participantsTable.qualified} OR EXCLUDED.qualified)`,
             updatedAt: new Date(),
           },
         });
@@ -4172,6 +4460,183 @@ export async function migrateFirestorePayloadToDb(
         })
         .onConflictDoNothing();
       counts.admins += 1;
+    }
+
+    const chatUsersArr = Array.isArray(snapshot['chatUsers']) ? (snapshot['chatUsers'] as Array<Record<string, unknown>>) : [];
+    for (const cu of chatUsersArr) {
+      const userUuid = String(cu['userUuid'] || cu['id'] || '').trim();
+      if (!userUuid) continue;
+      const inserted = await tx
+        .insert(chatUsersTable)
+        .values({
+          userUuid,
+          currentName: String(cu['currentName'] || cu['channelName'] || 'Editor'),
+          channelUrl: String(cu['channelUrl'] || ''),
+          avatarUrl: String(cu['avatarUrl'] || ''),
+          firstSeenAt: toDateSafe(cu['firstSeenAt'] || cu['createdAt']),
+          lastSeenAt: toDateSafe(cu['lastSeenAt'] || cu['updatedAt']),
+        })
+        .onConflictDoNothing()
+        .returning({ userUuid: chatUsersTable.userUuid });
+      if (inserted.length > 0) counts.chatUsers += 1;
+    }
+
+    const chatNameHistoryArr = Array.isArray(snapshot['chatNameHistory'])
+      ? (snapshot['chatNameHistory'] as Array<Record<string, unknown>>)
+      : [];
+    for (const nh of chatNameHistoryArr) {
+      const userUuid = String(nh['userUuid'] || '').trim();
+      const previousName = String(nh['previousName'] || '').trim();
+      const newName = String(nh['newName'] || '').trim();
+      if (!userUuid || !newName) continue;
+      const existingNh = await tx
+        .select({ id: chatNameHistoryTable.id })
+        .from(chatNameHistoryTable)
+        .where(
+          and(
+            eq(chatNameHistoryTable.userUuid, userUuid),
+            eq(chatNameHistoryTable.previousName, previousName),
+            eq(chatNameHistoryTable.newName, newName),
+          ),
+        )
+        .limit(1);
+      if (existingNh.length === 0) {
+        await tx.insert(chatNameHistoryTable).values({
+          userUuid,
+          previousName,
+          newName,
+          changedAt: toDateSafe(nh['changedAt']),
+        });
+        counts.chatNameHistory += 1;
+      }
+    }
+
+    const chatRolesArr = Array.isArray(snapshot['chatRoles'])
+      ? (snapshot['chatRoles'] as Array<Record<string, unknown>>)
+      : [];
+    for (const role of chatRolesArr) {
+      const id = String(role['id'] || '').trim();
+      const name = String(role['name'] || '').trim();
+      if (!id || !name) continue;
+      const rawPerms =
+        role['permissions'] && typeof role['permissions'] === 'object'
+          ? (role['permissions'] as Record<string, unknown>)
+          : {};
+      const cleanPerms: Record<string, boolean> = {};
+      for (const [pk, pv] of Object.entries(rawPerms)) {
+        if (typeof pv === 'boolean') cleanPerms[pk] = pv;
+      }
+      const inserted = await tx
+        .insert(chatRolesTable)
+        .values({
+          id,
+          name,
+          color: sanitizeHexColor(role['color'], '#fbbf24'),
+          displayTag: String(role['displayTag'] || name).slice(0, 32),
+          priority: Number(role['priority'] ?? role['displayOrder'] ?? 10),
+          permissions: cleanPerms,
+          createdAt: toDateSafe(role['createdAt'] || role['createdAtMs']),
+          updatedAt: toDateSafe(role['updatedAt'] || role['updatedAtMs']),
+        })
+        .onConflictDoNothing()
+        .returning({ id: chatRolesTable.id });
+      if (inserted.length > 0) counts.chatRoles += 1;
+    }
+
+    const chatUserRolesArr = Array.isArray(snapshot['chatUserRoles'])
+      ? (snapshot['chatUserRoles'] as Array<Record<string, unknown>>)
+      : [];
+    for (const ur of chatUserRolesArr) {
+      const targetUuid = String(ur['userUuid'] || ur['targetKey'] || '').trim();
+      if (!targetUuid) continue;
+      const targetLabel = String(ur['targetLabel'] || targetUuid).trim();
+      await tx
+        .insert(chatUsersTable)
+        .values({
+          userUuid: targetUuid,
+          currentName: targetLabel,
+          channelUrl: '',
+          avatarUrl: '',
+          firstSeenAt: new Date(),
+          lastSeenAt: new Date(),
+        })
+        .onConflictDoNothing();
+
+      const singleRoleId = typeof ur['roleId'] === 'string' ? ur['roleId'].trim() : '';
+      const roleIds = Array.isArray(ur['roleIds'])
+        ? (ur['roleIds'] as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+        : singleRoleId
+          ? [singleRoleId]
+          : [];
+      for (const rid of roleIds) {
+        const insertedUr = await tx
+          .insert(chatUserRolesTable)
+          .values({
+            id: `${targetUuid}_${rid}`,
+            userUuid: targetUuid,
+            roleId: rid,
+            assignedBy: String(ur['assignedBy'] || ur['updatedBy'] || actorEmail),
+            assignedAt: toDateSafe(ur['assignedAt'] || ur['updatedAtMs']),
+          })
+          .onConflictDoNothing()
+          .returning({ id: chatUserRolesTable.id });
+        if (insertedUr.length > 0) counts.chatUserRoles += 1;
+      }
+    }
+
+    const legacyMutes: Array<Record<string, unknown>> = Array.isArray(snapshot['chatMutes'])
+      ? (snapshot['chatMutes'] as Array<Record<string, unknown>>).map((m) => ({
+          ...m,
+          type: 'mute',
+        }))
+      : [];
+    const legacyBans: Array<Record<string, unknown>> = Array.isArray(snapshot['chatBans'])
+      ? (snapshot['chatBans'] as Array<Record<string, unknown>>).map((b) => ({
+          ...b,
+          type: 'ban',
+        }))
+      : [];
+    const directPunishments: Array<Record<string, unknown>> = Array.isArray(
+      snapshot['chatPunishments'],
+    )
+      ? (snapshot['chatPunishments'] as Array<Record<string, unknown>>)
+      : [];
+
+    const allPunishments: Array<Record<string, unknown>> = [
+      ...directPunishments,
+      ...legacyMutes,
+      ...legacyBans,
+    ];
+    for (const pun of allPunishments) {
+      const id = String(pun['id'] || '').trim();
+      const userUuid = String(pun['userUuid'] || pun['targetKey'] || '').trim();
+      if (!id || !userUuid) continue;
+      const type = pun['type'] === 'ban' ? 'ban' : 'mute';
+      const expMs = Number(pun['expiresAtMs'] || 0);
+      const expiresAt = pun['permanent']
+        ? null
+        : pun['expiresAt']
+          ? toDateSafe(pun['expiresAt'])
+          : expMs > 0
+            ? new Date(expMs)
+            : null;
+      const inserted = await tx
+        .insert(chatPunishmentsTable)
+        .values({
+          id,
+          userUuid,
+          type,
+          reason: String(pun['reason'] || ''),
+          expiresAt,
+          active: pun['active'] !== false,
+          issuedBy: String(pun['issuedBy'] || pun['moderatorEmail'] || actorEmail),
+          createdAt: toDateSafe(pun['createdAt'] || pun['createdAtMs']),
+          revokedAt: pun['revokedAt'] ? toDateSafe(pun['revokedAt']) : null,
+          revokedBy: String(pun['revokedBy'] || ''),
+        })
+        .onConflictDoNothing()
+        .returning({ id: chatPunishmentsTable.id });
+      if (inserted.length > 0) counts.chatPunishments += 1;
     }
   });
 

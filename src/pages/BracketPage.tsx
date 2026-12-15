@@ -58,6 +58,7 @@ interface BracketPageProps {
   publishedResults: PublishedResult[];
   isPreviewDemo: boolean;
   matchupsPersisted: boolean;
+  onRefreshData?: () => Promise<void>;
 }
 
 const BRACKET_PATH_LINKS: Array<{ from: string; to: string }> = [
@@ -85,6 +86,7 @@ export function BracketPage({
   publishedResults,
   isPreviewDemo,
   matchupsPersisted,
+  onRefreshData,
 }: BracketPageProps) {
   const { navigate } = useRouter();
   const nowMs = useNowTick(1000);
@@ -1315,6 +1317,7 @@ export function BracketPage({
             setJustVotedBanner(
               `Voto confirmado em "${activeContest.name}" para ${activeParticipant?.name || 'participante selecionado'}.`,
             );
+            void onRefreshData?.();
           }}
         />
       )}

@@ -10,7 +10,19 @@ let schemaInitPromise: Promise<void> | null = null;
 let lastDbError: string | null = null;
 
 export function getDatabaseUrl(): string {
-  return (process.env['DATABASE_URL'] || '').trim();
+  const candidates = [
+    process.env['DATABASE_URL'],
+    process.env['POSTGRES_URL'],
+    process.env['POSTGRES_PRISMA_URL'],
+    process.env['NEON_DATABASE_URL'],
+    process.env['POSTGRES_URL_NON_POOLING'],
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return '';
 }
 
 export function isDatabaseConfigured(): boolean {

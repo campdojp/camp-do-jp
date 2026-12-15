@@ -131,6 +131,13 @@ export interface ChampionshipConfig {
   votingFocusMode?: boolean;
   votingFocusEnabled?: boolean;
   votingFocusGroupId?: string;
+  votingFocusAutoRotate?: boolean;
+  votingFocusAutoPaused?: boolean;
+  votingFocusIntervalMinutes?: number;
+  votingFocusNextSwitchAt?: string;
+  votingFocusNextSwitchAtMs?: number;
+  votingFocusRemainingMs?: number;
+  votingFocusLastSwitchedAtMs?: number;
   preRegistrationTitle?: string;
   preRegistrationDescription?: string;
   knockoutUnlocked?: boolean;
@@ -385,6 +392,11 @@ export interface MigrationReport {
     announcements: number;
     announcementLikes: number;
     chatMessages: number;
+    chatRoles?: number;
+    chatUserRoles?: number;
+    chatPunishments?: number;
+    chatUsers?: number;
+    chatNameHistory?: number;
     admins: number;
   };
   groupVoteTotals: Array<{ groupId: string; votes: number }>;

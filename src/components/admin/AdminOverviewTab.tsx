@@ -84,6 +84,12 @@ export function AdminOverviewTab({
 
   const handleRunMigration = async () => {
     if (!snapshotSummary) return;
+    if (snapshotSummary.collectionErrors.length > 0) {
+      setMigrationError(
+        `Migração bloqueada: ${snapshotSummary.collectionErrors.length} coleção(ões) falharam na leitura do Firestore. Resolva as permissões e clique em "1. Ler Dados do Firestore" novamente.`,
+      );
+      return;
+    }
     setMigratingPg(true);
     setMigrationError(null);
     try {
@@ -221,13 +227,22 @@ export function AdminOverviewTab({
 
                 <button
                   type="button"
-                  disabled={!dbConfigured || migratingPg}
+                  disabled={!dbConfigured || migratingPg || snapshotSummary.collectionErrors.length > 0}
+                  title={
+                    snapshotSummary.collectionErrors.length > 0
+                      ? 'Corrija os erros de leitura antes de migrar.'
+                      : undefined
+                  }
                   onClick={() => void handleRunMigration()}
                   className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-45"
                 >
                   <UploadCloud className="w-3.5 h-3.5" />
                   <span>
-                    {migratingPg ? 'Migrando...' : '3. Migrar p/ PostgreSQL'}
+                    {migratingPg
+                      ? 'Migrando...'
+                      : snapshotSummary.collectionErrors.length > 0
+                        ? '3. Leitura Incompleta (Bloqueada)'
+                        : '3. Migrar p/ PostgreSQL'}
                   </span>
                 </button>
               </>
@@ -251,14 +266,61 @@ export function AdminOverviewTab({
                 {snapshotSummary.counts.participants} participantes ·{' '}
                 {snapshotSummary.counts.votes} votos ·{' '}
                 {snapshotSummary.counts.registrations} inscrições ·{' '}
-                {snapshotSummary.counts.liveAnnouncements} anúncios
+                {snapshotSummary.counts.liveAnnouncements} anúncios ·{' '}
+                {snapshotSummary.counts.liveChatMessages} msgs chat
               </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 text-[11px] font-mono-tabular">
+              {[
+                { label: 'championshipConfig', value: snapshotSummary.counts.hasConfig ? 1 : 0 },
+                { label: 'groups', value: snapshotSummary.counts.groups },
+                { label: 'matchups', value: snapshotSummary.counts.matchups },
+                { label: 'participants', value: snapshotSummary.counts.participants },
+                { label: 'votes', value: snapshotSummary.counts.votes },
+                { label: 'voterReceipts', value: snapshotSummary.counts.voterReceipts },
+                { label: 'publishedResults', value: snapshotSummary.counts.publishedResults },
+                { label: 'registrations', value: snapshotSummary.counts.registrations },
+                { label: 'preRegistrations', value: snapshotSummary.counts.preRegistrations },
+                { label: 'channelRegistry', value: snapshotSummary.counts.channelRegistry },
+                { label: 'liveAnnouncements', value: snapshotSummary.counts.liveAnnouncements },
+                { label: 'liveAnnouncementLikes', value: snapshotSummary.counts.liveAnnouncementLikes },
+                { label: 'liveChatMessages', value: snapshotSummary.counts.liveChatMessages },
+                { label: 'chatRoles', value: snapshotSummary.counts.chatRoles },
+                { label: 'chatUsers', value: snapshotSummary.counts.chatUsers },
+                { label: 'chatPunishments', value: snapshotSummary.counts.chatPunishments },
+                { label: 'chatBans', value: snapshotSummary.counts.chatBans },
+                { label: 'chatMutes', value: snapshotSummary.counts.chatMutes },
+                { label: 'chatNameHistory', value: snapshotSummary.counts.chatNameHistory },
+                { label: 'chatUserRoles', value: snapshotSummary.counts.chatUserRoles },
+                { label: 'admins', value: snapshotSummary.counts.admins },
+              ].map((entry) => {
+                const failed = snapshotSummary.collectionErrors.some(
+                  (e) => e.collection === entry.label,
+                );
+                return (
+                  <div
+                    key={entry.label}
+                    className={`px-2.5 py-1.5 rounded-sm border flex items-center justify-between gap-2 ${
+                      failed
+                        ? 'border-red-800/70 bg-red-950/25 text-red-200'
+                        : 'border-zinc-800/80 bg-[#111115] text-zinc-300'
+                    }`}
+                  >
+                    <span className="truncate">{entry.label}</span>
+                    <span className={failed ? 'text-red-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                      {failed ? 'erro' : entry.value}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
 
             {snapshotSummary.collectionErrors.length > 0 && (
               <div className="border border-red-900/60 bg-red-950/20 px-3 py-2 rounded-sm text-red-200 space-y-1">
                 <p className="font-semibold">
-                  Algumas coleções retornaram erro de leitura (verifique se está logado como admin):
+                  Migração bloqueada: {snapshotSummary.collectionErrors.length} coleção(ões)
+                  retornaram erro de leitura (verifique sua conta administrativa e refaça a leitura):
                 </p>
                 {snapshotSummary.collectionErrors.map((ce) => (
                   <p key={ce.collection} className="text-[11px] font-mono-tabular">
@@ -409,7 +471,12 @@ export function AdminOverviewTab({
               {migrationReport.counts.votesExistingSkipped} · Comprovantes:{' '}
               {migrationReport.counts.receiptsInserted} · Anúncios:{' '}
               {migrationReport.counts.announcements} · Chat:{' '}
-              {migrationReport.counts.chatMessages}
+              {migrationReport.counts.chatMessages} · Usuários Chat:{' '}
+              {migrationReport.counts.chatUsers ?? 0} · Cargos:{' '}
+              {migrationReport.counts.chatRoles ?? 0} · Vínculos Cargo:{' '}
+              {migrationReport.counts.chatUserRoles ?? 0} · Punições:{' '}
+              {migrationReport.counts.chatPunishments ?? 0} · Histórico Nomes:{' '}
+              {migrationReport.counts.chatNameHistory ?? 0}
             </p>
             {migrationReport.groupVoteTotals.length > 0 && (
               <div className="flex flex-wrap gap-2">

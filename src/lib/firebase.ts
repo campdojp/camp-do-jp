@@ -24,8 +24,26 @@ export const logOut = () => signOut(auth);
  * in the Admin Dashboard. Normal runtime never opens Firestore connections.
  */
 export async function getMigrationFirestoreDb() {
-  const { getFirestore } = await import('firebase/firestore');
-  return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Autenticação administrativa necessária para ler o Firestore.');
+  }
+  await user.getIdToken(true);
+  if (!user.emailVerified) {
+    throw new Error('E-mail da conta administrativa não está verificado no Firebase Auth.');
+  }
+
+  const { doc, getDocFromServer, getFirestore } = await import('firebase/firestore');
+  const firestoreDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+  return firestoreDb;
 }
 
 export async function adminAuthFetch(input: string, init: RequestInit = {}): Promise<Response> {

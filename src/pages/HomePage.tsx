@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   CheckCircle2,
+  Clock,
   Crown,
   ExternalLink,
   Film,
@@ -47,7 +48,18 @@ interface HomePageProps {
   matchups: Matchup[];
   participants: Participant[];
   isPreviewDemo: boolean;
+  serverClockOffsetMs?: number;
+  onRefreshData?: () => Promise<void> | void;
   onSecretTrigger?: () => void;
+}
+
+function formatFocusCountdown(ms: number): string {
+  const safeSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(safeSeconds / 3600);
+  const mins = Math.floor((safeSeconds % 3600) / 60);
+  const secs = safeSeconds % 60;
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
 }
 
 export function HomePage({
@@ -57,6 +69,8 @@ export function HomePage({
   matchups,
   participants,
   isPreviewDemo,
+  serverClockOffsetMs = 0,
+  onRefreshData,
   onSecretTrigger,
 }: HomePageProps) {
   const { navigate } = useRouter();
@@ -66,6 +80,7 @@ export function HomePage({
   const [showAllVideos, setShowAllVideos] = useState(false);
   const chronoClickCountRef = useRef(0);
   const chronoTimerRef = useRef<number | null>(null);
+  const triggeredFocusSwitchRef = useRef<number>(0);
 
   const handleChronoHeaderClick = () => {
     chronoClickCountRef.current += 1;
@@ -89,6 +104,8 @@ export function HomePage({
     return () => window.removeEventListener('keydown', onKey);
   }, [theaterParticipant]);
 
+  const groupIdsKey = groups.map((g) => g.id).join(',');
+
   useEffect(() => {
     let active = true;
     async function checkReceipts() {
@@ -102,28 +119,56 @@ export function HomePage({
       setVotedGroupIds(next);
     }
     void checkReceipts();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkReceipts();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [groups, isPreviewDemo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupIdsKey, isPreviewDemo]);
 
   const nowMs = useNowTick(1000);
+  const syncedNowMs = nowMs + serverClockOffsetMs;
 
   const countdown = useMemo(
-    () => resolveActiveCountdown(config, groups, matchups, nowMs),
-    [config, groups, matchups, nowMs],
+    () => resolveActiveCountdown(config, groups, matchups, syncedNowMs),
+    [config, groups, matchups, syncedNowMs],
   );
 
-  const registrationMode = resolveRegistrationMode(config, nowMs);
-  const preRegSlots = resolvePreRegistrationSlots(config, nowMs);
+  const registrationMode = resolveRegistrationMode(config, syncedNowMs);
+  const preRegSlots = resolvePreRegistrationSlots(config, syncedNowMs);
   const votingFocusActive = Boolean(
     config.votingFocusEnabled || config.votingFocusMode || config.preRegistrationHidden,
   );
   const focusGroup = useMemo(() => {
-    if (!config.votingFocusEnabled || groups.length === 0) return null;
+    if (!votingFocusActive || groups.length === 0) return null;
     const targetId = (config.votingFocusGroupId || 'a').trim().toLowerCase();
     return groups.find((g) => g.id.toLowerCase() === targetId) || groups[0] || null;
-  }, [config.votingFocusEnabled, config.votingFocusGroupId, groups]);
+  }, [votingFocusActive, config.votingFocusGroupId, groups]);
+
+  const focusAutoRotate = Boolean(focusGroup && config.votingFocusAutoRotate);
+  const focusAutoPaused = Boolean(focusAutoRotate && config.votingFocusAutoPaused);
+  const focusNextSwitchMs =
+    focusAutoRotate &&
+    !focusAutoPaused &&
+    typeof config.votingFocusNextSwitchAtMs === 'number' &&
+    config.votingFocusNextSwitchAtMs > 0
+      ? config.votingFocusNextSwitchAtMs
+      : 0;
+  const focusRemainingMs =
+    focusNextSwitchMs > 0 ? Math.max(0, focusNextSwitchMs - syncedNowMs) : 0;
+
+  useEffect(() => {
+    if (!focusNextSwitchMs || syncedNowMs < focusNextSwitchMs) return;
+    if (triggeredFocusSwitchRef.current === focusNextSwitchMs) return;
+    triggeredFocusSwitchRef.current = focusNextSwitchMs;
+    void onRefreshData?.();
+  }, [focusNextSwitchMs, syncedNowMs, onRefreshData]);
   const knockoutUnlocked = isKnockoutStageUnlocked(
     config,
     groups,
@@ -459,6 +504,21 @@ export function HomePage({
                       >
                         {focusPubState.label}
                       </span>
+                      {focusAutoRotate && (
+                        <>
+                          <span className="text-zinc-600">·</span>
+                          <span className="inline-flex items-center gap-1 text-zinc-300">
+                            <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+                            <span>
+                              {focusAutoPaused
+                                ? 'Alternância pausada'
+                                : focusNextSwitchMs > 0
+                                  ? `Próxima chave em ${formatFocusCountdown(focusRemainingMs)}`
+                                  : `Alternância ${config.votingFocusIntervalMinutes || 10}m`}
+                            </span>
+                          </span>
+                        </>
+                      )}
                     </div>
                     <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
                       {focusGroup.name} em Destaque

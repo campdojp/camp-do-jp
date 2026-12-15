@@ -64,7 +64,19 @@ export function buildChampionshipConfigPayload(config: ChampionshipConfig): Cham
     ...DEFAULT_CHAMPIONSHIP_CONFIG,
     ...config,
     votingFocusEnabled: Boolean(config.votingFocusEnabled),
+    votingFocusMode: Boolean(config.votingFocusEnabled ?? config.votingFocusMode),
     votingFocusGroupId: (config.votingFocusGroupId || 'a').toLowerCase(),
+    votingFocusAutoRotate: Boolean(config.votingFocusAutoRotate),
+    votingFocusAutoPaused: Boolean(config.votingFocusAutoPaused),
+    votingFocusIntervalMinutes:
+      typeof config.votingFocusIntervalMinutes === 'number' &&
+      Number.isFinite(config.votingFocusIntervalMinutes)
+        ? Math.max(1, Math.min(1440, Math.round(config.votingFocusIntervalMinutes)))
+        : 10,
+    votingFocusNextSwitchAt: config.votingFocusNextSwitchAt || '',
+    votingFocusNextSwitchAtMs: Number(config.votingFocusNextSwitchAtMs || 0),
+    votingFocusRemainingMs: Number(config.votingFocusRemainingMs || 0),
+    votingFocusLastSwitchedAtMs: Number(config.votingFocusLastSwitchedAtMs || 0),
     liveChatOpen: config.liveChatOpen !== false && config.liveChatEnabled !== false,
     liveChatEnabled: config.liveChatEnabled !== false,
     liveChatLocked: Boolean(config.liveChatLocked),
@@ -79,6 +91,15 @@ export async function saveChampionshipConfig(
     config: buildChampionshipConfigPayload(config),
     expectedVersion: options?.expectedVersion,
     forceOverwrite: options?.forceOverwrite ?? true,
+  });
+  return res.config;
+}
+
+export async function updateVotingFocusConfig(
+  patch: Partial<ChampionshipConfig>,
+): Promise<ChampionshipConfig> {
+  const res = await adminAction<{ ok: boolean; config: ChampionshipConfig }>('update-voting-focus', {
+    patch,
   });
   return res.config;
 }

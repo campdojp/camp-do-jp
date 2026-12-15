@@ -217,6 +217,34 @@ function verifyStatelessChallenge(token: string, secret: string): StatelessChall
   }
 }
 
+function verifySubmittedChallengeProof(params: {
+  challengeProof: string;
+  contestId: string;
+  participantId: string;
+  candidateVoterIds: string[];
+  secret: string;
+}): boolean {
+  const parts = params.challengeProof.split('.');
+  if (parts.length !== 2) return false;
+  const [tsStr, sig] = parts;
+  if (!/^\d{10,16}$/.test(tsStr) || !/^[a-f0-9]{64}$/i.test(sig)) return false;
+  const ts = Number(tsStr);
+  const ageMs = Date.now() - ts;
+  if (!Number.isFinite(ts) || ageMs < -30_000 || ageMs > 600_000) return false;
+  const sigBuf = Buffer.from(sig.toLowerCase(), 'utf8');
+  for (const vid of params.candidateVoterIds) {
+    const expected = signValue(
+      `${vid}:${params.contestId}:${params.participantId}:${tsStr}`,
+      params.secret,
+    );
+    const expBuf = Buffer.from(expected.toLowerCase(), 'utf8');
+    if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
   if (!cookieHeader) return {};
   const result: Record<string, string> = {};
@@ -421,6 +449,29 @@ export async function handleVoterSession(req: ApiRequest, res: ApiResponse) {
 
       if (!isValidId(contestId) || !isValidId(participantId)) {
         sendJson(res, 400, { error: 'Dados do confronto ou participante inválidos.' });
+        return;
+      }
+
+      const secret = resolveHmacSecret();
+      const candidateProofVoterIds = Array.from(
+        new Set(
+          [effectiveVoterId, identity.voterId, headerOrBodyToken, identity.legacyVoterId].filter(
+            (v): v is string => Boolean(v),
+          ),
+        ),
+      );
+      if (
+        !verifySubmittedChallengeProof({
+          challengeProof,
+          contestId,
+          participantId,
+          candidateVoterIds: candidateProofVoterIds,
+          secret,
+        })
+      ) {
+        sendJson(res, 403, {
+          error: 'Validação de segurança do voto expirada ou inválida. Clique em votar novamente.',
+        });
         return;
       }
 
@@ -671,10 +722,11 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
   usedChallengeNonces.set(nonce, nowMs + 300_000);
 
   const timestamp = nowMs.toString();
-  const challengeProof = signValue(
+  const proofSig = signValue(
     `${effectiveVoterId}:${groupId}:${participantId}:${timestamp}`,
     secret,
   );
+  const challengeProof = `${timestamp}.${proofSig}`;
 
   sendJson(res, 200, {
     voterId: effectiveVoterId,
@@ -929,7 +981,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         sendJson(res, 400, { error: 'Ação administrativa não informada.' });
         return;
       }
-      const result = await executeAdminAction(admin.email, action, body);
+      const result = await executeAdminAction(admin.email, action, body, admin.role);
       sendJson(res, 200, result);
       return;
     }
@@ -1556,8 +1608,14 @@ export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
   const token = authHeader.slice('Bearer '.length).trim();
   try {
     const decoded = await adminAuth.verifyIdToken(token);
-    if (decoded.email_verified !== true) {
+    const email = (decoded.email || '').toLowerCase();
+    if (decoded.email_verified !== true || !email) {
       sendJson(res, 403, { error: 'E-mail administrativo não verificado.' });
+      return;
+    }
+    const adminInfo = await isEmailAuthorizedAdmin(email);
+    if (!adminInfo.authorized) {
+      sendJson(res, 403, { error: 'Esta conta não tem permissão administrativa.' });
       return;
     }
   } catch {

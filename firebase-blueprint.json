@@ -344,6 +344,80 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["channelName", "message", "senderDeviceId", "isAdminBadge", "createdAt"]
+    },
+    "ChatRole": {
+      "title": "ChatRole",
+      "description": "Legacy chat role definition migrated to PostgreSQL (admin read-only in Firestore).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "color": { "type": "string" },
+        "displayTag": { "type": "string" },
+        "priority": { "type": "number" },
+        "permissions": { "type": "object" }
+      }
+    },
+    "ChatUser": {
+      "title": "ChatUser",
+      "description": "Legacy chat visitor profile record keyed by userUuid (admin read-only in Firestore).",
+      "type": "object",
+      "properties": {
+        "userUuid": { "type": "string" },
+        "currentName": { "type": "string" },
+        "channelUrl": { "type": "string" },
+        "avatarUrl": { "type": "string" }
+      }
+    },
+    "ChatPunishment": {
+      "title": "ChatPunishment",
+      "description": "Legacy chat mute/ban punishment record (admin read-only in Firestore).",
+      "type": "object",
+      "properties": {
+        "userUuid": { "type": "string" },
+        "type": { "type": "string", "enum": ["mute", "ban"] },
+        "reason": { "type": "string" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "ChatBan": {
+      "title": "ChatBan",
+      "description": "Legacy chat ban record (admin read-only in Firestore).",
+      "type": "object",
+      "properties": {
+        "userUuid": { "type": "string" },
+        "reason": { "type": "string" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "ChatMute": {
+      "title": "ChatMute",
+      "description": "Legacy chat mute record (admin read-only in Firestore).",
+      "type": "object",
+      "properties": {
+        "userUuid": { "type": "string" },
+        "reason": { "type": "string" },
+        "active": { "type": "boolean" }
+      }
+    },
+    "ChatNameHistory": {
+      "title": "ChatNameHistory",
+      "description": "Legacy chat channel name change history entry (admin read-only in Firestore).",
+      "type": "object",
+      "properties": {
+        "userUuid": { "type": "string" },
+        "previousName": { "type": "string" },
+        "newName": { "type": "string" }
+      }
+    },
+    "ChatUserRole": {
+      "title": "ChatUserRole",
+      "description": "Legacy chat role assignment linking userUuid and roleId (admin read-only in Firestore).",
+      "type": "object",
+      "properties": {
+        "userUuid": { "type": "string" },
+        "roleId": { "type": "string" },
+        "roleIds": { "type": "array" }
+      }
     }
   },
   "firestore": {
@@ -398,6 +472,34 @@
     "/liveChatMessages/{messageId}": {
       "schema": { "$ref": "#/entities/LiveChatMessage" },
       "description": "Real-time spectator and editor chat controlled by admin lock and slow-mode limits."
+    },
+    "/chatRoles/{roleId}": {
+      "schema": { "$ref": "#/entities/ChatRole" },
+      "description": "Admin-only read access to legacy chat roles for migration."
+    },
+    "/chatUsers/{userUuid}": {
+      "schema": { "$ref": "#/entities/ChatUser" },
+      "description": "Admin-only read access to legacy chat user profiles for migration."
+    },
+    "/chatPunishments/{punishmentId}": {
+      "schema": { "$ref": "#/entities/ChatPunishment" },
+      "description": "Admin-only read access to legacy chat punishments for migration."
+    },
+    "/chatBans/{banId}": {
+      "schema": { "$ref": "#/entities/ChatBan" },
+      "description": "Admin-only read access to legacy chat bans for migration."
+    },
+    "/chatMutes/{muteId}": {
+      "schema": { "$ref": "#/entities/ChatMute" },
+      "description": "Admin-only read access to legacy chat mutes for migration."
+    },
+    "/chatNameHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/ChatNameHistory" },
+      "description": "Admin-only read access to legacy chat name history for migration."
+    },
+    "/chatUserRoles/{assignmentId}": {
+      "schema": { "$ref": "#/entities/ChatUserRole" },
+      "description": "Admin-only read access to legacy chat user-role assignments for migration."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminUser" },

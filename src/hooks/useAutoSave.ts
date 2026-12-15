@@ -32,11 +32,13 @@ export function useAutoSave({
   const retryCountRef = useRef(0);
   const inFlightRef = useRef(false);
   const queuedDraftRef = useRef<ChampionshipConfig | null>(null);
+  const lastConfirmedConfigRef = useRef<ChampionshipConfig>(serverConfig);
   const lastConfirmedJsonRef = useRef<string>(JSON.stringify(serverConfig));
   const versionRef = useRef<number>(serverConfig.version ?? 1);
 
   useEffect(() => {
     versionRef.current = serverConfig.version ?? 1;
+    lastConfirmedConfigRef.current = serverConfig;
     lastConfirmedJsonRef.current = JSON.stringify(serverConfig);
   }, [serverConfig]);
 
@@ -48,19 +50,42 @@ export function useAutoSave({
         return;
       }
 
+      let configPayload: Partial<ChampionshipConfig> | ChampionshipConfig = target;
+      if (!forceOverwrite) {
+        const base = lastConfirmedConfigRef.current;
+        const diff: Record<string, unknown> = {};
+        const keys = new Set([
+          ...Object.keys(base || {}),
+          ...Object.keys(target || {}),
+        ]) as Set<keyof ChampionshipConfig>;
+        for (const k of keys) {
+          if (k === 'id' || k === 'version' || k === 'updatedAt') continue;
+          const prevVal = base?.[k];
+          const nextVal = target?.[k];
+          if (JSON.stringify(prevVal) !== JSON.stringify(nextVal)) {
+            diff[k] = nextVal;
+          }
+        }
+        if (Object.keys(diff).length === 0) {
+          return;
+        }
+        configPayload = diff as Partial<ChampionshipConfig>;
+      }
+
       inFlightRef.current = true;
       setStatus(retryCountRef.current > 0 ? 'reconnecting' : 'saving');
       setErrorMessage(null);
 
       try {
         const res = await adminAction<{ ok: boolean; config: ChampionshipConfig }>('save-config', {
-          config: target,
+          config: configPayload,
           expectedVersion: versionRef.current,
           forceOverwrite,
         });
 
         const confirmed = res.config;
         versionRef.current = confirmed.version ?? versionRef.current + 1;
+        lastConfirmedConfigRef.current = confirmed;
         lastConfirmedJsonRef.current = JSON.stringify(confirmed);
         retryCountRef.current = 0;
         setStatus('saved');

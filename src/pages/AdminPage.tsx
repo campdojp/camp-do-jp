@@ -45,6 +45,7 @@ import { AdminRolesTab } from '../components/admin/AdminRolesTab';
 import { AdminSettingsTab } from '../components/admin/AdminSettingsTab';
 import { AdminVideosTab } from '../components/admin/AdminVideosTab';
 import { AdminVotingTab } from '../components/admin/AdminVotingTab';
+import { VotingFocusControls } from '../components/admin/VotingFocusControls';
 import {
   type AdminTab,
   formatAdminError,
@@ -103,7 +104,7 @@ interface AdminPageProps {
   participants: Participant[];
   isPreviewDemo: boolean;
   dbConfigured?: boolean;
-  onRefreshData: () => Promise<void>;
+  onRefreshData: (options?: { silent?: boolean }) => Promise<void>;
 }
 
 const EMPTY_DASHBOARD: AdminDashboardResponse = {
@@ -161,6 +162,7 @@ export function AdminPage({
   const safeChatRoles = Array.isArray(dashboard?.chatRoles) ? dashboard.chatRoles : [];
   const safeAnnouncements = Array.isArray(dashboard?.announcements) ? dashboard.announcements : [];
   const safeParticipants = Array.isArray(participants) ? participants : [];
+  const safeGroups = Array.isArray(groups) ? groups : [];
   const [actorRole, setActorRole] = useState<'super_admin' | 'admin' | null>(null);
   const [dbConfiguredState, setDbConfiguredState] = useState<boolean>(dbConfigured);
   const [loadingAdmin, setLoadingAdmin] = useState(false);
@@ -195,6 +197,12 @@ export function AdminPage({
     },
     [],
   );
+
+  const applyConfirmedConfig = useCallback((confirmed: ChampionshipConfig) => {
+    configDirtyRef.current = false;
+    setServerConfig(confirmed);
+    setConfigDraftState(confirmed);
+  }, []);
 
   useEffect(() => {
     setServerConfig(config);
@@ -237,36 +245,49 @@ export function AdminPage({
   );
   const [dramaticReplaceDemoIds, setDramaticReplaceDemoIds] = useState<string[]>([]);
 
-  const loadAdminRecords = useCallback(async () => {
-    if (!authSession.isAdmin) return;
-    setLoadingAdmin(true);
-    try {
-      const dash = await fetchAdminDashboard();
-      const dashRecord = dash as AdminDashboardResponse & {
-        actorRole?: 'super_admin' | 'admin';
-      };
-      setDashboard(normalizeAdminDashboardResponse(dash as unknown as Record<string, unknown>));
-      setActorRole(dashRecord.actorRole || null);
-      setDbConfiguredState(dash.state?.dbConfigured !== false);
-      if (dash.state?.config?.title) {
-        setServerConfig(dash.state.config);
-        if (!configDirtyRef.current) {
-          setConfigDraftState(dash.state.config);
+  const autoSaveBusyRef = useRef(false);
+  const adminPollInFlightRef = useRef(false);
+
+  const loadAdminRecords = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!authSession.isAdmin) return;
+      if (options?.silent && adminPollInFlightRef.current) return;
+      adminPollInFlightRef.current = true;
+      if (!options?.silent) {
+        setLoadingAdmin(true);
+      }
+      try {
+        const dash = await fetchAdminDashboard();
+        const normalized = normalizeAdminDashboardResponse(
+          dash as unknown as Record<string, unknown>,
+        );
+        setDashboard(normalized);
+        setActorRole(normalized.actorRole || null);
+        setDbConfiguredState(normalized.state?.dbConfigured !== false);
+        if (normalized.state?.config?.title) {
+          setServerConfig(normalized.state.config);
+          if (!configDirtyRef.current && !autoSaveBusyRef.current) {
+            setConfigDraftState(normalized.state.config);
+          }
+        }
+      } catch (err) {
+        if (err instanceof AdminApiError && err.status === 503) {
+          setDbConfiguredState(false);
+        } else if (!options?.silent) {
+          setFeedback({
+            type: 'error',
+            text: err instanceof Error ? err.message : 'Erro ao carregar dados administrativos.',
+          });
+        }
+      } finally {
+        adminPollInFlightRef.current = false;
+        if (!options?.silent) {
+          setLoadingAdmin(false);
         }
       }
-    } catch (err) {
-      if (err instanceof AdminApiError && err.status === 503) {
-        setDbConfiguredState(false);
-      } else {
-        setFeedback({
-          type: 'error',
-          text: err instanceof Error ? err.message : 'Erro ao carregar dados administrativos.',
-        });
-      }
-    } finally {
-      setLoadingAdmin(false);
-    }
-  }, [authSession.isAdmin]);
+    },
+    [authSession.isAdmin],
+  );
 
   useEffect(() => {
     if (authSession.ready && authSession.isAdmin) {
@@ -284,7 +305,7 @@ export function AdminPage({
       configDirtyRef.current = false;
       setServerConfig(confirmed);
       setConfigDraftState(confirmed);
-      void onRefreshData();
+      void onRefreshData({ silent: true });
     },
     onConflict: (latestServerConfig) => {
       setFeedback({
@@ -294,6 +315,49 @@ export function AdminPage({
       setServerConfig(latestServerConfig);
     },
   });
+
+  useEffect(() => {
+    autoSaveBusyRef.current = autoSave.hasUnsavedChanges || autoSave.status === 'saving';
+  }, [autoSave.hasUnsavedChanges, autoSave.status]);
+
+  // Adaptive live polling for real-time vote tallies, registrations, chat, and audit logs
+  useEffect(() => {
+    if (!authSession.ready || !authSession.isAdmin) return;
+    let disposed = false;
+    let timerId: number | null = null;
+
+    const runSilentSync = async () => {
+      if (disposed || busyAction || autoSaveBusyRef.current) return;
+      await Promise.allSettled([
+        onRefreshData({ silent: true }),
+        loadAdminRecords({ silent: true }),
+      ]);
+    };
+
+    const scheduleNext = () => {
+      if (disposed) return;
+      const delayMs = document.visibilityState === 'visible' ? 4000 : 20000;
+      timerId = window.setTimeout(async () => {
+        await runSilentSync();
+        scheduleNext();
+      }, delayMs);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (timerId !== null) window.clearTimeout(timerId);
+        void runSilentSync().finally(() => scheduleNext());
+      }
+    };
+
+    scheduleNext();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      disposed = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [authSession.ready, authSession.isAdmin, busyAction, loadAdminRecords, onRefreshData]);
 
   const handleNavigate = (tab: AdminTab, subTab?: string) => {
     setActiveTab(tab);
@@ -330,7 +394,7 @@ export function AdminPage({
     }
 
     let topParticipant: { participant: Participant; votes: number } | null = null;
-    for (const p of participants) {
+    for (const p of safeParticipants) {
       const c = votesByParticipant.get(p.id) || 0;
       if (!topParticipant || c > topParticipant.votes) {
         topParticipant = { participant: p, votes: c };
@@ -338,14 +402,14 @@ export function AdminPage({
     }
 
     let topGroup: { group: Group; votes: number } | null = null;
-    for (const g of groups) {
+    for (const g of safeGroups) {
       const c = votesByGroup.get(g.id) || 0;
       if (!topGroup || c > topGroup.votes) {
         topGroup = { group: g, votes: c };
       }
     }
 
-    const maxGroupVotes = Math.max(1, ...groups.map((g) => votesByGroup.get(g.id) || 0));
+    const maxGroupVotes = Math.max(1, ...safeGroups.map((g) => votesByGroup.get(g.id) || 0));
 
     return {
       totalVotes,
@@ -355,7 +419,7 @@ export function AdminPage({
       topGroup,
       maxGroupVotes,
     };
-  }, [dashboard.totalVotesByContest, dashboard.votesByContest, groups, participants]);
+  }, [dashboard.totalVotesByContest, dashboard.votesByContest, safeGroups, safeParticipants]);
 
   // Automatic debounced recognition whenever a YouTube channel or video URL is pasted in Participant modal
   useEffect(() => {
@@ -710,7 +774,7 @@ export function AdminPage({
   };
 
   const openNewParticipantForGroup = (groupId: string) => {
-    const existingInGroup = participants.filter((p) => p.groupId === groupId);
+    const existingInGroup = safeParticipants.filter((p) => p.groupId === groupId);
     const usedSlots = new Set(existingInGroup.map((p) => p.slotOrder));
     let nextSlot = 1;
     while (usedSlots.has(nextSlot) && nextSlot <= 16) nextSlot += 1;
@@ -767,7 +831,7 @@ export function AdminPage({
   }
 
   const triggerFairDrawPreview = (modeOverride?: 'real_only' | 'all', switchToDrawTab = false) => {
-    if (groups.length === 0 || participants.length === 0) return;
+    if (safeGroups.length === 0 || safeParticipants.length === 0) return;
     const mode = modeOverride || drawMode;
     setDrawMode(mode);
     setIsDrawing(true);
@@ -782,9 +846,9 @@ export function AdminPage({
     const seedLabel = `CAMPJP-${randBytes[0].toString(16).slice(0, 4).toUpperCase()}-${randBytes[1].toString(16).slice(0, 4).toUpperCase()}`;
 
     window.setTimeout(() => {
-      const orderedGroups = [...groups].sort((a, b) => a.order - b.order);
-      const realEditors = participants.filter((p) => !p.isDemo);
-      const exampleSlots = participants.filter((p) => p.isDemo);
+      const orderedGroups = [...safeGroups].sort((a, b) => a.order - b.order);
+      const realEditors = safeParticipants.filter((p) => !p.isDemo);
+      const exampleSlots = safeParticipants.filter((p) => p.isDemo);
       const buckets = new Map<string, Participant[]>();
       for (const g of orderedGroups) buckets.set(g.id, []);
       const unusedExamples: string[] = [];
@@ -811,7 +875,7 @@ export function AdminPage({
           unusedExamples.push(shuffledExamples[exIdx++].id);
         }
       } else {
-        const shuffledAll = secureShuffle(participants);
+        const shuffledAll = secureShuffle(safeParticipants);
         shuffledAll.forEach((p, idx) => {
           const target = orderedGroups[idx % orderedGroups.length];
           buckets.get(target.id)?.push(p);
@@ -844,7 +908,7 @@ export function AdminPage({
             ? 'approved_waiting'
             : 'participants');
 
-    const orderedGroups = [...groups].sort((a, b) => a.order - b.order);
+    const orderedGroups = [...safeGroups].sort((a, b) => a.order - b.order);
     if (orderedGroups.length === 0) return;
 
     const randBytes = new Uint32Array(2);
@@ -866,8 +930,8 @@ export function AdminPage({
       const availableDemosByGroup = new Map<string, Participant[]>();
 
       for (const g of orderedGroups) {
-        const reals = participants.filter((p) => p.groupId === g.id && !p.isDemo);
-        const demos = participants
+        const reals = safeParticipants.filter((p) => p.groupId === g.id && !p.isDemo);
+        const demos = safeParticipants
           .filter((p) => p.groupId === g.id && p.isDemo)
           .sort((a, b) => a.slotOrder - b.slotOrder);
         groupRealCounts.set(g.id, reals.length);
@@ -925,9 +989,9 @@ export function AdminPage({
         }
       }
     } else {
-      const realEditors = participants.filter((p) => !p.isDemo);
-      const exampleSlots = participants.filter((p) => p.isDemo);
-      const pool = drawMode === 'real_only' && realEditors.length > 0 ? realEditors : participants;
+      const realEditors = safeParticipants.filter((p) => !p.isDemo);
+      const exampleSlots = safeParticipants.filter((p) => p.isDemo);
+      const pool = drawMode === 'real_only' && realEditors.length > 0 ? realEditors : safeParticipants;
       const shuffled = secureShuffle(pool);
       const groupSlotCounters = new Map<string, number>();
 
@@ -1004,10 +1068,10 @@ export function AdminPage({
               groupId: item.groupId,
               slotOrder: item.slotOrder,
             })),
-            participants,
+            safeParticipants,
           );
           if (dramaticReplaceDemoIds.length > 0) {
-            const toRemove = participants.filter((p) => dramaticReplaceDemoIds.includes(p.id));
+            const toRemove = safeParticipants.filter((p) => dramaticReplaceDemoIds.includes(p.id));
             if (toRemove.length > 0) {
               await removeExampleParticipants(toRemove);
             }
@@ -1056,12 +1120,12 @@ export function AdminPage({
 
     const resolvedGroupId =
       working.groupId === '__random__'
-        ? pickRandomAvailableGroupId(groups, participants)
+        ? pickRandomAvailableGroupId(safeGroups, safeParticipants)
         : working.groupId;
 
-    const isExistingParticipant = participants.some((p) => p.id === working.id);
+    const isExistingParticipant = safeParticipants.some((p) => p.id === working.id);
     const exampleToReplace = !isExistingParticipant
-      ? participants
+      ? safeParticipants
           .filter((p) => p.groupId === resolvedGroupId && p.isDemo)
           .sort((a, b) => a.slotOrder - b.slotOrder)[0]
       : undefined;
@@ -1069,7 +1133,7 @@ export function AdminPage({
     const resolvedSlotOrder =
       working.groupId === '__random__'
         ? (exampleToReplace?.slotOrder ??
-          participants.filter((p) => p.groupId === resolvedGroupId && !p.isDemo).length + 1)
+          safeParticipants.filter((p) => p.groupId === resolvedGroupId && !p.isDemo).length + 1)
         : working.slotOrder;
 
     const normalized: Participant = {
@@ -1213,13 +1277,6 @@ export function AdminPage({
   ];
 
   const flatNavItems = navGroups.flatMap((g) => g.items);
-
-  const votingFocusActive = Boolean(
-    configDraft.votingFocusEnabled ??
-      configDraft.votingFocusMode ??
-      configDraft.preRegistrationHidden,
-  );
-  const focusGroupId = configDraft.votingFocusGroupId || groups[0]?.id || 'a';
 
   const filteredChannelRegistry = safeChannelRegistry.filter((c) => {
     const q = registrySearch.trim().toLowerCase();
@@ -1418,7 +1475,7 @@ export function AdminPage({
         <div className="p-4">
           <p className="text-zinc-500">Participantes</p>
           <p className="font-mono-tabular text-2xl font-semibold text-white mt-1">
-            {participants.length}
+            {safeParticipants.length}
           </p>
         </div>
         <div className="p-4">
@@ -1440,110 +1497,19 @@ export function AdminPage({
       </div>
 
       {/* Quick 1-Click Independent Foco da Votação Strip */}
-      <div
-        className={`rounded-sm border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
-          votingFocusActive
-            ? 'border-amber-400/70 bg-[#14120c]'
-            : 'border-zinc-800/80 bg-[#0b0b0e]'
-        }`}
-      >
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-            <Vote className="w-4 h-4 shrink-0" />
-            <span>
-              Foco da Votação Independente:{' '}
-              {votingFocusActive ? 'ATIVO NA TELA INICIAL' : 'DESATIVADO'}
-            </span>
-          </div>
-          <p className="text-xs text-zinc-300 max-w-2xl leading-relaxed">
-            Escolha 1 grupo para destacar no topo da tela inicial com acesso rápido às demais chaves
-            abertas — sem alterar votos, horários ou status de nenhuma chave.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <select
-            aria-label="Grupo em destaque no Foco da Votação"
-            disabled={Boolean(busyAction)}
-            value={focusGroupId}
-            onChange={(e) => {
-              const nextGroupId = e.target.value;
-              const nextConfig: ChampionshipConfig = {
-                ...configDraft,
-                votingFocusGroupId: nextGroupId,
-              };
-              setConfigDraft(nextConfig);
-              void runAction(
-                'top-focus-group',
-                async () => {
-                  if (isPreviewDemo) {
-                    await ensureChampionshipInitialized(false, nextConfig);
-                  } else {
-                    await saveChampionshipConfig(nextConfig);
-                  }
-                },
-                `Grupo do Foco alterado para ${
-                  groups.find((g) => g.id === nextGroupId)?.name || nextGroupId.toUpperCase()
-                }.`,
-              );
-            }}
-            className="min-h-[44px] px-3 py-2 text-xs bg-[#121216] border border-zinc-700 rounded-sm text-white"
-          >
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                Destacar: {g.name}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            disabled={Boolean(busyAction)}
-            onClick={() => {
-              const nextFocus = !votingFocusActive;
-              const nextConfig: ChampionshipConfig = {
-                ...configDraft,
-                votingFocusEnabled: nextFocus,
-                votingFocusMode: nextFocus,
-                votingFocusGroupId: focusGroupId,
-                preRegistrationHidden: nextFocus,
-              };
-              setConfigDraft(nextConfig);
-              void runAction(
-                'toggle-voting-focus-bar',
-                async () => {
-                  if (isPreviewDemo) {
-                    await ensureChampionshipInitialized(false, nextConfig);
-                  } else {
-                    await saveChampionshipConfig(nextConfig);
-                  }
-                },
-                nextFocus
-                  ? 'Foco da Votação ATIVADO e salvo! A tela inicial agora destaca o grupo selecionado.'
-                  : 'Foco da Votação desativado.',
-              );
-            }}
-            className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 ${
-              votingFocusActive
-                ? 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-zinc-950'
-                : 'bg-[#121216] hover:border-amber-400/70 border-zinc-700 text-zinc-100'
-            }`}
-          >
-            {votingFocusActive ? (
-              <EyeOff className="w-4 h-4 shrink-0" />
-            ) : (
-              <Eye className="w-4 h-4 shrink-0" />
-            )}
-            <span>
-              {busyAction === 'toggle-voting-focus-bar'
-                ? 'Salvando...'
-                : votingFocusActive
-                  ? 'Foco ATIVO (Desativar)'
-                  : 'Ativar Foco da Votação'}
-            </span>
-          </button>
-        </div>
-      </div>
+      <VotingFocusControls
+        variant="bar"
+        config={configDraft}
+        groups={groups}
+        isPreviewDemo={isPreviewDemo}
+        busyAction={busyAction}
+        nowMs={nowMs}
+        runAction={runAction}
+        onConfigConfirmed={applyConfirmedConfig}
+        onRefreshDue={() => {
+          void Promise.allSettled([onRefreshData({ silent: true }), loadAdminRecords({ silent: true })]);
+        }}
+      />
 
       {/* Main Categorized Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
@@ -1809,8 +1775,8 @@ export function AdminPage({
 
           {activeTab === 'videos' && (
             <AdminVideosTab
-              groups={groups}
-              participants={participants}
+              groups={safeGroups}
+              participants={safeParticipants}
               isPreviewDemo={isPreviewDemo}
               busyAction={busyAction}
               runAction={runAction}
@@ -1821,13 +1787,20 @@ export function AdminPage({
             <AdminVotingTab
               configDraft={configDraft}
               setConfigDraft={setConfigDraft}
-              groups={groups}
+              onConfigConfirmed={applyConfirmedConfig}
+              onRefreshDue={() => {
+                void Promise.allSettled([
+                  onRefreshData({ silent: true }),
+                  loadAdminRecords({ silent: true }),
+                ]);
+              }}
+              groups={safeGroups}
               matchups={matchups}
               matchupsPersisted={matchupsPersisted}
-              participants={participants}
-              votes={dashboard.recentVotes}
-              votesByContest={dashboard.votesByContest}
-              totalVotesByContest={dashboard.totalVotesByContest}
+              participants={safeParticipants}
+              votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
+              votesByContest={dashboard?.votesByContest || {}}
+              totalVotesByContest={dashboard?.totalVotesByContest || {}}
               isPreviewDemo={isPreviewDemo}
               busyAction={busyAction}
               nowMs={nowMs}
@@ -1841,7 +1814,7 @@ export function AdminPage({
                 {(
                   [
                     { id: 'draw', label: 'Sorteio A–H', icon: Dices },
-                    { id: 'groups', label: `Grupos (${groups.length})`, icon: Layers },
+                    { id: 'groups', label: `Grupos (${safeGroups.length})`, icon: Layers },
                     { id: 'knockout', label: 'Mata-Mata (Oitavas → Final)', icon: GitBranch },
                   ] as const
                 ).map((sub) => {
@@ -1867,9 +1840,9 @@ export function AdminPage({
 
               {bracketSubTab === 'draw' && (
                 <AdminDrawTab
-                  groups={groups}
-                  participants={participants}
-                  registrations={dashboard.registrations}
+                  groups={safeGroups}
+                  participants={safeParticipants}
+                  registrations={safeRegistrations}
                   isPreviewDemo={isPreviewDemo}
                   busyAction={busyAction}
                   runAction={runAction}
@@ -1888,8 +1861,8 @@ export function AdminPage({
 
               {bracketSubTab === 'groups' && (
                 <AdminGroupsTab
-                  groups={groups}
-                  participants={participants}
+                  groups={safeGroups}
+                  participants={safeParticipants}
                   isPreviewDemo={isPreviewDemo}
                   busyAction={busyAction}
                   isDrawing={isDrawing}
@@ -1908,12 +1881,12 @@ export function AdminPage({
                   config={config}
                   configDraft={configDraft}
                   setConfigDraft={setConfigDraft}
-                  groups={groups}
+                  groups={safeGroups}
                   matchups={matchups}
                   matchupsPersisted={matchupsPersisted}
-                  participants={participants}
-                  votes={dashboard.recentVotes}
-                  votesByContest={dashboard.votesByContest}
+                  participants={safeParticipants}
+                  votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
+                  votesByContest={dashboard?.votesByContest || {}}
                   isPreviewDemo={isPreviewDemo}
                   busyAction={busyAction}
                   nowMs={nowMs}
@@ -2015,8 +1988,8 @@ export function AdminPage({
         open={isParticipantModalOpen}
         editingParticipant={editingParticipant}
         setEditingParticipant={setEditingParticipant}
-        groups={groups}
-        participants={participants}
+        groups={safeGroups}
+        participants={safeParticipants}
         busyAction={busyAction}
         lookupLoading={lookupLoading}
         lookupError={lookupError}

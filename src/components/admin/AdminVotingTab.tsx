@@ -36,10 +36,13 @@ import {
   parseDatetimeLocalInput,
   toDatetimeLocalValue,
 } from './adminUtils';
+import { VotingFocusControls } from './VotingFocusControls';
 
 interface AdminVotingTabProps {
   configDraft: ChampionshipConfig;
   setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
+  onConfigConfirmed?: (saved: ChampionshipConfig) => void;
+  onRefreshDue?: () => void;
   groups: Group[];
   matchups: Matchup[];
   matchupsPersisted: boolean;
@@ -56,6 +59,8 @@ interface AdminVotingTabProps {
 export function AdminVotingTab({
   configDraft,
   setConfigDraft,
+  onConfigConfirmed,
+  onRefreshDue,
   groups,
   matchups,
   matchupsPersisted,
@@ -113,12 +118,6 @@ export function AdminVotingTab({
   const [testFinalTenKey, setTestFinalTenKey] = useState<number>(0);
 
   const activeTimer = resolveActiveCountdown(configDraft, groups, matchups, nowMs);
-  const votingFocusActive = Boolean(
-    configDraft.votingFocusEnabled ??
-      configDraft.votingFocusMode ??
-      configDraft.preRegistrationHidden,
-  );
-  const focusGroupId = configDraft.votingFocusGroupId || groups[0]?.id || 'a';
   const totalServerVotes = Object.values(totalVotesByContest).reduce((acc, n) => acc + n, 0);
   const groupServerVotes = groups.reduce(
     (acc, g) => acc + (totalVotesByContest[g.id] || 0),
@@ -336,114 +335,27 @@ export function AdminVotingTab({
       </div>
 
       {/* FOCO NA VOTACAO INDEPENDENTE & 10-SECOND CELEBRATION TEST */}
-      <div className="studio-panel p-5 rounded-sm space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-              <Vote className="w-4 h-4 shrink-0" />
-              <span>
-                Foco da Votação Independente:{' '}
-                {votingFocusActive ? 'ATIVO NA TELA INICIAL' : 'Desativado'}
-              </span>
-            </div>
-            <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
-              Destaca <strong className="text-zinc-200">1 grupo selecionado</strong> no topo da
-              página inicial e mantém atalhos rápidos para os demais grupos abertos — sem alterar
-              votos, agendamentos ou status de nenhuma chave.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <select
-              aria-label="Grupo em destaque no Foco da Votação"
-              disabled={Boolean(busyAction)}
-              value={focusGroupId}
-              onChange={(e) => {
-                const nextGroupId = e.target.value;
-                const nextConfig: ChampionshipConfig = {
-                  ...configDraft,
-                  votingFocusGroupId: nextGroupId,
-                };
-                setConfigDraft(nextConfig);
-                void runAction(
-                  'voting-focus-group',
-                  async () => {
-                    if (isPreviewDemo) {
-                      await ensureChampionshipInitialized(true, nextConfig);
-                    } else {
-                      await saveChampionshipConfig(nextConfig);
-                    }
-                  },
-                  `Grupo destacado no Foco atualizado para ${
-                    groups.find((g) => g.id === nextGroupId)?.name || nextGroupId.toUpperCase()
-                  }.`,
-                );
-              }}
-              className="min-h-[42px] px-3 py-2 text-xs bg-[#121216] border border-zinc-700 rounded-sm text-white"
-            >
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  Destacar: {g.name} ({g.votingStatus === 'open' ? 'Aberta' : g.votingStatus === 'closed' ? 'Encerrada' : 'Agendada'})
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              disabled={Boolean(busyAction)}
-              onClick={() => {
-                const nextFocus = !votingFocusActive;
-                const nextConfig: ChampionshipConfig = {
-                  ...configDraft,
-                  votingFocusEnabled: nextFocus,
-                  votingFocusMode: nextFocus,
-                  votingFocusGroupId: focusGroupId,
-                  preRegistrationHidden: nextFocus,
-                };
-                setConfigDraft(nextConfig);
-                void runAction(
-                  'voting-tab-toggle-focus',
-                  async () => {
-                    if (isPreviewDemo) {
-                      await ensureChampionshipInitialized(true, nextConfig);
-                    } else {
-                      await saveChampionshipConfig(nextConfig);
-                    }
-                  },
-                  nextFocus
-                    ? `Foco da Votação ATIVO! ${
-                        groups.find((g) => g.id === focusGroupId)?.name || focusGroupId.toUpperCase()
-                      } em destaque no topo.`
-                    : 'Foco da Votação desativado.',
-                );
-              }}
-              className={`min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
-                votingFocusActive
-                  ? 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-zinc-950'
-                  : 'bg-[#121216] hover:border-amber-400/70 border-zinc-700 text-zinc-100'
-              }`}
-            >
-              {votingFocusActive ? (
-                <EyeOff className="w-3.5 h-3.5" />
-              ) : (
-                <Eye className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {votingFocusActive ? 'Foco na Votação: ATIVO' : 'Ativar Foco na Votação'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTestFinalTenKey((k) => k + 1)}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold border border-amber-500/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 rounded-sm whitespace-nowrap transition-colors"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>Testar Animação dos 10s</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <VotingFocusControls
+        variant="panel"
+        config={configDraft}
+        groups={groups}
+        isPreviewDemo={isPreviewDemo}
+        busyAction={busyAction}
+        nowMs={nowMs}
+        runAction={runAction}
+        onConfigConfirmed={onConfigConfirmed}
+        onRefreshDue={onRefreshDue}
+        extraActions={
+          <button
+            type="button"
+            onClick={() => setTestFinalTenKey((k) => k + 1)}
+            className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold border border-amber-500/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 rounded-sm whitespace-nowrap transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>Testar Animação dos 10s</span>
+          </button>
+        }
+      />
 
       {/* UNIFIED 8-GROUP SCHEDULE & BATCH CONTROLS */}
       <div className="studio-panel p-5 rounded-sm space-y-5">

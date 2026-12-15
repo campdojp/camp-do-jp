@@ -1,6 +1,58 @@
-import { getMigrationFirestoreDb } from '../lib/firebase';
+import { adminAuthFetch, auth, getMigrationFirestoreDb } from '../lib/firebase';
 import type { MigrationReport } from '../types/championship';
 import { adminAction } from './adminApiClient';
+
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: Array<{
+      providerId?: string | null;
+      email?: string | null;
+    }>;
+  };
+}
+
+function buildFirestoreErrorInfo(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+): FirestoreErrorInfo {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  return errInfo;
+}
 
 export interface FirestoreParticipantPreview {
   id: string;
@@ -42,6 +94,13 @@ export interface FirestoreSnapshotSummary {
     liveAnnouncements: number;
     liveAnnouncementLikes: number;
     liveChatMessages: number;
+    chatRoles: number;
+    chatUsers: number;
+    chatPunishments: number;
+    chatBans: number;
+    chatMutes: number;
+    chatNameHistory: number;
+    chatUserRoles: number;
     admins: number;
   };
   collectionErrors: Array<{ collection: string; message: string }>;
@@ -74,10 +133,21 @@ function serializeFirestoreValue(val: unknown): unknown {
 }
 
 export async function exportFirestoreSnapshot(): Promise<FirestoreSnapshotSummary> {
-  const [{ collection, doc, getDoc, getDocs }, firestoreDb] = await Promise.all([
-    import('firebase/firestore'),
-    getMigrationFirestoreDb(),
-  ]);
+  // Ensure fresh admin Firebase Auth token and validate admin session server-side first
+  const firestoreDb = await getMigrationFirestoreDb();
+  const verifyRes = await adminAuthFetch('/api/admin/verify');
+  const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+    authorized?: boolean;
+    error?: string;
+  };
+  if (!verifyRes.ok || !verifyData.authorized) {
+    throw new Error(
+      verifyData.error ||
+        'Sua sessão administrativa não está autorizada para ler dados protegidos do Firestore.',
+    );
+  }
+
+  const { collection, doc, getDoc, getDocs } = await import('firebase/firestore');
 
   const collectionErrors: Array<{ collection: string; message: string }> = [];
 
@@ -89,9 +159,10 @@ export async function exportFirestoreSnapshot(): Promise<FirestoreSnapshotSummar
         ...(serializeFirestoreValue(d.data()) as Record<string, unknown>),
       }));
     } catch (err) {
+      const info = buildFirestoreErrorInfo(err, OperationType.LIST, name);
       collectionErrors.push({
         collection: name,
-        message: err instanceof Error ? err.message : 'Erro ao ler coleção.',
+        message: info.error || 'Erro ao ler coleção.',
       });
       return [];
     }
@@ -104,9 +175,10 @@ export async function exportFirestoreSnapshot(): Promise<FirestoreSnapshotSummar
       ? (serializeFirestoreValue({ id: configSnap.id, ...configSnap.data() }) as Record<string, unknown>)
       : null;
   } catch (err) {
+    const info = buildFirestoreErrorInfo(err, OperationType.GET, 'championshipConfig/main');
     collectionErrors.push({
       collection: 'championshipConfig',
-      message: err instanceof Error ? err.message : 'Erro ao ler configurações.',
+      message: info.error || 'Erro ao ler configurações.',
     });
   }
 
@@ -123,6 +195,13 @@ export async function exportFirestoreSnapshot(): Promise<FirestoreSnapshotSummar
     liveAnnouncements,
     liveAnnouncementLikes,
     liveChatMessages,
+    chatRoles,
+    chatUserRoles,
+    chatMutes,
+    chatBans,
+    chatPunishments,
+    chatUsers,
+    chatNameHistory,
     admins,
   ] = await Promise.all([
     readCollection('groups'),
@@ -137,6 +216,13 @@ export async function exportFirestoreSnapshot(): Promise<FirestoreSnapshotSummar
     readCollection('liveAnnouncements'),
     readCollection('liveAnnouncementLikes'),
     readCollection('liveChatMessages'),
+    readCollection('chatRoles'),
+    readCollection('chatUserRoles'),
+    readCollection('chatMutes'),
+    readCollection('chatBans'),
+    readCollection('chatPunishments'),
+    readCollection('chatUsers'),
+    readCollection('chatNameHistory'),
     readCollection('admins'),
   ]);
 
@@ -207,7 +293,15 @@ export async function exportFirestoreSnapshot(): Promise<FirestoreSnapshotSummar
     liveAnnouncements,
     liveAnnouncementLikes,
     liveChatMessages,
+    chatRoles,
+    chatUserRoles,
+    chatMutes,
+    chatBans,
+    chatPunishments,
+    chatUsers,
+    chatNameHistory,
     admins,
+    collectionErrors,
   };
 
   return {
@@ -226,6 +320,13 @@ export async function exportFirestoreSnapshot(): Promise<FirestoreSnapshotSummar
       liveAnnouncements: liveAnnouncements.length,
       liveAnnouncementLikes: liveAnnouncementLikes.length,
       liveChatMessages: liveChatMessages.length,
+      chatRoles: chatRoles.length,
+      chatUsers: chatUsers.length,
+      chatPunishments: chatPunishments.length,
+      chatBans: chatBans.length,
+      chatMutes: chatMutes.length,
+      chatNameHistory: chatNameHistory.length,
+      chatUserRoles: chatUserRoles.length,
       admins: admins.length,
     },
     collectionErrors,

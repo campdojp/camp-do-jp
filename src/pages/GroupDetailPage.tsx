@@ -45,6 +45,7 @@ interface GroupDetailPageProps {
   participants: Participant[];
   publishedResults: PublishedResult[];
   isPreviewDemo: boolean;
+  onRefreshData?: () => Promise<void>;
 }
 
 export function GroupDetailPage({
@@ -54,6 +55,7 @@ export function GroupDetailPage({
   participants,
   publishedResults,
   isPreviewDemo,
+  onRefreshData,
 }: GroupDetailPageProps) {
   const { navigate } = useRouter();
   const nowMs = useNowTick(1000);
@@ -609,6 +611,7 @@ export function GroupDetailPage({
           setJustVotedMessage(
             `Seu voto para ${selectedParticipant?.name || 'o editor'} foi registrado com sucesso.`,
           );
+          void onRefreshData?.();
         }}
       />
 

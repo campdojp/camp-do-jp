@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -51,6 +51,7 @@ function AppShell() {
   const [matchups, setMatchups] = useState<Matchup[]>([]);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
 
   // @JPEdits00 Easter Eggs: Secret Clapperboard, Konami Code, and 2026 / anonovo celebration
   const [easterEggOpen, setEasterEggOpen] = useState(false);
@@ -116,97 +117,158 @@ function AppShell() {
     });
   }, []);
 
-  const refreshData = useCallback(async () => {
-    if (!authSession.ready) return;
-    setLoadingData(true);
-    setLoadError(null);
-    try {
-      const bundle = await fetchChampionshipBundle(authSession.isAdmin);
-      setIsPreviewDemo(bundle.isPreviewDemo);
-      setMatchupsPersisted(bundle.matchupsPersisted);
-      setDbConfigured(bundle.dbConfigured !== false);
-      setConfig(bundle.config);
-      setGroups(bundle.groups);
-      setMatchups(bundle.matchups);
-      setParticipants(bundle.participants);
-      setPublishedResults(bundle.publishedResults);
+  const attemptedAvatarKeysRef = useRef<Set<string>>(new Set());
+  const refreshInFlightRef = useRef(false);
+  const cleanPath = pathname.replace(/\/+$/, '') || '/';
 
-      // Background auto-enrichment for participants/partners missing YouTube channel avatar
-      const missingItems: Array<{ key: string; channelUrl?: string; youtubeUrl?: string }> = [];
-      for (const p of bundle.participants) {
-        if (!p.isDemo && !p.avatarUrl?.trim() && (p.channelUrl?.trim() || p.youtubeUrl?.trim())) {
-          missingItems.push({
-            key: `p:${p.id}`,
-            channelUrl: p.channelUrl,
-            youtubeUrl: p.youtubeUrl,
-          });
-        }
+  const refreshData = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!authSession.ready) return;
+      if (options?.silent && refreshInFlightRef.current) return;
+      refreshInFlightRef.current = true;
+      if (!options?.silent) {
+        setLoadingData(true);
+        setLoadError(null);
       }
-      for (const partner of bundle.config.partnerYoutubers || []) {
-        if (!partner.avatarUrl?.trim() && partner.channelUrl?.trim()) {
-          missingItems.push({
-            key: `partner:${partner.id}`,
-            channelUrl: partner.channelUrl,
-          });
+      try {
+        const bundle = await fetchChampionshipBundle(authSession.isAdmin);
+        if (typeof bundle.serverTimeMs === 'number' && bundle.serverTimeMs > 0) {
+          setServerClockOffsetMs(bundle.serverTimeMs - Date.now());
         }
-      }
+        setIsPreviewDemo(bundle.isPreviewDemo);
+        setMatchupsPersisted(bundle.matchupsPersisted);
+        setDbConfigured(bundle.dbConfigured !== false);
+        setConfig(bundle.config);
+        setGroups(bundle.groups);
+        setMatchups(bundle.matchups);
+        setParticipants(bundle.participants);
+        setPublishedResults(bundle.publishedResults);
 
-      if (missingItems.length > 0) {
-        void resolveMissingChannelAvatarsBatch(missingItems).then((resolvedMap) => {
-          const hasHits = Object.keys(resolvedMap).length > 0;
-          if (!hasHits) return;
-
-          setParticipants((prev) =>
-            prev.map((p) => {
-              const hit = resolvedMap[`p:${p.id}`];
-              if (!hit?.avatarUrl || p.avatarUrl?.trim()) return p;
-              return {
-                ...p,
-                avatarUrl: hit.avatarUrl,
-                channelName: p.channelName?.trim() || hit.channelName || p.channelName,
-                channelUrl: p.channelUrl?.trim() || hit.channelUrl || p.channelUrl,
-              };
-            }),
-          );
-
-          setConfig((prev) => {
-            const list = prev.partnerYoutubers;
-            if (!list || list.length === 0) return prev;
-            let changed = false;
-            const nextPartners = list.map((partner) => {
-              const hit = resolvedMap[`partner:${partner.id}`];
-              if (!hit?.avatarUrl || partner.avatarUrl?.trim()) return partner;
-              changed = true;
-              return {
-                ...partner,
-                avatarUrl: hit.avatarUrl,
-              };
+        // Background auto-enrichment for participants/partners missing YouTube channel avatar
+        const missingItems: Array<{ key: string; channelUrl?: string; youtubeUrl?: string }> = [];
+        for (const p of bundle.participants) {
+          const itemKey = `p:${p.id}`;
+          if (
+            !p.isDemo &&
+            !p.avatarUrl?.trim() &&
+            (p.channelUrl?.trim() || p.youtubeUrl?.trim()) &&
+            !attemptedAvatarKeysRef.current.has(itemKey)
+          ) {
+            attemptedAvatarKeysRef.current.add(itemKey);
+            missingItems.push({
+              key: itemKey,
+              channelUrl: p.channelUrl,
+              youtubeUrl: p.youtubeUrl,
             });
-            return changed ? { ...prev, partnerYoutubers: nextPartners } : prev;
+          }
+        }
+        for (const partner of bundle.config.partnerYoutubers || []) {
+          const itemKey = `partner:${partner.id}`;
+          if (
+            !partner.avatarUrl?.trim() &&
+            partner.channelUrl?.trim() &&
+            !attemptedAvatarKeysRef.current.has(itemKey)
+          ) {
+            attemptedAvatarKeysRef.current.add(itemKey);
+            missingItems.push({
+              key: itemKey,
+              channelUrl: partner.channelUrl,
+            });
+          }
+        }
+
+        if (missingItems.length > 0) {
+          void resolveMissingChannelAvatarsBatch(missingItems).then((resolvedMap) => {
+            const hasHits = Object.keys(resolvedMap).length > 0;
+            if (!hasHits) return;
+
+            setParticipants((prev) =>
+              prev.map((p) => {
+                const hit = resolvedMap[`p:${p.id}`];
+                if (!hit?.avatarUrl || p.avatarUrl?.trim()) return p;
+                return {
+                  ...p,
+                  avatarUrl: hit.avatarUrl,
+                  channelName: p.channelName?.trim() || hit.channelName || p.channelName,
+                  channelUrl: p.channelUrl?.trim() || hit.channelUrl || p.channelUrl,
+                };
+              }),
+            );
+
+            setConfig((prev) => {
+              const list = prev.partnerYoutubers;
+              if (!list || list.length === 0) return prev;
+              let changed = false;
+              const nextPartners = list.map((partner) => {
+                const hit = resolvedMap[`partner:${partner.id}`];
+                if (!hit?.avatarUrl || partner.avatarUrl?.trim()) return partner;
+                changed = true;
+                return {
+                  ...partner,
+                  avatarUrl: hit.avatarUrl,
+                };
+              });
+              return changed ? { ...prev, partnerYoutubers: nextPartners } : prev;
+            });
           });
-        });
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          setLoadError(
+            err instanceof Error ? err.message : 'Erro ao carregar os dados do campeonato.',
+          );
+        }
+      } finally {
+        refreshInFlightRef.current = false;
+        if (!options?.silent) {
+          setLoadingData(false);
+        }
+        setHasLoadedOnce(true);
       }
-    } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : 'Erro ao carregar os dados do campeonato.',
-      );
-    } finally {
-      setLoadingData(false);
-      setHasLoadedOnce(true);
-    }
-  }, [authSession.ready, authSession.isAdmin]);
+    },
+    [authSession.ready, authSession.isAdmin],
+  );
 
   useEffect(() => {
     void refreshData();
   }, [refreshData]);
+
+  // Adaptive live background polling for public routes so open windows, videos, and results stay synced
+  useEffect(() => {
+    if (!authSession.ready || cleanPath === '/admin') return;
+    let disposed = false;
+    let timerId: number | null = null;
+
+    const scheduleNext = () => {
+      if (disposed) return;
+      const delayMs = document.visibilityState === 'visible' ? 5000 : 20000;
+      timerId = window.setTimeout(async () => {
+        await refreshData({ silent: true });
+        scheduleNext();
+      }, delayMs);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (timerId !== null) window.clearTimeout(timerId);
+        void refreshData({ silent: true }).finally(() => scheduleNext());
+      }
+    };
+
+    scheduleNext();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      disposed = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [authSession.ready, cleanPath, refreshData]);
 
   // Safety fallback so initial loading screen never hangs indefinitely on slow connections
   useEffect(() => {
     const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 6000);
     return () => window.clearTimeout(safetyTimer);
   }, []);
-
-  const cleanPath = pathname.replace(/\/+$/, '') || '/';
 
   const renderPage = () => {
     if (cleanPath === '/') {
@@ -219,6 +281,8 @@ function AppShell() {
           matchups={matchups}
           participants={participants}
           isPreviewDemo={isPreviewDemo}
+          serverClockOffsetMs={serverClockOffsetMs}
+          onRefreshData={() => refreshData({ silent: true })}
           onSecretTrigger={() => {
             setEasterEggTab('claquete');
             setEasterEggOpen(true);
@@ -251,6 +315,7 @@ function AppShell() {
           publishedResults={publishedResults}
           isPreviewDemo={isPreviewDemo}
           matchupsPersisted={matchupsPersisted}
+          onRefreshData={() => refreshData({ silent: true })}
         />
       );
     }
@@ -278,6 +343,7 @@ function AppShell() {
           participants={participants}
           publishedResults={publishedResults}
           isPreviewDemo={isPreviewDemo}
+          onRefreshData={() => refreshData({ silent: true })}
         />
       );
     }

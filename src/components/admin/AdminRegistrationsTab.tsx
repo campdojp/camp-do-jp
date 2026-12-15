@@ -1261,22 +1261,22 @@ export function AdminRegistrationsTab({
               disabled={Boolean(busyAction)}
               onClick={() => {
                 const nextHidden = !(
-                  configDraft.votingFocusMode ?? configDraft.preRegistrationHidden
+                  configDraft.votingFocusEnabled ??
+                  configDraft.votingFocusMode ??
+                  configDraft.preRegistrationHidden
                 );
-                const nextConfig: ChampionshipConfig = {
-                  ...configDraft,
-                  votingFocusMode: nextHidden,
-                  preRegistrationHidden: nextHidden,
-                };
-                setConfigDraft(nextConfig);
                 void runAction(
                   'toggle-prereg-hidden-panel',
                   async () => {
                     if (isPreviewDemo) {
-                      await ensureChampionshipInitialized(false, nextConfig);
-                    } else {
-                      await saveChampionshipConfig(nextConfig);
+                      await ensureChampionshipInitialized(false);
                     }
+                    const { updateVotingFocusConfig } = await import('../../services/championshipService');
+                    const saved = await updateVotingFocusConfig({
+                      votingFocusEnabled: nextHidden,
+                      votingFocusMode: nextHidden,
+                    });
+                    setConfigDraft(saved);
                   },
                   nextHidden
                     ? 'Pré-Inscrição OCULTADA e Foco na Votação ativado! Dados continuam salvos com segurança.'
@@ -1284,18 +1284,24 @@ export function AdminRegistrationsTab({
                 );
               }}
               className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-2 font-semibold rounded-sm border transition-colors shrink-0 ${
-                configDraft.votingFocusMode ?? configDraft.preRegistrationHidden
+                configDraft.votingFocusEnabled ??
+                configDraft.votingFocusMode ??
+                configDraft.preRegistrationHidden
                   ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 hover:bg-emerald-500/30'
                   : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-amber-400/60'
               }`}
             >
-              {(configDraft.votingFocusMode ?? configDraft.preRegistrationHidden) ? (
+              {(configDraft.votingFocusEnabled ??
+              configDraft.votingFocusMode ??
+              configDraft.preRegistrationHidden) ? (
                 <EyeOff className="w-4 h-4" />
               ) : (
                 <Eye className="w-4 h-4" />
               )}
               <span>
-                {(configDraft.votingFocusMode ?? configDraft.preRegistrationHidden)
+                {(configDraft.votingFocusEnabled ??
+                configDraft.votingFocusMode ??
+                configDraft.preRegistrationHidden)
                   ? 'Oculta no Site (Foco na Votação ✓)'
                   : 'Visível no Site · Ocultar Agora'}
               </span>

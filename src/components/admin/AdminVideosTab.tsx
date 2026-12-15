@@ -73,7 +73,8 @@ export function AdminVideosTab({
       const d = drafts[id];
       return (
         d.youtubeUrl.trim() !== (orig.youtubeUrl || '').trim() ||
-        d.editTitle.trim() !== (orig.editTitle || '').trim()
+        d.editTitle.trim() !== (orig.editTitle || '').trim() ||
+        (d.thumbnailUrl || '').trim() !== (orig.thumbnailUrl || '').trim()
       );
     });
   }, [drafts, participants]);
@@ -293,7 +294,8 @@ export function AdminVideosTab({
               const group = groups.find((g) => g.id === p.groupId);
               const isDirty =
                 d.youtubeUrl.trim() !== (p.youtubeUrl || '').trim() ||
-                d.editTitle.trim() !== (p.editTitle || '').trim();
+                d.editTitle.trim() !== (p.editTitle || '').trim() ||
+                (d.thumbnailUrl || '').trim() !== (p.thumbnailUrl || '').trim();
               const cleanPreviewThumb =
                 (d.thumbnailUrl && isSafeHttpUrl(d.thumbnailUrl) ? d.thumbnailUrl : '') ||
                 getYouTubeThumbnailUrl(d.youtubeUrl) ||

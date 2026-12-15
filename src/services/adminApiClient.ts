@@ -44,6 +44,8 @@ export interface AdminDashboardResponse {
   chatPunishments: ChatPunishment[];
   admins: AdminUser[];
   auditLogs: AdminAuditLog[];
+  actorEmail?: string;
+  actorRole?: 'super_admin' | 'admin' | null;
 }
 
 export interface ChatUserInspectionResponse {
@@ -115,6 +117,11 @@ export function normalizeAdminDashboardResponse(
       : [],
     admins: Array.isArray(data['admins']) ? (data['admins'] as AdminUser[]) : [],
     auditLogs: Array.isArray(data['auditLogs']) ? (data['auditLogs'] as AdminAuditLog[]) : [],
+    actorEmail: typeof data['actorEmail'] === 'string' ? data['actorEmail'] : undefined,
+    actorRole:
+      data['actorRole'] === 'super_admin' || data['actorRole'] === 'admin'
+        ? data['actorRole']
+        : null,
   };
 }
 
