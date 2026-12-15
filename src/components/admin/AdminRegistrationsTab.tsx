@@ -19,6 +19,7 @@ import { useRouter } from '../../context/RouterContext';
 import {
   ensureChampionshipInitialized,
   saveChampionshipConfig,
+  updateVotingFocusConfig,
 } from '../../services/championshipService';
 import {
   approveRegistrationOnly,
@@ -1271,7 +1272,6 @@ export function AdminRegistrationsTab({
                     if (isPreviewDemo) {
                       await ensureChampionshipInitialized(false);
                     }
-                    const { updateVotingFocusConfig } = await import('../../services/championshipService');
                     const saved = await updateVotingFocusConfig({
                       votingFocusEnabled: nextHidden,
                       votingFocusMode: nextHidden,
