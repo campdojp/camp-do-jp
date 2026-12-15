@@ -411,7 +411,36 @@ function AppShell() {
 
   const isBootLoading = !authSession.ready || !hasLoadedOnce;
 
+  // Modo temporário de manutenção: oculta a aplicação enquanto a recuperação é realizada.
   return (
+    <main className="relative min-h-screen overflow-hidden bg-[#050506] text-zinc-100 flex items-center justify-center px-6 py-16">
+      <div className="pointer-events-none absolute inset-0 opacity-60" aria-hidden="true">
+        <div className="absolute left-1/2 top-0 h-[420px] w-[720px] -translate-x-1/2 rounded-full bg-amber-400/[0.06] blur-[120px]" />
+        <div className="absolute bottom-[-180px] right-[-120px] h-[360px] w-[360px] rounded-full bg-zinc-500/[0.05] blur-[100px]" />
+      </div>
+      <section className="relative w-full max-w-xl text-center">
+        <div className="mx-auto mb-9 flex h-16 w-16 items-center justify-center rounded-2xl border border-amber-300/20 bg-amber-300/[0.07] text-amber-200 shadow-[0_0_60px_rgba(251,191,36,0.08)]">
+          <svg viewBox="0 0 24 24" fill="none" className="h-8 w-8" aria-hidden="true">
+            <path d="M12 3.5v2M12 18.5v2M3.5 12h2m13 0h2M5.99 5.99l1.42 1.42m9.18 9.18 1.42 1.42m0-12.02-1.42 1.42m-9.18 9.18-1.42 1.42" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+            <circle cx="12" cy="12" r="4.25" stroke="currentColor" strokeWidth="1.5"/>
+          </svg>
+        </div>
+        <p className="mb-4 text-[11px] font-semibold uppercase tracking-[0.32em] text-amber-200/80">CAMP JP · JP EDITS</p>
+        <h1 className="font-display text-4xl font-extrabold tracking-tight text-white sm:text-5xl">Estamos em manutenção.</h1>
+        <p className="mx-auto mt-6 max-w-md text-sm leading-7 text-zinc-400 sm:text-base">
+          O site está temporariamente indisponível enquanto trabalhamos para restabelecer tudo com segurança.
+        </p>
+        <div className="mx-auto mt-9 flex max-w-sm items-center justify-center gap-3 rounded-xl border border-zinc-800 bg-zinc-900/50 px-4 py-3">
+          <span className="relative flex h-2.5 w-2.5">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-300 opacity-40" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-amber-300" />
+          </span>
+          <span className="text-xs font-medium tracking-wide text-zinc-300">Equipe trabalhando na recuperação</span>
+        </div>
+        <p className="mt-10 text-[11px] tracking-wide text-zinc-600">Obrigado pela paciência. Voltaremos assim que possível.</p>
+      </section>
+    </main>
+  );
     <div
       className="min-h-screen flex flex-col bg-[#050506] studio-backdrop text-zinc-100 pb-16 md:pb-0"
       aria-busy={isBootLoading}
