@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { getLastDatabaseError, getPool, isDatabaseConfigured } from '../db/index.js';
-import { getAdminAuth, getFirebaseAdminStatus } from '../lib/firebase-admin.js';
+import { getFirebaseAdminStatus, verifyFirebaseIdToken } from '../lib/firebase-admin.js';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   HttpError,
@@ -821,11 +821,12 @@ export function classifyAdminTokenError(error: unknown): {
     };
   }
   if (rawMessage.includes('"aud"') || rawMessage.toLowerCase().includes('audience')) {
+    const activeProjectId = getFirebaseAdminStatus().projectId;
     return {
       statusCode: 401,
       code: code || 'auth/argument-error',
       message:
-        'Token inválido para o projeto Firebase configurado no servidor (confira FIREBASE_PROJECT_ID / FIREBASE_SERVICE_ACCOUNT_JSON na Vercel).',
+        `Token inválido para o projeto Firebase configurado no servidor (${activeProjectId}). Remova ou corrija FIREBASE_PROJECT_ID / FIREBASE_SERVICE_ACCOUNT_JSON na Vercel para usar gen-lang-client-0974544160.`,
     };
   }
   if (code.startsWith('auth/')) {
@@ -859,7 +860,7 @@ export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
 
     let decoded;
     try {
-      decoded = await getAdminAuth().verifyIdToken(token);
+      decoded = await verifyFirebaseIdToken(token);
     } catch (error) {
       console.error('Erro ao validar token administrativo:', error);
       const classified = classifyAdminTokenError(error);
@@ -922,7 +923,7 @@ async function requireAdminIdentity(
 
   let decoded;
   try {
-    decoded = await getAdminAuth().verifyIdToken(token);
+    decoded = await verifyFirebaseIdToken(token);
   } catch (err) {
     console.error('Falha ao validar sessão administrativa:', err);
     const classified = classifyAdminTokenError(err);
@@ -1062,7 +1063,7 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
         const authHeader = req.headers.authorization;
         if (authHeader && authHeader.startsWith('Bearer ')) {
           try {
-            const decoded = await getAdminAuth().verifyIdToken(authHeader.slice('Bearer '.length).trim());
+            const decoded = await verifyFirebaseIdToken(authHeader.slice('Bearer '.length).trim());
             if (decoded.email_verified === true && decoded.email) {
               const info = await isEmailAuthorizedAdmin(decoded.email);
               isAdmin = info.authorized;

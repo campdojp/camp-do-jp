@@ -19,6 +19,23 @@ export interface AdminVerifyResult {
   serverVerifyError: string | null;
 }
 
+function formatFirebaseAuthError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('popup-blocked')) {
+    return 'O navegador bloqueou o pop-up de login. Clique em "Entrar por redirecionamento" abaixo.';
+  }
+  if (msg.includes('unauthorized-domain')) {
+    return 'Este domínio ainda não está autorizado no Firebase Auth (Authentication → Settings → Authorized domains).';
+  }
+  if (msg.includes('popup-closed-by-user')) {
+    return 'Login cancelado antes da conclusão.';
+  }
+  if (msg.includes('operation-not-supported-in-this-environment')) {
+    return 'Este navegador bloqueou cookies/armazenamento necessários para o login por redirecionamento. Tente "Entrar com Google" (pop-up).';
+  }
+  return `Não foi possível entrar: ${msg}`;
+}
+
 export async function verifyAdminSession(user: User | null): Promise<AdminVerifyResult> {
   if (!user || !user.email) {
     return {
@@ -46,7 +63,7 @@ export async function verifyAdminSession(user: User | null): Promise<AdminVerify
   }
 
   try {
-    const res = await adminAuthFetch('/api/admin/verify');
+    const res = await adminAuthFetch('/api/admin/verify', {}, user);
     const { data, rawText } = await safeParseResponseJson<{
       authorized?: boolean;
       role?: 'super_admin' | 'admin' | null;
@@ -101,13 +118,18 @@ export async function verifyAdminSession(user: User | null): Promise<AdminVerify
   }
 }
 
-export function subscribeAuthSession(callback: (state: AuthSessionState) => void): () => void {
-  void consumeGoogleRedirectResult().catch(() => {
-    // Redirect errors are handled gracefully when checking auth state
-  });
+let activeSubscriber: ((state: AuthSessionState) => void) | null = null;
+let authEventSeq = 0;
 
-  return onAuthStateChanged(auth, async (user) => {
+export function subscribeAuthSession(callback: (state: AuthSessionState) => void): () => void {
+  activeSubscriber = callback;
+  let disposed = false;
+  let pendingRedirectError: string | null = null;
+
+  const emitForUser = async (user: User | null) => {
+    const mySeq = ++authEventSeq;
     if (!user) {
+      if (disposed || mySeq !== authEventSeq) return;
       callback({
         ready: true,
         user: null,
@@ -115,11 +137,14 @@ export function subscribeAuthSession(callback: (state: AuthSessionState) => void
         isBootstrappedAdmin: false,
         actorRole: null,
         serverVerifyError: null,
+        authError: pendingRedirectError,
       });
       return;
     }
 
+    pendingRedirectError = null;
     const result = await verifyAdminSession(user);
+    if (disposed || mySeq !== authEventSeq) return;
     callback({
       ready: true,
       user: {
@@ -132,7 +157,74 @@ export function subscribeAuthSession(callback: (state: AuthSessionState) => void
       isBootstrappedAdmin: result.isBootstrappedAdmin,
       actorRole: result.actorRole,
       serverVerifyError: result.serverVerifyError,
+      authError: null,
     });
+  };
+
+  void consumeGoogleRedirectResult()
+    .then((cred) => {
+      if (cred?.user && !disposed) {
+        void emitForUser(cred.user);
+      }
+    })
+    .catch((err) => {
+      pendingRedirectError = formatFirebaseAuthError(err);
+      if (!disposed && !auth.currentUser) {
+        callback({
+          ready: true,
+          user: null,
+          isAdmin: false,
+          isBootstrappedAdmin: false,
+          actorRole: null,
+          serverVerifyError: null,
+          authError: pendingRedirectError,
+        });
+      }
+    });
+
+  const unsubscribe = onAuthStateChanged(auth, (user) => {
+    void emitForUser(user);
+  });
+
+  return () => {
+    disposed = true;
+    if (activeSubscriber === callback) {
+      activeSubscriber = null;
+    }
+    unsubscribe();
+  };
+}
+
+export async function revalidateAdminSession(): Promise<void> {
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) {
+    activeSubscriber?.({
+      ready: true,
+      user: null,
+      isAdmin: false,
+      isBootstrappedAdmin: false,
+      actorRole: null,
+      serverVerifyError: null,
+      authError: null,
+    });
+    return;
+  }
+  await user.getIdToken(true).catch(() => undefined);
+  const result = await verifyAdminSession(user);
+  activeSubscriber?.({
+    ready: true,
+    user: {
+      uid: user.uid,
+      email: user.email || '',
+      displayName: user.displayName,
+      emailVerified: user.emailVerified,
+    },
+    isAdmin: result.isAdmin,
+    isBootstrappedAdmin: result.isBootstrappedAdmin,
+    actorRole: result.actorRole,
+    serverVerifyError: result.serverVerifyError,
+    authError: null,
   });
 }
 

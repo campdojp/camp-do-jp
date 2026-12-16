@@ -16,6 +16,10 @@ import {
   safeParseResponseJson,
 } from '../src/lib/apiResponse.js';
 import {
+  getCanonicalAuthProjectId,
+  isProjectAudienceError,
+} from '../src/lib/firebase-admin.js';
+import {
   classifyAdminTokenError,
   createSignedToken,
   signStatelessChallenge,
@@ -283,6 +287,12 @@ test('server security & auth helpers: HMAC tokens, stateless challenges, proofs,
   assert.equal(audMismatch.statusCode, 401);
   assert.ok(audMismatch.message.includes('FIREBASE_PROJECT_ID'));
   assert.equal(classifyAdminTokenError(new Error('network timeout')).statusCode, 503);
+  assert.equal(getCanonicalAuthProjectId(), 'gen-lang-client-0974544160');
+  assert.equal(
+    isProjectAudienceError({ message: 'Firebase ID token has incorrect "aud" (audience) claim.' }),
+    true,
+  );
+  assert.equal(isProjectAudienceError({ message: 'Token expired' }), false);
 });
 
 test('Vercel Hobby CJS bundling: <= 12 API functions and clean esbuild CJS output without import.meta.url crashes', async () => {

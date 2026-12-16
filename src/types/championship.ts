@@ -270,6 +270,7 @@ export interface AuthSessionState {
   isBootstrappedAdmin: boolean;
   actorRole?: 'super_admin' | 'admin' | null;
   serverVerifyError?: string | null;
+  authError?: string | null;
 }
 
 export interface LiveAnnouncement {

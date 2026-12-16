@@ -115,7 +115,7 @@ export function VotingFocusControls({
   };
 
   const activeGroupName =
-    groups.find((g) => g.id.toLowerCase() === focusGroupId)?.name ||
+    groups.find((g) => (g.id || '').toLowerCase() === focusGroupId)?.name ||
     focusGroupId.toUpperCase();
 
   const containerClass =

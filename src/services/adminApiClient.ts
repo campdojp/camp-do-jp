@@ -1,3 +1,4 @@
+import { DEFAULT_CHAMPIONSHIP_CONFIG } from '../config/constants';
 import { extractErrorMessageFromResponse, safeParseResponseJson } from '../lib/apiResponse';
 import { adminAuthFetch } from '../lib/firebase';
 import type {
@@ -119,9 +120,34 @@ export function normalizeAdminDashboardResponse(
     data['systemStatus'] && typeof data['systemStatus'] === 'object'
       ? (data['systemStatus'] as Partial<AdminSystemStatus>)
       : undefined;
+  const partialCfg = (rawState.config || {}) as Partial<ChampionshipConfig>;
+  const mergedConfig: ChampionshipConfig = {
+    ...DEFAULT_CHAMPIONSHIP_CONFIG,
+    ...partialCfg,
+    announcement:
+      partialCfg.announcement || DEFAULT_CHAMPIONSHIP_CONFIG.announcement
+        ? {
+            enabled: false,
+            badge: '',
+            title: '',
+            message: '',
+            ctaLabel: '',
+            ctaRoute: '',
+            ...DEFAULT_CHAMPIONSHIP_CONFIG.announcement,
+            ...(partialCfg.announcement || {}),
+          }
+        : undefined,
+    regulation: {
+      ...DEFAULT_CHAMPIONSHIP_CONFIG.regulation,
+      ...(partialCfg.regulation || {}),
+    },
+    partnerYoutubers: Array.isArray(partialCfg.partnerYoutubers)
+      ? partialCfg.partnerYoutubers
+      : DEFAULT_CHAMPIONSHIP_CONFIG.partnerYoutubers,
+  };
   return {
     state: {
-      config: (rawState.config || {}) as ChampionshipConfig,
+      config: mergedConfig,
       groups: Array.isArray(rawState.groups) ? rawState.groups : [],
       matchups: Array.isArray(rawState.matchups) ? rawState.matchups : [],
       participants: Array.isArray(rawState.participants) ? rawState.participants : [],

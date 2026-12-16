@@ -1,6 +1,7 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  type User,
   getAuth,
   getRedirectResult,
   signInWithPopup,
@@ -46,9 +47,15 @@ export async function getMigrationFirestoreDb() {
   return firestoreDb;
 }
 
-export async function adminAuthFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  await auth.authStateReady();
-  const user = auth.currentUser;
+export async function adminAuthFetch(
+  input: string,
+  init: RequestInit = {},
+  explicitUser?: User | null,
+): Promise<Response> {
+  if (!explicitUser) {
+    await auth.authStateReady();
+  }
+  const user = explicitUser || auth.currentUser;
   if (!user) {
     throw new Error('Autenticação administrativa necessária.');
   }

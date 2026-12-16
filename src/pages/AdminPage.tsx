@@ -62,7 +62,12 @@ import {
   fetchAdminDashboard,
   normalizeAdminDashboardResponse,
 } from '../services/adminApiClient';
-import { signInAdmin, signInAdminWithRedirect, signOutAdmin } from '../services/authService';
+import {
+  revalidateAdminSession,
+  signInAdmin,
+  signInAdminWithRedirect,
+  signOutAdmin,
+} from '../services/authService';
 import {
   applyGroupDrawAssignments,
   batchUpdateParticipantAvatars,
@@ -481,6 +486,8 @@ export function AdminPage({
     }
   };
 
+  const displayedAuthError = authError || authSession.authError || null;
+
   if (!authSession.user) {
     return (
       <div className="max-w-md mx-auto px-4 pt-20">
@@ -497,12 +504,12 @@ export function AdminPage({
             </p>
           </div>
 
-          {authError && (
+          {displayedAuthError && (
             <div
               role="alert"
               className="border border-red-900/50 bg-red-950/20 px-3.5 py-2.5 rounded-sm text-xs text-red-200 leading-relaxed"
             >
-              {authError}
+              {displayedAuthError}
             </div>
           )}
 
@@ -541,8 +548,11 @@ export function AdminPage({
             Permissão administrativa necessária
           </h1>
           <p className="text-sm text-zinc-400 leading-relaxed">
-            A conta conectada (<span className="text-zinc-200">{authSession.user.email}</span>) não
-            possui permissão administrativa registrada para o CAMP JP.
+            A conta conectada (
+            <span className="text-zinc-200">
+              {authSession.user.email || authSession.user.uid}
+            </span>
+            ) não possui permissão administrativa registrada para o CAMP JP.
           </p>
           {authSession.serverVerifyError && (
             <div
@@ -553,14 +563,28 @@ export function AdminPage({
             </div>
           )}
           <p className="text-xs text-zinc-500 font-mono-tabular">UID: {authSession.user.uid}</p>
-          <button
-            type="button"
-            onClick={() => void signOutAdmin()}
-            className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sair da conta</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => {
+                setSigningIn(true);
+                void revalidateAdminSession().finally(() => setSigningIn(false));
+              }}
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 rounded-sm"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${signingIn ? 'animate-spin' : ''}`} />
+              <span>{signingIn ? 'Verificando...' : 'Verificar acesso novamente'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOutAdmin()}
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sair da conta</span>
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1322,12 +1346,12 @@ export function AdminPage({
           <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
             <span className="font-mono-tabular text-amber-400">Painel de Controle</span>
             <span>·</span>
-            <span>{config.edition}</span>
+            <span>{config?.edition || 'CAMP JP'}</span>
             <span>·</span>
-            <span className="truncate">{authSession.user.email}</span>
+            <span className="truncate">{authSession.user.email || authSession.user.uid}</span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            Administração — {config.title}
+            Administração — {config?.title || 'CAMP JP'}
           </h1>
         </div>
 
@@ -1429,7 +1453,13 @@ export function AdminPage({
           </div>
           <button
             type="button"
-            onClick={() => void Promise.allSettled([onRefreshData(), loadAdminRecords()])}
+            onClick={() =>
+              void Promise.allSettled([
+                revalidateAdminSession(),
+                onRefreshData(),
+                loadAdminRecords(),
+              ])
+            }
             className="px-2.5 py-1 border border-amber-500/50 rounded-sm text-amber-200 hover:bg-amber-500/20 shrink-0"
           >
             Revalidar

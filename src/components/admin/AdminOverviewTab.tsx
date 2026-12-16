@@ -792,7 +792,7 @@ export function AdminOverviewTab({
                       <td className="px-5 py-3 text-zinc-200">{grp?.name || v.groupId}</td>
                       <td className="px-5 py-3 text-zinc-200">{part?.name || v.participantId}</td>
                       <td className="px-5 py-3 font-mono-tabular text-zinc-500">
-                        {v.voterId.slice(0, 12)}…
+                        {String(v.voterId || '').slice(0, 12)}…
                       </td>
                       <td className="px-5 py-3 font-mono-tabular text-zinc-400 text-right">
                         {formatTimestamp(v.updatedAt || v.createdAt)}

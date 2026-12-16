@@ -53,10 +53,22 @@ function readAppletConfig(): AppletConfig {
   return cachedAppletConfig;
 }
 
+function cleanEnvString(val: string | undefined): string {
+  if (!val) return '';
+  let clean = val.trim();
+  if (
+    (clean.startsWith('"') && clean.endsWith('"')) ||
+    (clean.startsWith("'") && clean.endsWith("'"))
+  ) {
+    clean = clean.slice(1, -1).trim();
+  }
+  return clean;
+}
+
 function resolveProjectId(): string {
   const cfg = readAppletConfig();
   return (
-    process.env['FIREBASE_PROJECT_ID']?.trim() ||
+    cleanEnvString(process.env['FIREBASE_PROJECT_ID']) ||
     cfg.projectId ||
     DEFAULT_PROJECT_ID
   );
@@ -65,7 +77,7 @@ function resolveProjectId(): string {
 function resolveDatabaseId(): string {
   const cfg = readAppletConfig();
   return (
-    process.env['FIREBASE_DATABASE_ID']?.trim() ||
+    cleanEnvString(process.env['FIREBASE_DATABASE_ID']) ||
     cfg.firestoreDatabaseId ||
     DEFAULT_DATABASE_ID
   );
@@ -163,6 +175,14 @@ function resolveServiceAccount(): ServiceAccount | null {
   return null;
 }
 
+let cachedFallbackAuthApp: App | null = null;
+let cachedFallbackAuth: Auth | null = null;
+
+export function getCanonicalAuthProjectId(): string {
+  const cfg = readAppletConfig();
+  return cfg.projectId || DEFAULT_PROJECT_ID;
+}
+
 export function getAdminApp(): { app: App; hasCert: boolean } {
   if (cachedAdminApp && cachedHasCert !== null) {
     return { app: cachedAdminApp, hasCert: cachedHasCert };
@@ -208,6 +228,66 @@ export function getAdminAuth(): Auth {
   return cachedAdminAuth;
 }
 
+function getFallbackAuthVerifier(): Auth {
+  if (cachedFallbackAuth) return cachedFallbackAuth;
+  const canonicalProjectId = getCanonicalAuthProjectId();
+  const verifierAppName = 'campjp-auth-verifier';
+  const existing = getApps().find((a) => a.name === verifierAppName);
+  cachedFallbackAuthApp =
+    existing || initializeApp({ projectId: canonicalProjectId }, verifierAppName);
+  cachedFallbackAuth = getAuth(cachedFallbackAuthApp);
+  return cachedFallbackAuth;
+}
+
+export function isProjectAudienceError(error: unknown): boolean {
+  const msg =
+    typeof error === 'object' && error !== null && 'message' in error
+      ? String((error as { message?: unknown }).message || '').toLowerCase()
+      : '';
+  return (
+    msg.includes('"aud"') ||
+    msg.includes('audience') ||
+    msg.includes('"iss"') ||
+    msg.includes('issuer') ||
+    msg.includes('project id')
+  );
+}
+
+/**
+ * Verifies a Firebase ID token against the configured project, and automatically falls back
+ * to the canonical frontend projectId (firebase-applet-config.json) when server env vars
+ * (FIREBASE_PROJECT_ID / FIREBASE_SERVICE_ACCOUNT_JSON) point to a different project.
+ */
+export async function verifyFirebaseIdToken(token: string) {
+  try {
+    return await getAdminAuth().verifyIdToken(token);
+  } catch (primaryErr) {
+    if (!isProjectAudienceError(primaryErr)) {
+      throw primaryErr;
+    }
+
+    const configuredProjectId = resolveProjectId();
+    const canonicalProjectId = getCanonicalAuthProjectId();
+    const saProjectId = resolveServiceAccount()?.projectId;
+
+    if (
+      configuredProjectId !== canonicalProjectId ||
+      (saProjectId && saProjectId !== canonicalProjectId)
+    ) {
+      try {
+        console.warn(
+          `Fallback Firebase Auth: validando token no projeto canônico (${canonicalProjectId}) porque o servidor estava com projectId=${configuredProjectId}${saProjectId ? ` / sa=${saProjectId}` : ''}.`,
+        );
+        return await getFallbackAuthVerifier().verifyIdToken(token);
+      } catch {
+        // Rethrow original error if canonical project also rejects the token
+      }
+    }
+
+    throw primaryErr;
+  }
+}
+
 export function hasAdminDbCredentials(): boolean {
   return Boolean(resolveServiceAccount());
 }
@@ -241,6 +321,7 @@ export class AdminCredentialsMissingError extends Error {
 export function getFirebaseAdminStatus() {
   return {
     projectId: resolveProjectId(),
+    canonicalAuthProjectId: getCanonicalAuthProjectId(),
     databaseId: resolveDatabaseId(),
     hasServiceAccount: Boolean(resolveServiceAccount()),
   };

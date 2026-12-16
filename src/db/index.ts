@@ -326,6 +326,29 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
 CREATE INDEX IF NOT EXISTS admin_audit_logs_created_idx ON admin_audit_logs (created_at DESC);
 `;
 
+const REQUIRED_TABLES = [
+  'championship_config',
+  'groups',
+  'matchups',
+  'participants',
+  'votes',
+  'voter_receipts',
+  'published_results',
+  'registrations',
+  'pre_registrations',
+  'channel_registry',
+  'live_announcements',
+  'live_announcement_likes',
+  'chat_users',
+  'chat_name_history',
+  'chat_roles',
+  'chat_user_roles',
+  'chat_punishments',
+  'live_chat_messages',
+  'admins',
+  'admin_audit_logs',
+];
+
 export async function ensureSchemaInitialized(): Promise<void> {
   if (!isDatabaseConfigured()) {
     throw new Error('DATABASE_URL não configurada no ambiente.');
@@ -334,20 +357,14 @@ export async function ensureSchemaInitialized(): Promise<void> {
     schemaInitPromise = (async () => {
       try {
         const pool = getPool();
-        const check = await pool.query<{
-          c: string | null;
-          v: string | null;
-          u: string | null;
-          a: string | null;
-        }>(
-          `SELECT
-            to_regclass('public.championship_config') AS c,
-            to_regclass('public.votes') AS v,
-            to_regclass('public.chat_users') AS u,
-            to_regclass('public.admin_audit_logs') AS a`,
+        const check = await pool.query<{ existing_count: number }>(
+          `SELECT COUNT(*)::int AS existing_count
+           FROM unnest($1::text[]) AS t(name)
+           WHERE to_regclass('public.' || t.name) IS NOT NULL`,
+          [REQUIRED_TABLES],
         );
-        const row = check.rows[0];
-        if (!row?.c || !row?.v || !row?.u || !row?.a) {
+        const existingCount = check.rows[0]?.existing_count ?? 0;
+        if (existingCount < REQUIRED_TABLES.length) {
           await pool.query(SCHEMA_SQL);
         }
         lastDbError = null;
