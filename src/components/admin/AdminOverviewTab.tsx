@@ -14,6 +14,10 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { useRouter } from '../../context/RouterContext';
+import type {
+  AdminDbCounts,
+  AdminSystemStatus,
+} from '../../services/adminApiClient';
 import {
   type FirestoreSnapshotSummary,
   downloadJsonBackup,
@@ -30,6 +34,8 @@ import {
 
 interface AdminOverviewTabProps {
   dbConfigured: boolean;
+  dbCounts?: AdminDbCounts;
+  systemStatus?: AdminSystemStatus;
   groups: Group[];
   participants: Participant[];
   votes: VoteRecord[];
@@ -43,6 +49,8 @@ interface AdminOverviewTabProps {
 
 export function AdminOverviewTab({
   dbConfigured,
+  dbCounts,
+  systemStatus,
   groups,
   participants,
   votes,
@@ -166,7 +174,7 @@ export function AdminOverviewTab({
           </p>
         </div>
       ) : (
-        <div className="border border-emerald-700/50 bg-emerald-950/15 px-4 py-3 rounded-sm flex items-center justify-between gap-3 text-xs">
+        <div className="border border-emerald-700/50 bg-emerald-950/15 px-4 py-3 rounded-sm flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 text-emerald-200">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>
@@ -183,6 +191,124 @@ export function AdminOverviewTab({
             <Download className="w-3.5 h-3.5" />
             <span>{exportingPg ? 'Gerando...' : 'Backup PostgreSQL (.json)'}</span>
           </button>
+        </div>
+      )}
+
+      {/* Launch Readiness & Exact Neon Inventory */}
+      {(systemStatus || dbCounts) && (
+        <div className="studio-panel p-5 rounded-sm space-y-4 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+            <div>
+              <h3 className="font-display text-sm font-bold text-white">
+                Checklist de Lançamento & Inventário Salvo no Neon
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Conferência em tempo real do ambiente Vercel, autenticação Firebase e registros reais salvos no PostgreSQL.
+              </p>
+            </div>
+            {systemStatus && (
+              <span className="font-mono-tabular text-[11px] text-zinc-400">
+                Ambiente: <strong className="text-zinc-200">{systemStatus.environment}</strong>
+                {systemStatus.vercelRegion && systemStatus.vercelRegion !== 'local'
+                  ? ` · ${systemStatus.vercelRegion}`
+                  : ''}
+              </span>
+            )}
+          </div>
+
+          {systemStatus && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {[
+                {
+                  label: 'Neon PostgreSQL',
+                  ok: systemStatus.dbConfigured,
+                  detail: systemStatus.dbConfigured ? 'Conectado via DATABASE_URL' : 'DATABASE_URL ausente',
+                },
+                {
+                  label: 'Firebase Admin / Auth',
+                  ok: systemStatus.firebaseServiceAccountConfigured,
+                  detail: systemStatus.firebaseServiceAccountConfigured
+                    ? `Projeto ${systemStatus.firebaseProjectId}`
+                    : 'FIREBASE_SERVICE_ACCOUNT_JSON ausente',
+                },
+                {
+                  label: 'Votação HMAC (VOTING_HMAC_SECRET)',
+                  ok: systemStatus.hmacSecretConfigured,
+                  detail: systemStatus.hmacSecretConfigured
+                    ? 'Chave estável configurada'
+                    : 'Usando chave efêmera (defina na Vercel)',
+                },
+                {
+                  label: 'Domínio & YouTube API',
+                  ok: systemStatus.appUrlConfigured,
+                  detail: `${systemStatus.appUrlConfigured ? 'APP_URL OK' : 'APP_URL pendente'} · ${
+                    systemStatus.youtubeApiConfigured ? 'YouTube API OK' : 'Fallback público ativo'
+                  }`,
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className={`px-3 py-2.5 rounded-sm border ${
+                    item.ok
+                      ? 'border-emerald-800/50 bg-emerald-950/10'
+                      : 'border-amber-700/60 bg-amber-950/15'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-zinc-200">{item.label}</span>
+                    <span
+                      className={`font-mono-tabular text-[10px] font-semibold ${
+                        item.ok ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {item.ok ? 'PRONTO' : 'ATENÇÃO'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-1 truncate" title={item.detail}>
+                    {item.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {dbCounts && (
+            <div className="space-y-2">
+              <p className="text-[11px] text-zinc-400 font-medium">
+                Registros reais preservados no Neon PostgreSQL:
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px] font-mono-tabular">
+                {[
+                  { label: 'Votos', value: dbCounts.votes },
+                  { label: 'Comprovantes', value: dbCounts.voterReceipts },
+                  { label: 'Participantes', value: dbCounts.participants },
+                  { label: 'Grupos', value: dbCounts.groups },
+                  { label: 'Confrontos', value: dbCounts.matchups },
+                  { label: 'Resultados Pub.', value: dbCounts.publishedResults },
+                  { label: 'Inscrições', value: dbCounts.registrations },
+                  { label: 'Pré-Inscrições', value: dbCounts.preRegistrations },
+                  { label: 'Banco Canais', value: dbCounts.channelRegistry },
+                  { label: 'Anúncios', value: dbCounts.announcements },
+                  { label: 'Msgs Chat', value: dbCounts.chatMessages },
+                  { label: 'Contas Chat', value: dbCounts.chatUsers },
+                  { label: 'Cargos Chat', value: dbCounts.chatRoles },
+                  { label: 'Punições Chat', value: dbCounts.chatPunishments },
+                  { label: 'Hist. Nomes', value: dbCounts.chatNameHistory },
+                  { label: 'Curtidas Aviso', value: dbCounts.announcementLikes },
+                  { label: 'Admins', value: dbCounts.admins },
+                  { label: 'Audit Logs', value: dbCounts.auditLogs },
+                ].map((entry) => (
+                  <div
+                    key={entry.label}
+                    className="px-2.5 py-1.5 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-2"
+                  >
+                    <span className="text-zinc-400 truncate">{entry.label}</span>
+                    <span className="text-amber-300 font-semibold">{entry.value}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

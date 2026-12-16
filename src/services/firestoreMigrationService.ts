@@ -1,3 +1,4 @@
+import { extractErrorMessageFromResponse, safeParseResponseJson } from '../lib/apiResponse';
 import { adminAuthFetch, auth, getMigrationFirestoreDb } from '../lib/firebase';
 import type { MigrationReport } from '../types/championship';
 import { adminAction } from './adminApiClient';
@@ -136,14 +137,18 @@ export async function exportFirestoreSnapshot(): Promise<FirestoreSnapshotSummar
   // Ensure fresh admin Firebase Auth token and validate admin session server-side first
   const firestoreDb = await getMigrationFirestoreDb();
   const verifyRes = await adminAuthFetch('/api/admin/verify');
-  const verifyData = (await verifyRes.json().catch(() => ({}))) as {
+  const { data: verifyData, rawText: verifyRaw } = await safeParseResponseJson<{
     authorized?: boolean;
     error?: string;
-  };
-  if (!verifyRes.ok || !verifyData.authorized) {
+  }>(verifyRes);
+  if (!verifyRes.ok || !verifyData?.authorized) {
     throw new Error(
-      verifyData.error ||
+      extractErrorMessageFromResponse(
+        verifyRes.status,
+        verifyData,
+        verifyRaw,
         'Sua sessão administrativa não está autorizada para ler dados protegidos do Firestore.',
+      ),
     );
   }
 

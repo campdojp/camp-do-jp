@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getLastDatabaseError, isDatabaseConfigured } from '../db/index.js';
-import { adminAuth } from '../lib/firebase-admin.js';
+import { getLastDatabaseError, getPool, isDatabaseConfigured } from '../db/index.js';
+import { adminAuth, getFirebaseAdminStatus } from '../lib/firebase-admin.js';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   HttpError,
@@ -174,11 +174,15 @@ function getClientIp(req: ApiRequest): string {
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
-function signValue(payload: string, secret: string): string {
+export function signValue(payload: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(payload).digest('hex');
 }
 
-function verifySignedToken(token: string, secret: string): string | null {
+export function createSignedToken(value: string, secret: string): string {
+  return `${value}.${signValue(value, secret)}`;
+}
+
+export function verifySignedToken(token: string, secret: string): string | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [value, sig] = parts;
@@ -191,13 +195,13 @@ function verifySignedToken(token: string, secret: string): string | null {
   return value;
 }
 
-function signStatelessChallenge(payload: StatelessChallengePayload, secret: string): string {
+export function signStatelessChallenge(payload: StatelessChallengePayload, secret: string): string {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = signValue(encoded, secret);
   return `${encoded}.${sig}`;
 }
 
-function verifyStatelessChallenge(token: string, secret: string): StatelessChallengePayload | null {
+export function verifyStatelessChallenge(token: string, secret: string): StatelessChallengePayload | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
@@ -225,7 +229,7 @@ function verifyStatelessChallenge(token: string, secret: string): StatelessChall
   }
 }
 
-function verifySubmittedChallengeProof(params: {
+export function verifySubmittedChallengeProof(params: {
   challengeProof: string;
   contestId: string;
   participantId: string;
@@ -422,12 +426,42 @@ function handleCaughtError(res: ApiResponse, err: unknown, fallbackMsg: string) 
   sendJson(res, 500, { error: err instanceof Error ? err.message : fallbackMsg });
 }
 
-export function handleHealth(_req: ApiRequest, res: ApiResponse) {
+export async function handleHealth(_req: ApiRequest, res: ApiResponse) {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  const dbConfigured = isDatabaseConfigured();
+  let dbReachable = false;
+  let dbLatencyMs: number | null = null;
+  let pingError: string | null = getLastDatabaseError();
+
+  if (dbConfigured) {
+    const startMs = Date.now();
+    try {
+      await getPool().query('SELECT 1');
+      dbReachable = true;
+      dbLatencyMs = Date.now() - startMs;
+      pingError = null;
+    } catch (err) {
+      dbReachable = false;
+      dbLatencyMs = Date.now() - startMs;
+      pingError = err instanceof Error ? err.message : 'Falha ao conectar no PostgreSQL.';
+    }
+  }
+
+  const fbStatus = getFirebaseAdminStatus();
+  const hmacSecretConfigured = Boolean(process.env['VOTING_HMAC_SECRET']?.trim());
+
   sendJson(res, 200, {
-    status: 'ok',
+    ok: !dbConfigured || dbReachable,
+    status: !dbConfigured ? 'unconfigured' : dbReachable ? 'ok' : 'degraded',
     service: 'camp-jp',
-    dbConfigured: isDatabaseConfigured(),
-    dbError: getLastDatabaseError(),
+    environment: process.env['VERCEL_ENV'] || 'local',
+    dbConfigured,
+    dbReachable,
+    dbLatencyMs,
+    dbError: pingError,
+    firebaseProjectId: fbStatus.projectId,
+    firebaseServiceAccountConfigured: fbStatus.hasServiceAccount,
+    hmacSecretConfigured,
     serverTimeMs: Date.now(),
   });
 }
@@ -566,12 +600,13 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
     typeof sessionToken === 'string' ? verifySignedToken(sessionToken, secret) : null;
   const legacyVoterId = extractLegacyVoterId(req, cookies);
   let voterId = voterFromCookie || voterFromHeader || voterFromBody;
+  let cookieNeedsUpdate = false;
 
   if (legacyVoterId && legacyVoterId !== voterId) {
     try {
       if (await hasVoterHistoryInDb(legacyVoterId)) {
         voterId = legacyVoterId;
-        setVoterCookie(res, `${voterId}.${signValue(voterId, secret)}`);
+        cookieNeedsUpdate = true;
       }
     } catch {
       // Ignore transient check
@@ -580,7 +615,12 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
 
   if (!voterId) {
     voterId = `v_${crypto.randomBytes(16).toString('hex')}`;
-    setVoterCookie(res, `${voterId}.${signValue(voterId, secret)}`);
+    cookieNeedsUpdate = true;
+  }
+
+  const mintedSessionToken = createSignedToken(voterId, secret);
+  if (cookieNeedsUpdate) {
+    setVoterCookie(res, mintedSessionToken);
   }
 
   const nonce = crypto.randomBytes(16).toString('hex');
@@ -606,6 +646,7 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
   sendJson(res, 200, {
     nonce,
     voterId,
+    sessionToken: mintedSessionToken,
     expiresInSeconds: 600,
     challengeToken,
   });
@@ -743,7 +784,7 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
   });
 }
 
-function classifyAdminTokenError(error: unknown): {
+export function classifyAdminTokenError(error: unknown): {
   statusCode: number;
   code: string;
   message: string;
@@ -752,11 +793,23 @@ function classifyAdminTokenError(error: unknown): {
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code || '')
       : '';
+  const rawMessage =
+    typeof error === 'object' && error !== null && 'message' in error
+      ? String((error as { message?: unknown }).message || '')
+      : '';
   if (code === 'auth/id-token-expired' || code === 'auth/user-disabled' || code === 'auth/id-token-revoked') {
     return {
       statusCode: 401,
       code,
       message: 'Sessão administrativa expirada ou revogada. Faça login novamente.',
+    };
+  }
+  if (rawMessage.includes('"aud"') || rawMessage.toLowerCase().includes('audience')) {
+    return {
+      statusCode: 401,
+      code: code || 'auth/argument-error',
+      message:
+        'Token inválido para o projeto Firebase configurado no servidor (confira FIREBASE_PROJECT_ID / FIREBASE_SERVICE_ACCOUNT_JSON na Vercel).',
     };
   }
   if (code.startsWith('auth/')) {
@@ -1035,7 +1088,20 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         return;
       }
       const data = await getAdminFullState();
-      sendJson(res, 200, { ...data, actorEmail: admin.email, actorRole: admin.role });
+      const fbStatus = getFirebaseAdminStatus();
+      const systemStatus = {
+        dbConfigured: isDatabaseConfigured(),
+        firebaseProjectId: fbStatus.projectId,
+        firebaseDatabaseId: fbStatus.databaseId,
+        firebaseServiceAccountConfigured: fbStatus.hasServiceAccount,
+        hmacSecretConfigured: Boolean(process.env['VOTING_HMAC_SECRET']?.trim()),
+        adminEmailsConfigured: Boolean(process.env['ADMIN_EMAILS']?.trim()),
+        appUrlConfigured: Boolean(process.env['APP_URL']?.trim()),
+        youtubeApiConfigured: Boolean(process.env['YOUTUBE_API_KEY']?.trim()),
+        environment: process.env['VERCEL_ENV'] || 'local',
+        vercelRegion: process.env['VERCEL_REGION'] || 'local',
+      };
+      sendJson(res, 200, { ...data, systemStatus, actorEmail: admin.email, actorRole: admin.role });
       return;
     }
 

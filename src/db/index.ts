@@ -49,8 +49,9 @@ export function getPool(): Pool {
     poolInstance = new Pool({
       connectionString,
       max: 6,
-      idleTimeoutMillis: 20_000,
+      idleTimeoutMillis: 10_000,
       connectionTimeoutMillis: 10_000,
+      allowExitOnIdle: true,
       ssl: shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : undefined,
     });
     poolInstance.on('error', (err) => {

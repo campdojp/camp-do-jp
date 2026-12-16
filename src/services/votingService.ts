@@ -1,3 +1,4 @@
+import { parseApiJson, safeParseResponseJson } from '../lib/apiResponse';
 import type { ContestTarget, VoterReceipt } from '../types/championship';
 import { getVotingStatusInfo } from '../utils/votingRules';
 
@@ -135,18 +136,20 @@ export async function getOrInitVoterSession(): Promise<VoterSession> {
       headers: getVisitorIdentityHeaders(),
     });
     if (res.ok) {
-      const data = (await res.json()) as {
+      const { data } = await safeParseResponseJson<{
         voterId?: string;
         sessionToken?: string;
         userUuid?: string;
         uuidToken?: string;
         receiptsByContest?: Record<string, VoterReceipt>;
-      };
-      updateCachedVisitorTokens(data);
-      if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
-        cachedReceiptsByContest = { ...data.receiptsByContest };
+      }>(res);
+      if (data) {
+        updateCachedVisitorTokens(data);
+        if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
+          cachedReceiptsByContest = { ...data.receiptsByContest };
+        }
+        if (cachedSession) return cachedSession;
       }
-      if (cachedSession) return cachedSession;
     }
   } catch {
     // Fallback below if offline temporarily
@@ -171,16 +174,18 @@ export async function fetchAllVoterReceipts(voterId?: string): Promise<Record<st
       headers: getVisitorIdentityHeaders(),
     });
     if (!res.ok) return { ...cachedReceiptsByContest };
-    const data = (await res.json()) as {
+    const { data } = await safeParseResponseJson<{
       voterId?: string;
       sessionToken?: string;
       userUuid?: string;
       uuidToken?: string;
       receiptsByContest?: Record<string, VoterReceipt>;
-    };
-    updateCachedVisitorTokens(data);
-    if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
-      cachedReceiptsByContest = { ...data.receiptsByContest };
+    }>(res);
+    if (data) {
+      updateCachedVisitorTokens(data);
+      if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
+        cachedReceiptsByContest = { ...data.receiptsByContest };
+      }
     }
     return { ...cachedReceiptsByContest };
   } catch {
@@ -202,19 +207,22 @@ export async function fetchVoterReceipt(
       headers: getVisitorIdentityHeaders(),
     });
     if (!res.ok) return cachedReceiptsByContest[contestId] || null;
-    const data = (await res.json()) as {
+    const { data } = await safeParseResponseJson<{
       voterId?: string;
       sessionToken?: string;
       userUuid?: string;
       uuidToken?: string;
       receipt?: VoterReceipt | null;
       receiptsByContest?: Record<string, VoterReceipt>;
-    };
-    updateCachedVisitorTokens(data);
-    if (data.receiptsByContest) {
-      cachedReceiptsByContest = { ...cachedReceiptsByContest, ...data.receiptsByContest };
+    }>(res);
+    if (data) {
+      updateCachedVisitorTokens(data);
+      if (data.receiptsByContest) {
+        cachedReceiptsByContest = { ...cachedReceiptsByContest, ...data.receiptsByContest };
+      }
+      return data.receipt || cachedReceiptsByContest[contestId] || null;
     }
-    return data.receipt || cachedReceiptsByContest[contestId] || null;
+    return cachedReceiptsByContest[contestId] || null;
   } catch {
     return cachedReceiptsByContest[contestId] || null;
   }
@@ -256,21 +264,40 @@ export async function submitDirectVote(params: {
       sessionToken: activeSession.sessionToken,
     }),
   });
-  const challengeJson = (await challengeRes.json().catch(() => ({}))) as {
+  const challengeJson = await parseApiJson<{
     nonce?: string;
     voterId?: string;
+    sessionToken?: string;
     challengeToken?: string;
     error?: string;
-  };
-  if (!challengeRes.ok || !challengeJson.nonce) {
+  }>(challengeRes, 'Não foi possível iniciar a validação do voto.');
+  if (!challengeJson.nonce) {
     throw new Error(challengeJson.error || 'Não foi possível iniciar a validação do voto.');
   }
+
+  // Sync minted/promoted voter sessionToken before verify & submit (essential when cookies are blocked in iframes)
+  if (challengeJson.sessionToken || challengeJson.voterId) {
+    updateCachedVisitorTokens({
+      voterId: challengeJson.voterId || activeSession.voterId,
+      sessionToken: challengeJson.sessionToken || activeSession.sessionToken,
+    });
+    activeSession = {
+      ...activeSession,
+      voterId: challengeJson.voterId || activeSession.voterId,
+      sessionToken: challengeJson.sessionToken || activeSession.sessionToken,
+    };
+  }
+
+  const syncedHeaders = {
+    'Content-Type': 'application/json',
+    ...getVisitorIdentityHeaders(),
+  };
 
   // Step 2: Verify challenge and get HMAC proof
   const verifyRes = await fetch('/api/voting/verify', {
     method: 'POST',
     credentials: 'include',
-    headers: identityHeaders,
+    headers: syncedHeaders,
     body: JSON.stringify({
       nonce: challengeJson.nonce,
       groupId: contest.id,
@@ -281,12 +308,12 @@ export async function submitDirectVote(params: {
       votingClosesAt: contest.votingClosesAt || '',
     }),
   });
-  const verifyJson = (await verifyRes.json().catch(() => ({}))) as {
+  const verifyJson = await parseApiJson<{
     voterId?: string;
     challengeProof?: string;
     error?: string;
-  };
-  if (!verifyRes.ok || !verifyJson.challengeProof) {
+  }>(verifyRes, 'Não foi possível validar o voto deste dispositivo.');
+  if (!verifyJson.challengeProof) {
     throw new Error(verifyJson.error || 'Não foi possível validar o voto deste dispositivo.');
   }
 
@@ -294,7 +321,7 @@ export async function submitDirectVote(params: {
   const submitRes = await fetch('/api/voter/session', {
     method: 'POST',
     credentials: 'include',
-    headers: identityHeaders,
+    headers: syncedHeaders,
     body: JSON.stringify({
       contestId: contest.id,
       participantId,
@@ -302,15 +329,20 @@ export async function submitDirectVote(params: {
       sessionToken: activeSession.sessionToken,
     }),
   });
-  const submitJson = (await submitRes.json().catch(() => ({}))) as {
+  const submitJson = await parseApiJson<{
     ok?: boolean;
     voterId?: string;
     userUuid?: string;
     receipt?: VoterReceipt;
     error?: string;
-  };
+  }>(
+    submitRes,
+    params.isUpdate
+      ? 'A alteração de voto não está habilitada ou este confronto foi encerrado.'
+      : 'Não foi possível registrar seu voto no servidor.',
+  );
 
-  if (!submitRes.ok || !submitJson.receipt) {
+  if (!submitJson.receipt) {
     throw new Error(
       submitJson.error ||
         (params.isUpdate
@@ -321,6 +353,7 @@ export async function submitDirectVote(params: {
 
   updateCachedVisitorTokens({
     voterId: submitJson.voterId || verifyJson.voterId || activeSession.voterId,
+    sessionToken: activeSession.sessionToken,
     userUuid: submitJson.userUuid,
   });
   cachedReceiptsByContest[contest.id] = submitJson.receipt;

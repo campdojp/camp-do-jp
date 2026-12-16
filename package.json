@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "eslint": "eslint ."
+    "eslint": "eslint .",
+    "test": "tsx --test tests/*.test.ts"
   },
   "engines": {
     "node": ">=20.19.0"

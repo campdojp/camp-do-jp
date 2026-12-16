@@ -1,4 +1,5 @@
 import { isSafeHttpUrl } from '../config/constants';
+import { parseApiJson, safeParseResponseJson } from '../lib/apiResponse';
 import { adminAction, fetchAdminDashboard } from './adminApiClient';
 import type {
   ChampionshipConfig,
@@ -216,8 +217,8 @@ export async function checkChannelInRegistry(
       { cache: 'no-store' },
     );
     if (!res.ok) return null;
-    const data = (await res.json()) as { record?: ChannelRegistryRecord | null };
-    return data.record || null;
+    const { data } = await safeParseResponseJson<{ record?: ChannelRegistryRecord | null }>(res);
+    return data?.record || null;
   } catch {
     return null;
   }
@@ -268,12 +269,12 @@ export async function submitRegistration(input: {
       editionTag: (input.editionTag || '').trim().slice(0, 60),
     }),
   });
-  const data = (await res.json().catch(() => ({}))) as {
+  const data = await parseApiJson<{
     ok?: boolean;
     record?: RegistrationRecord;
     error?: string;
-  };
-  if (!res.ok || !data.record) {
+  }>(res, 'Não foi possível enviar sua inscrição.');
+  if (!data.record) {
     throw new Error(data.error || 'Não foi possível enviar sua inscrição.');
   }
 
@@ -327,12 +328,12 @@ export async function submitPreRegistration(input: {
       editionTag: (input.editionTag || 'Edição de Ano Novo').trim().slice(0, 60),
     }),
   });
-  const data = (await res.json().catch(() => ({}))) as {
+  const data = await parseApiJson<{
     ok?: boolean;
     record?: PreRegistrationRecord & { autoClosedNow?: boolean };
     error?: string;
-  };
-  if (!res.ok || !data.record) {
+  }>(res, 'Não foi possível confirmar sua pré-inscrição.');
+  if (!data.record) {
     throw new Error(data.error || 'Não foi possível confirmar sua pré-inscrição.');
   }
 

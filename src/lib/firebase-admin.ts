@@ -55,8 +55,14 @@ function resolveDatabaseId(): string {
 }
 
 function resolveServiceAccount(): ServiceAccount | null {
-  const rawJson = process.env['FIREBASE_SERVICE_ACCOUNT_JSON']?.trim();
+  let rawJson = process.env['FIREBASE_SERVICE_ACCOUNT_JSON']?.trim();
   if (rawJson) {
+    if (
+      (rawJson.startsWith('"') && rawJson.endsWith('"')) ||
+      (rawJson.startsWith("'") && rawJson.endsWith("'"))
+    ) {
+      rawJson = rawJson.slice(1, -1).trim();
+    }
     try {
       const decoded = rawJson.startsWith('{')
         ? rawJson
@@ -123,11 +129,16 @@ function createAdminApp(): { app: App; hasCert: boolean } {
     return { app: getApp(), hasCert: Boolean(serviceAccount) };
   }
   if (serviceAccount) {
+    if (serviceAccount.projectId && serviceAccount.projectId !== projectId) {
+      console.warn(
+        `Aviso: project_id da conta de serviço (${serviceAccount.projectId}) difere de ${projectId}; mantendo ${projectId} para validação de tokens.`,
+      );
+    }
     try {
       return {
         app: initializeApp({
           credential: cert(serviceAccount),
-          projectId: serviceAccount.projectId || projectId,
+          projectId,
         }),
         hasCert: true,
       };

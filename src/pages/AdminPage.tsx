@@ -163,6 +163,7 @@ export function AdminPage({
   const safeAnnouncements = Array.isArray(dashboard?.announcements) ? dashboard.announcements : [];
   const safeParticipants = Array.isArray(participants) ? participants : [];
   const safeGroups = Array.isArray(groups) ? groups : [];
+  const safeMatchups = Array.isArray(matchups) ? matchups : [];
   const [actorRole, setActorRole] = useState<'super_admin' | 'admin' | null>(null);
   const [dbConfiguredState, setDbConfiguredState] = useState<boolean>(dbConfigured);
   const [loadingAdmin, setLoadingAdmin] = useState(false);
@@ -308,11 +309,15 @@ export function AdminPage({
       void onRefreshData({ silent: true });
     },
     onConflict: (latestServerConfig) => {
+      setServerConfig(latestServerConfig);
+      if (!configDirtyRef.current) {
+        setConfigDraftState(latestServerConfig);
+        return;
+      }
       setFeedback({
         type: 'error',
-        text: 'As configurações mudaram em outro acesso. Clique em "Forçar gravação" na barra superior ou atualize os dados.',
+        text: 'As configurações mudaram em outro acesso. Clique em "Salvar agora" na barra superior ou atualize os dados.',
       });
-      setServerConfig(latestServerConfig);
     },
   });
 
@@ -539,6 +544,14 @@ export function AdminPage({
             A conta conectada (<span className="text-zinc-200">{authSession.user.email}</span>) não
             possui permissão administrativa registrada para o CAMP JP.
           </p>
+          {authSession.serverVerifyError && (
+            <div
+              role="alert"
+              className="border border-red-900/60 bg-red-950/30 px-3.5 py-2.5 rounded-sm text-xs text-red-200 leading-relaxed"
+            >
+              Detalhe do servidor: {authSession.serverVerifyError}
+            </div>
+          )}
           <p className="text-xs text-zinc-500 font-mono-tabular">UID: {authSession.user.uid}</p>
           <button
             type="button"
@@ -664,7 +677,7 @@ export function AdminPage({
         if (participantUpdates.length > 0) {
           updatedParticipantsCount = await batchUpdateParticipantAvatars(
             participantUpdates,
-            participants,
+            safeParticipants,
           );
         }
 
@@ -1147,7 +1160,7 @@ export function AdminPage({
     };
 
     const resolvedGroupName =
-      groups.find((g) => g.id === resolvedGroupId)?.name || resolvedGroupId;
+      safeGroups.find((g) => g.id === resolvedGroupId)?.name || resolvedGroupId;
 
     const ok = await runAction(
       'save-participant',
@@ -1170,9 +1183,9 @@ export function AdminPage({
         participantToSave.groupId === '__random__' ? '__random__' : normalized.groupId;
       let nextSlot = normalized.slotOrder + 1;
       if (nextGroupId !== '__random__' && nextSlot > 4) {
-        const currentIdx = groups.findIndex((g) => g.id === normalized.groupId);
-        if (currentIdx >= 0 && currentIdx + 1 < groups.length) {
-          nextGroupId = groups[currentIdx + 1].id;
+        const currentIdx = safeGroups.findIndex((g) => g.id === normalized.groupId);
+        if (currentIdx >= 0 && currentIdx + 1 < safeGroups.length) {
+          nextGroupId = safeGroups[currentIdx + 1].id;
           nextSlot = 1;
         }
       }
@@ -1402,6 +1415,28 @@ export function AdminPage({
         </div>
       </div>
 
+      {/* Server Verify Diagnostic Banner */}
+      {authSession.serverVerifyError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-sm border border-amber-600/60 bg-amber-950/30 text-xs text-amber-100"
+        >
+          <div className="flex items-center gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              Aviso na verificação da sessão no servidor: {authSession.serverVerifyError}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void Promise.allSettled([onRefreshData(), loadAdminRecords()])}
+            className="px-2.5 py-1 border border-amber-500/50 rounded-sm text-amber-200 hover:bg-amber-500/20 shrink-0"
+          >
+            Revalidar
+          </button>
+        </div>
+      )}
+
       {/* Feedback Banner */}
       {feedback && (
         <div
@@ -1500,7 +1535,7 @@ export function AdminPage({
       <VotingFocusControls
         variant="bar"
         config={configDraft}
-        groups={groups}
+        groups={safeGroups}
         isPreviewDemo={isPreviewDemo}
         busyAction={busyAction}
         nowMs={nowMs}
@@ -1594,7 +1629,9 @@ export function AdminPage({
           {activeTab === 'overview' && (
             <AdminOverviewTab
               dbConfigured={dbConfiguredState}
-              groups={groups}
+              dbCounts={dashboard?.dbCounts}
+              systemStatus={dashboard?.systemStatus}
+              groups={safeGroups}
               participants={safeParticipants}
               votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
               stats={stats}
@@ -1652,7 +1689,7 @@ export function AdminPage({
 
               {participantsSubTab === 'roster' && (
                 <AdminParticipantsTab
-                  groups={groups}
+                  groups={safeGroups}
                   participants={safeParticipants}
                   stats={stats}
                   isPreviewDemo={isPreviewDemo}
@@ -1672,7 +1709,7 @@ export function AdminPage({
                   config={config}
                   configDraft={configDraft}
                   setConfigDraft={setConfigDraft}
-                  groups={groups}
+                  groups={safeGroups}
                   participants={safeParticipants}
                   registrations={safeRegistrations}
                   preRegistrations={safePreRegistrations}
@@ -1795,7 +1832,7 @@ export function AdminPage({
                 ]);
               }}
               groups={safeGroups}
-              matchups={matchups}
+              matchups={safeMatchups}
               matchupsPersisted={matchupsPersisted}
               participants={safeParticipants}
               votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
@@ -1882,7 +1919,7 @@ export function AdminPage({
                   configDraft={configDraft}
                   setConfigDraft={setConfigDraft}
                   groups={safeGroups}
-                  matchups={matchups}
+                  matchups={safeMatchups}
                   matchupsPersisted={matchupsPersisted}
                   participants={safeParticipants}
                   votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
@@ -1975,7 +2012,7 @@ export function AdminPage({
             ? 'Aprovados Aguardando Grupo'
             : 'Participantes dos Grupos'
         }
-        groups={groups}
+        groups={safeGroups}
         queue={dramaticQueue}
         staticBuckets={dramaticStaticBuckets}
         saving={busyAction === 'save-dramatic-draw'}

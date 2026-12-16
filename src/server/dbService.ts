@@ -1614,6 +1614,27 @@ export async function sendChatMessageInDb(params: {
 
 // ---------- ADMIN DASHBOARD DATA & ACTIONS ----------
 
+export interface AdminDbCounts {
+  groups: number;
+  participants: number;
+  matchups: number;
+  votes: number;
+  voterReceipts: number;
+  publishedResults: number;
+  registrations: number;
+  preRegistrations: number;
+  channelRegistry: number;
+  announcements: number;
+  announcementLikes: number;
+  chatMessages: number;
+  chatUsers: number;
+  chatRoles: number;
+  chatPunishments: number;
+  chatNameHistory: number;
+  admins: number;
+  auditLogs: number;
+}
+
 export async function getAdminFullState(): Promise<{
   state: Awaited<ReturnType<typeof getPublicChampionshipState>>;
   votesByContest: Record<string, Record<string, number>>;
@@ -1629,6 +1650,7 @@ export async function getAdminFullState(): Promise<{
   chatPunishments: ChatPunishment[];
   admins: AdminUser[];
   auditLogs: AdminAuditLog[];
+  dbCounts: AdminDbCounts;
 }> {
   if (!isDatabaseConfigured()) {
     throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
@@ -1636,6 +1658,13 @@ export async function getAdminFullState(): Promise<{
 
   const state = await getPublicChampionshipState(true);
   const db = getDb();
+
+  const countOf = async (
+    table: Parameters<ReturnType<typeof db.select>['from']>[0],
+  ): Promise<number> => {
+    const rows = await db.select({ total: sql<number>`count(*)::int` }).from(table);
+    return Number(rows[0]?.total || 0);
+  };
 
   const [
     voteAggRows,
@@ -1652,6 +1681,14 @@ export async function getAdminFullState(): Promise<{
     msgCountRows,
     adminRows,
     auditRows,
+    votesCount,
+    voterReceiptsCount,
+    annLikesCount,
+    chatMsgTotalCount,
+    chatUsersTotalCount,
+    chatPunishmentsTotalCount,
+    chatNameHistoryTotalCount,
+    auditLogsTotalCount,
   ] = await Promise.all([
     db
       .select({
@@ -1687,6 +1724,14 @@ export async function getAdminFullState(): Promise<{
       .groupBy(liveChatMessagesTable.userUuid),
     db.select().from(adminsTable).orderBy(asc(adminsTable.email)),
     db.select().from(adminAuditLogsTable).orderBy(desc(adminAuditLogsTable.createdAt)).limit(120),
+    countOf(votesTable),
+    countOf(voterReceiptsTable),
+    countOf(liveAnnouncementLikesTable),
+    countOf(liveChatMessagesTable),
+    countOf(chatUsersTable),
+    countOf(chatPunishmentsTable),
+    countOf(chatNameHistoryTable),
+    countOf(adminAuditLogsTable),
   ]);
 
   const votesByContest: Record<string, Record<string, number>> = {};
@@ -1874,6 +1919,26 @@ export async function getAdminFullState(): Promise<{
       metadata: a.metadata || {},
       createdAt: a.createdAt.toISOString(),
     })),
+    dbCounts: {
+      groups: state.groups.length,
+      participants: state.participants.length,
+      matchups: state.matchups.length,
+      votes: votesCount,
+      voterReceipts: voterReceiptsCount,
+      publishedResults: state.publishedResults.length,
+      registrations: regRows.length,
+      preRegistrations: preRegRows.length,
+      channelRegistry: registryRows.length,
+      announcements: annRows.length,
+      announcementLikes: annLikesCount,
+      chatMessages: chatMsgTotalCount,
+      chatUsers: chatUsersTotalCount,
+      chatRoles: roleRows.length,
+      chatPunishments: chatPunishmentsTotalCount,
+      chatNameHistory: chatNameHistoryTotalCount,
+      admins: adminRows.length,
+      auditLogs: auditLogsTotalCount,
+    },
   };
 }
 
@@ -2650,6 +2715,19 @@ export async function executeAdminAction(
         db.select().from(participantsTable),
       ]);
 
+      // Idempotency: prevent duplicate participants when approving an already-approved registration
+      if (reg.status === 'approved' && reg.assignedParticipantId) {
+        const existingParticipant = allParticipants.find((p) => p.id === reg.assignedParticipantId);
+        if (existingParticipant) {
+          return {
+            ok: true,
+            participantId: existingParticipant.id,
+            groupId: existingParticipant.groupId,
+            alreadyApproved: true,
+          };
+        }
+      }
+
       let chosenGroupId = targetGroupId;
       if (!chosenGroupId || !allGroups.some((g) => g.id === chosenGroupId)) {
         // Pick balanced group with fewest real participants
@@ -2729,6 +2807,9 @@ export async function executeAdminAction(
       const id = String(payload['preRegistrationId'] || '');
       const status = String(payload['status'] || 'waiting');
       if (!id) throw new HttpError(400, 'ID ausente.');
+      if (!['waiting', 'prioritized', 'confirmed', 'invited', 'archived'].includes(status)) {
+        throw new HttpError(400, 'Status de pré-inscrição inválido.');
+      }
       await db
         .update(preRegistrationsTable)
         .set({ status, updatedAt: new Date() })
@@ -3245,6 +3326,9 @@ export async function executeAdminAction(
 
     case 'bulk-update-groups-status': {
       const votingStatus = String(payload['votingStatus'] || 'open');
+      if (!['scheduled', 'open', 'closed'].includes(votingStatus)) {
+        throw new HttpError(400, 'Status de votação inválido.');
+      }
       const now = new Date();
       await db
         .update(groupsTable)
@@ -3259,6 +3343,9 @@ export async function executeAdminAction(
 
     case 'bulk-update-groups-schedule': {
       const votingStatus = String(payload['votingStatus'] || 'scheduled');
+      if (!['scheduled', 'open', 'closed'].includes(votingStatus)) {
+        throw new HttpError(400, 'Status de votação inválido.');
+      }
       const votingOpensAt = String(payload['votingOpensAt'] || '');
       const votingClosesAt = String(payload['votingClosesAt'] || '');
       const votingOpensAtMs = votingOpensAt ? Date.parse(votingOpensAt) || 0 : 0;
@@ -3281,6 +3368,12 @@ export async function executeAdminAction(
     case 'bulk-update-matchups-schedule': {
       const stage = String(payload['stage'] || 'all');
       const votingStatus = String(payload['votingStatus'] || 'scheduled');
+      if (!['all', 'round_of_16', 'quarterfinals', 'semifinals', 'final'].includes(stage)) {
+        throw new HttpError(400, 'Etapa de mata-mata inválida.');
+      }
+      if (!['scheduled', 'open', 'closed'].includes(votingStatus)) {
+        throw new HttpError(400, 'Status de votação inválido.');
+      }
       const votingOpensAt = String(payload['votingOpensAt'] || '');
       const votingClosesAt = String(payload['votingClosesAt'] || '');
       const votingOpensAtMs = votingOpensAt ? Date.parse(votingOpensAt) || 0 : 0;
@@ -3668,6 +3761,22 @@ export async function executeAdminAction(
           const reg = regMap.get(item.registrationId);
           if (!reg) continue;
           const groupId = item.groupId || 'a';
+          const existingParticipant = reg.assignedParticipantId
+            ? allParticipants.find((p) => p.id === reg.assignedParticipantId)
+            : undefined;
+          if (reg.status === 'approved' && existingParticipant) {
+            if (existingParticipant.groupId !== groupId) {
+              await tx
+                .update(participantsTable)
+                .set({ groupId, updatedAt: now })
+                .where(eq(participantsTable.id, existingParticipant.id));
+              await tx
+                .update(registrationsTable)
+                .set({ assignedGroupId: groupId, reviewedBy: actorEmail, updatedAt: now })
+                .where(eq(registrationsTable.id, reg.id));
+            }
+            continue;
+          }
           const groupDemos = allParticipants
             .filter((p) => p.groupId === groupId && p.isDemo)
             .sort((a, b) => a.slotOrder - b.slotOrder);
@@ -3931,6 +4040,9 @@ export async function executeAdminAction(
       const id = String(payload['preRegistrationId'] || '');
       const status = String(payload['status'] || 'waiting');
       if (!id) throw new HttpError(400, 'ID da pré-inscrição ausente.');
+      if (!['waiting', 'prioritized', 'confirmed', 'invited', 'archived'].includes(status)) {
+        throw new HttpError(400, 'Status de pré-inscrição inválido.');
+      }
       await db
         .update(preRegistrationsTable)
         .set({ status, updatedAt: new Date() })
@@ -4049,12 +4161,32 @@ export async function migrateFirestorePayloadToDb(
   await db.transaction(async (tx) => {
     if (snapshot['config'] && typeof snapshot['config'] === 'object') {
       const cfgRaw = snapshot['config'] as Record<string, unknown>;
-      const normalized = mergeWithDefaultConfig(cfgRaw, 1);
+      const existingCfgRows = await tx
+        .select()
+        .from(championshipConfigTable)
+        .where(eq(championshipConfigTable.id, 'main'))
+        .limit(1);
+      const existingData =
+        existingCfgRows[0]?.data && typeof existingCfgRows[0].data === 'object'
+          ? (existingCfgRows[0].data as Record<string, unknown>)
+          : {};
+      // Preserve newer Neon voting-focus / scheduler keys when Firestore snapshot omits them
+      const mergedRaw: Record<string, unknown> = {
+        ...existingData,
+        ...cfgRaw,
+      };
+      for (const focusKey of VOTING_FOCUS_CONFIG_KEYS) {
+        if (cfgRaw[focusKey] === undefined && existingData[focusKey] !== undefined) {
+          mergedRaw[focusKey] = existingData[focusKey];
+        }
+      }
+      const nextVersion = (existingCfgRows[0]?.version ?? 0) + 1;
+      const normalized = mergeWithDefaultConfig(mergedRaw, nextVersion);
       await tx
         .insert(championshipConfigTable)
         .values({
           id: 'main',
-          version: 1,
+          version: nextVersion,
           data: normalized as unknown as Record<string, unknown>,
           updatedBy: `migration:${actorEmail}`,
           updatedAt: new Date(),
@@ -4062,7 +4194,7 @@ export async function migrateFirestorePayloadToDb(
         .onConflictDoUpdate({
           target: championshipConfigTable.id,
           set: {
-            version: sql`${championshipConfigTable.version} + 1`,
+            version: nextVersion,
             data: normalized as unknown as Record<string, unknown>,
             updatedBy: `migration:${actorEmail}`,
             updatedAt: new Date(),
@@ -4191,7 +4323,7 @@ export async function migrateFirestorePayloadToDb(
             thumbnailUrl: sql`COALESCE(NULLIF(EXCLUDED.thumbnail_url, ''), ${participantsTable.thumbnailUrl})`,
             editTitle: sql`COALESCE(NULLIF(EXCLUDED.edit_title, ''), ${participantsTable.editTitle})`,
             description: sql`COALESCE(NULLIF(EXCLUDED.description, ''), ${participantsTable.description})`,
-            isDemo: Boolean(p['isDemo']),
+            isDemo: sql`(${participantsTable.isDemo} AND EXCLUDED.is_demo)`,
             qualified: sql`(${participantsTable.qualified} OR EXCLUDED.qualified)`,
             updatedAt: new Date(),
           },
@@ -4620,6 +4752,9 @@ export async function migrateFirestorePayloadToDb(
           : expMs > 0
             ? new Date(expMs)
             : null;
+      const revokedAt = pun['revokedAt'] ? toDateSafe(pun['revokedAt']) : null;
+      const isExpired = Boolean(expiresAt && expiresAt.getTime() <= Date.now());
+      const active = pun['active'] !== false && !revokedAt && !isExpired;
       const inserted = await tx
         .insert(chatPunishmentsTable)
         .values({
@@ -4628,10 +4763,10 @@ export async function migrateFirestorePayloadToDb(
           type,
           reason: String(pun['reason'] || ''),
           expiresAt,
-          active: pun['active'] !== false,
+          active,
           issuedBy: String(pun['issuedBy'] || pun['moderatorEmail'] || actorEmail),
           createdAt: toDateSafe(pun['createdAt'] || pun['createdAtMs']),
-          revokedAt: pun['revokedAt'] ? toDateSafe(pun['revokedAt']) : null,
+          revokedAt,
           revokedBy: String(pun['revokedBy'] || ''),
         })
         .onConflictDoNothing()

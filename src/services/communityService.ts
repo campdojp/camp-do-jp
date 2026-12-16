@@ -1,3 +1,4 @@
+import { parseApiJson } from '../lib/apiResponse';
 import { auth } from '../lib/firebase';
 import { adminAction } from './adminApiClient';
 import {
@@ -206,12 +207,7 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
         cache: 'no-store',
         headers: getVisitorIdentityHeaders(),
       });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || 'Falha ao atualizar comunidade ao vivo.');
-      }
-
-      const raw = (await res.json()) as {
+      const raw = await parseApiJson<{
         announcements?: LiveAnnouncement[];
         chatMessages?: LiveChatMessage[];
         likedAnnouncementIds?: string[];
@@ -221,7 +217,7 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
         uuidToken?: string;
         dbConfigured?: boolean;
         serverTimeMs?: number;
-      };
+      }>(res, 'Falha ao atualizar comunidade ao vivo.');
 
       if (raw.visitorUuid || raw.uuidToken) {
         updateCachedVisitorTokens({
@@ -326,15 +322,12 @@ export async function likeLiveAnnouncement(
       announcementId: cleanId,
     }),
   });
-  const data = (await res.json().catch(() => ({}))) as {
+  const data = await parseApiJson<{
     ok?: boolean;
     liked?: boolean;
     likesCount?: number;
     error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(data.error || 'Não foi possível registrar sua curtida.');
-  }
+  }>(res, 'Não foi possível registrar sua curtida.');
 
   await refreshCommunityFeedNow();
   return {
@@ -387,15 +380,11 @@ export async function sendLiveChatMessage(params: {
       fallbackDeviceId: getDeviceVoterIdSync(),
     }),
   });
-  const data = (await res.json().catch(() => ({}))) as {
+  const data = await parseApiJson<{
     ok?: boolean;
     visitorUuid?: string;
     error?: string;
-  };
-
-  if (!res.ok) {
-    throw new Error(data.error || 'Não foi possível enviar a mensagem no chat.');
-  }
+  }>(res, 'Não foi possível enviar a mensagem no chat.');
 
   if (data.visitorUuid) {
     updateCachedVisitorTokens({ userUuid: data.visitorUuid });

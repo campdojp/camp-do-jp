@@ -1,4 +1,5 @@
 import { isSafeHttpUrl } from '../config/constants';
+import { parseApiJson, safeParseResponseJson } from '../lib/apiResponse';
 import { adminAuthFetch } from '../lib/firebase';
 import type { YouTubeLookupResult } from '../types/championship';
 
@@ -194,12 +195,10 @@ export async function lookupYouTubeMetadata(params: {
     }),
   });
 
-  const payload = await res.json();
-  if (!res.ok) {
-    throw new Error(payload.error || 'Não foi possível consultar os metadados do YouTube.');
-  }
-
-  const result = payload as YouTubeLookupResult;
+  const result = await parseApiJson<YouTubeLookupResult>(
+    res,
+    'Não foi possível consultar os metadados do YouTube.',
+  );
   const cacheKey = normalizeYouTubeCacheKey(
     result.channelUrl || params.channelUrl,
     params.videoUrl,
@@ -326,16 +325,18 @@ export async function lookupPublicChannelPreview(
       });
 
       if (res.ok) {
-        const payload = (await res.json()) as {
+        const { data: payload } = await safeParseResponseJson<{
           channelName?: string | null;
           channelUrl?: string | null;
           avatarUrl?: string | null;
-        };
-        result = {
-          channelName: payload.channelName || null,
-          channelUrl: payload.channelUrl || cleanChannel || null,
-          avatarUrl: payload.avatarUrl && isSafeHttpUrl(payload.avatarUrl) ? payload.avatarUrl : null,
-        };
+        }>(res);
+        if (payload) {
+          result = {
+            channelName: payload.channelName || null,
+            channelUrl: payload.channelUrl || cleanChannel || null,
+            avatarUrl: payload.avatarUrl && isSafeHttpUrl(payload.avatarUrl) ? payload.avatarUrl : null,
+          };
+        }
       }
     } catch {
       // Fallback below handles static CDN / serverless unavailability independently
@@ -435,13 +436,13 @@ export async function resolveMissingChannelAvatarsBatch(
         }),
       });
       if (res.ok) {
-        const payload = (await res.json()) as {
+        const { data: payload } = await safeParseResponseJson<{
           results?: Record<
             string,
             { channelName?: string | null; channelUrl?: string | null; avatarUrl?: string | null }
           >;
-        };
-        const resolvedMap = payload.results || {};
+        }>(res);
+        const resolvedMap = payload?.results || {};
         for (const [cacheKey, group] of chunk) {
           const hit = resolvedMap[cacheKey];
           if (!hit) continue;

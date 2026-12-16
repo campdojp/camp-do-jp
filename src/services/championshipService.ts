@@ -4,6 +4,7 @@ import {
   buildInitialGroups,
   buildInitialMatchups,
 } from '../config/constants';
+import { parseApiJson } from '../lib/apiResponse';
 import { adminAction, fetchAdminDashboard } from './adminApiClient';
 import type {
   AdminUser,
@@ -37,12 +38,10 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
     cache: 'no-store',
   });
 
-  if (!res.ok) {
-    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || 'Falha ao carregar o estado atual do campeonato.');
-  }
-
-  const data = (await res.json()) as Partial<LoadedChampionshipBundle>;
+  const data = await parseApiJson<Partial<LoadedChampionshipBundle>>(
+    res,
+    'Falha ao carregar o estado atual do campeonato.',
+  );
   return {
     isPreviewDemo: Boolean(data.isPreviewDemo),
     matchupsPersisted: Boolean(data.matchupsPersisted),

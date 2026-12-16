@@ -1,0 +1,358 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+import * as esbuild from 'esbuild';
+import {
+  DEFAULT_CHAMPIONSHIP_CONFIG,
+  buildInitialGroups,
+  buildInitialMatchups,
+  extractYouTubeId,
+  isSafeHttpUrl,
+} from '../src/config/constants.js';
+import {
+  extractErrorMessageFromResponse,
+  parseApiJson,
+  safeParseResponseJson,
+} from '../src/lib/apiResponse.js';
+import {
+  classifyAdminTokenError,
+  createSignedToken,
+  signStatelessChallenge,
+  signValue,
+  verifySignedToken,
+  verifyStatelessChallenge,
+  verifySubmittedChallengeProof,
+} from '../src/server/apiHandlers.js';
+import {
+  applyManualFocusPatch,
+  computeAutoFocusCatchUp,
+  sanitizeVotingFocusIntervalMinutes,
+} from '../src/server/votingFocusRotation.js';
+import {
+  getGroupPublicState,
+  getVotingStatusInfo,
+  isKnockoutStageUnlocked,
+  resolvePreRegistrationSlots,
+  resolveRegistrationMode,
+} from '../src/utils/votingRules.js';
+
+test('votingFocusRotation: sanitizes intervals and bounds correctly', () => {
+  assert.equal(sanitizeVotingFocusIntervalMinutes(10), 10);
+  assert.equal(sanitizeVotingFocusIntervalMinutes('20'), 20);
+  assert.equal(sanitizeVotingFocusIntervalMinutes(0), 1);
+  assert.equal(sanitizeVotingFocusIntervalMinutes(-5), 1);
+  assert.equal(sanitizeVotingFocusIntervalMinutes(9999), 1440);
+  assert.equal(sanitizeVotingFocusIntervalMinutes('invalid', 15), 15);
+});
+
+test('votingFocusRotation: handles enable, switch, pause, resume, and multi-interval catch-up', () => {
+  const ordered = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  const t0 = 1_700_000_000_000;
+
+  // Enable focus with auto-rotate (10 min) on group a
+  const enabledCfg = applyManualFocusPatch({
+    current: DEFAULT_CHAMPIONSHIP_CONFIG,
+    patch: {
+      votingFocusEnabled: true,
+      votingFocusGroupId: 'a',
+      votingFocusAutoRotate: true,
+      votingFocusIntervalMinutes: 10,
+    },
+    orderedGroupIds: ordered,
+    nowMs: t0,
+  });
+
+  assert.equal(enabledCfg.votingFocusEnabled, true);
+  assert.equal(enabledCfg.votingFocusMode, true);
+  assert.equal(enabledCfg.votingFocusGroupId, 'a');
+  assert.equal(enabledCfg.votingFocusAutoRotate, true);
+  assert.equal(enabledCfg.votingFocusAutoPaused, false);
+  assert.equal(enabledCfg.votingFocusNextSwitchAtMs, t0 + 10 * 60_000);
+  assert.equal(enabledCfg.preRegistrationHidden, true);
+
+  // Pause 3 minutes in -> preserves 7 minutes remaining
+  const tPause = t0 + 3 * 60_000;
+  const pausedCfg = applyManualFocusPatch({
+    current: enabledCfg,
+    patch: { votingFocusAutoPaused: true },
+    orderedGroupIds: ordered,
+    nowMs: tPause,
+  });
+  assert.equal(pausedCfg.votingFocusAutoPaused, true);
+  assert.equal(pausedCfg.votingFocusNextSwitchAtMs, 0);
+  assert.equal(pausedCfg.votingFocusRemainingMs, 7 * 60_000);
+  assert.equal(
+    computeAutoFocusCatchUp({ config: pausedCfg, orderedGroupIds: ordered, nowMs: tPause + 60 * 60_000 }),
+    null,
+  );
+
+  // Resume 5 minutes later -> keeps 7 minutes remaining from resume time
+  const tResume = tPause + 5 * 60_000;
+  const resumedCfg = applyManualFocusPatch({
+    current: pausedCfg,
+    patch: { votingFocusAutoPaused: false },
+    orderedGroupIds: ordered,
+    nowMs: tResume,
+  });
+  assert.equal(resumedCfg.votingFocusAutoPaused, false);
+  assert.equal(resumedCfg.votingFocusNextSwitchAtMs, tResume + 7 * 60_000);
+
+  // Multi-interval catch-up wrap-around (e.g. from g across 3 intervals -> b)
+  const gCfg = applyManualFocusPatch({
+    current: resumedCfg,
+    patch: { votingFocusGroupId: 'g', votingFocusIntervalMinutes: 20 },
+    orderedGroupIds: ordered,
+    nowMs: t0,
+  });
+  // First due at t0 + 20m -> at t0 + 65m, 3 steps elapsed (g -> h -> a -> b)
+  const catchUp = computeAutoFocusCatchUp({
+    config: gCfg,
+    orderedGroupIds: ordered,
+    nowMs: t0 + 65 * 60_000,
+  });
+  assert.ok(catchUp);
+  assert.equal(catchUp.switched, true);
+  assert.equal(catchUp.elapsedSteps, 3);
+  assert.equal(catchUp.nextGroupId, 'b');
+  assert.equal(catchUp.nextSwitchAtMs, t0 + 80 * 60_000);
+});
+
+test('votingRules: status transitions, registration schedules, pre-reg capacity, and knockout unlock', () => {
+  const now = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const future = new Date(now + 3600_000).toISOString();
+  const past = new Date(now - 3600_000).toISOString();
+
+  assert.equal(
+    getVotingStatusInfo({ votingStatus: 'open', votingOpensAt: '', votingClosesAt: '' }, now).effectiveStatus,
+    'open',
+  );
+  assert.equal(
+    getVotingStatusInfo({ votingStatus: 'open', votingOpensAt: future, votingClosesAt: '' }, now).effectiveStatus,
+    'scheduled',
+  );
+  assert.equal(
+    getVotingStatusInfo({ votingStatus: 'open', votingOpensAt: '', votingClosesAt: past }, now).effectiveStatus,
+    'closed',
+  );
+  assert.equal(
+    getVotingStatusInfo({ votingStatus: 'scheduled', votingOpensAt: past, votingClosesAt: future }, now).effectiveStatus,
+    'open',
+  );
+
+  // Pre-registration auto-closes when capacity is reached
+  const preOpen = resolvePreRegistrationSlots(
+    {
+      preRegistrationOpen: true,
+      preRegistrationLimit: 32,
+      preRegistrationCount: 12,
+      preRegistrationOpensAt: '',
+      preRegistrationOpensAtMs: 0,
+      preRegistrationHidden: false,
+    },
+    now,
+  );
+  assert.equal(preOpen.open, true);
+  assert.equal(preOpen.remaining, 20);
+
+  const preFull = resolvePreRegistrationSlots(
+    {
+      preRegistrationOpen: true,
+      preRegistrationLimit: 32,
+      preRegistrationCount: 32,
+      preRegistrationOpensAt: '',
+      preRegistrationOpensAtMs: 0,
+      preRegistrationHidden: false,
+    },
+    now,
+  );
+  assert.equal(preFull.isFull, true);
+  assert.equal(preFull.open, false);
+
+  assert.equal(
+    resolveRegistrationMode(
+      {
+        registrationOpen: false,
+        registrationStatus: 'paused',
+        registrationOpensAt: past,
+        registrationOpensAtMs: now - 1000,
+        status: 'open',
+      },
+      now,
+    ),
+    'open',
+  );
+
+  const groups = buildInitialGroups().map((g) => ({
+    ...g,
+    votingStatus: 'closed' as const,
+    resultsPublished: true,
+  }));
+  const matchups = buildInitialMatchups();
+  assert.equal(isKnockoutStageUnlocked({ knockoutUnlocked: false, status: 'open' }, groups, matchups, false, now), true);
+  assert.equal(isKnockoutStageUnlocked({ knockoutUnlocked: false, status: 'open' }, groups, matchups, true, now), false);
+  assert.equal(getGroupPublicState(groups[0], false, now).kind, 'published');
+});
+
+test('constants: YouTube URL extraction and baseline 8 groups / 15 matchups integrity', () => {
+  assert.equal(buildInitialGroups().length, 8);
+  assert.equal(buildInitialMatchups().length, 15);
+  assert.equal(extractYouTubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeId('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeId('javascript:alert(1)'), null);
+  assert.equal(isSafeHttpUrl('https://camp-do-jp.vercel.app'), true);
+  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+});
+
+test('apiResponse: handles JSON, HTML 502 error bodies, and empty 500 bodies safely', async () => {
+  const okRes = new Response(JSON.stringify({ ok: true, count: 32 }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const parsed = await parseApiJson<{ ok: boolean; count: number }>(okRes, 'Fallback');
+  assert.deepEqual(parsed, { ok: true, count: 32 });
+
+  const html502Res = new Response('<html><body>Bad Gateway</body></html>', {
+    status: 502,
+    headers: { 'Content-Type': 'text/html' },
+  });
+  await assert.rejects(
+    () => parseApiJson(html502Res, 'Falha no servidor'),
+    (err: Error) => err.message.includes('Falha no servidor (HTTP 502)'),
+  );
+
+  const empty500 = new Response('', { status: 500 });
+  const safeEmpty = await safeParseResponseJson(empty500);
+  assert.equal(safeEmpty.data, null);
+  assert.equal(
+    extractErrorMessageFromResponse(500, safeEmpty.data, safeEmpty.rawText, 'Erro interno'),
+    'Erro interno (HTTP 500)',
+  );
+});
+
+test('server security & auth helpers: HMAC tokens, stateless challenges, proofs, and Firebase error classification', () => {
+  const secret = 'test_secret_with_sufficient_length_12345';
+  const voterId = 'v_abcdef1234567890';
+  const token = createSignedToken(voterId, secret);
+  assert.equal(verifySignedToken(token, secret), voterId);
+  assert.equal(verifySignedToken(`${voterId}.tampered`, secret), null);
+  assert.equal(verifySignedToken(token, 'wrong_secret_1234567890'), null);
+
+  const challengePayload = {
+    nonce: '0123456789abcdef0123456789abcdef',
+    voterId,
+    groupId: 'c',
+    expiresAt: Date.now() + 60_000,
+  };
+  const challengeToken = signStatelessChallenge(challengePayload, secret);
+  const decodedChallenge = verifyStatelessChallenge(challengeToken, secret);
+  assert.deepEqual(decodedChallenge, challengePayload);
+  assert.equal(verifyStatelessChallenge(`${challengeToken}x`, secret), null);
+
+  const nowTs = Date.now().toString();
+  const proofSig = signValue(`${voterId}:c:p123:${nowTs}`, secret);
+  const proof = `${nowTs}.${proofSig}`;
+  assert.equal(
+    verifySubmittedChallengeProof({
+      challengeProof: proof,
+      contestId: 'c',
+      participantId: 'p123',
+      candidateVoterIds: [voterId],
+      secret,
+    }),
+    true,
+  );
+  assert.equal(
+    verifySubmittedChallengeProof({
+      challengeProof: proof,
+      contestId: 'd',
+      participantId: 'p123',
+      candidateVoterIds: [voterId],
+      secret,
+    }),
+    false,
+  );
+
+  assert.equal(classifyAdminTokenError({ code: 'auth/id-token-expired' }).statusCode, 401);
+  assert.equal(classifyAdminTokenError({ code: 'auth/argument-error' }).statusCode, 401);
+  const audMismatch = classifyAdminTokenError({
+    code: 'auth/argument-error',
+    message: 'Firebase ID token has incorrect "aud" (audience) claim.',
+  });
+  assert.equal(audMismatch.statusCode, 401);
+  assert.ok(audMismatch.message.includes('FIREBASE_PROJECT_ID'));
+  assert.equal(classifyAdminTokenError(new Error('network timeout')).statusCode, 503);
+});
+
+test('Vercel Hobby CJS bundling: <= 12 API functions and clean esbuild CJS output without import.meta.url crashes', async () => {
+  const apiDir = path.resolve(process.cwd(), 'api');
+  const collectTsFiles = async (dir: string): Promise<string[]> => {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const files: string[] = [];
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        files.push(...(await collectTsFiles(fullPath)));
+      } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+        files.push(fullPath);
+      }
+    }
+    return files;
+  };
+
+  const apiFiles = await collectTsFiles(apiDir);
+  assert.ok(apiFiles.length > 0 && apiFiles.length <= 12, `Expected 1..12 API functions, got ${apiFiles.length}`);
+
+  const buildRes = await esbuild.build({
+    entryPoints: apiFiles,
+    bundle: true,
+    write: false,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node20',
+    outdir: 'tmp-vercel-check',
+    external: ['pg-native'],
+    logLevel: 'silent',
+  });
+
+  assert.equal(buildRes.errors.length, 0);
+  assert.equal(buildRes.outputFiles.length, apiFiles.length);
+
+  for (const out of buildRes.outputFiles) {
+    assert.ok(
+      !out.text.includes('import.meta.url'),
+      `Bundle ${out.path} contains unsafe import.meta.url for Vercel CJS runtime`,
+    );
+  }
+});
+
+test('Release readiness: vercel.json headers, robots.txt, and .gitignore secret/archive exclusions', async () => {
+  const vercelRaw = await fs.readFile(path.resolve(process.cwd(), 'vercel.json'), 'utf8');
+  const vercelJson = JSON.parse(vercelRaw) as {
+    functions?: Record<string, { maxDuration?: number; includeFiles?: string }>;
+    headers?: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
+    rewrites?: Array<{ source: string; destination: string }>;
+  };
+
+  assert.equal(vercelJson.functions?.['api/**/*.ts']?.includeFiles, 'firebase-applet-config.json');
+  assert.ok(Array.isArray(vercelJson.headers) && vercelJson.headers.length >= 4);
+  assert.ok(
+    vercelJson.headers.some((h) => h.source === '/api/(.*)' && h.headers.some((x) => x.value.includes('no-store'))),
+  );
+  assert.ok(
+    vercelJson.headers.some(
+      (h) => h.source === '/assets/(.*)' && h.headers.some((x) => x.value.includes('immutable')),
+    ),
+  );
+  assert.ok(Array.isArray(vercelJson.rewrites) && vercelJson.rewrites.length > 0);
+
+  const robots = await fs.readFile(path.resolve(process.cwd(), 'public/robots.txt'), 'utf8');
+  assert.ok(robots.includes('Disallow: /admin'));
+  assert.ok(robots.includes('Disallow: /api/'));
+
+  const gitignore = await fs.readFile(path.resolve(process.cwd(), '.gitignore'), 'utf8');
+  assert.ok(gitignore.includes('.env*'));
+  assert.ok(gitignore.includes('*.zip'));
+});
+

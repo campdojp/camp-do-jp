@@ -1,3 +1,4 @@
+import { extractErrorMessageFromResponse, safeParseResponseJson } from '../lib/apiResponse';
 import { adminAuthFetch } from '../lib/firebase';
 import type {
   AdminAuditLog,
@@ -18,6 +19,40 @@ import type {
   RegistrationRecord,
   VoteRecord,
 } from '../types/championship';
+
+export interface AdminDbCounts {
+  groups: number;
+  participants: number;
+  matchups: number;
+  votes: number;
+  voterReceipts: number;
+  publishedResults: number;
+  registrations: number;
+  preRegistrations: number;
+  channelRegistry: number;
+  announcements: number;
+  announcementLikes: number;
+  chatMessages: number;
+  chatUsers: number;
+  chatRoles: number;
+  chatPunishments: number;
+  chatNameHistory: number;
+  admins: number;
+  auditLogs: number;
+}
+
+export interface AdminSystemStatus {
+  dbConfigured: boolean;
+  firebaseProjectId: string;
+  firebaseDatabaseId: string;
+  firebaseServiceAccountConfigured: boolean;
+  hmacSecretConfigured: boolean;
+  adminEmailsConfigured: boolean;
+  appUrlConfigured: boolean;
+  youtubeApiConfigured: boolean;
+  environment: string;
+  vercelRegion: string;
+}
 
 export interface AdminDashboardResponse {
   state: {
@@ -44,6 +79,8 @@ export interface AdminDashboardResponse {
   chatPunishments: ChatPunishment[];
   admins: AdminUser[];
   auditLogs: AdminAuditLog[];
+  dbCounts?: AdminDbCounts;
+  systemStatus?: AdminSystemStatus;
   actorEmail?: string;
   actorRole?: 'super_admin' | 'admin' | null;
 }
@@ -74,6 +111,14 @@ export function normalizeAdminDashboardResponse(
     data['state'] && typeof data['state'] === 'object'
       ? (data['state'] as Partial<AdminDashboardResponse['state']>)
       : {};
+  const rawCounts =
+    data['dbCounts'] && typeof data['dbCounts'] === 'object'
+      ? (data['dbCounts'] as Partial<AdminDbCounts>)
+      : undefined;
+  const rawSys =
+    data['systemStatus'] && typeof data['systemStatus'] === 'object'
+      ? (data['systemStatus'] as Partial<AdminSystemStatus>)
+      : undefined;
   return {
     state: {
       config: (rawState.config || {}) as ChampionshipConfig,
@@ -117,6 +162,42 @@ export function normalizeAdminDashboardResponse(
       : [],
     admins: Array.isArray(data['admins']) ? (data['admins'] as AdminUser[]) : [],
     auditLogs: Array.isArray(data['auditLogs']) ? (data['auditLogs'] as AdminAuditLog[]) : [],
+    dbCounts: rawCounts
+      ? {
+          groups: Number(rawCounts.groups || 0),
+          participants: Number(rawCounts.participants || 0),
+          matchups: Number(rawCounts.matchups || 0),
+          votes: Number(rawCounts.votes || 0),
+          voterReceipts: Number(rawCounts.voterReceipts || 0),
+          publishedResults: Number(rawCounts.publishedResults || 0),
+          registrations: Number(rawCounts.registrations || 0),
+          preRegistrations: Number(rawCounts.preRegistrations || 0),
+          channelRegistry: Number(rawCounts.channelRegistry || 0),
+          announcements: Number(rawCounts.announcements || 0),
+          announcementLikes: Number(rawCounts.announcementLikes || 0),
+          chatMessages: Number(rawCounts.chatMessages || 0),
+          chatUsers: Number(rawCounts.chatUsers || 0),
+          chatRoles: Number(rawCounts.chatRoles || 0),
+          chatPunishments: Number(rawCounts.chatPunishments || 0),
+          chatNameHistory: Number(rawCounts.chatNameHistory || 0),
+          admins: Number(rawCounts.admins || 0),
+          auditLogs: Number(rawCounts.auditLogs || 0),
+        }
+      : undefined,
+    systemStatus: rawSys
+      ? {
+          dbConfigured: Boolean(rawSys.dbConfigured),
+          firebaseProjectId: String(rawSys.firebaseProjectId || ''),
+          firebaseDatabaseId: String(rawSys.firebaseDatabaseId || ''),
+          firebaseServiceAccountConfigured: Boolean(rawSys.firebaseServiceAccountConfigured),
+          hmacSecretConfigured: Boolean(rawSys.hmacSecretConfigured),
+          adminEmailsConfigured: Boolean(rawSys.adminEmailsConfigured),
+          appUrlConfigured: Boolean(rawSys.appUrlConfigured),
+          youtubeApiConfigured: Boolean(rawSys.youtubeApiConfigured),
+          environment: String(rawSys.environment || 'local'),
+          vercelRegion: String(rawSys.vercelRegion || 'local'),
+        }
+      : undefined,
     actorEmail: typeof data['actorEmail'] === 'string' ? data['actorEmail'] : undefined,
     actorRole:
       data['actorRole'] === 'super_admin' || data['actorRole'] === 'admin'
@@ -127,12 +208,17 @@ export function normalizeAdminDashboardResponse(
 
 export async function fetchAdminDashboard(): Promise<AdminDashboardResponse> {
   const res = await adminAuthFetch('/api/admin');
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const { data, rawText } = await safeParseResponseJson<Record<string, unknown>>(res);
   if (!res.ok) {
     throw new AdminApiError(
       res.status,
-      String(data['error'] || 'Não foi possível carregar os dados administrativos.'),
-      data,
+      extractErrorMessageFromResponse(
+        res.status,
+        data,
+        rawText,
+        'Não foi possível carregar os dados administrativos.',
+      ),
+      data || undefined,
     );
   }
   return normalizeAdminDashboardResponse(data);
@@ -142,15 +228,20 @@ export async function inspectChatUser(userUuid: string): Promise<ChatUserInspect
   const res = await adminAuthFetch(
     `/api/admin?view=user-history&userUuid=${encodeURIComponent(userUuid)}`,
   );
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const { data, rawText } = await safeParseResponseJson<Record<string, unknown>>(res);
   if (!res.ok) {
     throw new AdminApiError(
       res.status,
-      String(data['error'] || 'Não foi possível consultar o histórico deste usuário.'),
-      data,
+      extractErrorMessageFromResponse(
+        res.status,
+        data,
+        rawText,
+        'Não foi possível consultar o histórico deste usuário.',
+      ),
+      data || undefined,
     );
   }
-  return data as unknown as ChatUserInspectionResponse;
+  return (data || {}) as unknown as ChatUserInspectionResponse;
 }
 
 export async function adminAction<T = Record<string, unknown>>(
@@ -161,13 +252,13 @@ export async function adminAction<T = Record<string, unknown>>(
     method: 'POST',
     body: JSON.stringify({ action, ...payload }),
   });
-  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const { data, rawText } = await safeParseResponseJson<Record<string, unknown>>(res);
   if (!res.ok) {
     throw new AdminApiError(
       res.status,
-      String(data['error'] || `Falha ao executar ação (${res.status}).`),
-      data,
+      extractErrorMessageFromResponse(res.status, data, rawText, 'Falha ao executar ação'),
+      data || undefined,
     );
   }
-  return data as T;
+  return (data || {}) as T;
 }

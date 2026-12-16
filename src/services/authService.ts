@@ -1,4 +1,5 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { extractErrorMessageFromResponse, safeParseResponseJson } from '../lib/apiResponse';
 import {
   adminAuthFetch,
   auth,
@@ -11,12 +12,21 @@ import type { AuthSessionState } from '../types/championship';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'eujotapelima@gmail.com';
 
-export async function verifyAdminSession(user: User | null): Promise<{
+export interface AdminVerifyResult {
   isAdmin: boolean;
   isBootstrappedAdmin: boolean;
-}> {
+  actorRole: 'super_admin' | 'admin' | null;
+  serverVerifyError: string | null;
+}
+
+export async function verifyAdminSession(user: User | null): Promise<AdminVerifyResult> {
   if (!user || !user.email) {
-    return { isAdmin: false, isBootstrappedAdmin: false };
+    return {
+      isAdmin: false,
+      isBootstrappedAdmin: false,
+      actorRole: null,
+      serverVerifyError: null,
+    };
   }
 
   const emailLower = user.email.toLowerCase();
@@ -27,26 +37,68 @@ export async function verifyAdminSession(user: User | null): Promise<{
   }
 
   if (!user.emailVerified) {
-    return { isAdmin: false, isBootstrappedAdmin: false };
-  }
-
-  if (isBootstrapped) {
-    return { isAdmin: true, isBootstrappedAdmin: true };
+    return {
+      isAdmin: false,
+      isBootstrappedAdmin: isBootstrapped,
+      actorRole: null,
+      serverVerifyError: 'O e-mail desta conta Google ainda não foi verificado.',
+    };
   }
 
   try {
     const res = await adminAuthFetch('/api/admin/verify');
-    if (res.ok) {
-      const data = (await res.json()) as { authorized?: boolean };
-      if (data.authorized) {
-        return { isAdmin: true, isBootstrappedAdmin: false };
-      }
-    }
-  } catch {
-    // Non-admin or server offline
-  }
+    const { data, rawText } = await safeParseResponseJson<{
+      authorized?: boolean;
+      role?: 'super_admin' | 'admin' | null;
+      isBootstrappedAdmin?: boolean;
+      error?: string;
+    }>(res);
 
-  return { isAdmin: false, isBootstrappedAdmin: false };
+    if (res.ok && data?.authorized) {
+      return {
+        isAdmin: true,
+        isBootstrappedAdmin: Boolean(data.isBootstrappedAdmin ?? isBootstrapped),
+        actorRole: data.role || (isBootstrapped ? 'super_admin' : 'admin'),
+        serverVerifyError: null,
+      };
+    }
+
+    const reason = extractErrorMessageFromResponse(
+      res.status,
+      data,
+      rawText,
+      'Não foi possível validar a sessão administrativa no servidor.',
+    );
+
+    // If the server explicitly rejected with 401/403, surface the exact error and do not mask it.
+    if (res.status === 401 || res.status === 403) {
+      return {
+        isAdmin: false,
+        isBootstrappedAdmin: isBootstrapped,
+        actorRole: null,
+        serverVerifyError: reason,
+      };
+    }
+
+    // Transient 5xx/503 server error: allow bootstrapped owner to view panel with diagnostic banner.
+    return {
+      isAdmin: isBootstrapped,
+      isBootstrappedAdmin: isBootstrapped,
+      actorRole: isBootstrapped ? 'super_admin' : null,
+      serverVerifyError: reason,
+    };
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : 'Falha de rede ao verificar permissões administrativas no servidor.';
+    return {
+      isAdmin: isBootstrapped,
+      isBootstrappedAdmin: isBootstrapped,
+      actorRole: isBootstrapped ? 'super_admin' : null,
+      serverVerifyError: msg,
+    };
+  }
 }
 
 export function subscribeAuthSession(callback: (state: AuthSessionState) => void): () => void {
@@ -61,11 +113,13 @@ export function subscribeAuthSession(callback: (state: AuthSessionState) => void
         user: null,
         isAdmin: false,
         isBootstrappedAdmin: false,
+        actorRole: null,
+        serverVerifyError: null,
       });
       return;
     }
 
-    const { isAdmin, isBootstrappedAdmin } = await verifyAdminSession(user);
+    const result = await verifyAdminSession(user);
     callback({
       ready: true,
       user: {
@@ -74,8 +128,10 @@ export function subscribeAuthSession(callback: (state: AuthSessionState) => void
         displayName: user.displayName,
         emailVerified: user.emailVerified,
       },
-      isAdmin,
-      isBootstrappedAdmin,
+      isAdmin: result.isAdmin,
+      isBootstrappedAdmin: result.isBootstrappedAdmin,
+      actorRole: result.actorRole,
+      serverVerifyError: result.serverVerifyError,
     });
   });
 }

@@ -1,5 +1,6 @@
 import { BookOpen, Clock, FileText, Plus, Shield, Sliders, Trash2, Youtube } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { DEFAULT_CHAMPIONSHIP_CONFIG } from '../../config/constants';
 import {
   addAdminUser,
   ensureChampionshipInitialized,
@@ -65,6 +66,11 @@ export function AdminSettingsTab({
   }, [requestedSubSection]);
 
   const canManageAdmins = authSession.isBootstrappedAdmin || actorRole === 'super_admin';
+  const safeStageHistory = Array.isArray(configDraft.stageHistory) ? configDraft.stageHistory : [];
+  const safeRegulation = {
+    ...DEFAULT_CHAMPIONSHIP_CONFIG.regulation,
+    ...(configDraft.regulation || {}),
+  };
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
@@ -392,10 +398,10 @@ export function AdminSettingsTab({
                     setConfigDraft({
                       ...configDraft,
                       stageHistory: [
-                        ...configDraft.stageHistory,
+                        ...safeStageHistory,
                         {
                           id: `stage_${Date.now()}`,
-                          name: `Etapa ${configDraft.stageHistory.length + 1}`,
+                          name: `Etapa ${safeStageHistory.length + 1}`,
                           dateLabel: 'A definir',
                           status: 'upcoming',
                           summary: 'Descrição da etapa.',
@@ -411,7 +417,7 @@ export function AdminSettingsTab({
               </div>
 
               <div className="space-y-3">
-                {configDraft.stageHistory.map((st, idx) => (
+                {safeStageHistory.map((st, idx) => (
                   <div
                     key={st.id}
                     className="border border-zinc-800 bg-[#121216] p-3.5 rounded-sm grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end"
@@ -422,7 +428,7 @@ export function AdminSettingsTab({
                         type="text"
                         value={st.name}
                         onChange={(e) => {
-                          const next = [...configDraft.stageHistory];
+                          const next = [...safeStageHistory];
                           next[idx] = { ...st, name: e.target.value };
                           setConfigDraft({ ...configDraft, stageHistory: next });
                         }}
@@ -435,7 +441,7 @@ export function AdminSettingsTab({
                         type="text"
                         value={st.dateLabel}
                         onChange={(e) => {
-                          const next = [...configDraft.stageHistory];
+                          const next = [...safeStageHistory];
                           next[idx] = { ...st, dateLabel: e.target.value };
                           setConfigDraft({ ...configDraft, stageHistory: next });
                         }}
@@ -447,7 +453,7 @@ export function AdminSettingsTab({
                       <select
                         value={st.status}
                         onChange={(e) => {
-                          const next = [...configDraft.stageHistory];
+                          const next = [...safeStageHistory];
                           next[idx] = {
                             ...st,
                             status: e.target.value as 'upcoming' | 'active' | 'completed',
@@ -467,7 +473,7 @@ export function AdminSettingsTab({
                         type="text"
                         value={st.summary}
                         onChange={(e) => {
-                          const next = [...configDraft.stageHistory];
+                          const next = [...safeStageHistory];
                           next[idx] = { ...st, summary: e.target.value };
                           setConfigDraft({ ...configDraft, stageHistory: next });
                         }}
@@ -478,7 +484,7 @@ export function AdminSettingsTab({
                       <button
                         type="button"
                         onClick={() => {
-                          const next = configDraft.stageHistory.filter((_, i) => i !== idx);
+                          const next = safeStageHistory.filter((_, i) => i !== idx);
                           setConfigDraft({ ...configDraft, stageHistory: next });
                         }}
                         aria-label={`Remover etapa ${st.name}`}
@@ -521,12 +527,12 @@ export function AdminSettingsTab({
                     <label className="block text-zinc-300 font-medium mb-1.5">{label}</label>
                     <textarea
                       rows={5}
-                      value={configDraft.regulation[key]}
+                      value={safeRegulation[key]}
                       onChange={(e) =>
                         setConfigDraft({
                           ...configDraft,
                           regulation: {
-                            ...configDraft.regulation,
+                            ...safeRegulation,
                             [key]: e.target.value,
                           },
                         })

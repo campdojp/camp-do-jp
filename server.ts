@@ -32,8 +32,8 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '6mb' }));
 
-  app.get('/api/health', (req, res) => {
-    handleHealth(req, res);
+  app.get('/api/health', async (req, res) => {
+    await handleHealth(req, res);
   });
 
   app.get('/api/state', async (req, res) => {
