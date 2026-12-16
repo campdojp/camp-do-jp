@@ -19,7 +19,16 @@ export function getDatabaseUrl(): string {
   ];
   for (const val of candidates) {
     if (typeof val === 'string' && val.trim().length > 0) {
-      return val.trim();
+      let clean = val.trim();
+      if (
+        (clean.startsWith('"') && clean.endsWith('"')) ||
+        (clean.startsWith("'") && clean.endsWith("'"))
+      ) {
+        clean = clean.slice(1, -1).trim();
+      }
+      if (clean.length > 0) {
+        return clean;
+      }
     }
   }
   return '';
@@ -325,7 +334,22 @@ export async function ensureSchemaInitialized(): Promise<void> {
     schemaInitPromise = (async () => {
       try {
         const pool = getPool();
-        await pool.query(SCHEMA_SQL);
+        const check = await pool.query<{
+          c: string | null;
+          v: string | null;
+          u: string | null;
+          a: string | null;
+        }>(
+          `SELECT
+            to_regclass('public.championship_config') AS c,
+            to_regclass('public.votes') AS v,
+            to_regclass('public.chat_users') AS u,
+            to_regclass('public.admin_audit_logs') AS a`,
+        );
+        const row = check.rows[0];
+        if (!row?.c || !row?.v || !row?.u || !row?.a) {
+          await pool.query(SCHEMA_SQL);
+        }
         lastDbError = null;
       } catch (err) {
         schemaInitPromise = null;

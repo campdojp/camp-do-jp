@@ -325,6 +325,27 @@ test('Vercel Hobby CJS bundling: <= 12 API functions and clean esbuild CJS outpu
       `Bundle ${out.path} contains unsafe import.meta.url for Vercel CJS runtime`,
     );
   }
+
+  // Also verify pure ESM bundling for Vercel NodeNext runtime ("type": "module")
+  const esmRes = await esbuild.build({
+    entryPoints: apiFiles,
+    bundle: true,
+    write: false,
+    platform: 'node',
+    format: 'esm',
+    target: 'node20',
+    outdir: 'tmp-vercel-esm-check',
+    packages: 'external',
+    logLevel: 'silent',
+  });
+  assert.equal(esmRes.errors.length, 0);
+  assert.equal(esmRes.outputFiles.length, apiFiles.length);
+
+  // Verify firebase-admin/auth loads cleanly via CommonJS require (no ERR_REQUIRE_ESM on jose/jwks-rsa)
+  const { createRequire } = await import('node:module');
+  const req = createRequire(import.meta.url);
+  const firebaseAuthCjs = req('firebase-admin/auth') as { getAuth?: unknown };
+  assert.equal(typeof firebaseAuthCjs.getAuth, 'function');
 });
 
 test('Release readiness: vercel.json headers, robots.txt, and .gitignore secret/archive exclusions', async () => {
@@ -355,4 +376,5 @@ test('Release readiness: vercel.json headers, robots.txt, and .gitignore secret/
   assert.ok(gitignore.includes('.env*'));
   assert.ok(gitignore.includes('*.zip'));
 });
+
 

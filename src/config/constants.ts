@@ -6,7 +6,7 @@ import type {
   Participant,
   RegulationSections,
   StageRecord,
-} from '../types/championship';
+} from '../types/championship.js';
 
 export const GROUP_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
 

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { getLastDatabaseError, getPool, isDatabaseConfigured } from '../db/index.js';
-import { adminAuth, getFirebaseAdminStatus } from '../lib/firebase-admin.js';
+import { getAdminAuth, getFirebaseAdminStatus } from '../lib/firebase-admin.js';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   HttpError,
@@ -91,8 +91,11 @@ function resolveHmacSecret(): string {
 }
 
 function sendJson(res: ApiResponse, statusCode: number, payload: unknown) {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (res.writableEnded) return;
+  if (!res.headersSent) {
+    res.statusCode = statusCode;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  }
   res.end(JSON.stringify(payload));
 }
 
@@ -418,6 +421,7 @@ async function resolveOrCreateVisitorIdentity(req: ApiRequest, res: ApiResponse)
 }
 
 function handleCaughtError(res: ApiResponse, err: unknown, fallbackMsg: string) {
+  if (res.writableEnded) return;
   if (err instanceof HttpError) {
     sendJson(res, err.statusCode, { error: err.message, ...(err.details || {}) });
     return;
@@ -427,43 +431,47 @@ function handleCaughtError(res: ApiResponse, err: unknown, fallbackMsg: string) 
 }
 
 export async function handleHealth(_req: ApiRequest, res: ApiResponse) {
-  res.setHeader('Cache-Control', 'no-store, max-age=0');
-  const dbConfigured = isDatabaseConfigured();
-  let dbReachable = false;
-  let dbLatencyMs: number | null = null;
-  let pingError: string | null = getLastDatabaseError();
+  try {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const dbConfigured = isDatabaseConfigured();
+    let dbReachable = false;
+    let dbLatencyMs: number | null = null;
+    let pingError: string | null = getLastDatabaseError();
 
-  if (dbConfigured) {
-    const startMs = Date.now();
-    try {
-      await getPool().query('SELECT 1');
-      dbReachable = true;
-      dbLatencyMs = Date.now() - startMs;
-      pingError = null;
-    } catch (err) {
-      dbReachable = false;
-      dbLatencyMs = Date.now() - startMs;
-      pingError = err instanceof Error ? err.message : 'Falha ao conectar no PostgreSQL.';
+    if (dbConfigured) {
+      const startMs = Date.now();
+      try {
+        await getPool().query('SELECT 1');
+        dbReachable = true;
+        dbLatencyMs = Date.now() - startMs;
+        pingError = null;
+      } catch (err) {
+        dbReachable = false;
+        dbLatencyMs = Date.now() - startMs;
+        pingError = err instanceof Error ? err.message : 'Falha ao conectar no PostgreSQL.';
+      }
     }
+
+    const fbStatus = getFirebaseAdminStatus();
+    const hmacSecretConfigured = Boolean(process.env['VOTING_HMAC_SECRET']?.trim());
+
+    sendJson(res, 200, {
+      ok: !dbConfigured || dbReachable,
+      status: !dbConfigured ? 'unconfigured' : dbReachable ? 'ok' : 'degraded',
+      service: 'camp-jp',
+      environment: process.env['VERCEL_ENV'] || 'local',
+      dbConfigured,
+      dbReachable,
+      dbLatencyMs,
+      dbError: pingError,
+      firebaseProjectId: fbStatus.projectId,
+      firebaseServiceAccountConfigured: fbStatus.hasServiceAccount,
+      hmacSecretConfigured,
+      serverTimeMs: Date.now(),
+    });
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao verificar saúde da API.');
   }
-
-  const fbStatus = getFirebaseAdminStatus();
-  const hmacSecretConfigured = Boolean(process.env['VOTING_HMAC_SECRET']?.trim());
-
-  sendJson(res, 200, {
-    ok: !dbConfigured || dbReachable,
-    status: !dbConfigured ? 'unconfigured' : dbReachable ? 'ok' : 'degraded',
-    service: 'camp-jp',
-    environment: process.env['VERCEL_ENV'] || 'local',
-    dbConfigured,
-    dbReachable,
-    dbLatencyMs,
-    dbError: pingError,
-    firebaseProjectId: fbStatus.projectId,
-    firebaseServiceAccountConfigured: fbStatus.hasServiceAccount,
-    hmacSecretConfigured,
-    serverTimeMs: Date.now(),
-  });
 }
 
 export async function handleVoterSession(req: ApiRequest, res: ApiResponse) {
@@ -566,98 +574,103 @@ export async function handleVoterSession(req: ApiRequest, res: ApiResponse) {
 }
 
 export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Método não permitido.' });
-    return;
-  }
-  if (!verifySameOriginRequest(req, res)) return;
-
-  const secret = resolveHmacSecret();
-  const ip = getClientIp(req);
-  if (!checkRateLimit(ipRateMap, `challenge:${ip}`, 30, 60_000)) {
-    sendJson(res, 429, {
-      error: 'Muitas solicitações em sequência. Aguarde alguns segundos e tente novamente.',
-    });
-    return;
-  }
-
-  const body = await readJsonBody(req);
-  const { groupId, sessionToken } = body;
-  if (!isValidId(groupId)) {
-    sendJson(res, 400, { error: 'Identificador de grupo ou confronto inválido.' });
-    return;
-  }
-
-  const cookies = parseCookies(req.headers.cookie);
-  const voterFromCookie = cookies['campjp_voter']
-    ? verifySignedToken(cookies['campjp_voter'], secret)
-    : null;
-  const voterFromHeader =
-    typeof req.headers['x-voter-token'] === 'string'
-      ? verifySignedToken(req.headers['x-voter-token'], secret)
-      : null;
-  const voterFromBody =
-    typeof sessionToken === 'string' ? verifySignedToken(sessionToken, secret) : null;
-  const legacyVoterId = extractLegacyVoterId(req, cookies);
-  let voterId = voterFromCookie || voterFromHeader || voterFromBody;
-  let cookieNeedsUpdate = false;
-
-  if (legacyVoterId && legacyVoterId !== voterId) {
-    try {
-      if (await hasVoterHistoryInDb(legacyVoterId)) {
-        voterId = legacyVoterId;
-        cookieNeedsUpdate = true;
-      }
-    } catch {
-      // Ignore transient check
+  try {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Método não permitido.' });
+      return;
     }
-  }
+    if (!verifySameOriginRequest(req, res)) return;
 
-  if (!voterId) {
-    voterId = `v_${crypto.randomBytes(16).toString('hex')}`;
-    cookieNeedsUpdate = true;
-  }
+    const secret = resolveHmacSecret();
+    const ip = getClientIp(req);
+    if (!checkRateLimit(ipRateMap, `challenge:${ip}`, 30, 60_000)) {
+      sendJson(res, 429, {
+        error: 'Muitas solicitações em sequência. Aguarde alguns segundos e tente novamente.',
+      });
+      return;
+    }
 
-  const mintedSessionToken = createSignedToken(voterId, secret);
-  if (cookieNeedsUpdate) {
-    setVoterCookie(res, mintedSessionToken);
-  }
+    const body = await readJsonBody(req);
+    const { groupId, sessionToken } = body;
+    if (!isValidId(groupId)) {
+      sendJson(res, 400, { error: 'Identificador de grupo ou confronto inválido.' });
+      return;
+    }
 
-  const nonce = crypto.randomBytes(16).toString('hex');
-  const expiresAt = Date.now() + 600_000;
+    const cookies = parseCookies(req.headers.cookie);
+    const voterFromCookie = cookies['campjp_voter']
+      ? verifySignedToken(cookies['campjp_voter'], secret)
+      : null;
+    const voterFromHeader =
+      typeof req.headers['x-voter-token'] === 'string'
+        ? verifySignedToken(req.headers['x-voter-token'], secret)
+        : null;
+    const voterFromBody =
+      typeof sessionToken === 'string' ? verifySignedToken(sessionToken, secret) : null;
+    const legacyVoterId = extractLegacyVoterId(req, cookies);
+    let voterId = voterFromCookie || voterFromHeader || voterFromBody;
+    let cookieNeedsUpdate = false;
 
-  pendingChallenges.set(nonce, {
-    nonce,
-    voterId,
-    groupId,
-    expiresAt,
-  });
+    if (legacyVoterId && legacyVoterId !== voterId) {
+      try {
+        if (await hasVoterHistoryInDb(legacyVoterId)) {
+          voterId = legacyVoterId;
+          cookieNeedsUpdate = true;
+        }
+      } catch {
+        // Ignore transient check
+      }
+    }
 
-  const challengeToken = signStatelessChallenge(
-    {
+    if (!voterId) {
+      voterId = `v_${crypto.randomBytes(16).toString('hex')}`;
+      cookieNeedsUpdate = true;
+    }
+
+    const mintedSessionToken = createSignedToken(voterId, secret);
+    if (cookieNeedsUpdate) {
+      setVoterCookie(res, mintedSessionToken);
+    }
+
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const expiresAt = Date.now() + 600_000;
+
+    pendingChallenges.set(nonce, {
       nonce,
       voterId,
       groupId,
       expiresAt,
-    },
-    secret,
-  );
+    });
 
-  sendJson(res, 200, {
-    nonce,
-    voterId,
-    sessionToken: mintedSessionToken,
-    expiresInSeconds: 600,
-    challengeToken,
-  });
+    const challengeToken = signStatelessChallenge(
+      {
+        nonce,
+        voterId,
+        groupId,
+        expiresAt,
+      },
+      secret,
+    );
+
+    sendJson(res, 200, {
+      nonce,
+      voterId,
+      sessionToken: mintedSessionToken,
+      expiresInSeconds: 600,
+      challengeToken,
+    });
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao gerar desafio de votação.');
+  }
 }
 
 export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Método não permitido.' });
-    return;
-  }
-  if (!verifySameOriginRequest(req, res)) return;
+  try {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Método não permitido.' });
+      return;
+    }
+    if (!verifySameOriginRequest(req, res)) return;
 
   const secret = resolveHmacSecret();
   const ip = getClientIp(req);
@@ -782,6 +795,9 @@ export async function handleVotingVerify(req: ApiRequest, res: ApiResponse) {
     challengeProof,
     verifiedAt: nowMs,
   });
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao validar confirmação de voto.');
+  }
 }
 
 export function classifyAdminTokenError(error: unknown): {
@@ -827,60 +843,64 @@ export function classifyAdminTokenError(error: unknown): {
 }
 
 export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
-  res.setHeader('Cache-Control', 'no-store, max-age=0');
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    sendJson(res, 401, { authorized: false, error: 'Token de autenticação ausente.' });
-    return;
-  }
-
-  const token = authHeader.slice('Bearer '.length).trim();
-  if (!token) {
-    sendJson(res, 401, { authorized: false, error: 'Token inválido.' });
-    return;
-  }
-
-  let decoded;
   try {
-    decoded = await adminAuth.verifyIdToken(token);
-  } catch (error) {
-    console.error('Erro ao validar token administrativo:', error);
-    const classified = classifyAdminTokenError(error);
-    sendJson(res, classified.statusCode, {
-      authorized: false,
-      code: classified.code,
-      error: classified.message,
-    });
-    return;
-  }
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      sendJson(res, 401, { authorized: false, error: 'Token de autenticação ausente.' });
+      return;
+    }
 
-  const email = (decoded.email || '').toLowerCase();
-  const verified = decoded.email_verified === true;
-  if (!email) {
-    sendJson(res, 403, { authorized: false, error: 'Conta sem e-mail associado.' });
-    return;
-  }
-  if (!verified) {
-    sendJson(res, 403, { authorized: false, error: 'E-mail administrativo não verificado.' });
-    return;
-  }
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (!token) {
+      sendJson(res, 401, { authorized: false, error: 'Token inválido.' });
+      return;
+    }
 
-  try {
-    const adminInfo = await isEmailAuthorizedAdmin(email);
-    sendJson(res, 200, {
-      authorized: adminInfo.authorized,
-      role: adminInfo.role,
-      uid: decoded.uid,
-      email,
-      emailVerified: verified,
-      isBootstrappedAdmin: adminInfo.isBootstrapped,
-    });
-  } catch (error) {
-    console.error('Erro ao consultar autorização administrativa:', error);
-    sendJson(res, 500, {
-      authorized: false,
-      error: 'Erro ao verificar permissões administrativas no servidor.',
-    });
+    let decoded;
+    try {
+      decoded = await getAdminAuth().verifyIdToken(token);
+    } catch (error) {
+      console.error('Erro ao validar token administrativo:', error);
+      const classified = classifyAdminTokenError(error);
+      sendJson(res, classified.statusCode, {
+        authorized: false,
+        code: classified.code,
+        error: classified.message,
+      });
+      return;
+    }
+
+    const email = (decoded.email || '').toLowerCase();
+    const verified = decoded.email_verified === true;
+    if (!email) {
+      sendJson(res, 403, { authorized: false, error: 'Conta sem e-mail associado.' });
+      return;
+    }
+    if (!verified) {
+      sendJson(res, 403, { authorized: false, error: 'E-mail administrativo não verificado.' });
+      return;
+    }
+
+    try {
+      const adminInfo = await isEmailAuthorizedAdmin(email);
+      sendJson(res, 200, {
+        authorized: adminInfo.authorized,
+        role: adminInfo.role,
+        uid: decoded.uid,
+        email,
+        emailVerified: verified,
+        isBootstrappedAdmin: adminInfo.isBootstrapped,
+      });
+    } catch (error) {
+      console.error('Erro ao consultar autorização administrativa:', error);
+      sendJson(res, 500, {
+        authorized: false,
+        error: 'Erro ao verificar permissões administrativas no servidor.',
+      });
+    }
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao validar sessão administrativa.');
   }
 }
 
@@ -902,7 +922,7 @@ async function requireAdminIdentity(
 
   let decoded;
   try {
-    decoded = await adminAuth.verifyIdToken(token);
+    decoded = await getAdminAuth().verifyIdToken(token);
   } catch (err) {
     console.error('Falha ao validar sessão administrativa:', err);
     const classified = classifyAdminTokenError(err);
@@ -1042,7 +1062,7 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
         const authHeader = req.headers.authorization;
         if (authHeader && authHeader.startsWith('Bearer ')) {
           try {
-            const decoded = await adminAuth.verifyIdToken(authHeader.slice('Bearer '.length).trim());
+            const decoded = await getAdminAuth().verifyIdToken(authHeader.slice('Bearer '.length).trim());
             if (decoded.email_verified === true && decoded.email) {
               const info = await isEmailAuthorizedAdmin(decoded.email);
               isAdmin = info.authorized;
@@ -1718,166 +1738,178 @@ async function resolveYouTubeChannelAndVideo(params: {
 }
 
 export async function handleYouTubeLookup(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Método não permitido.' });
-    return;
-  }
-
-  const ip = getClientIp(req);
-  if (!checkRateLimit(ipRateMap, `ytlookup:${ip}`, 60, 60_000)) {
-    sendJson(res, 429, {
-      error: 'Muitas consultas ao YouTube em seguida. Aguarde alguns segundos.',
-    });
-    return;
-  }
-
-  const admin = await requireAdminIdentity(req, res);
-  if (!admin) return;
-
-  const body = await readJsonBody(req);
-  const { channelUrl = '', videoUrl = '' } = body as {
-    channelUrl?: unknown;
-    videoUrl?: unknown;
-  };
-
-  if (!parseSafeYouTubeInputUrl(channelUrl) && !parseSafeYouTubeInputUrl(videoUrl)) {
-    sendJson(res, 400, {
-      error: 'Informe um link ou @handle válido do YouTube.',
-    });
-    return;
-  }
-
   try {
-    const result = await resolveYouTubeChannelAndVideo({
-      channelUrlInput: channelUrl,
-      videoUrlInput: videoUrl,
-    });
-    sendJson(res, 200, result);
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Método não permitido.' });
+      return;
+    }
+
+    const ip = getClientIp(req);
+    if (!checkRateLimit(ipRateMap, `ytlookup:${ip}`, 60, 60_000)) {
+      sendJson(res, 429, {
+        error: 'Muitas consultas ao YouTube em seguida. Aguarde alguns segundos.',
+      });
+      return;
+    }
+
+    const admin = await requireAdminIdentity(req, res);
+    if (!admin) return;
+
+    const body = await readJsonBody(req);
+    const { channelUrl = '', videoUrl = '' } = body as {
+      channelUrl?: unknown;
+      videoUrl?: unknown;
+    };
+
+    if (!parseSafeYouTubeInputUrl(channelUrl) && !parseSafeYouTubeInputUrl(videoUrl)) {
+      sendJson(res, 400, {
+        error: 'Informe um link ou @handle válido do YouTube.',
+      });
+      return;
+    }
+
+    try {
+      const result = await resolveYouTubeChannelAndVideo({
+        channelUrlInput: channelUrl,
+        videoUrlInput: videoUrl,
+      });
+      sendJson(res, 200, result);
+    } catch (err) {
+      console.error('Erro ao consultar metadados do YouTube:', err);
+      sendJson(res, 502, {
+        error: 'Erro ao consultar o YouTube. Preencha os campos manualmente.',
+      });
+    }
   } catch (err) {
-    console.error('Erro ao consultar metadados do YouTube:', err);
-    sendJson(res, 502, {
-      error: 'Erro ao consultar o YouTube. Preencha os campos manualmente.',
-    });
+    handleCaughtError(res, err, 'Erro ao processar consulta do YouTube.');
   }
 }
 
 export async function handlePublicYouTubeChannelPreview(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Método não permitido.' });
-    return;
-  }
-
-  const ip = getClientIp(req);
-  if (!checkRateLimit(ipRateMap, `ytpub:${ip}`, 45, 60_000)) {
-    sendJson(res, 429, {
-      error: 'Muitas consultas em sequência. Aguarde alguns segundos.',
-    });
-    return;
-  }
-
-  const body = await readJsonBody(req);
-  const { channelUrl = '', videoUrl = '' } = body as { channelUrl?: unknown; videoUrl?: unknown };
-
-  const parsedChannel = parseSafeYouTubeInputUrl(channelUrl);
-  const parsedVideo = parseSafeYouTubeInputUrl(videoUrl);
-  if (!parsedChannel && !parsedVideo) {
-    sendJson(res, 400, { error: 'Informe um link ou @ válido de canal ou vídeo do YouTube.' });
-    return;
-  }
-
-  // If caller provided only channelUrl and it looks like a video link, allow fallback only when videoUrl wasn't separated;
-  // for strict channel registration preview, registrationService validates channelUrl format client-side first.
-  const channelVideoId = parsedChannel ? extractYouTubeVideoId(parsedChannel) : null;
-  const effectiveChannel = channelVideoId ? '' : parsedChannel?.toString() || '';
-  const effectiveVideo = parsedVideo?.toString() || (channelVideoId && parsedChannel ? parsedChannel.toString() : '');
-
   try {
-    const result = await resolveYouTubeChannelAndVideo({
-      channelUrlInput: effectiveChannel,
-      videoUrlInput: effectiveVideo,
-    });
-    sendJson(res, 200, {
-      channelName: result.channelName,
-      channelUrl: result.channelUrl,
-      avatarUrl: result.avatarUrl,
-    });
-  } catch {
-    sendJson(res, 200, {
-      channelName: null,
-      channelUrl: parsedChannel?.toString() || null,
-      avatarUrl: null,
-    });
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Método não permitido.' });
+      return;
+    }
+
+    const ip = getClientIp(req);
+    if (!checkRateLimit(ipRateMap, `ytpub:${ip}`, 45, 60_000)) {
+      sendJson(res, 429, {
+        error: 'Muitas consultas em sequência. Aguarde alguns segundos.',
+      });
+      return;
+    }
+
+    const body = await readJsonBody(req);
+    const { channelUrl = '', videoUrl = '' } = body as { channelUrl?: unknown; videoUrl?: unknown };
+
+    const parsedChannel = parseSafeYouTubeInputUrl(channelUrl);
+    const parsedVideo = parseSafeYouTubeInputUrl(videoUrl);
+    if (!parsedChannel && !parsedVideo) {
+      sendJson(res, 400, { error: 'Informe um link ou @ válido de canal ou vídeo do YouTube.' });
+      return;
+    }
+
+    // If caller provided only channelUrl and it looks like a video link, allow fallback only when videoUrl wasn't separated;
+    // for strict channel registration preview, registrationService validates channelUrl format client-side first.
+    const channelVideoId = parsedChannel ? extractYouTubeVideoId(parsedChannel) : null;
+    const effectiveChannel = channelVideoId ? '' : parsedChannel?.toString() || '';
+    const effectiveVideo = parsedVideo?.toString() || (channelVideoId && parsedChannel ? parsedChannel.toString() : '');
+
+    try {
+      const result = await resolveYouTubeChannelAndVideo({
+        channelUrlInput: effectiveChannel,
+        videoUrlInput: effectiveVideo,
+      });
+      sendJson(res, 200, {
+        channelName: result.channelName,
+        channelUrl: result.channelUrl,
+        avatarUrl: result.avatarUrl,
+      });
+    } catch {
+      sendJson(res, 200, {
+        channelName: null,
+        channelUrl: parsedChannel?.toString() || null,
+        avatarUrl: null,
+      });
+    }
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao consultar prévia do canal no YouTube.');
   }
 }
 
 export async function handlePublicYouTubeAvatarsBatch(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Método não permitido.' });
-    return;
-  }
+  try {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Método não permitido.' });
+      return;
+    }
 
-  const ip = getClientIp(req);
-  if (!checkRateLimit(ipRateMap, `ytbatch:${ip}`, 20, 60_000)) {
-    sendJson(res, 429, { error: 'Aguarde alguns segundos antes de sincronizar novas fotos.' });
-    return;
-  }
+    const ip = getClientIp(req);
+    if (!checkRateLimit(ipRateMap, `ytbatch:${ip}`, 20, 60_000)) {
+      sendJson(res, 429, { error: 'Aguarde alguns segundos antes de sincronizar novas fotos.' });
+      return;
+    }
 
-  const body = await readJsonBody(req);
-  const rawItems = Array.isArray((body as { items?: unknown }).items)
-    ? ((body as { items: Array<{ key?: unknown; channelUrl?: unknown; youtubeUrl?: unknown }> }).items).slice(0, 48)
-    : [];
+    const body = await readJsonBody(req);
+    const rawItems = Array.isArray((body as { items?: unknown }).items)
+      ? ((body as { items: Array<{ key?: unknown; channelUrl?: unknown; youtubeUrl?: unknown }> }).items).slice(0, 48)
+      : [];
 
-  const validItems = rawItems
-    .filter(
-      (item) =>
-        item &&
-        typeof item.key === 'string' &&
-        item.key.trim().length > 0 &&
-        (parseSafeYouTubeInputUrl(item.channelUrl) || parseSafeYouTubeInputUrl(item.youtubeUrl)),
-    )
-    .map((item) => ({
-      key: (item.key as string).trim().slice(0, 120),
-      channelUrl: typeof item.channelUrl === 'string' ? item.channelUrl : '',
-      youtubeUrl: typeof item.youtubeUrl === 'string' ? item.youtubeUrl : '',
-    }));
+    const validItems = rawItems
+      .filter(
+        (item) =>
+          item &&
+          typeof item.key === 'string' &&
+          item.key.trim().length > 0 &&
+          (parseSafeYouTubeInputUrl(item.channelUrl) || parseSafeYouTubeInputUrl(item.youtubeUrl)),
+      )
+      .map((item) => ({
+        key: (item.key as string).trim().slice(0, 120),
+        channelUrl: typeof item.channelUrl === 'string' ? item.channelUrl : '',
+        youtubeUrl: typeof item.youtubeUrl === 'string' ? item.youtubeUrl : '',
+      }));
 
-  const results: Record<
-    string,
-    { channelName: string | null; channelUrl: string | null; avatarUrl: string | null }
-  > = {};
+    const results: Record<
+      string,
+      { channelName: string | null; channelUrl: string | null; avatarUrl: string | null }
+    > = {};
 
-  // Concurrency 6 to resolve all missing avatars cleanly without hammering YouTube
-  const queue = [...validItems];
-  const workerCount = Math.min(6, queue.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (queue.length > 0) {
-        const item = queue.shift();
-        if (!item) break;
-        try {
-          const parsedCh = parseSafeYouTubeInputUrl(item.channelUrl);
-          const chIsVideo = parsedCh ? Boolean(extractYouTubeVideoId(parsedCh)) : false;
-          const resolved = await resolveYouTubeChannelAndVideo({
-            channelUrlInput: chIsVideo ? '' : item.channelUrl,
-            videoUrlInput: item.youtubeUrl || (chIsVideo ? item.channelUrl : ''),
-          });
-          results[item.key] = {
-            channelName: resolved.channelName,
-            channelUrl: resolved.channelUrl,
-            avatarUrl: resolved.avatarUrl,
-          };
-        } catch {
-          results[item.key] = {
-            channelName: null,
-            channelUrl: null,
-            avatarUrl: null,
-          };
+    // Concurrency 6 to resolve all missing avatars cleanly without hammering YouTube
+    const queue = [...validItems];
+    const workerCount = Math.min(6, queue.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (queue.length > 0) {
+          const item = queue.shift();
+          if (!item) break;
+          try {
+            const parsedCh = parseSafeYouTubeInputUrl(item.channelUrl);
+            const chIsVideo = parsedCh ? Boolean(extractYouTubeVideoId(parsedCh)) : false;
+            const resolved = await resolveYouTubeChannelAndVideo({
+              channelUrlInput: chIsVideo ? '' : item.channelUrl,
+              videoUrlInput: item.youtubeUrl || (chIsVideo ? item.channelUrl : ''),
+            });
+            results[item.key] = {
+              channelName: resolved.channelName,
+              channelUrl: resolved.channelUrl,
+              avatarUrl: resolved.avatarUrl,
+            };
+          } catch {
+            results[item.key] = {
+              channelName: null,
+              channelUrl: null,
+              avatarUrl: null,
+            };
+          }
         }
-      }
-    }),
-  );
+      }),
+    );
 
-  sendJson(res, 200, { results });
+    sendJson(res, 200, { results });
+  } catch (err) {
+    handleCaughtError(res, err, 'Erro ao sincronizar avatares do YouTube.');
+  }
 }
 
 

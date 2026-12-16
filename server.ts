@@ -17,7 +17,7 @@ import {
   handleVotingChallenge,
   handleVotingVerify,
   handleYouTubeLookup,
-} from './src/server/apiHandlers.ts';
+} from './src/server/apiHandlers.js';
 
 dotenv.config();
 
