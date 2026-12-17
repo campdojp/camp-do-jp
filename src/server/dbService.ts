@@ -3,9 +3,11 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   DEFAULT_CHAMPIONSHIP_CONFIG,
   ROUND_OF_16_SEEDS,
+  ROUND_OF_32_SEEDS,
   buildDemoParticipants,
   buildInitialGroups,
   buildInitialMatchups,
+  buildInitialMatchups64,
   isSafeHttpUrl,
 } from '../config/constants.js';
 import {
@@ -17,7 +19,10 @@ import {
 import {
   applyManualFocusPatch,
   computeAutoFocusCatchUp,
+  resolveFocusCandidateIds,
+  resolveFocusScope,
   sanitizeVotingFocusIntervalMinutes,
+  sanitizeVotingFocusScope,
 } from './votingFocusRotation.js';
 import {
   adminAuditLogsTable,
@@ -67,6 +72,22 @@ import type {
 } from '../types/championship.js';
 
 const SERVER_NEXT_MATCHUP_MAP: Record<string, { targetId: string; slot: 'A' | 'B' }> = {
+  t1: { targetId: 'o1', slot: 'A' },
+  t2: { targetId: 'o1', slot: 'B' },
+  t3: { targetId: 'o2', slot: 'A' },
+  t4: { targetId: 'o2', slot: 'B' },
+  t5: { targetId: 'o3', slot: 'A' },
+  t6: { targetId: 'o3', slot: 'B' },
+  t7: { targetId: 'o4', slot: 'A' },
+  t8: { targetId: 'o4', slot: 'B' },
+  t9: { targetId: 'o5', slot: 'A' },
+  t10: { targetId: 'o5', slot: 'B' },
+  t11: { targetId: 'o6', slot: 'A' },
+  t12: { targetId: 'o6', slot: 'B' },
+  t13: { targetId: 'o7', slot: 'A' },
+  t14: { targetId: 'o7', slot: 'B' },
+  t15: { targetId: 'o8', slot: 'A' },
+  t16: { targetId: 'o8', slot: 'B' },
   o1: { targetId: 'q1', slot: 'A' },
   o2: { targetId: 'q1', slot: 'B' },
   o3: { targetId: 'q2', slot: 'A' },
@@ -96,11 +117,20 @@ export class HttpError extends Error {
   }
 }
 
+const STRICT_EMAIL_REGEX = /^[^\s@*<>]+@[^\s@*<>]+\.[^\s@*<>]+$/;
+
 export function getEnvAdminEmails(): string[] {
   return (process.env['ADMIN_EMAILS'] || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
+    .filter((e) => STRICT_EMAIL_REGEX.test(e));
+}
+
+export function sanitizeOptionalSafeUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return isSafeHttpUrl(trimmed) ? trimmed.slice(0, 500) : '';
 }
 
 export function sanitizeHexColor(raw: unknown, fallback = '#fbbf24'): string {
@@ -144,7 +174,15 @@ export function mergeWithDefaultConfig(
       ? (input['stageHistory'] as ChampionshipConfig['stageHistory'])
       : DEFAULT_CHAMPIONSHIP_CONFIG.stageHistory,
     partnerYoutubers: Array.isArray(input['partnerYoutubers'])
-      ? (input['partnerYoutubers'] as ChampionshipConfig['partnerYoutubers'])
+      ? (input['partnerYoutubers'] as NonNullable<ChampionshipConfig['partnerYoutubers']>)
+          .filter((p): p is NonNullable<ChampionshipConfig['partnerYoutubers']>[number] =>
+            Boolean(p && typeof p === 'object'),
+          )
+          .map((p) => ({
+            ...p,
+            channelUrl: sanitizeOptionalSafeUrl(p.channelUrl),
+            avatarUrl: sanitizeOptionalSafeUrl(p.avatarUrl),
+          }))
       : [],
     announcement: {
       enabled: Boolean(announcementRaw['enabled']),
@@ -167,6 +205,13 @@ export function mergeWithDefaultConfig(
       typeof input['votingFocusEnabled'] === 'boolean'
         ? input['votingFocusEnabled']
         : Boolean(input['votingFocusMode']),
+    votingFocusScope: sanitizeVotingFocusScope(
+      input['votingFocusScope'],
+      resolveFocusScope({
+        votingFocusGroupId:
+          typeof input['votingFocusGroupId'] === 'string' ? input['votingFocusGroupId'] : 'a',
+      }),
+    ),
     votingFocusGroupId:
       typeof input['votingFocusGroupId'] === 'string' && input['votingFocusGroupId'].trim()
         ? input['votingFocusGroupId'].trim().toLowerCase()
@@ -197,6 +242,39 @@ export function mergeWithDefaultConfig(
       input['votingFocusLastSwitchedAtMs'] > 0
         ? Math.round(input['votingFocusLastSwitchedAtMs'])
         : 0,
+    tournamentFormat: input['tournamentFormat'] === '64_8x8' ? '64_8x8' : '32_8x4',
+    slotsPerGroup:
+      typeof input['slotsPerGroup'] === 'number' && input['slotsPerGroup'] > 0
+        ? Math.min(16, Math.round(input['slotsPerGroup']))
+        : input['tournamentFormat'] === '64_8x8'
+          ? 8
+          : 4,
+    qualifiedPerGroup:
+      typeof input['qualifiedPerGroup'] === 'number' && input['qualifiedPerGroup'] > 0
+        ? Math.min(8, Math.round(input['qualifiedPerGroup']))
+        : input['tournamentFormat'] === '64_8x8'
+          ? 4
+          : 2,
+    secretNewYearRegEnabled: Boolean(input['secretNewYearRegEnabled']),
+    secretNewYearRegToken:
+      typeof input['secretNewYearRegToken'] === 'string' ? input['secretNewYearRegToken'].trim() : '',
+    secretNewYearRegLimit:
+      typeof input['secretNewYearRegLimit'] === 'number' && input['secretNewYearRegLimit'] > 0
+        ? Math.min(256, Math.round(input['secretNewYearRegLimit']))
+        : 64,
+    secretNewYearRegCount:
+      typeof input['secretNewYearRegCount'] === 'number' && input['secretNewYearRegCount'] >= 0
+        ? Math.round(input['secretNewYearRegCount'])
+        : 0,
+    secretNewYearRegTitle:
+      typeof input['secretNewYearRegTitle'] === 'string' && input['secretNewYearRegTitle'].trim()
+        ? input['secretNewYearRegTitle']
+        : DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle,
+    secretNewYearRegDescription:
+      typeof input['secretNewYearRegDescription'] === 'string' &&
+      input['secretNewYearRegDescription'].trim()
+        ? input['secretNewYearRegDescription']
+        : DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription,
     liveChatEnabled: input['liveChatEnabled'] !== false,
     liveChatOpen:
       typeof input['liveChatOpen'] === 'boolean'
@@ -212,9 +290,20 @@ export function mergeWithDefaultConfig(
   return merged;
 }
 
+export function sanitizePublicConfig(config: ChampionshipConfig): ChampionshipConfig {
+  return {
+    ...config,
+    secretNewYearRegEnabled: Boolean(
+      config.secretNewYearRegEnabled && (config.secretNewYearRegToken || '').trim().length > 0,
+    ),
+    secretNewYearRegToken: '',
+  };
+}
+
 const VOTING_FOCUS_CONFIG_KEYS = new Set([
   'votingFocusEnabled',
   'votingFocusMode',
+  'votingFocusScope',
   'votingFocusGroupId',
   'votingFocusAutoRotate',
   'votingFocusAutoPaused',
@@ -229,11 +318,14 @@ async function advanceVotingFocusIfDueInDb(params: {
   config: ChampionshipConfig;
   cfgVersion: number;
   orderedGroupIds: string[];
+  matchups?: Matchup[];
 }): Promise<ChampionshipConfig> {
-  const { config, cfgVersion, orderedGroupIds } = params;
+  const { config, cfgVersion, orderedGroupIds, matchups = [] } = params;
+  const scope = resolveFocusScope(config);
+  const candidateIds = resolveFocusCandidateIds({ scope, orderedGroupIds, matchups });
   const catchUp = computeAutoFocusCatchUp({
     config,
-    orderedGroupIds,
+    orderedGroupIds: candidateIds,
     nowMs: Date.now(),
   });
   if (!catchUp) return config;
@@ -242,6 +334,7 @@ async function advanceVotingFocusIfDueInDb(params: {
   const updatedConfig: ChampionshipConfig = {
     ...config,
     version: nextVersion,
+    votingFocusScope: scope,
     votingFocusGroupId: catchUp.nextGroupId,
     votingFocusNextSwitchAtMs: catchUp.nextSwitchAtMs,
     votingFocusNextSwitchAt: catchUp.nextSwitchAt,
@@ -295,7 +388,7 @@ export async function isEmailAuthorizedAdmin(emailRaw: string): Promise<{
   isBootstrapped: boolean;
 }> {
   const email = emailRaw.trim().toLowerCase();
-  if (!email) {
+  if (!email || !STRICT_EMAIL_REGEX.test(email)) {
     return { authorized: false, role: null, isBootstrapped: false };
   }
   const isBootstrapped = email === BOOTSTRAPPED_ADMIN_EMAIL;
@@ -541,7 +634,7 @@ export async function getPublicChampionshipState(includeUnpublishedResults = fal
   await ensureBaselineSeedIfEmpty();
   const db = getDb();
 
-  const [cfgRows, groupRows, matchupRows, participantRows, resultRows] = await Promise.all([
+  const [cfgRows, groupRows, matchupRows, participantRows, resultRows, secretCountRows] = await Promise.all([
     db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
     db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
     db.select().from(matchupsTable).orderBy(asc(matchupsTable.matchOrder)),
@@ -549,20 +642,36 @@ export async function getPublicChampionshipState(includeUnpublishedResults = fal
     includeUnpublishedResults
       ? db.select().from(publishedResultsTable)
       : db.select().from(publishedResultsTable).where(eq(publishedResultsTable.published, true)),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(preRegistrationsTable)
+      .where(
+        and(
+          eq(preRegistrationsTable.editionTag, SECRET_NEW_YEAR_EDITION_TAG),
+          sql`${preRegistrationsTable.status} != 'archived'`,
+        ),
+      ),
   ]);
 
   const cfgRow = cfgRows[0];
   const rawConfig = mergeWithDefaultConfig(cfgRow?.data, cfgRow?.version ?? 1);
   const groups = groupRows.map(mapGroupRow);
-  const config = await advanceVotingFocusIfDueInDb({
+  const matchups = matchupRows.map(mapMatchupRow);
+  const rotatedConfig = await advanceVotingFocusIfDueInDb({
     config: rawConfig,
     cfgVersion: cfgRow?.version ?? 1,
     orderedGroupIds: groups.map((g) => g.id),
+    matchups,
   });
-  const matchups = matchupRows.map(mapMatchupRow);
+  const secretCount = secretCountRows[0]?.count ?? rotatedConfig.secretNewYearRegCount ?? 0;
+  const config: ChampionshipConfig = {
+    ...rotatedConfig,
+    secretNewYearRegCount: secretCount,
+  };
   const dbParticipants = participantRows.map(mapParticipantRow);
   const hasRealParticipants = dbParticipants.some((p) => !p.isDemo);
-  const participants = dbParticipants.length > 0 ? dbParticipants : buildDemoParticipants();
+  const participants =
+    dbParticipants.length > 0 ? dbParticipants : buildDemoParticipants(config.slotsPerGroup || 4);
 
   const publishedResults = resultRows.map(mapPublishedResultRow);
 
@@ -1022,6 +1131,111 @@ export async function submitRegistrationInDb(params: {
   };
 }
 
+export const SECRET_NEW_YEAR_EDITION_TAG = 'Ano Novo · 64 Vagas (Geral Secreta)';
+
+function constantTimeTokenEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a.trim(), 'utf8');
+  const right = Buffer.from(b.trim(), 'utf8');
+  if (left.length === 0 || left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
+
+export async function validateSecretNewYearInviteInDb(token: string): Promise<{
+  valid: boolean;
+  enabled: boolean;
+  title: string;
+  description: string;
+  count: number;
+  limit: number;
+  full: boolean;
+  reason?: string;
+}> {
+  if (!isDatabaseConfigured()) {
+    return {
+      valid: false,
+      enabled: false,
+      title: DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle || 'Inscrição Geral Secreta · Ano Novo',
+      description: DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription || '',
+      count: 0,
+      limit: 64,
+      full: false,
+      reason: 'Banco de dados indisponível.',
+    };
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+  const trimmedToken = token.trim();
+  if (!trimmedToken) {
+    return {
+      valid: false,
+      enabled: false,
+      title: DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle || 'Inscrição Geral Secreta · Ano Novo',
+      description: DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription || '',
+      count: 0,
+      limit: 64,
+      full: false,
+      reason: 'Convite ausente.',
+    };
+  }
+
+  const [cfgRows, countRows] = await Promise.all([
+    db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+    db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(preRegistrationsTable)
+      .where(
+        and(
+          eq(preRegistrationsTable.editionTag, SECRET_NEW_YEAR_EDITION_TAG),
+          sql`${preRegistrationsTable.status} != 'archived'`,
+        ),
+      ),
+  ]);
+  const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+  const expectedToken = (config.secretNewYearRegToken || '').trim();
+  const count = countRows[0]?.count ?? 0;
+  const limit = Math.max(1, Number(config.secretNewYearRegLimit || 64));
+  const full = count >= limit;
+
+  if (!expectedToken || !constantTimeTokenEqual(trimmedToken, expectedToken)) {
+    return {
+      valid: false,
+      enabled: false,
+      title: config.secretNewYearRegTitle || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle || '',
+      description: config.secretNewYearRegDescription || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription || '',
+      count,
+      limit,
+      full,
+      reason: 'Convite secreto inválido ou expirado.',
+    };
+  }
+
+  if (!config.secretNewYearRegEnabled) {
+    return {
+      valid: true,
+      enabled: false,
+      title: config.secretNewYearRegTitle || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle || '',
+      description: config.secretNewYearRegDescription || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription || '',
+      count,
+      limit,
+      full,
+      reason: full
+        ? 'Todas as 64 vagas da Inscrição Geral de Ano Novo foram preenchidas.'
+        : 'Este link de inscrição secreta está temporariamente pausado pela organização.',
+    };
+  }
+
+  return {
+    valid: true,
+    enabled: !full,
+    title: config.secretNewYearRegTitle || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle || '',
+    description: config.secretNewYearRegDescription || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription || '',
+    count,
+    limit,
+    full,
+    reason: full ? 'Todas as 64 vagas da Inscrição Geral de Ano Novo foram preenchidas.' : undefined,
+  };
+}
+
 export async function submitPreRegistrationInDb(params: {
   name: string;
   channelInput: string;
@@ -1029,7 +1243,14 @@ export async function submitPreRegistrationInDb(params: {
   notes?: string;
   firstTimePriority?: boolean;
   editionTag?: string;
-}): Promise<PreRegistrationRecord & { autoClosedNow: boolean }> {
+  inviteToken?: string;
+}): Promise<
+  PreRegistrationRecord & {
+    autoClosedNow: boolean;
+    preRegistrationCount?: number;
+    preRegistrationLimit?: number;
+  }
+> {
   if (!isDatabaseConfigured()) {
     throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
   }
@@ -1043,7 +1264,11 @@ export async function submitPreRegistrationInDb(params: {
   const { channelKey, channelUrl, channelHandle } = normalizeChannelSlug(params.channelInput);
   const avatarUrl = isSafeHttpUrl(params.avatarUrl || '') ? (params.avatarUrl || '').trim().slice(0, 500) : '';
   const notes = (params.notes || '').trim().slice(0, 400);
-  const editionTag = (params.editionTag || 'Edição de Ano Novo').trim().slice(0, 120);
+  const rawInviteToken = (params.inviteToken || '').trim();
+  const isSecretInviteFlow = rawInviteToken.length > 0;
+  const editionTag = isSecretInviteFlow
+    ? SECRET_NEW_YEAR_EDITION_TAG
+    : (params.editionTag || 'Edição de Ano Novo').trim().slice(0, 120);
 
   return await db.transaction(async (tx) => {
     const cfgRows = await tx
@@ -1053,29 +1278,59 @@ export async function submitPreRegistrationInDb(params: {
       .limit(1);
     const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
     const nowMs = Date.now();
-    const opensMs = Number(config.preRegistrationOpensAtMs || 0);
-    const isScheduledOpen = !config.preRegistrationOpen && opensMs > 0 && nowMs >= opensMs;
-    if (!config.preRegistrationOpen && !isScheduledOpen) {
-      throw new HttpError(403, 'A Pré-Inscrição da Edição de Ano Novo ainda não está aberta.');
+
+    if (isSecretInviteFlow) {
+      const expectedToken = (config.secretNewYearRegToken || '').trim();
+      if (!expectedToken || !constantTimeTokenEqual(rawInviteToken, expectedToken)) {
+        throw new HttpError(403, 'Convite secreto inválido ou revogado.');
+      }
+      if (!config.secretNewYearRegEnabled) {
+        throw new HttpError(403, 'A Inscrição Geral Secreta de Ano Novo está fechada no momento.');
+      }
+    } else {
+      const opensMs = Number(config.preRegistrationOpensAtMs || 0);
+      const isScheduledOpen = !config.preRegistrationOpen && opensMs > 0 && nowMs >= opensMs;
+      if (!config.preRegistrationOpen && !isScheduledOpen) {
+        throw new HttpError(403, 'A Pré-Inscrição da Edição de Ano Novo ainda não está aberta.');
+      }
     }
 
     const existingPre = await tx
       .select()
       .from(preRegistrationsTable)
-      .where(eq(preRegistrationsTable.channelUrl, channelUrl))
+      .where(
+        and(
+          eq(preRegistrationsTable.channelUrl, channelUrl),
+          eq(preRegistrationsTable.editionTag, editionTag),
+        ),
+      )
       .limit(1);
     if (existingPre[0]) {
-      throw new HttpError(409, 'Este canal já está registrado na Pré-Inscrição.');
+      throw new HttpError(409, 'Este canal já está registrado nesta lista.');
     }
 
     const activeCountRows = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(preRegistrationsTable)
-      .where(sql`${preRegistrationsTable.status} != 'archived'`);
+      .where(
+        and(
+          isSecretInviteFlow
+            ? eq(preRegistrationsTable.editionTag, SECRET_NEW_YEAR_EDITION_TAG)
+            : sql`${preRegistrationsTable.editionTag} != ${SECRET_NEW_YEAR_EDITION_TAG}`,
+          sql`${preRegistrationsTable.status} != 'archived'`,
+        ),
+      );
     const activeCount = activeCountRows[0]?.count ?? 0;
-    const limit = Number(config.preRegistrationLimit || 0);
+    const limit = isSecretInviteFlow
+      ? Math.max(1, Number(config.secretNewYearRegLimit || 64))
+      : Number(config.preRegistrationLimit || 0);
     if (limit > 0 && activeCount >= limit) {
-      throw new HttpError(403, 'Todas as vagas da Pré-Inscrição foram preenchidas.');
+      throw new HttpError(
+        403,
+        isSecretInviteFlow
+          ? 'Todas as 64 vagas da Inscrição Geral Secreta de Ano Novo foram preenchidas.'
+          : 'Todas as vagas da Pré-Inscrição foram preenchidas.',
+      );
     }
 
     const regHist = await tx
@@ -1086,7 +1341,7 @@ export async function submitPreRegistrationInDb(params: {
     const isVeteran = Boolean(regHist[0]?.hasCompeted);
     const effectivePriority = isVeteran ? false : params.firstTimePriority !== false;
 
-    const id = `pre_${crypto.randomBytes(6).toString('hex')}`;
+    const id = `${isSecretInviteFlow ? 'ny64' : 'pre'}_${crypto.randomBytes(6).toString('hex')}`;
     const now = new Date();
     const status = effectivePriority ? 'prioritized' : 'waiting';
 
@@ -1135,18 +1390,24 @@ export async function submitPreRegistrationInDb(params: {
 
     const newCount = activeCount + 1;
     const autoClosedNow = limit > 0 && newCount >= limit;
-    const nextConfigData = {
-      ...(cfgRows[0]?.data || DEFAULT_CHAMPIONSHIP_CONFIG),
-      preRegistrationCount: newCount,
-      ...(autoClosedNow ? { preRegistrationOpen: false } : {}),
-    };
+    const nextConfigData = isSecretInviteFlow
+      ? {
+          ...(cfgRows[0]?.data || DEFAULT_CHAMPIONSHIP_CONFIG),
+          secretNewYearRegCount: newCount,
+          ...(autoClosedNow ? { secretNewYearRegEnabled: false } : {}),
+        }
+      : {
+          ...(cfgRows[0]?.data || DEFAULT_CHAMPIONSHIP_CONFIG),
+          preRegistrationCount: newCount,
+          ...(autoClosedNow ? { preRegistrationOpen: false } : {}),
+        };
     await tx
       .update(championshipConfigTable)
       .set({
         version: (cfgRows[0]?.version ?? 1) + 1,
         data: nextConfigData,
         updatedAt: now,
-        updatedBy: 'pre_registration_auto',
+        updatedBy: isSecretInviteFlow ? 'secret_newyear_auto' : 'pre_registration_auto',
       })
       .where(eq(championshipConfigTable.id, 'main'));
 
@@ -1163,6 +1424,8 @@ export async function submitPreRegistrationInDb(params: {
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
       autoClosedNow,
+      preRegistrationCount: newCount,
+      preRegistrationLimit: limit,
     };
   });
 }
@@ -2085,20 +2348,22 @@ export async function saveConfigInDb(params: {
 
     if (touchesVotingFocus) {
       const currentMerged = mergeWithDefaultConfig(existingData, currentVersion);
-      const groupRows = await tx
-        .select({ id: groupsTable.id })
-        .from(groupsTable)
-        .orderBy(asc(groupsTable.sortOrder));
+      const [groupRows, matchupRows] = await Promise.all([
+        tx.select({ id: groupsTable.id }).from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+        tx.select().from(matchupsTable).orderBy(asc(matchupsTable.matchOrder)),
+      ]);
       const focusNormalized = applyManualFocusPatch({
         current: currentMerged,
         patch: patchCopy as Partial<ChampionshipConfig>,
         orderedGroupIds: groupRows.map((g) => g.id),
+        matchups: matchupRows.map(mapMatchupRow),
         nowMs: Date.now(),
       });
       mergedRaw = {
         ...mergedRaw,
         votingFocusEnabled: focusNormalized.votingFocusEnabled,
         votingFocusMode: focusNormalized.votingFocusMode,
+        votingFocusScope: focusNormalized.votingFocusScope,
         votingFocusGroupId: focusNormalized.votingFocusGroupId,
         votingFocusAutoRotate: focusNormalized.votingFocusAutoRotate,
         votingFocusAutoPaused: focusNormalized.votingFocusAutoPaused,
@@ -2185,25 +2450,28 @@ export async function executeAdminAction(
           ? (payload['patch'] as Partial<ChampionshipConfig>)
           : {};
       const saved = await db.transaction(async (tx) => {
-        const [cfgRows, groupRows] = await Promise.all([
+        const [cfgRows, groupRows, matchupRows] = await Promise.all([
           tx
             .select()
             .from(championshipConfigTable)
             .where(eq(championshipConfigTable.id, 'main'))
             .limit(1),
           tx.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+          tx.select().from(matchupsTable).orderBy(asc(matchupsTable.matchOrder)),
         ]);
 
         const currentRow = cfgRows[0];
         const currentVersion = currentRow?.version ?? 1;
         const currentCfg = mergeWithDefaultConfig(currentRow?.data, currentVersion);
         const orderedGroupIds = groupRows.map((g) => g.id);
+        const mappedMatchups = matchupRows.map(mapMatchupRow);
         const now = new Date();
 
         const nextCfg = applyManualFocusPatch({
           current: currentCfg,
           patch: patchRaw,
           orderedGroupIds,
+          matchups: mappedMatchups,
           nowMs: now.getTime(),
         });
 
@@ -2232,17 +2500,18 @@ export async function executeAdminAction(
             },
           });
 
-        const focusGroupSafe = (normalized.votingFocusGroupId || 'a').toLowerCase();
-        const activeGroupName =
-          groupRows.find((g) => g.id === focusGroupSafe)?.name ||
-          focusGroupSafe.toUpperCase();
+        const focusTargetSafe = (normalized.votingFocusGroupId || 'a').toLowerCase();
+        const activeTargetName =
+          groupRows.find((g) => g.id === focusTargetSafe)?.name ||
+          mappedMatchups.find((m) => m.id === focusTargetSafe)?.label ||
+          focusTargetSafe.toUpperCase();
         const statusSummary = !normalized.votingFocusEnabled
           ? 'Foco da Votação desativado'
           : normalized.votingFocusAutoRotate
             ? normalized.votingFocusAutoPaused
-              ? `${activeGroupName} · alternância automática pausada (${normalized.votingFocusIntervalMinutes} min)`
-              : `${activeGroupName} · alternância automática a cada ${normalized.votingFocusIntervalMinutes} min`
-            : `${activeGroupName} · foco manual ativo`;
+              ? `${activeTargetName} · alternância automática pausada (${normalized.votingFocusIntervalMinutes} min)`
+              : `${activeTargetName} · alternância automática a cada ${normalized.votingFocusIntervalMinutes} min`
+            : `${activeTargetName} · foco manual ativo`;
 
         await tx.insert(adminAuditLogsTable).values({
           actorEmail,
@@ -2434,13 +2703,13 @@ export async function executeAdminAction(
             id: p.id,
             name: p.name.trim(),
             channelName: (p.channelName || '').trim(),
-            channelUrl: (p.channelUrl || '').trim(),
+            channelUrl: sanitizeOptionalSafeUrl(p.channelUrl),
             groupId: p.groupId,
             slotOrder: Number(p.slotOrder || 1),
-            avatarUrl: (p.avatarUrl || '').trim(),
-            bannerUrl: (p.bannerUrl || '').trim(),
-            youtubeUrl: (p.youtubeUrl || '').trim(),
-            thumbnailUrl: (p.thumbnailUrl || '').trim(),
+            avatarUrl: sanitizeOptionalSafeUrl(p.avatarUrl),
+            bannerUrl: sanitizeOptionalSafeUrl(p.bannerUrl),
+            youtubeUrl: sanitizeOptionalSafeUrl(p.youtubeUrl),
+            thumbnailUrl: sanitizeOptionalSafeUrl(p.thumbnailUrl),
             editTitle: (p.editTitle || '').trim(),
             description: (p.description || '').trim(),
             isDemo: Boolean(p.isDemo),
@@ -2452,13 +2721,13 @@ export async function executeAdminAction(
             set: {
               name: p.name.trim(),
               channelName: (p.channelName || '').trim(),
-              channelUrl: (p.channelUrl || '').trim(),
+              channelUrl: sanitizeOptionalSafeUrl(p.channelUrl),
               groupId: p.groupId,
               slotOrder: Number(p.slotOrder || 1),
-              avatarUrl: (p.avatarUrl || '').trim(),
-              bannerUrl: (p.bannerUrl || '').trim(),
-              youtubeUrl: (p.youtubeUrl || '').trim(),
-              thumbnailUrl: (p.thumbnailUrl || '').trim(),
+              avatarUrl: sanitizeOptionalSafeUrl(p.avatarUrl),
+              bannerUrl: sanitizeOptionalSafeUrl(p.bannerUrl),
+              youtubeUrl: sanitizeOptionalSafeUrl(p.youtubeUrl),
+              thumbnailUrl: sanitizeOptionalSafeUrl(p.thumbnailUrl),
               editTitle: (p.editTitle || '').trim(),
               description: (p.description || '').trim(),
               isDemo: Boolean(p.isDemo),
@@ -2490,12 +2759,12 @@ export async function executeAdminAction(
             .set({
               groupId: p.groupId,
               slotOrder: Number(p.slotOrder || 1),
-              youtubeUrl: (p.youtubeUrl || '').trim(),
+              youtubeUrl: sanitizeOptionalSafeUrl(p.youtubeUrl),
               editTitle: (p.editTitle || '').trim(),
-              thumbnailUrl: (p.thumbnailUrl || '').trim(),
-              avatarUrl: (p.avatarUrl || '').trim(),
+              thumbnailUrl: sanitizeOptionalSafeUrl(p.thumbnailUrl),
+              avatarUrl: sanitizeOptionalSafeUrl(p.avatarUrl),
               channelName: (p.channelName || '').trim(),
-              channelUrl: (p.channelUrl || '').trim(),
+              channelUrl: sanitizeOptionalSafeUrl(p.channelUrl),
               qualified: Boolean(p.qualified),
               updatedAt: now,
             })
@@ -2598,9 +2867,22 @@ export async function executeAdminAction(
               .where(eq(participantsTable.id, st.participantId));
           }
 
-          // Update Round of 16 seeds fed by this group letter
+          // Update Knockout opening round seeds fed by this group letter (Round of 32 for 64_8x8, Round of 16 otherwise)
+          const cfgRow = await tx
+            .select()
+            .from(championshipConfigTable)
+            .where(eq(championshipConfigTable.id, 'main'))
+            .limit(1);
+          const cfg = mergeWithDefaultConfig(cfgRow[0]?.data, cfgRow[0]?.version ?? 1);
+          const r32Rows = await tx
+            .select({ id: matchupsTable.id })
+            .from(matchupsTable)
+            .where(eq(matchupsTable.stage, 'round_of_32'))
+            .limit(1);
+          const useRoundOf32 = cfg.tournamentFormat === '64_8x8' || r32Rows.length > 0;
+          const activeSeedMap = useRoundOf32 ? ROUND_OF_32_SEEDS : ROUND_OF_16_SEEDS;
           const letterUpper = groupRow.letter.toUpperCase();
-          for (const [mId, seed] of Object.entries(ROUND_OF_16_SEEDS)) {
+          for (const [mId, seed] of Object.entries(activeSeedMap)) {
             if (seed.groupA === letterUpper && standings[seed.rankA]) {
               await tx
                 .update(matchupsTable)
@@ -3116,7 +3398,7 @@ export async function executeAdminAction(
         throw new HttpError(403, 'Apenas o administrador principal (Super Admin) pode adicionar administradores.');
       }
       const email = String(payload['email'] || '').trim().toLowerCase();
-      if (!email || !email.includes('@')) throw new HttpError(400, 'E-mail inválido.');
+      if (!email || !STRICT_EMAIL_REGEX.test(email)) throw new HttpError(400, 'E-mail inválido.');
       const role = payload['role'] === 'super_admin' ? 'super_admin' : 'admin';
       await db
         .insert(adminsTable)
@@ -3140,6 +3422,25 @@ export async function executeAdminAction(
       await db.delete(adminsTable).where(eq(adminsTable.email, email));
       await writeAuditLog(actorEmail, 'remove_admin', 'admin', email, `Administrador ${email} removido.`);
       return { ok: true };
+    }
+
+    case 'revoke-all-secondary-admins': {
+      if (actorRole !== 'super_admin' && actorEmail.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL) {
+        throw new HttpError(403, 'Apenas o administrador principal (Super Admin) pode revogar administradores.');
+      }
+      const deleted = await db
+        .delete(adminsTable)
+        .where(sql`lower(${adminsTable.email}) <> ${BOOTSTRAPPED_ADMIN_EMAIL}`)
+        .returning({ email: adminsTable.email });
+      await writeAuditLog(
+        actorEmail,
+        'revoke_all_secondary_admins',
+        'admin',
+        'all_secondary',
+        `Acesso administrativo revogado para ${deleted.length} conta(s) secundária(s).`,
+        { removedEmails: deleted.map((d) => d.email) },
+      );
+      return { ok: true, removedCount: deleted.length };
     }
 
     case 'migrate-firestore': {
@@ -3368,7 +3669,7 @@ export async function executeAdminAction(
     case 'bulk-update-matchups-schedule': {
       const stage = String(payload['stage'] || 'all');
       const votingStatus = String(payload['votingStatus'] || 'scheduled');
-      if (!['all', 'round_of_16', 'quarterfinals', 'semifinals', 'final'].includes(stage)) {
+      if (!['all', 'round_of_32', 'round_of_16', 'quarterfinals', 'semifinals', 'final'].includes(stage)) {
         throw new HttpError(400, 'Etapa de mata-mata inválida.');
       }
       if (!['scheduled', 'open', 'closed'].includes(votingStatus)) {
@@ -3384,6 +3685,27 @@ export async function executeAdminAction(
       if (existingMatchups.length === 0) {
         const init = buildInitialMatchups();
         for (const m of init) {
+          await db.insert(matchupsTable).values({
+            id: m.id,
+            stage: m.stage,
+            matchOrder: m.matchOrder,
+            label: m.label,
+            participantAId: m.participantAId,
+            participantBId: m.participantBId,
+            votingStatus: m.votingStatus,
+            votingOpensAt: m.votingOpensAt,
+            votingClosesAt: m.votingClosesAt,
+            votingOpensAtMs: 0,
+            votingClosesAtMs: 0,
+            allowVoteChange: false,
+            resultsPublished: false,
+            winnerId: '',
+          }).onConflictDoNothing();
+        }
+      }
+      if (stage === 'round_of_32' && !existingMatchups.some((m) => m.stage === 'round_of_32')) {
+        const r32 = buildInitialMatchups64().filter((m) => m.stage === 'round_of_32');
+        for (const m of r32) {
           await db.insert(matchupsTable).values({
             id: m.id,
             stage: m.stage,
@@ -3423,9 +3745,11 @@ export async function executeAdminAction(
     }
 
     case 'publish-all-groups-sync-bracket': {
-      const [allGroups, allParticipants, voteAgg] = await Promise.all([
+      const [cfgRows, allGroups, allParticipants, allMatchups, voteAgg] = await Promise.all([
+        db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
         db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
         db.select().from(participantsTable),
+        db.select({ id: matchupsTable.id, stage: matchupsTable.stage }).from(matchupsTable),
         db
           .select({
             groupId: votesTable.groupId,
@@ -3435,6 +3759,10 @@ export async function executeAdminAction(
           .from(votesTable)
           .groupBy(votesTable.groupId, votesTable.participantId),
       ]);
+
+      const cfg = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+      const useRoundOf32 =
+        cfg.tournamentFormat === '64_8x8' || allMatchups.some((m) => m.stage === 'round_of_32');
 
       const countByGroupAndPart = new Map<string, Map<string, number>>();
       for (const row of voteAgg) {
@@ -3459,7 +3787,7 @@ export async function executeAdminAction(
             const vb = vc.get(b.id) || 0;
             return vb - va || a.slotOrder - b.slotOrder;
           });
-          const qCount = Number(g.qualifiedCount || 2);
+          const qCount = Number(g.qualifiedCount || (useRoundOf32 ? 4 : 2));
           const standings: StandingEntry[] = sorted.map((p, idx) => {
             const v = vc.get(p.id) || 0;
             return {
@@ -3507,7 +3835,8 @@ export async function executeAdminAction(
           }
         }
 
-        for (const [mId, seed] of Object.entries(ROUND_OF_16_SEEDS)) {
+        const activeSeedMap = useRoundOf32 ? ROUND_OF_32_SEEDS : ROUND_OF_16_SEEDS;
+        for (const [mId, seed] of Object.entries(activeSeedMap)) {
           const stA = standingsByLetter.get(seed.groupA)?.[seed.rankA];
           const stB = standingsByLetter.get(seed.groupB)?.[seed.rankB];
           await tx
@@ -3521,7 +3850,15 @@ export async function executeAdminAction(
         }
       });
 
-      await writeAuditLog(actorEmail, 'publish_all_sync_bracket', 'championship', 'all', 'Todos os 8 grupos apurados, publicados e sincronizados com as Oitavas de Final.');
+      await writeAuditLog(
+        actorEmail,
+        'publish_all_sync_bracket',
+        'championship',
+        'all',
+        useRoundOf32
+          ? 'Todos os 8 grupos apurados, publicados e sincronizados com os 16-avos de Final.'
+          : 'Todos os 8 grupos apurados, publicados e sincronizados com as Oitavas de Final.',
+      );
       return { ok: true };
     }
 
@@ -3660,6 +3997,318 @@ export async function executeAdminAction(
 
       await writeAuditLog(actorEmail, 'populate_round_of_16', 'matchup', 'o1-o8', '16 classificados puxados para as Oitavas de Final.');
       return { ok: true };
+    }
+
+    case 'populate-round-of-32': {
+      const r32Init = buildInitialMatchups64().filter((m) => m.stage === 'round_of_32');
+      for (const m of r32Init) {
+        await db
+          .insert(matchupsTable)
+          .values({
+            id: m.id,
+            stage: m.stage,
+            matchOrder: m.matchOrder,
+            label: m.label,
+            participantAId: m.participantAId,
+            participantBId: m.participantBId,
+            votingStatus: m.votingStatus,
+            votingOpensAt: m.votingOpensAt,
+            votingClosesAt: m.votingClosesAt,
+            votingOpensAtMs: 0,
+            votingClosesAtMs: 0,
+            allowVoteChange: false,
+            resultsPublished: false,
+            winnerId: '',
+          })
+          .onConflictDoNothing();
+      }
+
+      const [allGroups, allParticipants, voteAgg] = await Promise.all([
+        db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+        db.select().from(participantsTable),
+        db
+          .select({
+            groupId: votesTable.groupId,
+            participantId: votesTable.participantId,
+            total: sql<number>`count(*)::int`,
+          })
+          .from(votesTable)
+          .groupBy(votesTable.groupId, votesTable.participantId),
+      ]);
+
+      const countByGroupAndPart = new Map<string, Map<string, number>>();
+      for (const row of voteAgg) {
+        let m = countByGroupAndPart.get(row.groupId);
+        if (!m) {
+          m = new Map<string, number>();
+          countByGroupAndPart.set(row.groupId, m);
+        }
+        m.set(row.participantId, row.total);
+      }
+
+      const standingsByLetter = new Map<string, string[]>();
+      const now = new Date();
+
+      await db.transaction(async (tx) => {
+        for (const g of allGroups) {
+          const members = allParticipants.filter((p) => p.groupId === g.id && !p.isDemo);
+          const vc = countByGroupAndPart.get(g.id) || new Map<string, number>();
+          const sorted = [...members].sort((a, b) => {
+            const va = vc.get(a.id) || 0;
+            const vb = vc.get(b.id) || 0;
+            return vb - va || a.slotOrder - b.slotOrder;
+          });
+          standingsByLetter.set(g.letter.toUpperCase(), sorted.map((p) => p.id));
+          const qCount = Number(g.qualifiedCount || 4);
+          for (let idx = 0; idx < sorted.length; idx++) {
+            await tx
+              .update(participantsTable)
+              .set({ qualified: idx < qCount, updatedAt: now })
+              .where(eq(participantsTable.id, sorted[idx].id));
+          }
+        }
+
+        for (const [mId, seed] of Object.entries(ROUND_OF_32_SEEDS)) {
+          const pA = standingsByLetter.get(seed.groupA)?.[seed.rankA] || '';
+          const pB = standingsByLetter.get(seed.groupB)?.[seed.rankB] || '';
+          await tx
+            .update(matchupsTable)
+            .set({ participantAId: pA, participantBId: pB, updatedAt: now })
+            .where(eq(matchupsTable.id, mId));
+        }
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        'populate_round_of_32',
+        'matchup',
+        't1-t16',
+        '32 classificados (4 por grupo) puxados para os 16-avos de Final.',
+      );
+      return { ok: true };
+    }
+
+    case 'apply-tournament-format': {
+      const targetFormat = payload['format'] === '64_8x8' ? '64_8x8' : '32_8x4';
+      const fillEmptyDemoSlots = Boolean(payload['fillEmptyDemoSlots']);
+      const slotsPerGroup = targetFormat === '64_8x8' ? 8 : 4;
+      const qualifiedPerGroup = targetFormat === '64_8x8' ? 4 : 2;
+      const now = new Date();
+
+      const updatedConfig = await db.transaction(async (tx) => {
+        const [cfgRows, existingParticipants] = await Promise.all([
+          tx.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+          tx.select().from(participantsTable),
+        ]);
+
+        const currentRow = cfgRows[0];
+        const currentVersion = currentRow?.version ?? 1;
+        const nextVersion = currentVersion + 1;
+        const normalized = mergeWithDefaultConfig(
+          {
+            ...(currentRow?.data || DEFAULT_CHAMPIONSHIP_CONFIG),
+            tournamentFormat: targetFormat,
+            slotsPerGroup,
+            qualifiedPerGroup,
+          },
+          nextVersion,
+        );
+
+        await tx
+          .insert(championshipConfigTable)
+          .values({
+            id: 'main',
+            version: nextVersion,
+            data: normalized as unknown as Record<string, unknown>,
+            updatedAt: now,
+            updatedBy: actorEmail,
+          })
+          .onConflictDoUpdate({
+            target: championshipConfigTable.id,
+            set: {
+              version: nextVersion,
+              data: normalized as unknown as Record<string, unknown>,
+              updatedAt: now,
+              updatedBy: actorEmail,
+            },
+          });
+
+        await tx.update(groupsTable).set({ qualifiedCount: qualifiedPerGroup, updatedAt: now });
+
+        if (targetFormat === '64_8x8') {
+          const all64 = buildInitialMatchups64();
+          for (const m of all64) {
+            await tx
+              .insert(matchupsTable)
+              .values({
+                id: m.id,
+                stage: m.stage,
+                matchOrder: m.matchOrder,
+                label: m.label,
+                participantAId: m.participantAId,
+                participantBId: m.participantBId,
+                votingStatus: m.votingStatus,
+                votingOpensAt: m.votingOpensAt,
+                votingClosesAt: m.votingClosesAt,
+                votingOpensAtMs: 0,
+                votingClosesAtMs: 0,
+                allowVoteChange: false,
+                resultsPublished: false,
+                winnerId: '',
+              })
+              .onConflictDoNothing();
+            await tx
+              .update(matchupsTable)
+              .set({ matchOrder: m.matchOrder, updatedAt: now })
+              .where(eq(matchupsTable.id, m.id));
+          }
+
+          if (fillEmptyDemoSlots) {
+            const occupiedSlots = new Set(
+              existingParticipants.map((p) => `${p.groupId}:${p.slotOrder}`),
+            );
+            const demoPool = buildDemoParticipants(8);
+            for (const demoPart of demoPool) {
+              if (!occupiedSlots.has(`${demoPart.groupId}:${demoPart.slotOrder}`)) {
+                await tx
+                  .insert(participantsTable)
+                  .values({
+                    id: demoPart.id,
+                    name: demoPart.name,
+                    channelName: demoPart.channelName,
+                    channelUrl: demoPart.channelUrl,
+                    groupId: demoPart.groupId,
+                    slotOrder: demoPart.slotOrder,
+                    avatarUrl: demoPart.avatarUrl,
+                    bannerUrl: demoPart.bannerUrl,
+                    youtubeUrl: demoPart.youtubeUrl,
+                    thumbnailUrl: demoPart.thumbnailUrl,
+                    editTitle: demoPart.editTitle,
+                    description: demoPart.description,
+                    isDemo: true,
+                    qualified: false,
+                    updatedAt: now,
+                  })
+                  .onConflictDoNothing();
+              }
+            }
+          }
+        } else {
+          // Safe cleanup when reverting to 32_8x4: only remove demo slots > 4 and untouched/empty t1..t16 rows
+          await tx
+            .delete(participantsTable)
+            .where(and(eq(participantsTable.isDemo, true), sql`${participantsTable.slotOrder} > 4`));
+          await tx
+            .delete(matchupsTable)
+            .where(
+              and(
+                eq(matchupsTable.stage, 'round_of_32'),
+                eq(matchupsTable.participantAId, ''),
+                eq(matchupsTable.participantBId, ''),
+                eq(matchupsTable.winnerId, ''),
+              ),
+            );
+          const all32 = buildInitialMatchups();
+          for (const m of all32) {
+            await tx
+              .update(matchupsTable)
+              .set({ matchOrder: m.matchOrder, updatedAt: now })
+              .where(eq(matchupsTable.id, m.id));
+          }
+        }
+
+        await tx.insert(adminAuditLogsTable).values({
+          actorEmail,
+          action: 'apply_tournament_format',
+          entityType: 'championship_config',
+          entityId: 'main',
+          summary:
+            targetFormat === '64_8x8'
+              ? 'Estrutura alterada para 64 vagas (8 grupos x 8 editores · 4 classificam + 16-avos de Final).'
+              : 'Estrutura ajustada para 32 vagas (8 grupos x 4 editores · 2 classificam + Oitavas de Final).',
+          metadata: { format: targetFormat, slotsPerGroup, qualifiedPerGroup, fillEmptyDemoSlots },
+        });
+
+        return {
+          ...normalized,
+          updatedAt: now.toISOString(),
+        };
+      });
+
+      return { ok: true, config: updatedConfig };
+    }
+
+    case 'generate-secret-newyear-token': {
+      const token = crypto.randomBytes(12).toString('base64url');
+      const enableNow = payload['enableNow'] !== false;
+      const limit =
+        typeof payload['limit'] === 'number' && payload['limit'] > 0
+          ? Math.min(256, Math.round(payload['limit']))
+          : 64;
+      const now = new Date();
+
+      const saved = await db.transaction(async (tx) => {
+        const [cfgRows, countRows] = await Promise.all([
+          tx.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+          tx
+            .select({ count: sql<number>`count(*)::int` })
+            .from(preRegistrationsTable)
+            .where(
+              and(
+                eq(preRegistrationsTable.editionTag, SECRET_NEW_YEAR_EDITION_TAG),
+                sql`${preRegistrationsTable.status} != 'archived'`,
+              ),
+            ),
+        ]);
+        const currentRow = cfgRows[0];
+        const currentVersion = currentRow?.version ?? 1;
+        const nextVersion = currentVersion + 1;
+        const normalized = mergeWithDefaultConfig(
+          {
+            ...(currentRow?.data || DEFAULT_CHAMPIONSHIP_CONFIG),
+            secretNewYearRegToken: token,
+            secretNewYearRegEnabled: enableNow,
+            secretNewYearRegLimit: limit,
+            secretNewYearRegCount: countRows[0]?.count ?? 0,
+          },
+          nextVersion,
+        );
+
+        await tx
+          .insert(championshipConfigTable)
+          .values({
+            id: 'main',
+            version: nextVersion,
+            data: normalized as unknown as Record<string, unknown>,
+            updatedAt: now,
+            updatedBy: actorEmail,
+          })
+          .onConflictDoUpdate({
+            target: championshipConfigTable.id,
+            set: {
+              version: nextVersion,
+              data: normalized as unknown as Record<string, unknown>,
+              updatedAt: now,
+              updatedBy: actorEmail,
+            },
+          });
+
+        await tx.insert(adminAuditLogsTable).values({
+          actorEmail,
+          action: 'generate_secret_newyear_token',
+          entityType: 'championship_config',
+          entityId: 'main',
+          summary: `Novo link secreto da Inscrição Geral (${limit} vagas) gerado (${enableNow ? 'ativado' : 'pausado'}).`,
+          metadata: { enabled: enableNow, limit },
+        });
+
+        return {
+          ...normalized,
+          updatedAt: now.toISOString(),
+        };
+      });
+
+      return { ok: true, config: saved };
     }
 
     case 'advance-winner': {

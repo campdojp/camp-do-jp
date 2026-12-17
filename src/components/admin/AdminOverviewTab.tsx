@@ -2,18 +2,22 @@ import {
   AlertTriangle,
   BarChart2,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Database,
   Download,
   ExternalLink,
-  Layers,
+  GitBranch,
+  KeyRound,
   Lock,
   RefreshCw,
+  Sparkles,
   UploadCloud,
   Users,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useRouter } from '../../context/RouterContext';
+import { resolveFocusScope } from '../../server/votingFocusRotation';
 import type {
   AdminDbCounts,
   AdminSystemStatus,
@@ -25,7 +29,14 @@ import {
   exportPostgresBackup,
   runFirestoreMigrationToPostgres,
 } from '../../services/firestoreMigrationService';
-import type { Group, MigrationReport, Participant, VoteRecord } from '../../types/championship';
+import type {
+  ChampionshipConfig,
+  Group,
+  Matchup,
+  MigrationReport,
+  Participant,
+  VoteRecord,
+} from '../../types/championship';
 import {
   type AdminNavigateFn,
   type AdminStatsSummary,
@@ -36,13 +47,18 @@ interface AdminOverviewTabProps {
   dbConfigured: boolean;
   dbCounts?: AdminDbCounts;
   systemStatus?: AdminSystemStatus;
+  config: ChampionshipConfig;
   groups: Group[];
+  matchups: Matchup[];
   participants: Participant[];
   votes: VoteRecord[];
   stats: AdminStatsSummary;
   registrationsCount: number;
   pendingRegistrationsCount: number;
   preRegistrationsCount: number;
+  secretNewYearCount?: number;
+  busyAction?: string | null;
+  onFocusOitavas?: () => void;
   onNavigateTab: AdminNavigateFn;
   onDataMigrated: () => Promise<void>;
 }
@@ -51,13 +67,18 @@ export function AdminOverviewTab({
   dbConfigured,
   dbCounts,
   systemStatus,
+  config,
   groups,
+  matchups,
   participants,
   votes,
   stats,
   registrationsCount,
   pendingRegistrationsCount,
   preRegistrationsCount,
+  secretNewYearCount = 0,
+  busyAction,
+  onFocusOitavas,
   onNavigateTab,
   onDataMigrated,
 }: AdminOverviewTabProps) {
@@ -65,6 +86,16 @@ export function AdminOverviewTab({
   const realCount = participants.filter((p) => !p.isDemo).length;
   const openGroupsCount = groups.filter((g) => g.votingStatus === 'open').length;
   const publishedGroupsCount = groups.filter((g) => g.resultsPublished).length;
+
+  const r16Matchups = matchups.filter((m) => m.stage === 'round_of_16');
+  const r16FilledCount = r16Matchups.filter(
+    (m) => Boolean(m.participantAId && m.participantBId),
+  ).length;
+  const r16OpenCount = r16Matchups.filter((m) => m.votingStatus === 'open').length;
+
+  const focusActive = Boolean(config.votingFocusEnabled ?? config.votingFocusMode);
+  const focusScope = resolveFocusScope(config);
+  const secretLimit = Math.max(1, Number(config.secretNewYearRegLimit) || 64);
 
   const [scanningFirestore, setScanningFirestore] = useState(false);
   const [migratingPg, setMigratingPg] = useState(false);
@@ -132,492 +163,82 @@ export function AdminOverviewTab({
 
   return (
     <div className="space-y-6">
-      <div className="studio-panel p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
-            <BarChart2 className="w-4 h-4" />
-            <span>Panorama em Tempo Real · Somente Administradores</span>
-          </div>
-          <h2 className="font-display text-xl font-bold text-white">Visão Geral & Relatório</h2>
-          <p className="text-xs text-zinc-400">
-            Acompanhe votos reais apurados no PostgreSQL, status de publicação e o assistente de
-            migração segura do Firestore.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => navigate('/')}
-          className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-200 border border-zinc-800 hover:border-zinc-600 rounded-sm whitespace-nowrap shrink-0"
-        >
-          <span>Abrir Site Público</span>
-          <ExternalLink className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* Database Connection Status Banner */}
-      {!dbConfigured ? (
-        <div className="border border-amber-500/60 bg-[#15120a] p-5 rounded-sm space-y-2.5 text-xs">
-          <div className="flex items-center gap-2 text-amber-300 font-semibold">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>PostgreSQL Externo Pendente (Configure DATABASE_URL)</span>
-          </div>
-          <p className="text-zinc-200 leading-relaxed">
-            Para salvar todas as configurações, votações, anúncios e chat fora do Firebase, crie um
-            banco gratuito no <strong>Neon</strong> ou <strong>Supabase</strong> e adicione a
-            variável <code className="px-1.5 py-0.5 bg-zinc-900 rounded-sm text-amber-300">DATABASE_URL</code> nas
-            variáveis de ambiente da <strong>Vercel</strong> (e no <code className="px-1.5 py-0.5 bg-zinc-900 rounded-sm">.env</code> local).
-          </p>
-          <p className="text-zinc-400">
-            Enquanto a <code className="text-zinc-200">DATABASE_URL</code> não estiver configurada,
-            as alterações administrativas retornam aviso de banco pendente sem sobrescrever nada.
-          </p>
-        </div>
-      ) : (
-        <div className="border border-emerald-700/50 bg-emerald-950/15 px-4 py-3 rounded-sm flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-emerald-200">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>
-              <strong>PostgreSQL Conectado:</strong> persistência independente e salvamento
-              automático 100% operacionais (Firebase usado apenas para seu login).
-            </span>
-          </div>
-          <button
-            type="button"
-            disabled={exportingPg}
-            onClick={() => void handleExportPostgresBackup()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-emerald-700/60 hover:border-emerald-500 text-emerald-200 rounded-sm shrink-0 disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{exportingPg ? 'Gerando...' : 'Backup PostgreSQL (.json)'}</span>
-          </button>
-        </div>
-      )}
-
-      {/* Launch Readiness & Exact Neon Inventory */}
-      {(systemStatus || dbCounts) && (
-        <div className="studio-panel p-5 rounded-sm space-y-4 text-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
-            <div>
-              <h3 className="font-display text-sm font-bold text-white">
-                Checklist de Lançamento & Inventário Salvo no Neon
-              </h3>
-              <p className="text-[11px] text-zinc-400">
-                Conferência em tempo real do ambiente Vercel, autenticação Firebase e registros reais salvos no PostgreSQL.
-              </p>
-            </div>
-            {systemStatus && (
-              <span className="font-mono-tabular text-[11px] text-zinc-400">
-                Ambiente: <strong className="text-zinc-200">{systemStatus.environment}</strong>
-                {systemStatus.vercelRegion && systemStatus.vercelRegion !== 'local'
-                  ? ` · ${systemStatus.vercelRegion}`
-                  : ''}
-              </span>
-            )}
-          </div>
-
-          {systemStatus && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {[
-                {
-                  label: 'Neon PostgreSQL',
-                  ok: systemStatus.dbConfigured,
-                  detail: systemStatus.dbConfigured ? 'Conectado via DATABASE_URL' : 'DATABASE_URL ausente',
-                },
-                {
-                  label: 'Firebase Admin / Auth',
-                  ok: systemStatus.firebaseServiceAccountConfigured,
-                  detail: systemStatus.firebaseServiceAccountConfigured
-                    ? `Projeto ${systemStatus.firebaseProjectId}`
-                    : 'FIREBASE_SERVICE_ACCOUNT_JSON ausente',
-                },
-                {
-                  label: 'Votação HMAC (VOTING_HMAC_SECRET)',
-                  ok: systemStatus.hmacSecretConfigured,
-                  detail: systemStatus.hmacSecretConfigured
-                    ? 'Chave estável configurada'
-                    : 'Usando chave efêmera (defina na Vercel)',
-                },
-                {
-                  label: 'Domínio & YouTube API',
-                  ok: systemStatus.appUrlConfigured,
-                  detail: `${systemStatus.appUrlConfigured ? 'APP_URL OK' : 'APP_URL pendente'} · ${
-                    systemStatus.youtubeApiConfigured ? 'YouTube API OK' : 'Fallback público ativo'
-                  }`,
-                },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className={`px-3 py-2.5 rounded-sm border ${
-                    item.ok
-                      ? 'border-emerald-800/50 bg-emerald-950/10'
-                      : 'border-amber-700/60 bg-amber-950/15'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-zinc-200">{item.label}</span>
-                    <span
-                      className={`font-mono-tabular text-[10px] font-semibold ${
-                        item.ok ? 'text-emerald-400' : 'text-amber-300'
-                      }`}
-                    >
-                      {item.ok ? 'PRONTO' : 'ATENÇÃO'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-400 mt-1 truncate" title={item.detail}>
-                    {item.detail}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {dbCounts && (
-            <div className="space-y-2">
-              <p className="text-[11px] text-zinc-400 font-medium">
-                Registros reais preservados no Neon PostgreSQL:
-              </p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px] font-mono-tabular">
-                {[
-                  { label: 'Votos', value: dbCounts.votes },
-                  { label: 'Comprovantes', value: dbCounts.voterReceipts },
-                  { label: 'Participantes', value: dbCounts.participants },
-                  { label: 'Grupos', value: dbCounts.groups },
-                  { label: 'Confrontos', value: dbCounts.matchups },
-                  { label: 'Resultados Pub.', value: dbCounts.publishedResults },
-                  { label: 'Inscrições', value: dbCounts.registrations },
-                  { label: 'Pré-Inscrições', value: dbCounts.preRegistrations },
-                  { label: 'Banco Canais', value: dbCounts.channelRegistry },
-                  { label: 'Anúncios', value: dbCounts.announcements },
-                  { label: 'Msgs Chat', value: dbCounts.chatMessages },
-                  { label: 'Contas Chat', value: dbCounts.chatUsers },
-                  { label: 'Cargos Chat', value: dbCounts.chatRoles },
-                  { label: 'Punições Chat', value: dbCounts.chatPunishments },
-                  { label: 'Hist. Nomes', value: dbCounts.chatNameHistory },
-                  { label: 'Curtidas Aviso', value: dbCounts.announcementLikes },
-                  { label: 'Admins', value: dbCounts.admins },
-                  { label: 'Audit Logs', value: dbCounts.auditLogs },
-                ].map((entry) => (
-                  <div
-                    key={entry.label}
-                    className="px-2.5 py-1.5 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-2"
-                  >
-                    <span className="text-zinc-400 truncate">{entry.label}</span>
-                    <span className="text-amber-300 font-semibold">{entry.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Verified Migration Wizard (Firestore -> PostgreSQL) */}
-      <div className="studio-panel p-5 rounded-sm space-y-4 text-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+      {/* Operational Command Banner: Oitavas + Secret 64-slot Prep */}
+      <div className="studio-panel p-5 rounded-sm space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2 font-medium text-amber-400">
-              <Database className="w-4 h-4" />
-              <span>Assistente de Migração Verificada (Firestore → PostgreSQL)</span>
+            <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+              <BarChart2 className="w-4 h-4 shrink-0" />
+              <span>Central de Comando · Operação do Torneio</span>
             </div>
-            <h3 className="font-display text-base font-bold text-white">
-              Preservar Todos os Dados, Participantes, Vídeos e Votos Existentes
-            </h3>
-            <p className="text-zinc-400 max-w-2xl">
-              Leia as coleções antigas do Firestore com segurança, baixe um backup JSON completo e
-              importe para o PostgreSQL sem apagar ou duplicar votos já contabilizados.
+            <h2 className="font-display text-xl font-bold text-white">
+              {config.tournamentFormat === '64_8x8'
+                ? 'Modo 64 Vagas (8 Grupos × 8 · 16-avos → Final)'
+                : 'Oitavas de Final & Preparação de Ano Novo'}
+            </h2>
+            <p className="text-xs text-zinc-400 max-w-2xl">
+              Foco na Home:{' '}
+              <strong className="text-zinc-200">
+                {focusActive
+                  ? `${focusScope === 'round_of_16' ? 'Oitavas' : focusScope === 'groups' ? 'Grupos' : focusScope} (${(config.votingFocusGroupId || 'a').toUpperCase()})`
+                  : 'Desativado'}
+              </strong>{' '}
+              · Oitavas prontas:{' '}
+              <strong className="text-zinc-200 font-mono-tabular">
+                {r16FilledCount}/8 duelos ({r16OpenCount} abertos)
+              </strong>{' '}
+              · Link Secreto Ano Novo:{' '}
+              <strong className="text-zinc-200 font-mono-tabular">
+                {secretNewYearCount}/{secretLimit} vagas
+              </strong>
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+            {onFocusOitavas && (
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={onFocusOitavas}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap disabled:opacity-45"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {focusActive && focusScope === 'round_of_16'
+                    ? 'Foco nas Oitavas ATIVO'
+                    : 'Focar Oitavas na Home'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
-              disabled={scanningFirestore}
-              onClick={() => void handleScanFirestore()}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-45"
+              onClick={() => onNavigateTab('voting', 'oitavas')}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${scanningFirestore ? 'animate-spin' : ''}`} />
-              <span>{scanningFirestore ? 'Lendo Firestore...' : '1. Ler Dados do Firestore'}</span>
+              <GitBranch className="w-3.5 h-3.5" />
+              <span>Configurar Oitavas</span>
             </button>
 
-            {snapshotSummary && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => downloadJsonBackup('campjp-firestore-backup', snapshotSummary)}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 border border-zinc-700 hover:border-zinc-500 text-zinc-200 rounded-sm"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>2. Baixar Backup JSON</span>
-                </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('participants', 'registrations')}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/60 bg-[#121216] rounded-sm whitespace-nowrap"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+              <span>Link Secreto 64 Vagas</span>
+            </button>
 
-                <button
-                  type="button"
-                  disabled={!dbConfigured || migratingPg || snapshotSummary.collectionErrors.length > 0}
-                  title={
-                    snapshotSummary.collectionErrors.length > 0
-                      ? 'Corrija os erros de leitura antes de migrar.'
-                      : undefined
-                  }
-                  onClick={() => void handleRunMigration()}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-45"
-                >
-                  <UploadCloud className="w-3.5 h-3.5" />
-                  <span>
-                    {migratingPg
-                      ? 'Migrando...'
-                      : snapshotSummary.collectionErrors.length > 0
-                        ? '3. Leitura Incompleta (Bloqueada)'
-                        : '3. Migrar p/ PostgreSQL'}
-                  </span>
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 font-medium text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm whitespace-nowrap"
+            >
+              <span>Ver Site</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
-
-        {migrationError && (
-          <div className="border border-red-900/60 bg-red-950/25 px-3.5 py-2.5 rounded-sm text-red-200">
-            {migrationError}
-          </div>
-        )}
-
-        {snapshotSummary && (
-          <div className="space-y-4 bg-[#08080a] border border-zinc-800/80 p-4 rounded-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-semibold text-white">
-                Leitura do Firestore ({formatTimestamp(snapshotSummary.exportedAt)}):
-              </p>
-              <span className="font-mono-tabular text-amber-300">
-                {snapshotSummary.counts.participants} participantes ·{' '}
-                {snapshotSummary.counts.votes} votos ·{' '}
-                {snapshotSummary.counts.registrations} inscrições ·{' '}
-                {snapshotSummary.counts.liveAnnouncements} anúncios ·{' '}
-                {snapshotSummary.counts.liveChatMessages} msgs chat
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2 text-[11px] font-mono-tabular">
-              {[
-                { label: 'championshipConfig', value: snapshotSummary.counts.hasConfig ? 1 : 0 },
-                { label: 'groups', value: snapshotSummary.counts.groups },
-                { label: 'matchups', value: snapshotSummary.counts.matchups },
-                { label: 'participants', value: snapshotSummary.counts.participants },
-                { label: 'votes', value: snapshotSummary.counts.votes },
-                { label: 'voterReceipts', value: snapshotSummary.counts.voterReceipts },
-                { label: 'publishedResults', value: snapshotSummary.counts.publishedResults },
-                { label: 'registrations', value: snapshotSummary.counts.registrations },
-                { label: 'preRegistrations', value: snapshotSummary.counts.preRegistrations },
-                { label: 'channelRegistry', value: snapshotSummary.counts.channelRegistry },
-                { label: 'liveAnnouncements', value: snapshotSummary.counts.liveAnnouncements },
-                { label: 'liveAnnouncementLikes', value: snapshotSummary.counts.liveAnnouncementLikes },
-                { label: 'liveChatMessages', value: snapshotSummary.counts.liveChatMessages },
-                { label: 'chatRoles', value: snapshotSummary.counts.chatRoles },
-                { label: 'chatUsers', value: snapshotSummary.counts.chatUsers },
-                { label: 'chatPunishments', value: snapshotSummary.counts.chatPunishments },
-                { label: 'chatBans', value: snapshotSummary.counts.chatBans },
-                { label: 'chatMutes', value: snapshotSummary.counts.chatMutes },
-                { label: 'chatNameHistory', value: snapshotSummary.counts.chatNameHistory },
-                { label: 'chatUserRoles', value: snapshotSummary.counts.chatUserRoles },
-                { label: 'admins', value: snapshotSummary.counts.admins },
-              ].map((entry) => {
-                const failed = snapshotSummary.collectionErrors.some(
-                  (e) => e.collection === entry.label,
-                );
-                return (
-                  <div
-                    key={entry.label}
-                    className={`px-2.5 py-1.5 rounded-sm border flex items-center justify-between gap-2 ${
-                      failed
-                        ? 'border-red-800/70 bg-red-950/25 text-red-200'
-                        : 'border-zinc-800/80 bg-[#111115] text-zinc-300'
-                    }`}
-                  >
-                    <span className="truncate">{entry.label}</span>
-                    <span className={failed ? 'text-red-300 font-semibold' : 'text-amber-300 font-semibold'}>
-                      {failed ? 'erro' : entry.value}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {snapshotSummary.collectionErrors.length > 0 && (
-              <div className="border border-red-900/60 bg-red-950/20 px-3 py-2 rounded-sm text-red-200 space-y-1">
-                <p className="font-semibold">
-                  Migração bloqueada: {snapshotSummary.collectionErrors.length} coleção(ões)
-                  retornaram erro de leitura (verifique sua conta administrativa e refaça a leitura):
-                </p>
-                {snapshotSummary.collectionErrors.map((ce) => (
-                  <p key={ce.collection} className="text-[11px] font-mono-tabular">
-                    {ce.collection}: {ce.message}
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {snapshotSummary.groupVoteTotals.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {snapshotSummary.groupVoteTotals.map((g) => (
-                  <span
-                    key={g.groupId}
-                    className="px-2.5 py-1 border border-zinc-800 bg-[#111115] rounded-sm font-mono-tabular text-zinc-200"
-                  >
-                    {g.groupId.toUpperCase()}: {g.votes} votos
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {snapshotSummary.participantsPreview.length > 0 && (
-              <div className="space-y-2 border-t border-zinc-800/70 pt-3">
-                <div className="flex items-center justify-between">
-                  <p className="font-semibold text-zinc-200">
-                    Canais, Vídeos e Votos encontrados no Firestore (
-                    {snapshotSummary.participantsPreview.filter((p) => !p.isDemo).length} reais /{' '}
-                    {snapshotSummary.participantsPreview.length} total)
-                  </p>
-                  <span className="text-[11px] text-zinc-500">
-                    Dados ao vivo lidos diretamente do Firestore
-                  </span>
-                </div>
-                <div className="max-h-72 overflow-y-auto border border-zinc-800/80 rounded-sm">
-                  <table className="w-full text-left text-[11px]">
-                    <thead className="bg-[#111115] text-zinc-400 border-b border-zinc-800 sticky top-0">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">Grupo</th>
-                        <th className="px-3 py-2 font-medium">Canal / Editor</th>
-                        <th className="px-3 py-2 font-medium">Edit / Vídeo</th>
-                        <th className="px-3 py-2 font-medium text-right">Votos</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-800/60">
-                      {snapshotSummary.participantsPreview.map((p) => (
-                        <tr key={p.id} className="hover:bg-[#111116]">
-                          <td className="px-3 py-2 font-mono-tabular text-zinc-300 uppercase whitespace-nowrap">
-                            {p.groupId} #{p.slotOrder || '-'}
-                          </td>
-                          <td className="px-3 py-2 text-zinc-200">
-                            <div className="font-medium flex items-center gap-1.5">
-                              <span>{p.channelName || p.name}</span>
-                              {p.isDemo && (
-                                <span className="text-[10px] px-1 py-0.5 bg-zinc-800 text-zinc-400 rounded-sm">
-                                  demo
-                                </span>
-                              )}
-                            </div>
-                            {p.channelUrl && (
-                              <a
-                                href={p.channelUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[10px] text-amber-400 hover:underline break-all"
-                              >
-                                {p.channelUrl}
-                              </a>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 text-zinc-300">
-                            <div className="truncate max-w-[260px]" title={p.editTitle}>
-                              {p.editTitle || 'Sem título'}
-                            </div>
-                            {p.youtubeUrl ? (
-                              <a
-                                href={p.youtubeUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[10px] text-emerald-400 hover:underline break-all"
-                              >
-                                {p.youtubeUrl}
-                              </a>
-                            ) : (
-                              <span className="text-[10px] text-zinc-500">Sem vídeo</span>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono-tabular font-semibold text-amber-300 whitespace-nowrap">
-                            {p.votes}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {snapshotSummary.registrationsPreview.length > 0 && (
-              <div className="space-y-2 border-t border-zinc-800/70 pt-3">
-                <p className="font-semibold text-zinc-200">
-                  Inscrições lidas do Firestore ({snapshotSummary.registrationsPreview.length})
-                </p>
-                <div className="max-h-44 overflow-y-auto border border-zinc-800/80 rounded-sm divide-y divide-zinc-800/60">
-                  {snapshotSummary.registrationsPreview.map((r) => (
-                    <div
-                      key={r.id}
-                      className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-medium text-zinc-200">{r.name}</span>
-                        {r.channelHandle && (
-                          <span className="text-zinc-400 ml-1.5">{r.channelHandle}</span>
-                        )}
-                        {r.channelUrl && (
-                          <a
-                            href={r.channelUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="block text-[10px] text-amber-400 hover:underline break-all"
-                          >
-                            {r.channelUrl}
-                          </a>
-                        )}
-                      </div>
-                      <span className="px-2 py-0.5 border border-zinc-700 rounded-sm text-zinc-300 font-mono-tabular">
-                        {r.status}
-                        {r.assignedGroupId ? ` · ${r.assignedGroupId.toUpperCase()}` : ''}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {migrationReport && (
-          <div className="space-y-3 bg-emerald-950/20 border border-emerald-700/50 p-4 rounded-sm text-emerald-100">
-            <div className="flex items-center gap-2 font-semibold text-emerald-300">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Migração Concluída e Conferida no PostgreSQL!</span>
-            </div>
-            <p className="font-mono-tabular text-[11px]">
-              Grupos: {migrationReport.counts.groups} · Participantes:{' '}
-              {migrationReport.counts.participants} · Votos inseridos:{' '}
-              {migrationReport.counts.votesInserted} · Votos já existentes preservados:{' '}
-              {migrationReport.counts.votesExistingSkipped} · Comprovantes:{' '}
-              {migrationReport.counts.receiptsInserted} · Anúncios:{' '}
-              {migrationReport.counts.announcements} · Chat:{' '}
-              {migrationReport.counts.chatMessages} · Usuários Chat:{' '}
-              {migrationReport.counts.chatUsers ?? 0} · Cargos:{' '}
-              {migrationReport.counts.chatRoles ?? 0} · Vínculos Cargo:{' '}
-              {migrationReport.counts.chatUserRoles ?? 0} · Punições:{' '}
-              {migrationReport.counts.chatPunishments ?? 0} · Histórico Nomes:{' '}
-              {migrationReport.counts.chatNameHistory ?? 0}
-            </p>
-            {migrationReport.groupVoteTotals.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {migrationReport.groupVoteTotals.map((g) => (
-                  <span
-                    key={g.groupId}
-                    className="px-2.5 py-1 border border-emerald-700/50 bg-[#0b130f] rounded-sm font-mono-tabular"
-                  >
-                    PG {g.groupId.toUpperCase()}: {g.votes} votos
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Primary KPIs */}
@@ -634,14 +255,14 @@ export function AdminOverviewTab({
         <div className="p-5">
           <p className="text-xs text-zinc-500">Participantes</p>
           <p className="font-mono-tabular text-3xl font-semibold text-white mt-2">
-            {participants.length}
+            {realCount}
           </p>
           <p className="text-[11px] text-zinc-500 mt-1">
-            {realCount} reais · {Math.max(0, participants.length - realCount)} exemplos
+            {participants.length} totais ({Math.max(0, participants.length - realCount)} exemplos)
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-zinc-500">Participante Mais Votado</p>
+          <p className="text-xs text-zinc-500">Mais Votado</p>
           <p className="text-sm font-semibold text-white mt-2 truncate">
             {stats.topParticipant && stats.topParticipant.votes > 0
               ? stats.topParticipant.participant.name
@@ -652,64 +273,68 @@ export function AdminOverviewTab({
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-zinc-500">Grupo Líder</p>
-          <p className="text-sm font-semibold text-white mt-2 truncate">
-            {stats.topGroup && stats.topGroup.votes > 0
-              ? stats.topGroup.group.name
-              : 'Sem votos ainda'}
+          <p className="text-xs text-zinc-500">Inscrições Pendentes</p>
+          <p className="font-mono-tabular text-3xl font-semibold text-white mt-2">
+            {pendingRegistrationsCount}
           </p>
-          <p className="font-mono-tabular text-xs text-zinc-500 mt-0.5">
-            {stats.topGroup ? `${stats.topGroup.votes} votos` : '0 votos'}
+          <p className="text-[11px] text-zinc-500 mt-1">
+            {registrationsCount} atuais · {preRegistrationsCount} pré/Ano Novo
           </p>
         </div>
       </div>
 
-      {/* Quick Action Cards */}
+      {/* 3 Quick Workspace Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
         <button
           type="button"
-          onClick={() => onNavigateTab('participants', 'registrations')}
-          className="studio-panel p-4 rounded-sm text-left hover:border-amber-400/50 transition-colors space-y-1.5"
-        >
-          <div className="flex items-center justify-between text-amber-400">
-            <Users className="w-4 h-4" />
-            <span className="font-mono-tabular">{pendingRegistrationsCount} pendentes</span>
-          </div>
-          <p className="font-display text-sm font-bold text-white">Central de Inscrições & Pré</p>
-          <p className="text-zinc-400">
-            {registrationsCount} na edição atual · {preRegistrationsCount} na pré de Ano Novo.
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigateTab('voting')}
+          onClick={() => onNavigateTab('voting', 'oitavas')}
           className="studio-panel p-4 rounded-sm text-left hover:border-amber-400/50 transition-colors space-y-1.5"
         >
           <div className="flex items-center justify-between text-emerald-400">
             <Clock className="w-4 h-4" />
             <span className="font-mono-tabular">
-              {openGroupsCount}/{groups.length} abertos
+              {openGroupsCount}/{groups.length} grupos abertos
             </span>
           </div>
-          <p className="font-display text-sm font-bold text-white">Votação, Foco & Apuração</p>
+          <p className="font-display text-sm font-bold text-white">Votações & Foco Ao Vivo</p>
           <p className="text-zinc-400">
-            Ative o Foco independente em 1 grupo, agende as chaves ou publique os classificados.
+            Agende as Oitavas, controle o Foco da Home e acompanhe a apuração em tempo real.
           </p>
         </button>
 
         <button
           type="button"
-          onClick={() => onNavigateTab('participants', 'roster')}
+          onClick={() => onNavigateTab('bracket', 'knockout')}
+          className="studio-panel p-4 rounded-sm text-left hover:border-amber-400/50 transition-colors space-y-1.5"
+        >
+          <div className="flex items-center justify-between text-amber-400">
+            <GitBranch className="w-4 h-4" />
+            <span className="font-mono-tabular">
+              {config.tournamentFormat === '64_8x8' ? '64 vagas (8×8)' : '32 vagas (8×4)'}
+            </span>
+          </div>
+          <p className="font-display text-sm font-bold text-white">Chaveamento & 64 Vagas</p>
+          <p className="text-zinc-400">
+            Monte Oitavas até a Final, sorteie chaves ou prepare a estrutura 8×8 com 16-avos.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('participants', 'registrations')}
           className="studio-panel p-4 rounded-sm text-left hover:border-amber-400/50 transition-colors space-y-1.5"
         >
           <div className="flex items-center justify-between text-zinc-300">
-            <Layers className="w-4 h-4" />
-            <span className="font-mono-tabular">{realCount} reais</span>
+            <Users className="w-4 h-4" />
+            <span className="font-mono-tabular">
+              {secretNewYearCount}/{secretLimit} secreto
+            </span>
           </div>
-          <p className="font-display text-sm font-bold text-white">Participantes & Fotos Reais</p>
+          <p className="font-display text-sm font-bold text-white">
+            Participantes & Link Secreto
+          </p>
           <p className="text-zinc-400">
-            Atualize todas as fotos de canal no YouTube com 1 clique ou edite competidores.
+            Gerencie editores, vídeos, fotos e o convite privado de 64 vagas de Ano Novo.
           </p>
         </button>
       </div>
@@ -777,7 +402,7 @@ export function AdminOverviewTab({
             <table className="w-full text-left text-xs">
               <thead className="border-b border-zinc-800/80 text-zinc-500 bg-[#08080a]">
                 <tr>
-                  <th className="px-5 py-3 font-medium">Grupo</th>
+                  <th className="px-5 py-3 font-medium">Grupo / Confronto</th>
                   <th className="px-5 py-3 font-medium">Participante</th>
                   <th className="px-5 py-3 font-medium">Identificador</th>
                   <th className="px-5 py-3 font-medium text-right">Data / Hora</th>
@@ -787,9 +412,12 @@ export function AdminOverviewTab({
                 {votes.slice(0, 15).map((v) => {
                   const part = participants.find((p) => p.id === v.participantId);
                   const grp = groups.find((g) => g.id === v.groupId);
+                  const mat = matchups.find((m) => m.id === v.groupId);
                   return (
                     <tr key={v.id} className="hover:bg-[#121216]">
-                      <td className="px-5 py-3 text-zinc-200">{grp?.name || v.groupId}</td>
+                      <td className="px-5 py-3 text-zinc-200">
+                        {grp?.name || mat?.label || v.groupId.toUpperCase()}
+                      </td>
                       <td className="px-5 py-3 text-zinc-200">{part?.name || v.participantId}</td>
                       <td className="px-5 py-3 font-mono-tabular text-zinc-500">
                         {String(v.voterId || '').slice(0, 12)}…
@@ -805,6 +433,215 @@ export function AdminOverviewTab({
           </div>
         )}
       </div>
+
+      {/* Collapsible Technical Diagnostics, Backup & Migration Panel */}
+      <details
+        open={!dbConfigured}
+        className="studio-panel rounded-sm group overflow-hidden text-xs"
+      >
+        <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-[#111116] transition-colors">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Database className="w-4 h-4 text-zinc-400 shrink-0" />
+            <span className="font-display text-sm font-semibold text-white">
+              Diagnóstico Neon, Backup (.json) & Migração Firestore
+            </span>
+            {dbConfigured ? (
+              <span className="font-mono-tabular text-[11px] text-emerald-400">
+                · PostgreSQL Conectado
+              </span>
+            ) : (
+              <span className="font-mono-tabular text-[11px] text-amber-300">
+                · Configure DATABASE_URL
+              </span>
+            )}
+          </div>
+          <ChevronDown className="w-4 h-4 text-zinc-400 transition-transform group-open:rotate-180 shrink-0" />
+        </summary>
+
+        <div className="p-5 pt-2 border-t border-zinc-800/80 space-y-5">
+          {!dbConfigured ? (
+            <div className="border border-amber-500/60 bg-[#15120a] p-4 rounded-sm space-y-2">
+              <div className="flex items-center gap-2 text-amber-300 font-semibold">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>PostgreSQL Externo Pendente (Configure DATABASE_URL)</span>
+              </div>
+              <p className="text-zinc-300 leading-relaxed">
+                Adicione a variável <code className="px-1 bg-zinc-900 text-amber-300">DATABASE_URL</code>{' '}
+                no painel da Vercel (Environment Variables → Production) para habilitar salvamento completo.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-emerald-800/50 bg-emerald-950/15 px-4 py-3 rounded-sm">
+              <div className="flex items-center gap-2 text-emerald-200">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>PostgreSQL operacional e sincronizado com o site público.</span>
+              </div>
+              <button
+                type="button"
+                disabled={exportingPg}
+                onClick={() => void handleExportPostgresBackup()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-emerald-700/60 hover:border-emerald-500 text-emerald-200 rounded-sm shrink-0 disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{exportingPg ? 'Gerando...' : 'Baixar Backup PostgreSQL (.json)'}</span>
+              </button>
+            </div>
+          )}
+
+          {systemStatus && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {[
+                {
+                  label: 'Neon PostgreSQL',
+                  ok: systemStatus.dbConfigured,
+                  detail: systemStatus.dbConfigured ? 'Conectado via DATABASE_URL' : 'DATABASE_URL ausente',
+                },
+                {
+                  label: 'Firebase Admin / Auth',
+                  ok: systemStatus.firebaseServiceAccountConfigured,
+                  detail: systemStatus.firebaseServiceAccountConfigured
+                    ? `Projeto ${systemStatus.firebaseProjectId}`
+                    : 'FIREBASE_SERVICE_ACCOUNT_JSON ausente',
+                },
+                {
+                  label: 'Votação HMAC',
+                  ok: systemStatus.hmacSecretConfigured,
+                  detail: systemStatus.hmacSecretConfigured
+                    ? 'VOTING_HMAC_SECRET configurada'
+                    : 'Chave efêmera (defina na Vercel)',
+                },
+                {
+                  label: 'Domínio & YouTube',
+                  ok: systemStatus.appUrlConfigured,
+                  detail: `${systemStatus.appUrlConfigured ? 'APP_URL OK' : 'APP_URL pendente'} · ${
+                    systemStatus.youtubeApiConfigured ? 'YT API OK' : 'Fallback público'
+                  }`,
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className={`px-3 py-2 rounded-sm border ${
+                    item.ok
+                      ? 'border-emerald-800/50 bg-emerald-950/10'
+                      : 'border-amber-700/60 bg-amber-950/15'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-zinc-200">{item.label}</span>
+                    <span
+                      className={`font-mono-tabular text-[10px] font-semibold ${
+                        item.ok ? 'text-emerald-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {item.ok ? 'PRONTO' : 'ATENÇÃO'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-1 truncate" title={item.detail}>
+                    {item.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {dbCounts && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-[11px] font-mono-tabular">
+              {[
+                { label: 'Votos', value: dbCounts.votes },
+                { label: 'Participantes', value: dbCounts.participants },
+                { label: 'Grupos', value: dbCounts.groups },
+                { label: 'Confrontos', value: dbCounts.matchups },
+                { label: 'Inscrições', value: dbCounts.registrations },
+                { label: 'Pré-Inscrições', value: dbCounts.preRegistrations },
+                { label: 'Banco Canais', value: dbCounts.channelRegistry },
+                { label: 'Anúncios', value: dbCounts.announcements },
+                { label: 'Msgs Chat', value: dbCounts.chatMessages },
+                { label: 'Contas Chat', value: dbCounts.chatUsers },
+                { label: 'Admins', value: dbCounts.admins },
+                { label: 'Audit Logs', value: dbCounts.auditLogs },
+              ].map((entry) => (
+                <div
+                  key={entry.label}
+                  className="px-2.5 py-1.5 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-2"
+                >
+                  <span className="text-zinc-400 truncate">{entry.label}</span>
+                  <span className="text-amber-300 font-semibold">{entry.value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="border-t border-zinc-800/80 pt-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="font-semibold text-white">
+                  Migração Verificada (Firestore → PostgreSQL)
+                </h4>
+                <p className="text-zinc-400">
+                  Leia coleções antigas do Firestore com segurança ou baixe um snapshot completo.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={scanningFirestore}
+                  onClick={() => void handleScanFirestore()}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-45"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${scanningFirestore ? 'animate-spin' : ''}`} />
+                  <span>{scanningFirestore ? 'Lendo Firestore...' : '1. Ler Firestore'}</span>
+                </button>
+                {snapshotSummary && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => downloadJsonBackup('campjp-firestore-backup', snapshotSummary)}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 border border-zinc-700 text-zinc-200 rounded-sm"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>2. Backup JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        !dbConfigured || migratingPg || snapshotSummary.collectionErrors.length > 0
+                      }
+                      onClick={() => void handleRunMigration()}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-45"
+                    >
+                      <UploadCloud className="w-3.5 h-3.5" />
+                      <span>{migratingPg ? 'Migrando...' : '3. Migrar p/ PostgreSQL'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {migrationError && (
+              <div className="border border-red-900/60 bg-red-950/25 px-3 py-2 rounded-sm text-red-200">
+                {migrationError}
+              </div>
+            )}
+
+            {snapshotSummary && (
+              <div className="bg-[#08080a] border border-zinc-800/80 p-3 rounded-sm text-[11px] font-mono-tabular text-amber-300">
+                Snapshot ({formatTimestamp(snapshotSummary.exportedAt)}):{' '}
+                {snapshotSummary.counts.participants} participantes · {snapshotSummary.counts.votes}{' '}
+                votos · {snapshotSummary.counts.registrations} inscrições ·{' '}
+                {snapshotSummary.counts.liveChatMessages} msgs chat
+              </div>
+            )}
+
+            {migrationReport && (
+              <div className="bg-emerald-950/20 border border-emerald-700/50 p-3 rounded-sm text-emerald-100 text-[11px] font-mono-tabular">
+                Migração concluída: {migrationReport.counts.participants} participantes ·{' '}
+                {migrationReport.counts.votesInserted} votos inseridos ·{' '}
+                {migrationReport.counts.votesExistingSkipped} preservados.
+              </div>
+            )}
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

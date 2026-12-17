@@ -2,18 +2,138 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
-  :root {
+  :root,
+  html[data-theme="dourado"] {
     --font-display: 'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+    --camp-bg: #050506;
+    --camp-surface: #0b0b0e;
+    --camp-surface-alt: #12110e;
+    --camp-panel-top: rgba(18, 16, 13, 0.96);
+    --camp-panel-bottom: rgba(10, 10, 12, 0.98);
+    --camp-accent-bg-1: rgba(251, 191, 36, 0.11);
+    --camp-accent-bg-2: rgba(15, 13, 10, 0.97);
+    --camp-border: rgba(251, 191, 36, 0.18);
+    --camp-border-strong: rgba(251, 191, 36, 0.48);
+    --camp-text: #f5f3ee;
+    --camp-text-muted: #a8a29e;
+    --camp-accent: #fbbf24;
+    --camp-accent-hover: #fde68a;
+    --camp-accent-contrast: #09090b;
+    --camp-glow-1: rgba(251, 191, 36, 0.14);
+    --camp-glow-2: rgba(245, 158, 11, 0.08);
+    --camp-grid-line: rgba(251, 191, 36, 0.032);
+  }
+
+  html[data-theme="claro"] {
+    --camp-bg: #f5f1e6;
+    --camp-surface: #ffffff;
+    --camp-surface-alt: #ede7d8;
+    --camp-panel-top: rgba(255, 255, 255, 0.98);
+    --camp-panel-bottom: rgba(248, 244, 235, 0.99);
+    --camp-accent-bg-1: rgba(180, 83, 9, 0.08);
+    --camp-accent-bg-2: rgba(255, 252, 244, 0.99);
+    --camp-border: rgba(120, 113, 108, 0.24);
+    --camp-border-strong: rgba(180, 83, 9, 0.48);
+    --camp-text: #161412;
+    --camp-text-muted: #57534e;
+    --camp-accent: #b45309;
+    --camp-accent-hover: #92400e;
+    --camp-accent-contrast: #fffbeb;
+    --camp-glow-1: rgba(217, 119, 6, 0.09);
+    --camp-glow-2: rgba(180, 83, 9, 0.05);
+    --camp-grid-line: rgba(28, 25, 23, 0.038);
+  }
+
+  html[data-theme="escuro"] {
+    --camp-bg: #04060a;
+    --camp-surface: #0a0e16;
+    --camp-surface-alt: #101622;
+    --camp-panel-top: rgba(13, 18, 28, 0.97);
+    --camp-panel-bottom: rgba(8, 11, 18, 0.99);
+    --camp-accent-bg-1: rgba(148, 163, 184, 0.12);
+    --camp-accent-bg-2: rgba(10, 14, 22, 0.98);
+    --camp-border: rgba(71, 85, 105, 0.46);
+    --camp-border-strong: rgba(203, 213, 225, 0.46);
+    --camp-text: #f1f5f9;
+    --camp-text-muted: #94a3b8;
+    --camp-accent: #e2e8f0;
+    --camp-accent-hover: #ffffff;
+    --camp-accent-contrast: #020617;
+    --camp-glow-1: rgba(148, 163, 184, 0.085);
+    --camp-glow-2: rgba(100, 116, 139, 0.05);
+    --camp-grid-line: rgba(255, 255, 255, 0.022);
+  }
+
+  html[data-theme="pb"] {
+    --camp-bg: #030303;
+    --camp-surface: #0c0c0c;
+    --camp-surface-alt: #161616;
+    --camp-panel-top: rgba(16, 16, 16, 0.98);
+    --camp-panel-bottom: rgba(8, 8, 8, 0.99);
+    --camp-accent-bg-1: rgba(255, 255, 255, 0.08);
+    --camp-accent-bg-2: rgba(12, 12, 12, 0.99);
+    --camp-border: rgba(255, 255, 255, 0.2);
+    --camp-border-strong: rgba(255, 255, 255, 0.56);
+    --camp-text: #fafafa;
+    --camp-text-muted: #a1a1aa;
+    --camp-accent: #f4f4f5;
+    --camp-accent-hover: #ffffff;
+    --camp-accent-contrast: #09090b;
+    --camp-glow-1: rgba(255, 255, 255, 0.07);
+    --camp-glow-2: rgba(255, 255, 255, 0.03);
+    --camp-grid-line: rgba(255, 255, 255, 0.03);
+  }
+
+  html[data-theme="esmeralda"] {
+    --camp-bg: #030806;
+    --camp-surface: #08120e;
+    --camp-surface-alt: #0e1c16;
+    --camp-panel-top: rgba(10, 20, 16, 0.97);
+    --camp-panel-bottom: rgba(5, 11, 9, 0.99);
+    --camp-accent-bg-1: rgba(16, 185, 129, 0.12);
+    --camp-accent-bg-2: rgba(7, 15, 12, 0.98);
+    --camp-border: rgba(16, 185, 129, 0.26);
+    --camp-border-strong: rgba(52, 211, 153, 0.52);
+    --camp-text: #ecfdf5;
+    --camp-text-muted: #94a3b8;
+    --camp-accent: #10b981;
+    --camp-accent-hover: #34d399;
+    --camp-accent-contrast: #022c22;
+    --camp-glow-1: rgba(16, 185, 129, 0.14);
+    --camp-glow-2: rgba(5, 150, 105, 0.08);
+    --camp-grid-line: rgba(52, 211, 153, 0.032);
+  }
+
+  html[data-theme="carmesim"] {
+    --camp-bg: #090305;
+    --camp-surface: #13070b;
+    --camp-surface-alt: #1d0c12;
+    --camp-panel-top: rgba(22, 9, 13, 0.97);
+    --camp-panel-bottom: rgba(11, 5, 7, 0.99);
+    --camp-accent-bg-1: rgba(244, 63, 94, 0.12);
+    --camp-accent-bg-2: rgba(18, 7, 11, 0.98);
+    --camp-border: rgba(244, 63, 94, 0.26);
+    --camp-border-strong: rgba(251, 113, 133, 0.52);
+    --camp-text: #fff1f2;
+    --camp-text-muted: #a1a1aa;
+    --camp-accent: #f43f5e;
+    --camp-accent-hover: #fb7185;
+    --camp-accent-contrast: #ffffff;
+    --camp-glow-1: rgba(244, 63, 94, 0.14);
+    --camp-glow-2: rgba(251, 191, 36, 0.08);
+    --camp-grid-line: rgba(244, 63, 94, 0.032);
   }
 
   html {
     font-family: var(--font-sans);
-    background-color: #050506;
-    color: #f4f4f5;
+    background-color: var(--camp-bg);
+    color: var(--camp-text);
     scroll-behavior: smooth;
     letter-spacing: 0.005em;
+    transition: background-color 220ms ease, color 180ms ease;
   }
 
   h1, h2, h3, .font-display {
@@ -26,29 +146,520 @@
   }
 }
 
+/* Sophisticated Studio Backdrop & Panels */
 .studio-backdrop {
+  background-color: var(--camp-bg);
   background-image:
-    radial-gradient(ellipse 85% 48% at 50% -12%, rgba(255, 255, 255, 0.055), transparent 72%),
-    radial-gradient(ellipse 52% 36% at 88% 0%, rgba(251, 191, 36, 0.06), transparent 70%);
+    radial-gradient(ellipse 85% 50% at 50% -10%, var(--camp-glow-1), transparent 72%),
+    radial-gradient(ellipse 52% 38% at 88% 0%, var(--camp-glow-2), transparent 70%);
+}
+
+html.camp-reduced-effects .studio-backdrop {
+  background-image: none;
 }
 
 .studio-grid-hairline {
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+    linear-gradient(to right, var(--camp-grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--camp-grid-line) 1px, transparent 1px);
   background-size: 48px 48px;
 }
 
 .studio-panel {
-  background: linear-gradient(180deg, rgba(16, 16, 21, 0.96) 0%, rgba(10, 10, 13, 0.98) 100%);
-  border: 1px solid rgba(63, 63, 70, 0.55);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  background: linear-gradient(180deg, var(--camp-panel-top) 0%, var(--camp-panel-bottom) 100%);
+  border: 1px solid var(--camp-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .studio-panel-accent {
-  background: linear-gradient(135deg, rgba(251, 191, 36, 0.085) 0%, rgba(14, 14, 19, 0.98) 48%, rgba(10, 10, 13, 0.99) 100%);
-  border: 1px solid rgba(251, 191, 36, 0.36);
-  box-shadow: inset 0 1px 0 rgba(251, 191, 36, 0.12);
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    var(--camp-accent-bg-1) 0%,
+    var(--camp-accent-bg-2) 52%,
+    var(--camp-panel-bottom) 100%
+  );
+  border: 1px solid var(--camp-border-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 48px -28px rgba(0, 0, 0, 0.65);
+}
+
+.studio-panel-accent::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, var(--camp-accent) 50%, transparent 100%);
+  opacity: 0.78;
+}
+
+/* =========================================================
+   THEME #5: ARENA BROADCAST (ESMERALDA)
+   ========================================================= */
+html[data-theme="esmeralda"] .bg-amber-400 {
+  background-color: #10b981;
+  color: #022c22;
+}
+html[data-theme="esmeralda"] .hover\:bg-amber-300:hover {
+  background-color: #34d399;
+}
+html[data-theme="esmeralda"] .bg-amber-400\/10,
+html[data-theme="esmeralda"] .bg-amber-400\/15,
+html[data-theme="esmeralda"] .bg-amber-400\/20,
+html[data-theme="esmeralda"] .bg-amber-500\/10 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+html[data-theme="esmeralda"] .text-amber-400,
+html[data-theme="esmeralda"] .text-amber-300,
+html[data-theme="esmeralda"] .text-amber-200 {
+  color: #34d399;
+}
+html[data-theme="esmeralda"] .border-amber-400,
+html[data-theme="esmeralda"] .border-amber-400\/80,
+html[data-theme="esmeralda"] .border-amber-400\/75,
+html[data-theme="esmeralda"] .border-amber-400\/70,
+html[data-theme="esmeralda"] .border-amber-400\/60,
+html[data-theme="esmeralda"] .border-amber-400\/55,
+html[data-theme="esmeralda"] .border-amber-400\/50,
+html[data-theme="esmeralda"] .border-amber-400\/45,
+html[data-theme="esmeralda"] .border-amber-400\/40,
+html[data-theme="esmeralda"] .border-amber-500\/40,
+html[data-theme="esmeralda"] .border-amber-500\/50 {
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+/* =========================================================
+   THEME #6: CORTE RUBI (CARMESIM)
+   ========================================================= */
+html[data-theme="carmesim"] .bg-amber-400 {
+  background-color: #f43f5e;
+  color: #ffffff;
+}
+html[data-theme="carmesim"] .bg-amber-400.text-zinc-950 {
+  color: #ffffff;
+}
+html[data-theme="carmesim"] .hover\:bg-amber-300:hover {
+  background-color: #fb7185;
+}
+html[data-theme="carmesim"] .bg-amber-400\/10,
+html[data-theme="carmesim"] .bg-amber-400\/15,
+html[data-theme="carmesim"] .bg-amber-400\/20,
+html[data-theme="carmesim"] .bg-amber-500\/10 {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+html[data-theme="carmesim"] .text-amber-400,
+html[data-theme="carmesim"] .text-amber-300,
+html[data-theme="carmesim"] .text-amber-200 {
+  color: #fda4af;
+}
+html[data-theme="carmesim"] .border-amber-400,
+html[data-theme="carmesim"] .border-amber-400\/80,
+html[data-theme="carmesim"] .border-amber-400\/75,
+html[data-theme="carmesim"] .border-amber-400\/70,
+html[data-theme="carmesim"] .border-amber-400\/60,
+html[data-theme="carmesim"] .border-amber-400\/55,
+html[data-theme="carmesim"] .border-amber-400\/50,
+html[data-theme="carmesim"] .border-amber-400\/45,
+html[data-theme="carmesim"] .border-amber-400\/40,
+html[data-theme="carmesim"] .border-amber-500\/40,
+html[data-theme="carmesim"] .border-amber-500\/50 {
+  border-color: rgba(251, 113, 133, 0.5);
+}
+
+/* =========================================================
+   THEME #3: OBSIDIANA CINEMA (ESCURO)
+   ========================================================= */
+html[data-theme="escuro"] body,
+html[data-theme="escuro"] .studio-backdrop {
+  background-color: var(--camp-bg);
+  color: var(--camp-text);
+}
+html[data-theme="escuro"] .bg-amber-400,
+html[data-theme="escuro"] .bg-amber-400\/85 {
+  background-color: #e2e8f0;
+  color: #020617;
+}
+html[data-theme="escuro"] .bg-amber-400.text-zinc-950 {
+  color: #020617;
+}
+html[data-theme="escuro"] .hover\:bg-amber-300:hover {
+  background-color: #ffffff;
+  color: #020617;
+}
+html[data-theme="escuro"] .bg-amber-400\/10,
+html[data-theme="escuro"] .bg-amber-400\/15,
+html[data-theme="escuro"] .bg-amber-400\/20,
+html[data-theme="escuro"] .bg-amber-500\/10,
+html[data-theme="escuro"] .bg-amber-950\/30 {
+  background-color: rgba(148, 163, 184, 0.14);
+}
+html[data-theme="escuro"] .text-amber-400,
+html[data-theme="escuro"] .text-amber-300,
+html[data-theme="escuro"] .text-amber-200,
+html[data-theme="escuro"] .text-amber-100 {
+  color: #e2e8f0;
+}
+html[data-theme="escuro"] .border-amber-400,
+html[data-theme="escuro"] .border-amber-400\/80,
+html[data-theme="escuro"] .border-amber-400\/75,
+html[data-theme="escuro"] .border-amber-400\/70,
+html[data-theme="escuro"] .border-amber-400\/60,
+html[data-theme="escuro"] .border-amber-400\/55,
+html[data-theme="escuro"] .border-amber-400\/50,
+html[data-theme="escuro"] .border-amber-400\/45,
+html[data-theme="escuro"] .border-amber-400\/40,
+html[data-theme="escuro"] .border-amber-500\/40,
+html[data-theme="escuro"] .border-amber-500\/50,
+html[data-theme="escuro"] .border-amber-500\/60,
+html[data-theme="escuro"] .border-amber-600\/60,
+html[data-theme="escuro"] .border-amber-700\/60 {
+  border-color: rgba(148, 163, 184, 0.44);
+}
+html[data-theme="escuro"] .hover\:border-amber-400\/50:hover,
+html[data-theme="escuro"] .hover\:border-amber-400\/60:hover {
+  border-color: rgba(226, 232, 240, 0.65);
+}
+html[data-theme="escuro"] .via-amber-400\/55 {
+  --tw-gradient-via: rgba(203, 213, 225, 0.45);
+}
+html[data-theme="escuro"] .bg-\[\#050506\],
+html[data-theme="escuro"] .bg-\[\#050506\]\/95,
+html[data-theme="escuro"] .bg-\[\#070709\]\/95 {
+  background-color: rgba(4, 6, 10, 0.96);
+}
+html[data-theme="escuro"] .bg-\[\#08080a\],
+html[data-theme="escuro"] .bg-\[\#0b0b0e\],
+html[data-theme="escuro"] .bg-\[\#0d0d11\],
+html[data-theme="escuro"] .bg-\[\#101014\],
+html[data-theme="escuro"] .bg-\[\#111115\],
+html[data-theme="escuro"] .bg-\[\#111116\],
+html[data-theme="escuro"] .bg-\[\#121216\],
+html[data-theme="escuro"] .bg-\[\#141418\],
+html[data-theme="escuro"] .bg-\[\#141419\] {
+  background-color: #0b1019;
+}
+html[data-theme="escuro"] .border-zinc-800,
+html[data-theme="escuro"] .border-zinc-800\/90,
+html[data-theme="escuro"] .border-zinc-800\/80,
+html[data-theme="escuro"] .border-zinc-800\/70 {
+  border-color: rgba(51, 65, 85, 0.68);
+}
+
+/* =========================================================
+   THEME #4: PELÍCULA 35MM P&B
+   ========================================================= */
+html[data-theme="pb"] .bg-amber-400,
+html[data-theme="pb"] .bg-amber-400\/85 {
+  background-color: #f4f4f5;
+  color: #09090b;
+}
+html[data-theme="pb"] .hover\:bg-amber-300:hover {
+  background-color: #ffffff;
+}
+html[data-theme="pb"] .bg-amber-400\/10,
+html[data-theme="pb"] .bg-amber-400\/15,
+html[data-theme="pb"] .bg-amber-400\/20,
+html[data-theme="pb"] .bg-amber-500\/10 {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+html[data-theme="pb"] .text-amber-400,
+html[data-theme="pb"] .text-amber-300,
+html[data-theme="pb"] .text-amber-200,
+html[data-theme="pb"] .text-emerald-400,
+html[data-theme="pb"] .text-red-400 {
+  color: #f4f4f5;
+}
+html[data-theme="pb"] .border-amber-400,
+html[data-theme="pb"] .border-amber-400\/70,
+html[data-theme="pb"] .border-amber-400\/60,
+html[data-theme="pb"] .border-amber-400\/50,
+html[data-theme="pb"] .border-amber-400\/40 {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+html.theme-cinema-35mm img:not([data-preserve-color]),
+html.theme-cinema-35mm iframe,
+html.theme-cinema-35mm video {
+  filter: grayscale(1) contrast(1.08);
+}
+html.theme-cinema-35mm .studio-panel,
+html.theme-cinema-35mm .studio-panel-accent {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* =========================================================
+   THEME CHARACTERISTICS (Escuro / Carmesim / Expanded / Compact)
+   ========================================================= */
+html.theme-dim-chrome footer,
+html.theme-dim-chrome header .font-mono-tabular {
+  opacity: 0.72;
+  transition: opacity 200ms ease;
+}
+html.theme-dim-chrome footer:hover,
+html.theme-dim-chrome header:hover .font-mono-tabular {
+  opacity: 1;
+}
+
+html.theme-finale-tension .camp-vs-badge {
+  transform: scale(1.1);
+  border-color: rgba(251, 113, 133, 0.75);
+  box-shadow: 0 0 18px rgba(244, 63, 94, 0.35);
+}
+
+html.theme-daylight-expanded .line-clamp-1,
+html.theme-daylight-expanded .line-clamp-2 {
+  -webkit-line-clamp: unset;
+  display: block;
+  overflow: visible;
+}
+
+html.camp-compact-cards .studio-panel {
+  border-radius: 2px;
+}
+
+/* =========================================================
+   THEME #2: MARFIM EDITORIAL (CLARO — COMPLETO E À PROVA DE CONTRASTE)
+   ========================================================= */
+html[data-theme="claro"] body,
+html[data-theme="claro"] .studio-backdrop {
+  background-color: var(--camp-bg);
+  color: var(--camp-text);
+}
+
+html[data-theme="claro"] .studio-panel {
+  box-shadow: 0 8px 26px -20px rgba(28, 25, 23, 0.14);
+}
+html[data-theme="claro"] .studio-panel-accent {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 14px 34px -22px rgba(146, 64, 14, 0.22);
+}
+
+/* Top bars, sticky bars & backdrop containers */
+html[data-theme="claro"] .bg-\[\#050506\],
+html[data-theme="claro"] .bg-\[\#050506\]\/95,
+html[data-theme="claro"] .bg-\[\#050507\],
+html[data-theme="claro"] .bg-\[\#070708\],
+html[data-theme="claro"] .bg-\[\#070709\],
+html[data-theme="claro"] .bg-\[\#070709\]\/95,
+html[data-theme="claro"] .bg-\[\#09090b\]\/95,
+html[data-theme="claro"] .bg-\[\#09090c\] {
+  background-color: rgba(245, 241, 230, 0.96);
+}
+
+/* Primary white surface remaps */
+html[data-theme="claro"] .bg-\[\#08080a\],
+html[data-theme="claro"] .bg-\[\#0b0b0e\],
+html[data-theme="claro"] .bg-\[\#0b0b0e\]\/90,
+html[data-theme="claro"] .bg-\[\#0d0d11\],
+html[data-theme="claro"] .bg-\[\#0d1310\],
+html[data-theme="claro"] .bg-\[\#0e0e11\],
+html[data-theme="claro"] .bg-\[\#101014\],
+html[data-theme="claro"] .bg-\[\#111115\],
+html[data-theme="claro"] .bg-\[\#111116\] {
+  background-color: #ffffff;
+}
+
+/* Secondary cream/sand surface remaps */
+html[data-theme="claro"] .bg-\[\#12110b\],
+html[data-theme="claro"] .bg-\[\#12110e\],
+html[data-theme="claro"] .bg-\[\#121216\],
+html[data-theme="claro"] .bg-\[\#121216\]\/60,
+html[data-theme="claro"] .bg-\[\#13110b\],
+html[data-theme="claro"] .bg-\[\#14130f\],
+html[data-theme="claro"] .bg-\[\#141418\],
+html[data-theme="claro"] .bg-\[\#141419\],
+html[data-theme="claro"] .bg-\[\#14141a\],
+html[data-theme="claro"] .bg-\[\#15120a\],
+html[data-theme="claro"] .bg-\[\#15151a\],
+html[data-theme="claro"] .bg-\[\#16161b\],
+html[data-theme="claro"] .bg-\[\#16161c\],
+html[data-theme="claro"] .bg-\[\#17150f\],
+html[data-theme="claro"] .bg-\[\#17171d\] {
+  background-color: #f6f2e7;
+}
+
+/* Announcement & hero dark gradients in Light mode */
+html[data-theme="claro"] .from-\[\#13110c\] {
+  --tw-gradient-from: #fffcf4;
+}
+html[data-theme="claro"] .via-\[\#0b0b0e\],
+html[data-theme="claro"] .via-\[\#0d0d12\] {
+  --tw-gradient-via: #ffffff;
+}
+html[data-theme="claro"] .to-\[\#08080a\],
+html[data-theme="claro"] .to-\[\#0b0b0e\] {
+  --tw-gradient-to: #f4eee1;
+}
+
+/* Progress tracks, dividers & neutral dark boxes */
+html[data-theme="claro"] .bg-zinc-900:not([data-preserve-dark]),
+html[data-theme="claro"] .bg-zinc-950:not([data-preserve-dark]),
+html[data-theme="claro"] .bg-zinc-800\/80,
+html[data-theme="claro"] .bg-zinc-800 {
+  background-color: #e6dfd0;
+}
+
+/* Hover backgrounds in Light mode */
+html[data-theme="claro"] .hover\:bg-\[\#121216\]:hover,
+html[data-theme="claro"] .hover\:bg-\[\#121216\]\/60:hover,
+html[data-theme="claro"] .hover\:bg-\[\#111116\]:hover,
+html[data-theme="claro"] .hover\:bg-\[\#141418\]:hover {
+  background-color: #ede6d6;
+}
+
+/* Ink & neutral text contrast in Light mode */
+html[data-theme="claro"] .text-white:not(.bg-black):not(.bg-red-500):not(.bg-red-600):not(.bg-emerald-500):not(.bg-emerald-600):not([data-preserve-dark]):not([data-preserve-dark] *) {
+  color: #161412;
+}
+html[data-theme="claro"] .hover\:text-white:hover:not(.bg-amber-400):not(.bg-red-500):not(.bg-zinc-100):not([data-preserve-dark] *) {
+  color: #161412;
+}
+html[data-theme="claro"] .text-zinc-100,
+html[data-theme="claro"] .text-zinc-200 {
+  color: #292524;
+}
+html[data-theme="claro"] .hover\:text-zinc-100:hover,
+html[data-theme="claro"] .hover\:text-zinc-200:hover {
+  color: #161412;
+}
+html[data-theme="claro"] .text-zinc-300 {
+  color: #44403c;
+}
+html[data-theme="claro"] .text-zinc-400,
+html[data-theme="claro"] .text-zinc-500 {
+  color: #57534e;
+}
+html[data-theme="claro"] .text-zinc-600 {
+  color: #6b645c;
+}
+
+/* Placeholders & native inputs in Light mode */
+html[data-theme="claro"] input,
+html[data-theme="claro"] select,
+html[data-theme="claro"] textarea {
+  color: #161412;
+}
+html[data-theme="claro"] input::placeholder,
+html[data-theme="claro"] textarea::placeholder {
+  color: #78716c;
+}
+
+/* Borders & Dividers in Light mode */
+html[data-theme="claro"] .border-zinc-900,
+html[data-theme="claro"] .border-zinc-800,
+html[data-theme="claro"] .border-zinc-800\/90,
+html[data-theme="claro"] .border-zinc-800\/80,
+html[data-theme="claro"] .border-zinc-800\/70,
+html[data-theme="claro"] .border-zinc-700,
+html[data-theme="claro"] .border-zinc-700\/90,
+html[data-theme="claro"] .border-zinc-700\/80 {
+  border-color: rgba(120, 113, 108, 0.28);
+}
+html[data-theme="claro"] .hover\:border-zinc-500:hover,
+html[data-theme="claro"] .hover\:border-zinc-600:hover,
+html[data-theme="claro"] .hover\:border-zinc-700:hover {
+  border-color: rgba(120, 113, 108, 0.65);
+}
+html[data-theme="claro"] .divide-zinc-800 > :not(:last-child),
+html[data-theme="claro"] .divide-zinc-800\/80 > :not(:last-child),
+html[data-theme="claro"] .divide-zinc-800\/70 > :not(:last-child) {
+  border-color: rgba(120, 113, 108, 0.22);
+}
+
+/* Amber, Emerald, Red Semantic Tones in Light mode */
+html[data-theme="claro"] .text-amber-400,
+html[data-theme="claro"] .text-amber-300,
+html[data-theme="claro"] .text-amber-200,
+html[data-theme="claro"] .text-amber-100 {
+  color: #92400e;
+}
+html[data-theme="claro"] .bg-amber-400\/10,
+html[data-theme="claro"] .bg-amber-400\/15,
+html[data-theme="claro"] .bg-amber-400\/20,
+html[data-theme="claro"] .bg-amber-500\/10,
+html[data-theme="claro"] .bg-amber-950\/30 {
+  background-color: rgba(217, 119, 6, 0.12);
+}
+
+html[data-theme="claro"] .text-emerald-400,
+html[data-theme="claro"] .text-emerald-300,
+html[data-theme="claro"] .text-emerald-200,
+html[data-theme="claro"] .text-emerald-100 {
+  color: #065f46;
+}
+html[data-theme="claro"] .bg-emerald-950\/10,
+html[data-theme="claro"] .bg-emerald-950\/15,
+html[data-theme="claro"] .bg-emerald-950\/20,
+html[data-theme="claro"] .bg-emerald-950\/25,
+html[data-theme="claro"] .bg-emerald-950\/30 {
+  background-color: rgba(16, 185, 129, 0.12);
+}
+html[data-theme="claro"] .border-emerald-800\/60,
+html[data-theme="claro"] .border-emerald-800\/50,
+html[data-theme="claro"] .border-emerald-700\/60,
+html[data-theme="claro"] .border-emerald-700\/50 {
+  border-color: rgba(5, 150, 105, 0.35);
+}
+
+html[data-theme="claro"] .text-red-400,
+html[data-theme="claro"] .text-red-300,
+html[data-theme="claro"] .text-red-200,
+html[data-theme="claro"] .text-red-100 {
+  color: #991b1b;
+}
+html[data-theme="claro"] .bg-red-950\/20,
+html[data-theme="claro"] .bg-red-950\/25,
+html[data-theme="claro"] .bg-red-950\/30,
+html[data-theme="claro"] .bg-red-950\/35 {
+  background-color: rgba(220, 38, 38, 0.08);
+}
+html[data-theme="claro"] .border-red-900\/50,
+html[data-theme="claro"] .border-red-900\/60,
+html[data-theme="claro"] .border-red-800\/70 {
+  border-color: rgba(220, 38, 38, 0.32);
+}
+
+/* Primary & Secondary Solid Buttons in Light Mode (Bulletproof Contrast!) */
+html[data-theme="claro"] .bg-zinc-100 {
+  background-color: #1c1917;
+  color: #fafaf9 !important;
+}
+html[data-theme="claro"] .hover\:bg-white:hover {
+  background-color: #292524;
+  color: #ffffff !important;
+}
+html[data-theme="claro"] .bg-zinc-100.text-zinc-950,
+html[data-theme="claro"] .text-zinc-950.bg-zinc-100 {
+  color: #fafaf9 !important;
+}
+html[data-theme="claro"] .bg-zinc-100 .text-amber-400 {
+  color: #fbbf24 !important;
+}
+html[data-theme="claro"] .bg-zinc-100 .bg-zinc-950 {
+  background-color: #44403c !important;
+}
+
+html[data-theme="claro"] .bg-amber-400,
+html[data-theme="claro"] .bg-amber-400\/85 {
+  background-color: #b45309;
+  color: #fffbeb !important;
+}
+html[data-theme="claro"] .bg-amber-400.text-zinc-950,
+html[data-theme="claro"] .bg-amber-400 .text-zinc-950 {
+  color: #fffbeb !important;
+}
+html[data-theme="claro"] .hover\:bg-amber-300:hover {
+  background-color: #92400e;
+  color: #ffffff !important;
+}
+
+/* Loading screen adaptation for Light mode */
+html[data-theme="claro"] .camp-loading-ring {
+  border-color: rgba(28, 25, 23, 0.14);
+  border-top-color: #b45309;
+  border-right-color: rgba(180, 83, 9, 0.45);
 }
 
 .tabular-nums {
@@ -69,16 +680,16 @@ html.studio-grid-overlay body::after {
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: 0.14em;
-  color: rgba(251, 191, 36, 0.72);
-  background: rgba(5, 5, 6, 0.78);
-  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: var(--camp-accent);
+  background: var(--camp-surface);
+  border: 1px solid var(--camp-border-strong);
   padding: 4px 8px;
   border-radius: 2px;
 }
 
 html.newyear-gold-theme .studio-backdrop {
   background-image:
-    radial-gradient(ellipse 85% 50% at 50% -8%, rgba(251, 191, 36, 0.16), transparent 72%),
+    radial-gradient(ellipse 85% 50% at 50% -8%, rgba(251, 191, 36, 0.17), transparent 72%),
     radial-gradient(ellipse 55% 40% at 88% 0%, rgba(245, 158, 11, 0.12), transparent 70%);
 }
 
@@ -95,8 +706,8 @@ html.newyear-gold-theme .studio-backdrop {
 .camp-loading-screen {
   isolation: isolate;
   background:
-    radial-gradient(ellipse 72% 50% at 50% 42%, rgba(251, 191, 36, 0.085), transparent 74%),
-    #050506;
+    radial-gradient(ellipse 72% 50% at 50% 42%, var(--camp-glow-1, rgba(251, 191, 36, 0.085)), transparent 74%),
+    var(--camp-bg, #050506);
 }
 
 .camp-loading-glow {
@@ -175,9 +786,8 @@ html.newyear-gold-theme .studio-backdrop {
   }
 }
 
-/* CAMP JP — responsive hardening for the live championship */
+/* CAMP JP — responsive hardening */
 :root {
-  color-scheme: dark;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -218,7 +828,7 @@ input, select, textarea {
 }
 
 :focus-visible {
-  outline: 2px solid rgba(251, 191, 36, 0.9);
+  outline: 2px solid var(--camp-accent, rgba(251, 191, 36, 0.9));
   outline-offset: 3px;
 }
 
@@ -240,7 +850,6 @@ input, select, textarea {
     max-width: 100%;
   }
 
-  /* Prevent long names, URLs and IDs from stretching the mobile layout. */
   main :where(p, span, a, h1, h2, h3, li, label, td, th) {
     overflow-wrap: anywhere;
   }
@@ -260,7 +869,6 @@ input, select, textarea {
     min-height: 40px;
   }
 
-  /* Respect the iPhone home indicator and keep bottom navigation reachable. */
   body {
     padding-bottom: env(safe-area-inset-bottom);
   }

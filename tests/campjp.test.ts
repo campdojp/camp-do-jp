@@ -5,9 +5,15 @@ import test from 'node:test';
 import * as esbuild from 'esbuild';
 import {
   DEFAULT_CHAMPIONSHIP_CONFIG,
+  ROUND_OF_16_SEEDS,
+  ROUND_OF_32_SEEDS,
   buildInitialGroups,
+  buildInitialGroups64,
   buildInitialMatchups,
+  buildInitialMatchups64,
   extractYouTubeId,
+  getKnockoutStagesForFormat,
+  getMatchupSeedLabels,
   isSafeHttpUrl,
 } from '../src/config/constants.js';
 import {
@@ -20,17 +26,28 @@ import {
   isProjectAudienceError,
 } from '../src/lib/firebase-admin.js';
 import {
+  type ApiRequest,
+  type ApiResponse,
   classifyAdminTokenError,
   createSignedToken,
+  handleAdminVerify,
   signStatelessChallenge,
   signValue,
+  verifySameOriginRequest,
   verifySignedToken,
   verifyStatelessChallenge,
   verifySubmittedChallengeProof,
 } from '../src/server/apiHandlers.js';
 import {
+  getEnvAdminEmails,
+  isEmailAuthorizedAdmin,
+  sanitizeOptionalSafeUrl,
+} from '../src/server/dbService.js';
+import {
   applyManualFocusPatch,
   computeAutoFocusCatchUp,
+  resolveFocusCandidateIds,
+  resolveFocusScope,
   sanitizeVotingFocusIntervalMinutes,
 } from '../src/server/votingFocusRotation.js';
 import {
@@ -198,15 +215,72 @@ test('votingRules: status transitions, registration schedules, pre-reg capacity,
   assert.equal(getGroupPublicState(groups[0], false, now).kind, 'published');
 });
 
-test('constants: YouTube URL extraction and baseline 8 groups / 15 matchups integrity', () => {
+test('constants: YouTube URL extraction, 32/64 structures, and 16-avos lineage integrity', () => {
   assert.equal(buildInitialGroups().length, 8);
   assert.equal(buildInitialMatchups().length, 15);
+  assert.equal(buildInitialGroups64().every((g) => g.qualifiedCount === 4), true);
+  const m64 = buildInitialMatchups64();
+  assert.equal(m64.length, 31);
+  assert.equal(m64.filter((m) => m.stage === 'round_of_32').length, 16);
+  assert.equal(m64.filter((m) => m.stage === 'round_of_16').length, 8);
+  assert.equal(Object.keys(ROUND_OF_32_SEEDS).length, 16);
+  assert.equal(Object.keys(ROUND_OF_16_SEEDS).length, 8);
+  assert.equal(getKnockoutStagesForFormat('32_8x4', []).length, 4);
+  assert.equal(getKnockoutStagesForFormat('64_8x8', []).length, 5);
+  assert.deepEqual(getMatchupSeedLabels('t1', true), { seedA: '1º Grupo A', seedB: '4º Grupo B' });
+  assert.deepEqual(getMatchupSeedLabels('o1', true), { seedA: 'Venc. 16-avos 01', seedB: 'Venc. 16-avos 02' });
+  assert.deepEqual(getMatchupSeedLabels('o1', false), { seedA: '1º Grupo A', seedB: '2º Grupo B' });
   assert.equal(extractYouTubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(extractYouTubeId('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(extractYouTubeId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(extractYouTubeId('javascript:alert(1)'), null);
   assert.equal(isSafeHttpUrl('https://camp-do-jp.vercel.app'), true);
   assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
+});
+
+test('votingFocusRotation: supports round_of_16 (Oitavas) and round_of_32 (16-avos) focus rotation', () => {
+  const ordered = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  const matchups64 = buildInitialMatchups64();
+  const t0 = 1_700_000_000_000;
+
+  const oitavasCfg = applyManualFocusPatch({
+    current: DEFAULT_CHAMPIONSHIP_CONFIG,
+    patch: {
+      votingFocusEnabled: true,
+      votingFocusScope: 'round_of_16',
+      votingFocusAutoRotate: true,
+      votingFocusIntervalMinutes: 15,
+    },
+    orderedGroupIds: ordered,
+    matchups: matchups64,
+    nowMs: t0,
+  });
+
+  assert.equal(resolveFocusScope(oitavasCfg), 'round_of_16');
+  assert.equal(oitavasCfg.votingFocusGroupId, 'o1');
+  const oitavasCandidates = resolveFocusCandidateIds({
+    scope: 'round_of_16',
+    orderedGroupIds: ordered,
+    matchups: matchups64,
+  });
+  assert.deepEqual(oitavasCandidates, ['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o8']);
+
+  const catchUpOitavas = computeAutoFocusCatchUp({
+    config: oitavasCfg,
+    orderedGroupIds: oitavasCandidates,
+    nowMs: t0 + 35 * 60_000,
+  });
+  assert.ok(catchUpOitavas);
+  assert.equal(catchUpOitavas.nextGroupId, 'o3');
+
+  const r32Candidates = resolveFocusCandidateIds({
+    scope: 'round_of_32',
+    orderedGroupIds: ordered,
+    matchups: matchups64,
+  });
+  assert.equal(r32Candidates.length, 16);
+  assert.equal(r32Candidates[0], 't1');
+  assert.equal(r32Candidates[15], 't16');
 });
 
 test('apiResponse: handles JSON, HTML 502 error bodies, and empty 500 bodies safely', async () => {
@@ -386,5 +460,99 @@ test('Release readiness: vercel.json headers, robots.txt, and .gitignore secret/
   assert.ok(gitignore.includes('.env*'));
   assert.ok(gitignore.includes('*.zip'));
 });
+
+test('Security fail-closed PoC: strict admin email checks, HTTP 401 verify guard, CSRF Origin/Sec-Fetch-Site, and URL sanitization', async () => {
+  const prevAdminEmails = process.env['ADMIN_EMAILS'];
+  try {
+    process.env['ADMIN_EMAILS'] = ' *, *@gmail.com, invalid-email , CoAdmin@Example.com ';
+    assert.deepEqual(getEnvAdminEmails(), ['coadmin@example.com']);
+
+    const randomAuth = await isEmailAuthorizedAdmin('invasor@gmail.com');
+    assert.equal(randomAuth.authorized, false);
+    assert.equal(randomAuth.role, null);
+
+    const wildcardProbe = await isEmailAuthorizedAdmin('*');
+    assert.equal(wildcardProbe.authorized, false);
+
+    const ownerAuth = await isEmailAuthorizedAdmin('EuJotaPeLima@gmail.com');
+    assert.equal(ownerAuth.authorized, true);
+    assert.equal(ownerAuth.role, 'super_admin');
+    assert.equal(ownerAuth.isBootstrapped, true);
+  } finally {
+    if (prevAdminEmails === undefined) {
+      delete process.env['ADMIN_EMAILS'];
+    } else {
+      process.env['ADMIN_EMAILS'] = prevAdminEmails;
+    }
+  }
+
+  const createMockRes = () => {
+    const headers: Record<string, string | string[]> = {};
+    const state = {
+      statusCode: 200,
+      headers,
+      body: '',
+      writableEnded: false,
+      setHeader(name: string, value: string | string[]) {
+        headers[name.toLowerCase()] = value;
+      },
+      end(chunk?: string) {
+        if (chunk) state.body += chunk;
+        state.writableEnded = true;
+      },
+    };
+    return state;
+  };
+
+  // Unauthenticated /api/admin/verify must fail closed with HTTP 401
+  const mockReqNoAuth = { headers: {} } as unknown as ApiRequest;
+  const mockResNoAuth = createMockRes();
+  await handleAdminVerify(mockReqNoAuth, mockResNoAuth as unknown as ApiResponse);
+  assert.equal(mockResNoAuth.statusCode, 401);
+  assert.equal(JSON.parse(mockResNoAuth.body).authorized, false);
+
+  // Cross-site request via Sec-Fetch-Site or foreign Origin must fail closed with HTTP 403
+  const mockReqCrossSite = {
+    headers: { host: 'camp-do-jp.vercel.app', 'sec-fetch-site': 'cross-site' },
+  } as unknown as ApiRequest;
+  const mockResCrossSite = createMockRes();
+  assert.equal(
+    verifySameOriginRequest(mockReqCrossSite, mockResCrossSite as unknown as ApiResponse),
+    false,
+  );
+  assert.equal(mockResCrossSite.statusCode, 403);
+
+  const mockReqForeignOrigin = {
+    headers: { host: 'camp-do-jp.vercel.app', origin: 'https://evil.example' },
+  } as unknown as ApiRequest;
+  const mockResForeignOrigin = createMockRes();
+  assert.equal(
+    verifySameOriginRequest(mockReqForeignOrigin, mockResForeignOrigin as unknown as ApiResponse),
+    false,
+  );
+  assert.equal(mockResForeignOrigin.statusCode, 403);
+
+  const mockReqSameOrigin = {
+    headers: {
+      host: 'camp-do-jp.vercel.app',
+      origin: 'https://camp-do-jp.vercel.app',
+      'sec-fetch-site': 'same-origin',
+    },
+  } as unknown as ApiRequest;
+  const mockResSameOrigin = createMockRes();
+  assert.equal(
+    verifySameOriginRequest(mockReqSameOrigin, mockResSameOrigin as unknown as ApiResponse),
+    true,
+  );
+
+  // Unsafe URLs must be stripped on server sanitization
+  assert.equal(sanitizeOptionalSafeUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeOptionalSafeUrl('data:text/html,<script>alert(1)</script>'), '');
+  assert.equal(
+    sanitizeOptionalSafeUrl(' https://youtube.com/@JPEdits00 '),
+    'https://youtube.com/@JPEdits00',
+  );
+});
+
 
 

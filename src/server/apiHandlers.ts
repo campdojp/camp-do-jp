@@ -7,18 +7,21 @@ import {
   HttpError,
   checkChannelRegistryInDb,
   executeAdminAction,
+  getAdminFullState,
   getCommunityFeed,
+  getEnvAdminEmails,
   getPublicChampionshipState,
   getUserHistoryForAdmin,
-  getAdminFullState,
   getVoterReceiptsMap,
   hasVoterHistoryInDb,
   isEmailAuthorizedAdmin,
+  sanitizePublicConfig,
   sendChatMessageInDb,
   submitPreRegistrationInDb,
   submitRegistrationInDb,
   submitVoteInDb,
   toggleAnnouncementLikeInDb,
+  validateSecretNewYearInviteInDb,
 } from './dbService.js';
 
 export interface ApiRequest extends IncomingMessage {
@@ -285,6 +288,12 @@ function setVoterCookie(res: ApiResponse, signedToken: string) {
 }
 
 export function verifySameOriginRequest(req: ApiRequest, res: ApiResponse): boolean {
+  const secFetchSite = req.headers['sec-fetch-site'];
+  if (typeof secFetchSite === 'string' && secFetchSite.trim().toLowerCase() === 'cross-site') {
+    sendJson(res, 403, { error: 'Requisição cross-site não permitida.' });
+    return false;
+  }
+
   const origin = req.headers.origin;
   if (!origin || typeof origin !== 'string') {
     return true;
@@ -580,6 +589,7 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
       return;
     }
     if (!verifySameOriginRequest(req, res)) return;
+    if (!verifySameOriginRequest(req, res)) return;
 
     const secret = resolveHmacSecret();
     const ip = getClientIp(req);
@@ -872,6 +882,15 @@ export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
+    const signInProvider = decoded.firebase?.sign_in_provider;
+    if (signInProvider === 'anonymous') {
+      sendJson(res, 403, {
+        authorized: false,
+        error: 'Contas anônimas não possuem permissão administrativa.',
+      });
+      return;
+    }
+
     const email = (decoded.email || '').toLowerCase();
     const verified = decoded.email_verified === true;
     if (!email) {
@@ -885,8 +904,20 @@ export async function handleAdminVerify(req: ApiRequest, res: ApiResponse) {
 
     try {
       const adminInfo = await isEmailAuthorizedAdmin(email);
+      if (!adminInfo.authorized || !adminInfo.role) {
+        sendJson(res, 403, {
+          authorized: false,
+          role: null,
+          uid: decoded.uid,
+          email,
+          emailVerified: verified,
+          isBootstrappedAdmin: false,
+          error: 'Esta conta não tem permissão administrativa registrada para o CAMP JP.',
+        });
+        return;
+      }
       sendJson(res, 200, {
-        authorized: adminInfo.authorized,
+        authorized: true,
         role: adminInfo.role,
         uid: decoded.uid,
         email,
@@ -931,6 +962,11 @@ async function requireAdminIdentity(
     return null;
   }
 
+  if (decoded.firebase?.sign_in_provider === 'anonymous') {
+    sendJson(res, 403, { error: 'Contas anônimas não possuem permissão administrativa.' });
+    return null;
+  }
+
   const email = (decoded.email || '').toLowerCase();
   if (!email || decoded.email_verified !== true) {
     sendJson(res, 403, { error: 'E-mail administrativo não verificado.' });
@@ -953,7 +989,10 @@ export async function handlePublicState(req: ApiRequest, res: ApiResponse) {
   try {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     const state = await getPublicChampionshipState(false);
-    sendJson(res, 200, state);
+    sendJson(res, 200, {
+      ...state,
+      config: sanitizePublicConfig(state.config),
+    });
   } catch (err) {
     handleCaughtError(res, err, 'Erro ao carregar estado público do campeonato.');
   }
@@ -963,6 +1002,13 @@ export async function handleRegistrations(req: ApiRequest, res: ApiResponse) {
   try {
     if (req.method === 'GET') {
       const query = getQueryParams(req);
+      const validateInvite = query.get('validateInvite') || '';
+      if (validateInvite) {
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        const invite = await validateSecretNewYearInviteInDb(validateInvite);
+        sendJson(res, 200, invite);
+        return;
+      }
       const channelUrl = query.get('channelUrl') || '';
       if (!channelUrl) {
         sendJson(res, 400, { error: 'Informe channelUrl para consultar o registro.' });
@@ -990,8 +1036,14 @@ export async function handleRegistrations(req: ApiRequest, res: ApiResponse) {
           notes: typeof body['notes'] === 'string' ? body['notes'] : '',
           firstTimePriority: body['firstTimePriority'] !== false,
           editionTag: typeof body['editionTag'] === 'string' ? body['editionTag'] : 'Edição de Ano Novo',
+          inviteToken: typeof body['inviteToken'] === 'string' ? body['inviteToken'] : '',
         });
-        sendJson(res, 200, { ok: true, record });
+        sendJson(res, 200, {
+          ok: true,
+          record,
+          preRegistrationCount: record.preRegistrationCount,
+          preRegistrationLimit: record.preRegistrationLimit,
+        });
         return;
       }
       const record = await submitRegistrationInDb({
@@ -1064,7 +1116,11 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
         if (authHeader && authHeader.startsWith('Bearer ')) {
           try {
             const decoded = await verifyFirebaseIdToken(authHeader.slice('Bearer '.length).trim());
-            if (decoded.email_verified === true && decoded.email) {
+            if (
+              decoded.firebase?.sign_in_provider !== 'anonymous' &&
+              decoded.email_verified === true &&
+              decoded.email
+            ) {
               const info = await isEmailAuthorizedAdmin(decoded.email);
               isAdmin = info.authorized;
             }
@@ -1117,6 +1173,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         firebaseServiceAccountConfigured: fbStatus.hasServiceAccount,
         hmacSecretConfigured: Boolean(process.env['VOTING_HMAC_SECRET']?.trim()),
         adminEmailsConfigured: Boolean(process.env['ADMIN_EMAILS']?.trim()),
+        envAdminEmails: admin.role === 'super_admin' ? getEnvAdminEmails() : [],
         appUrlConfigured: Boolean(process.env['APP_URL']?.trim()),
         youtubeApiConfigured: Boolean(process.env['YOUTUBE_API_KEY']?.trim()),
         environment: process.env['VERCEL_ENV'] || 'local',

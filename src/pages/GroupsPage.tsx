@@ -99,12 +99,19 @@ export function GroupsPage({
     (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g, nowMs).effectiveStatus === 'open',
   );
 
-  const filteredGroups = groups.filter((g) => {
-    if (selectedGroupId !== 'all' && g.id !== selectedGroupId) return false;
-    const status = getVotingStatusInfo(g, nowMs).effectiveStatus;
-    if (statusFilter === 'all') return true;
-    return status === statusFilter;
-  });
+  const filteredGroups = groups
+    .filter((g) => {
+      if (selectedGroupId !== 'all' && g.id !== selectedGroupId) return false;
+      const status = getVotingStatusInfo(g, nowMs).effectiveStatus;
+      if (statusFilter === 'all') return true;
+      return status === statusFilter;
+    })
+    .sort((a, b) => {
+      if (!config.autoSortOpenGroupsFirst) return a.order - b.order;
+      const aOpen = getVotingStatusInfo(a, nowMs).effectiveStatus === 'open' ? 1 : 0;
+      const bOpen = getVotingStatusInfo(b, nowMs).effectiveStatus === 'open' ? 1 : 0;
+      return bOpen - aOpen || a.order - b.order;
+    });
 
   const openVoteModal = (group: Group, participant: Participant) => {
     setVotingGroup(group);
@@ -130,9 +137,13 @@ export function GroupsPage({
               Votação nos Grupos
             </h1>
             <p className="text-sm text-zinc-300 max-w-2xl leading-relaxed">
-              1. Assista às edições direto pelo player · 2. Clique em{' '}
-              <span className="text-white font-semibold">Votar</span> no seu favorito · 3. Os totais
-              ficam em sigilo até a apuração oficial.
+              {config.publicVoteBannerText?.trim() || (
+                <>
+                  1. Assista às edições direto pelo player · 2. Clique em{' '}
+                  <span className="text-white font-semibold">Votar</span> no seu favorito · 3. Os
+                  totais ficam em sigilo até a apuração oficial.
+                </>
+              )}
             </p>
             <div className="pt-1">
               {(() => {

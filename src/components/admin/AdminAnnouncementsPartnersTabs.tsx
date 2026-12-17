@@ -16,6 +16,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { isSafeHttpUrl } from '../../config/constants';
 import { useRouter } from '../../context/RouterContext';
 import {
   ensureChampionshipInitialized,
@@ -609,7 +610,7 @@ export function AdminPartnersTab({
                     {p.highlightNote && (
                       <p className="text-[11px] text-amber-200/80 truncate">{p.highlightNote}</p>
                     )}
-                    {p.channelUrl ? (
+                    {p.channelUrl && isSafeHttpUrl(p.channelUrl) ? (
                       <a
                         href={p.channelUrl}
                         target="_blank"

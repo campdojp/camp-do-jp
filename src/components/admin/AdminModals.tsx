@@ -9,6 +9,7 @@ interface ParticipantEditorModalProps {
   groups: Group[];
   participants: Participant[];
   busyAction: string | null;
+  slotsPerGroup?: number;
   lookupLoading: boolean;
   lookupError: string | null;
   lookupPreview: YouTubeLookupResult | null;
@@ -28,6 +29,7 @@ export function ParticipantEditorModal({
   groups,
   participants,
   busyAction,
+  slotsPerGroup = 4,
   lookupLoading,
   lookupError,
   lookupPreview,
@@ -217,7 +219,7 @@ export function ParticipantEditorModal({
           </div>
 
           <div>
-            <label className="block text-zinc-400 mb-1">Posição no grupo (1–4)</label>
+            <label className="block text-zinc-400 mb-1">Posição no grupo (1–{Math.max(4, slotsPerGroup)})</label>
             <input
               type="number"
               min={1}

@@ -71,7 +71,7 @@ export async function verifyAdminSession(user: User | null): Promise<AdminVerify
       error?: string;
     }>(res);
 
-    if (res.ok && data?.authorized) {
+    if (res.ok && data?.authorized === true) {
       return {
         isAdmin: true,
         isBootstrappedAdmin: Boolean(data.isBootstrappedAdmin ?? isBootstrapped),
@@ -87,21 +87,10 @@ export async function verifyAdminSession(user: User | null): Promise<AdminVerify
       'Não foi possível validar a sessão administrativa no servidor.',
     );
 
-    // If the server explicitly rejected with 401/403, surface the exact error and do not mask it.
-    if (res.status === 401 || res.status === 403) {
-      return {
-        isAdmin: false,
-        isBootstrappedAdmin: isBootstrapped,
-        actorRole: null,
-        serverVerifyError: reason,
-      };
-    }
-
-    // Transient 5xx/503 server error: allow bootstrapped owner to view panel with diagnostic banner.
     return {
-      isAdmin: isBootstrapped,
-      isBootstrappedAdmin: isBootstrapped,
-      actorRole: isBootstrapped ? 'super_admin' : null,
+      isAdmin: false,
+      isBootstrappedAdmin: false,
+      actorRole: null,
       serverVerifyError: reason,
     };
   } catch (err) {
@@ -110,9 +99,9 @@ export async function verifyAdminSession(user: User | null): Promise<AdminVerify
         ? err.message
         : 'Falha de rede ao verificar permissões administrativas no servidor.';
     return {
-      isAdmin: isBootstrapped,
-      isBootstrappedAdmin: isBootstrapped,
-      actorRole: isBootstrapped ? 'super_admin' : null,
+      isAdmin: false,
+      isBootstrappedAdmin: false,
+      actorRole: null,
       serverVerifyError: msg,
     };
   }

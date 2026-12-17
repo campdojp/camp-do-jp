@@ -1,6 +1,8 @@
 import {
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Database,
   Dices,
   Download,
@@ -8,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  KeyRound,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -15,9 +18,11 @@ import {
   Youtube,
 } from 'lucide-react';
 import { useState } from 'react';
+import { isSafeHttpUrl } from '../../config/constants';
 import { useRouter } from '../../context/RouterContext';
 import {
   ensureChampionshipInitialized,
+  generateSecretNewYearToken,
   saveChampionshipConfig,
   updateVotingFocusConfig,
 } from '../../services/championshipService';
@@ -113,8 +118,9 @@ export function AdminRegistrationsTab({
     'pending',
   );
   const [preRegPriorityFilter, setPreRegPriorityFilter] = useState<
-    'all' | 'priority_only' | 'confirmed_only'
+    'all' | 'priority_only' | 'confirmed_only' | 'ny64_only'
   >('all');
+  const [copiedSecretLink, setCopiedSecretLink] = useState(false);
   const [regSearchTerm, setRegSearchTerm] = useState('');
   const [regBulkVerifying, setRegBulkVerifying] = useState(false);
   const [regVerifyBusy, setRegVerifyBusy] = useState<Record<string, boolean>>({});
@@ -126,6 +132,7 @@ export function AdminRegistrationsTab({
   const [editingRegNotes, setEditingRegNotes] = useState('');
   const [confirmArchiveOldRegs, setConfirmArchiveOldRegs] = useState(false);
 
+  const SECRET_NEW_YEAR_EDITION_TAG = 'Ano Novo · 64 Vagas (Geral Secreta)';
   const approvedWaitingCount = registrations.filter(
     (r) => r.status === 'approved' && !r.assignedGroupId,
   ).length;
@@ -133,6 +140,20 @@ export function AdminRegistrationsTab({
   const effectiveRegMode = resolveRegistrationMode(configDraft, nowMs);
   const preRegSlots = resolvePreRegistrationSlots(configDraft, nowMs);
   const confirmedPreCount = preRegistrations.filter((p) => p.status === 'confirmed').length;
+  const secretEntries = preRegistrations.filter(
+    (p) => p.editionTag === SECRET_NEW_YEAR_EDITION_TAG,
+  );
+  const secretCount = Math.max(
+    secretEntries.length,
+    Number(configDraft.secretNewYearRegCount) || 0,
+  );
+  const secretLimit = Math.max(1, Number(configDraft.secretNewYearRegLimit) || 64);
+  const secretPercent = Math.min(100, Math.round((secretCount / secretLimit) * 100));
+  const secretToken = (configDraft.secretNewYearRegToken || '').trim();
+  const secretInviteUrl =
+    secretToken && typeof window !== 'undefined'
+      ? `${window.location.origin}/inscricao?convite=${encodeURIComponent(secretToken)}`
+      : '';
 
   const existingKeys = new Set<string>();
   const existingHandles = new Set<string>();
@@ -770,7 +791,7 @@ export function AdminRegistrationsTab({
 
                             <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
                               <a
-                                href={reg.channelUrl}
+                                href={isSafeHttpUrl(reg.channelUrl) ? reg.channelUrl : undefined}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-amber-400 underline underline-offset-4"
@@ -920,7 +941,7 @@ export function AdminRegistrationsTab({
                             </strong>
                             {verified.avatarUrl ? ' · Foto oficial carregada ✓' : ''}
                           </span>
-                          {verified.channelUrl && (
+                          {verified.channelUrl && isSafeHttpUrl(verified.channelUrl) && (
                             <a
                               href={verified.channelUrl}
                               target="_blank"
@@ -1243,8 +1264,225 @@ export function AdminRegistrationsTab({
           })()}
         </>
       ) : regSubView === 'new_year' ? (
-        /* NEW YEAR PRE-REGISTRATION TAB VIEW */
+        /* NEW YEAR PRE-REGISTRATION & SECRET 64-SLOT INVITE VIEW */
         <div className="space-y-5">
+          {/* 0. Secret General 64-Slot Registration Invite Card */}
+          <div className="studio-panel-accent p-5 rounded-sm space-y-4 text-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-amber-300 font-semibold">
+                  <KeyRound className="w-4 h-4 shrink-0" />
+                  <span>Inscrição Geral Secreta · Edição de Ano Novo (64 Vagas · 8×8 · 16-avos)</span>
+                </div>
+                <p className="text-zinc-300 max-w-2xl leading-relaxed">
+                  Link oculto do site público: visitantes comuns em <code className="text-amber-200">/inscricao</code>{' '}
+                  não veem esta opção. Apenas quem abrir o link exclusivo com token consegue garantir vaga na edição de 64 vagas.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() =>
+                    void runAction(
+                      'gen-secret-64-token',
+                      async () => {
+                        if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                        const saved = await generateSecretNewYearToken(true, secretLimit);
+                        setConfigDraft(saved);
+                      },
+                      secretToken
+                        ? 'Novo token secreto gerado! O link antigo foi invalidado.'
+                        : 'Link secreto de 64 vagas criado e ativado!',
+                    )
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-45"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>{secretToken ? 'Gerar Novo Token' : 'Gerar & Ativar Link Secreto (64)'}</span>
+                </button>
+
+                {secretToken && (
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => {
+                      const nextEnabled = !configDraft.secretNewYearRegEnabled;
+                      const nextConfig = {
+                        ...configDraft,
+                        secretNewYearRegEnabled: nextEnabled,
+                      };
+                      setConfigDraft(nextConfig);
+                      void runAction(
+                        'toggle-secret-64',
+                        async () => {
+                          if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                          await saveChampionshipConfig(nextConfig);
+                        },
+                        nextEnabled
+                          ? 'Inscrição secreta de 64 vagas REABERTA.'
+                          : 'Inscrição secreta de 64 vagas PAUSADA temporariamente.',
+                      );
+                    }}
+                    className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold rounded-sm border ${
+                      configDraft.secretNewYearRegEnabled
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                        : 'border-zinc-700 bg-[#121216] text-zinc-300'
+                    }`}
+                  >
+                    <span>
+                      {configDraft.secretNewYearRegEnabled ? 'Link Ativo (Pausar)' : 'Link Pausado (Ativar)'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {secretToken ? (
+              <div className="space-y-3 bg-[#08080a] border border-zinc-800/80 p-4 rounded-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-white font-mono-tabular">
+                    Vagas preenchidas: {secretCount}/{secretLimit} ({secretPercent}%)
+                  </span>
+                  <span
+                    className={`font-mono-tabular text-[11px] font-semibold ${
+                      secretCount >= secretLimit
+                        ? 'text-red-400'
+                        : configDraft.secretNewYearRegEnabled
+                          ? 'text-emerald-400'
+                          : 'text-amber-300'
+                    }`}
+                  >
+                    {secretCount >= secretLimit
+                      ? 'Lotado (64 vagas preenchidas)'
+                      : configDraft.secretNewYearRegEnabled
+                        ? 'Link aceitando inscrições'
+                        : 'Link pausado'}
+                  </span>
+                </div>
+
+                <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                  <div
+                    style={{ width: `${secretPercent}%` }}
+                    className={`h-full transition-all duration-300 ${
+                      secretCount >= secretLimit ? 'bg-red-400' : 'bg-amber-400'
+                    }`}
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={secretInviteUrl}
+                    aria-label="Link secreto de inscrição para 64 vagas"
+                    className="flex-1 px-3 py-2 bg-[#121216] border border-zinc-700 rounded-sm text-amber-200 font-mono-tabular text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!secretInviteUrl) return;
+                      void navigator.clipboard?.writeText(secretInviteUrl).then(() => {
+                        setCopiedSecretLink(true);
+                        window.setTimeout(() => setCopiedSecretLink(false), 2000);
+                      });
+                    }}
+                    className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap"
+                  >
+                    {copiedSecretLink ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedSecretLink ? 'Link Copiado ✓' : 'Copiar Link Secreto'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigate(`/inscricao?convite=${encodeURIComponent(secretToken)}`)
+                    }
+                    className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-zinc-200 border border-zinc-700 hover:border-amber-400/60 rounded-sm whitespace-nowrap"
+                  >
+                    <span>Testar Página</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1 items-end">
+                  <div className="md:col-span-3">
+                    <label className="block text-zinc-400 mb-1">Limite secreto (padrão 64)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={256}
+                      value={configDraft.secretNewYearRegLimit ?? 64}
+                      onChange={(e) =>
+                        setConfigDraft({
+                          ...configDraft,
+                          secretNewYearRegLimit: Math.max(1, Number(e.target.value) || 64),
+                        })
+                      }
+                      className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white font-mono-tabular"
+                    />
+                  </div>
+                  <div className="md:col-span-4">
+                    <label className="block text-zinc-400 mb-1">Título exibido no link</label>
+                    <input
+                      type="text"
+                      value={configDraft.secretNewYearRegTitle || ''}
+                      onChange={(e) =>
+                        setConfigDraft({
+                          ...configDraft,
+                          secretNewYearRegTitle: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-zinc-400 mb-1">Descrição curta</label>
+                    <input
+                      type="text"
+                      value={configDraft.secretNewYearRegDescription || ''}
+                      onChange={(e) =>
+                        setConfigDraft({
+                          ...configDraft,
+                          secretNewYearRegDescription: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() =>
+                        void runAction(
+                          'save-secret-copy',
+                          async () => {
+                            if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                            await saveChampionshipConfig(configDraft);
+                          },
+                          'Configurações do link secreto salvas!',
+                        )
+                      }
+                      className="w-full min-h-[36px] px-3 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                    >
+                      Salvar Texto
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-zinc-400">
+                Clique em <strong className="text-amber-300">Gerar &amp; Ativar Link Secreto (64)</strong>{' '}
+                acima para criar seu convite exclusivo de Ano Novo.
+              </p>
+            )}
+          </div>
+
           {/* 1. Visibility / Focus on Voting Card */}
           <div className="studio-panel p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
             <div className="space-y-1">
@@ -1670,6 +1908,17 @@ export function AdminRegistrationsTab({
               >
                 Somente Prioridade
               </button>
+              <button
+                type="button"
+                onClick={() => setPreRegPriorityFilter('ny64_only')}
+                className={`px-3 py-1.5 rounded-sm font-medium ${
+                  preRegPriorityFilter === 'ny64_only'
+                    ? 'bg-amber-400 text-zinc-950 font-semibold'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Link Secreto 64 ({secretEntries.length})
+              </button>
             </div>
 
             <input
@@ -1692,6 +1941,12 @@ export function AdminRegistrationsTab({
               .filter(({ pre, effectivePriority }) => {
                 if (preRegPriorityFilter === 'priority_only' && !effectivePriority) return false;
                 if (preRegPriorityFilter === 'confirmed_only' && pre.status !== 'confirmed') {
+                  return false;
+                }
+                if (
+                  preRegPriorityFilter === 'ny64_only' &&
+                  pre.editionTag !== SECRET_NEW_YEAR_EDITION_TAG
+                ) {
                   return false;
                 }
                 if (!q) return true;
@@ -1748,6 +2003,11 @@ export function AdminRegistrationsTab({
                                 CONFIRMADO NA PRÉ ✓
                               </span>
                             )}
+                            {pre.editionTag === SECRET_NEW_YEAR_EDITION_TAG && (
+                              <span className="px-2 py-0.5 text-[10px] font-mono-tabular font-semibold bg-amber-400/20 text-amber-200 border border-amber-400/40 rounded-sm">
+                                CONVITE 64 VAGAS
+                              </span>
+                            )}
                             {effectivePriority ? (
                               <span className="px-2 py-0.5 text-[10px] font-mono-tabular font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 rounded-sm">
                                 PRIORIDADE · Não participou
@@ -1760,7 +2020,7 @@ export function AdminRegistrationsTab({
                           </div>
                           <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
                             <a
-                              href={pre.channelUrl}
+                              href={isSafeHttpUrl(pre.channelUrl) ? pre.channelUrl : undefined}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 text-zinc-200 hover:text-amber-400 underline underline-offset-4"
@@ -1964,7 +2224,7 @@ export function AdminRegistrationsTab({
                           {rec.editorName}
                         </p>
                         <a
-                          href={rec.channelUrl}
+                          href={isSafeHttpUrl(rec.channelUrl) ? rec.channelUrl : undefined}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-[11px] text-zinc-400 hover:text-amber-300 truncate block"

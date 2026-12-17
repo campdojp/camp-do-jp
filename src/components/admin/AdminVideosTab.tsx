@@ -372,7 +372,7 @@ export function AdminVideosTab({
                             {p.name}
                           </p>
                         </div>
-                        {p.channelUrl && (
+                        {p.channelUrl && isSafeHttpUrl(p.channelUrl) && (
                           <a
                             href={p.channelUrl}
                             target="_blank"

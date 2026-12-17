@@ -1,14 +1,19 @@
-import { Camera, ExternalLink, Eye, EyeOff, Lock, Trash2, Trophy } from 'lucide-react';
-import { useState } from 'react';
-import { KNOCKOUT_STAGES, ROUND_OF_16_SEEDS } from '../../config/constants';
+import { Camera, ExternalLink, Eye, EyeOff, Layers, Lock, Trash2, Trophy } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  getKnockoutStagesForFormat,
+  getMatchupSeedLabels,
+} from '../../config/constants';
 import { useRouter } from '../../context/RouterContext';
 import {
   advanceWinnerToNextMatchup,
+  applyTournamentFormat,
   clearVotesForContests,
   computeMatchupStandings,
   ensureChampionshipInitialized,
   initializeMatchupsInFirestore,
   populateRoundOf16FromGroups,
+  populateRoundOf32FromGroups,
   publishMatchupResults,
   saveChampionshipConfig,
   upsertMatchup,
@@ -61,9 +66,20 @@ export function AdminKnockoutTab({
   runAction,
 }: AdminKnockoutTabProps) {
   const { navigate } = useRouter();
+  const stages = getKnockoutStagesForFormat(configDraft.tournamentFormat, matchups);
+  const hasRoundOf32 = stages.some((s) => s.id === 'round_of_32');
+  const is64Format = configDraft.tournamentFormat === '64_8x8';
+
   const [stageFilter, setStageFilter] = useState<KnockoutStage>('round_of_16');
   const [exportingBracketId, setExportingBracketId] = useState<string | null>(null);
   const [confirmVoteResetScope, setConfirmVoteResetScope] = useState<string | null>(null);
+  const [confirmFormatSwitch, setConfirmFormatSwitch] = useState<'32_8x4' | '64_8x8' | null>(null);
+
+  useEffect(() => {
+    if (!stages.some((s) => s.id === stageFilter)) {
+      setStageFilter(stages[0]?.id || 'round_of_16');
+    }
+  }, [stages, stageFilter]);
 
   const ensureMatchupsReady = async () => {
     if (isPreviewDemo) {
@@ -75,123 +91,228 @@ export function AdminKnockoutTab({
 
   return (
     <div className="space-y-6">
-      <div className="studio-panel p-5 rounded-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="font-display text-lg font-semibold text-white">
-            Chaveamento Eliminatório (Oitavas → Final)
-          </h2>
-          <p className="text-xs text-zinc-400">
-            Cruzamento olímpico 1º vs 2º de grupos distintos (1 voto por dispositivo em cada
-            confronto). Puxe os 16 classificados ou avance os vencedores até a Final.
-          </p>
+      {/* Tournament Structure Panel: 32 (8x4) vs 64 (8x8 + 16-avos) */}
+      <div className="studio-panel p-5 rounded-sm space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>Estrutura da Edição & Preparação Ano Novo</span>
+            </div>
+            <h2 className="font-display text-lg font-bold text-white">
+              {is64Format
+                ? 'Formato 64 Vagas · 8 Grupos × 8 · 4 Classificam → 16-avos até Final'
+                : 'Formato 32 Vagas · 8 Grupos × 4 · 2 Classificam → Oitavas até Final'}
+            </h2>
+            <p className="text-xs text-zinc-400 max-w-2xl">
+              Alternar a estrutura nunca apaga competidores nem votos existentes da Edição 1 — apenas
+              atualiza vagas por grupo ({is64Format ? '8' : '4'}), classificados ({is64Format ? '4' : '2'})
+              e adiciona os 16-avos de Final (T1–T16) quando estiver no modo 64 vagas.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+            {confirmFormatSwitch ? (
+              <div className="inline-flex items-center gap-2 border border-amber-500/60 bg-amber-950/20 px-3 py-1.5 rounded-sm">
+                <span className="text-amber-200 font-medium">
+                  Ativar {confirmFormatSwitch === '64_8x8' ? '64 Vagas (8×8 + 16-avos)' : '32 Vagas (8×4)'}?
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => {
+                    const targetFormat = confirmFormatSwitch;
+                    setConfirmFormatSwitch(null);
+                    void runAction(
+                      'apply-format',
+                      async () => {
+                        if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                        const saved = await applyTournamentFormat(targetFormat);
+                        setConfigDraft(saved);
+                        if (targetFormat === '64_8x8') {
+                          setStageFilter('round_of_32');
+                        }
+                      },
+                      targetFormat === '64_8x8'
+                        ? 'Estrutura 64 vagas (8 grupos × 8 · Top 4 · 16-avos) ativada sem apagar nenhum dado!'
+                        : 'Estrutura 32 vagas (8 grupos × 4 · Top 2 · Oitavas) ativada!',
+                    );
+                  }}
+                  className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold rounded-sm"
+                >
+                  Confirmar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmFormatSwitch(null)}
+                  className="px-2 py-1 text-zinc-400 hover:text-white"
+                >
+                  Cancelar
+                </button>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction) || !is64Format}
+                  onClick={() => setConfirmFormatSwitch('32_8x4')}
+                  className={`min-h-[38px] px-3.5 py-1.5 rounded-sm border font-semibold transition-colors ${
+                    !is64Format
+                      ? 'bg-zinc-100 border-zinc-100 text-zinc-950'
+                      : 'border-zinc-700 bg-[#121216] text-zinc-300 hover:border-amber-400/60'
+                  }`}
+                >
+                  32 Vagas (8×4)
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction) || is64Format}
+                  onClick={() => setConfirmFormatSwitch('64_8x8')}
+                  className={`min-h-[38px] px-3.5 py-1.5 rounded-sm border font-semibold transition-colors ${
+                    is64Format
+                      ? 'bg-amber-400 border-amber-400 text-zinc-950'
+                      : 'border-amber-500/40 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20'
+                  }`}
+                >
+                  Preparar 64 Vagas (8×8 + 16-avos)
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            disabled={Boolean(busyAction)}
-            onClick={() => {
-              const nextUnlocked = !configDraft.knockoutUnlocked;
-              const nextConfig: ChampionshipConfig = {
-                ...configDraft,
-                knockoutUnlocked: nextUnlocked,
-              };
-              setConfigDraft(nextConfig);
-              void runAction(
-                'toggle-ko-unlock',
-                async () => {
-                  if (isPreviewDemo) {
-                    await ensureChampionshipInitialized(false, nextConfig);
-                  } else {
-                    await saveChampionshipConfig(nextConfig);
-                  }
-                },
-                nextUnlocked
-                  ? 'Página pública /chaveamento LIBERADA manualmente para os visitantes!'
-                  : 'Página pública /chaveamento voltará a abrir somente após todos os 8 grupos finalizarem.',
-              );
-            }}
-            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
-              isKnockoutStageUnlocked(configDraft, groups, matchups, isPreviewDemo, nowMs)
-                ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-amber-400/60'
-            }`}
-          >
-            <Lock className="w-3.5 h-3.5" />
-            <span>
-              {configDraft.knockoutUnlocked
-                ? 'Mata-Mata Liberado (Manual)'
-                : isKnockoutStageUnlocked(configDraft, groups, matchups, isPreviewDemo, nowMs)
-                  ? 'Mata-Mata Liberado (Automático)'
-                  : 'Liberar Mata-Mata ao Público'}
-            </span>
-          </button>
-
-          {!matchupsPersisted && !isPreviewDemo && (
+        {/* Knockout Quick Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <button
               type="button"
               disabled={Boolean(busyAction)}
+              onClick={() => {
+                const nextUnlocked = !configDraft.knockoutUnlocked;
+                const nextConfig: ChampionshipConfig = {
+                  ...configDraft,
+                  knockoutUnlocked: nextUnlocked,
+                };
+                setConfigDraft(nextConfig);
+                void runAction(
+                  'toggle-ko-unlock',
+                  async () => {
+                    if (isPreviewDemo) {
+                      await ensureChampionshipInitialized(false, nextConfig);
+                    } else {
+                      await saveChampionshipConfig(nextConfig);
+                    }
+                  },
+                  nextUnlocked
+                    ? 'Página pública /chaveamento LIBERADA manualmente para os visitantes!'
+                    : 'Página pública /chaveamento voltará a abrir conforme os grupos ou foco.',
+                );
+              }}
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
+                isKnockoutStageUnlocked(configDraft, groups, matchups, isPreviewDemo, nowMs)
+                  ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                  : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-amber-400/60'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>
+                {configDraft.knockoutUnlocked
+                  ? 'Mata-Mata Liberado (Manual)'
+                  : isKnockoutStageUnlocked(configDraft, groups, matchups, isPreviewDemo, nowMs)
+                    ? 'Mata-Mata Liberado (Automático)'
+                    : 'Liberar /chaveamento ao Público'}
+              </span>
+            </button>
+
+            {!matchupsPersisted && !isPreviewDemo && (
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() =>
+                  void runAction(
+                    'init-matchups',
+                    () => initializeMatchupsInFirestore(),
+                    'Confrontos eliminatórios criados no banco.',
+                  )
+                }
+                className="min-h-[40px] px-3.5 py-2 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+              >
+                Gerar Confrontos
+              </button>
+            )}
+
+            {(hasRoundOf32 || is64Format) && (
+              <button
+                type="button"
+                disabled={Boolean(busyAction) || participants.length === 0}
+                onClick={() =>
+                  void runAction(
+                    'populate-r32',
+                    async () => {
+                      await ensureMatchupsReady();
+                      await populateRoundOf32FromGroups();
+                    },
+                    '32 classificados (Top 4 de A–H) preenchidos nos 16-avos de Final!',
+                  )
+                }
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-40"
+              >
+                <Trophy className="w-3.5 h-3.5" />
+                <span>Puxar 32 Classificados (16-avos)</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={Boolean(busyAction) || participants.length === 0}
               onClick={() =>
                 void runAction(
-                  'init-matchups',
-                  () => initializeMatchupsInFirestore(),
-                  '15 confrontos eliminatórios criados no banco.',
+                  'populate-r16',
+                  async () => {
+                    await ensureMatchupsReady();
+                    await populateRoundOf16FromGroups(groups, participants, votesByContest, matchups);
+                  },
+                  '16 classificados dos grupos (1º e 2º de A–H) preenchidos nas Oitavas de Final.',
                 )
               }
-              className="min-h-[40px] px-3.5 py-2 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-40"
             >
-              Gerar 15 Confrontos
+              <Trophy className="w-3.5 h-3.5" />
+              <span>Puxar 16 Classificados (Oitavas)</span>
             </button>
-          )}
+          </div>
 
-          <button
-            type="button"
-            disabled={Boolean(busyAction) || participants.length === 0}
-            onClick={() =>
-              void runAction(
-                'populate-r16',
-                async () => {
-                  await ensureMatchupsReady();
-                  await populateRoundOf16FromGroups(groups, participants, votesByContest, matchups);
-                },
-                '16 classificados dos grupos (1º e 2º de A–H) preenchidos nas Oitavas de Final.',
-              )
-            }
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-40"
-          >
-            <Trophy className="w-3.5 h-3.5" />
-            <span>Puxar 16 Classificados para Oitavas</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              disabled={exportingBracketId === 'full'}
+              onClick={() => {
+                setExportingBracketId('full');
+                void exportFullBracketPng({ config, matchups, participants }).finally(() =>
+                  setExportingBracketId(null),
+                );
+              }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>{exportingBracketId === 'full' ? 'Gerando PNG...' : 'Baixar Foto (PNG)'}</span>
+            </button>
 
-          <button
-            type="button"
-            disabled={exportingBracketId === 'full'}
-            onClick={() => {
-              setExportingBracketId('full');
-              void exportFullBracketPng({ config, matchups, participants }).finally(() =>
-                setExportingBracketId(null),
-              );
-            }}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm whitespace-nowrap"
-          >
-            <Camera className="w-3.5 h-3.5" />
-            <span>{exportingBracketId === 'full' ? 'Gerando PNG...' : 'Baixar Foto (PNG)'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate('/chaveamento')}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm"
-          >
-            <span>Ver Chaveamento</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </button>
+            <button
+              type="button"
+              onClick={() => navigate('/chaveamento')}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm"
+            >
+              <span>Ver Chaveamento</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Stage Filter */}
       <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm">
-        {KNOCKOUT_STAGES.map((st) => {
+        {stages.map((st) => {
           const active = stageFilter === st.id;
           return (
             <button
@@ -215,6 +336,7 @@ export function AdminKnockoutTab({
             const { totalVotes, standings } = computeMatchupStandings(m, participants, votesByContest);
             const partA = participants.find((p) => p.id === m.participantAId);
             const partB = participants.find((p) => p.id === m.participantBId);
+            const seeds = getMatchupSeedLabels(m.id, hasRoundOf32);
 
             return (
               <div key={m.id} className="studio-panel rounded-sm p-5 space-y-4">
@@ -229,11 +351,9 @@ export function AdminKnockoutTab({
                     </div>
                     <h3 className="font-display text-lg font-semibold text-white">
                       {m.label}
-                      {ROUND_OF_16_SEEDS[m.id] ? (
-                        <span className="ml-2 text-xs font-normal text-zinc-400">
-                          ({ROUND_OF_16_SEEDS[m.id].seedA} × {ROUND_OF_16_SEEDS[m.id].seedB})
-                        </span>
-                      ) : null}
+                      <span className="ml-2 text-xs font-normal text-zinc-400">
+                        ({seeds.seedA} × {seeds.seedB})
+                      </span>
                     </h3>
                   </div>
 
@@ -298,10 +418,6 @@ export function AdminKnockoutTab({
                       disabled={exportingBracketId === m.id}
                       onClick={() => {
                         setExportingBracketId(m.id);
-                        const seeds = ROUND_OF_16_SEEDS[m.id] || {
-                          seedA: 'Lado A',
-                          seedB: 'Lado B',
-                        };
                         void exportMatchupCardPng({
                           config,
                           matchup: m,
@@ -321,7 +437,9 @@ export function AdminKnockoutTab({
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                   <div>
-                    <label className="block text-zinc-400 mb-1.5">Participante A</label>
+                    <label className="block text-zinc-400 mb-1.5">
+                      Participante A ({seeds.seedA})
+                    </label>
                     <select
                       disabled={Boolean(busyAction)}
                       value={m.participantAId}
@@ -350,7 +468,9 @@ export function AdminKnockoutTab({
                   </div>
 
                   <div>
-                    <label className="block text-zinc-400 mb-1.5">Participante B</label>
+                    <label className="block text-zinc-400 mb-1.5">
+                      Participante B ({seeds.seedB})
+                    </label>
                     <select
                       disabled={Boolean(busyAction)}
                       value={m.participantBId}
@@ -463,7 +583,6 @@ export function AdminKnockoutTab({
                   </div>
                 )}
 
-                {/* Per-matchup Schedule & Vote Reset */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2 border-t border-zinc-800/70 text-xs items-end">
                   <div className="md:col-span-4">
                     <label className="block text-zinc-500 mb-1">Abertura do confronto</label>

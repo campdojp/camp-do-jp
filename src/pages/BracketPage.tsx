@@ -20,9 +20,10 @@ import { VideoThumbnail } from '../components/VideoThumbnail';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import {
-  KNOCKOUT_LINEAGE,
-  KNOCKOUT_STAGES,
   ROUND_OF_16_SEEDS,
+  ROUND_OF_32_SEEDS,
+  getKnockoutStagesForFormat,
+  getMatchupSeedLabels,
   isSafeHttpUrl,
 } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
@@ -78,6 +79,10 @@ const BRACKET_PATH_LINKS: Array<{ from: string; to: string }> = [
   { from: 's2', to: 'f1' },
 ];
 
+const ROUND_OF_32_PATH_LINKS: Array<{ from: string; to: string }> = Object.entries(
+  ROUND_OF_32_SEEDS,
+).map(([from, seed]) => ({ from, to: seed.nextId }));
+
 export function BracketPage({
   config,
   groups,
@@ -88,7 +93,7 @@ export function BracketPage({
   matchupsPersisted,
   onRefreshData,
 }: BracketPageProps) {
-  const { navigate } = useRouter();
+  const { search, navigate } = useRouter();
   const nowMs = useNowTick(1000);
   const knockoutUnlocked = isKnockoutStageUnlocked(
     config,
@@ -97,19 +102,30 @@ export function BracketPage({
     isPreviewDemo,
     nowMs,
   );
+  const stages = getKnockoutStagesForFormat(config.tournamentFormat, matchups);
+  const hasRoundOf32 = stages.some((st) => st.id === 'round_of_32');
+
+  const dueloQueryId = (() => {
+    const raw = new URLSearchParams(search || '').get('duelo');
+    return raw ? raw.trim().toLowerCase() : '';
+  })();
 
   const defaultStage: KnockoutStage = (() => {
+    if (dueloQueryId) {
+      const target = matchups.find((m) => m.id.toLowerCase() === dueloQueryId);
+      if (target) return target.stage;
+    }
     const openKnockout = matchups.find(
       (m) => getVotingStatusInfo(m).effectiveStatus === 'open' && (m.participantAId || m.participantBId),
     );
     if (openKnockout) return openKnockout.stage;
     const populatedStage = matchups.find((m) => m.participantAId || m.participantBId);
     if (populatedStage) return populatedStage.stage;
-    return 'round_of_16';
+    return hasRoundOf32 ? 'round_of_32' : 'round_of_16';
   })();
 
   const [selectedStage, setSelectedStage] = useState<KnockoutStage>(defaultStage);
-  const [focusedMatchId, setFocusedMatchId] = useState<string | null>(null);
+  const [focusedMatchId, setFocusedMatchId] = useState<string | null>(dueloQueryId || null);
   const [hoveredMatchId, setHoveredMatchId] = useState<string | null>(null);
   const [exportingImage, setExportingImage] = useState<string | null>(null);
   const [voterSession, setVoterSession] = useState<VoterSession | null>(null);
@@ -121,6 +137,21 @@ export function BracketPage({
   const [modalOpen, setModalOpen] = useState(false);
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [justVotedBanner, setJustVotedBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!dueloQueryId || matchups.length === 0) return;
+    const target = matchups.find((m) => m.id.toLowerCase() === dueloQueryId);
+    if (!target) return;
+    setSelectedStage(target.stage);
+    setFocusedMatchId(target.id);
+    const timer = window.setTimeout(() => {
+      document.getElementById(`match-${target.id}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [dueloQueryId, matchups]);
 
   useEffect(() => {
     if (!theaterParticipant) return;
@@ -170,14 +201,15 @@ export function BracketPage({
   const getMatchById = (id: string) => matchups.find((m) => m.id === id);
 
   const getSeedLabels = (matchup: Matchup): { a: string; b: string } => {
-    const r16 = ROUND_OF_16_SEEDS[matchup.id];
-    if (r16) return { a: r16.seedA, b: r16.seedB };
-    const lin = KNOCKOUT_LINEAGE[matchup.id];
-    if (lin) return { a: lin.labelA, b: lin.labelB };
-    return { a: 'Lado A', b: 'Lado B' };
+    const { seedA, seedB } = getMatchupSeedLabels(matchup.id, hasRoundOf32);
+    return { a: seedA, b: seedB };
   };
 
   const activeTraceId = hoveredMatchId || focusedMatchId;
+  const activePathLinks = hasRoundOf32
+    ? [...ROUND_OF_32_PATH_LINKS, ...BRACKET_PATH_LINKS]
+    : BRACKET_PATH_LINKS;
+
   const highlightedMatchIds = (() => {
     const set = new Set<string>();
     if (!activeTraceId) return set;
@@ -185,7 +217,7 @@ export function BracketPage({
     // Trace downstream (toward Final)
     let curDown: string | undefined = activeTraceId;
     while (curDown) {
-      const next = BRACKET_PATH_LINKS.find((l) => l.from === curDown)?.to;
+      const next = activePathLinks.find((l) => l.from === curDown)?.to;
       if (next && !set.has(next)) {
         set.add(next);
         curDown = next;
@@ -197,7 +229,7 @@ export function BracketPage({
     const queue = [activeTraceId];
     while (queue.length > 0) {
       const target = queue.shift()!;
-      for (const link of BRACKET_PATH_LINKS) {
+      for (const link of activePathLinks) {
         if (link.to === target && !set.has(link.from)) {
           set.add(link.from);
           queue.push(link.from);
@@ -339,7 +371,11 @@ export function BracketPage({
                   </span>
                 </div>
                 <span className={`font-mono-tabular text-[10px] shrink-0 ${won ? 'text-amber-400' : 'text-zinc-500'}`}>
-                  {won ? 'Venc.' : ROUND_OF_16_SEEDS[m.id] ? row.seed.replace(' Grupo ', '') : ''}
+                  {won
+                    ? 'Venc.'
+                    : ROUND_OF_32_SEEDS[m.id] || (!hasRoundOf32 && ROUND_OF_16_SEEDS[m.id])
+                      ? row.seed.replace(' Grupo ', '')
+                      : ''}
                 </span>
               </div>
             );
@@ -369,7 +405,7 @@ export function BracketPage({
           <span className="font-mono-tabular text-[11px] text-zinc-400">{seedLabel}</span>
           <p className="text-sm font-medium text-zinc-300">Aguardando definição</p>
           <p className="text-xs text-zinc-500 max-w-xs">
-            {matchup.stage === 'round_of_16'
+            {matchup.stage === 'round_of_32' || (matchup.stage === 'round_of_16' && !hasRoundOf32)
               ? `Vaga destinada ao ${seedLabel} na Fase de Grupos.`
               : `Aguardando resultado de ${seedLabel}.`}
           </p>
@@ -500,6 +536,22 @@ export function BracketPage({
     : undefined;
 
   const LOCKED_MATCH_LABELS: Record<string, string> = {
+    t1: '16-avos 01',
+    t2: '16-avos 02',
+    t3: '16-avos 03',
+    t4: '16-avos 04',
+    t5: '16-avos 05',
+    t6: '16-avos 06',
+    t7: '16-avos 07',
+    t8: '16-avos 08',
+    t9: '16-avos 09',
+    t10: '16-avos 10',
+    t11: '16-avos 11',
+    t12: '16-avos 12',
+    t13: '16-avos 13',
+    t14: '16-avos 14',
+    t15: '16-avos 15',
+    t16: '16-avos 16',
     o1: 'Oitavas 01',
     o2: 'Oitavas 02',
     o3: 'Oitavas 03',
@@ -518,10 +570,9 @@ export function BracketPage({
   };
 
   const renderLockedSeedNode = (matchId: string, compact = false) => {
-    const r16 = ROUND_OF_16_SEEDS[matchId];
-    const lin = KNOCKOUT_LINEAGE[matchId];
-    const seedA = r16 ? r16.seedA : lin ? lin.labelA : 'Lado A';
-    const seedB = r16 ? r16.seedB : lin ? lin.labelB : 'Lado B';
+    const r32 = ROUND_OF_32_SEEDS[matchId];
+    const r16 = !hasRoundOf32 ? ROUND_OF_16_SEEDS[matchId] : undefined;
+    const { seedA, seedB } = getMatchupSeedLabels(matchId, hasRoundOf32);
     const label = LOCKED_MATCH_LABELS[matchId] || matchId.toUpperCase();
     const isFinal = matchId === 'f1';
     const isInPath = highlightedMatchIds.has(matchId);
@@ -552,7 +603,7 @@ export function BracketPage({
           <span className="text-zinc-400 uppercase">{label}</span>
           <span className="inline-flex items-center gap-1 text-zinc-500">
             <Lock className="w-2.5 h-2.5" />
-            <span>Grupos</span>
+            <span>{r32 || r16 ? 'Grupos' : 'Chave'}</span>
           </span>
         </div>
 
@@ -565,15 +616,23 @@ export function BracketPage({
             <div key={idx} className="px-2.5 py-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="w-5 h-5 rounded-full border border-dashed border-zinc-700/90 bg-[#0b0b0e] shrink-0 flex items-center justify-center text-[9px] font-mono-tabular text-zinc-500">
-                  {r16 ? `${idx === 0 ? '1º' : '2º'}` : '•'}
+                  {r32
+                    ? `${idx === 0 ? r32.rankA + 1 : r32.rankB + 1}º`
+                    : r16
+                      ? `${idx === 0 ? '1º' : '2º'}`
+                      : '•'}
                 </span>
                 <span className="truncate text-zinc-300 font-mono-tabular">{seedText}</span>
               </div>
-              {r16 && (
+              {r32 ? (
+                <span className="font-mono-tabular text-[10px] text-amber-400/80 shrink-0">
+                  {idx === 0 ? `${r32.rankA + 1}${r32.groupA}` : `${r32.rankB + 1}${r32.groupB}`}
+                </span>
+              ) : r16 ? (
                 <span className="font-mono-tabular text-[10px] text-amber-400/80 shrink-0">
                   {idx === 0 ? `1${r16.groupA}` : `2${r16.groupB}`}
                 </span>
-              )}
+              ) : null}
             </div>
           ))}
         </div>
@@ -663,12 +722,21 @@ export function BracketPage({
         <section className="md:hidden space-y-4">
           <div className="studio-panel p-4 rounded-sm space-y-1.5">
             <p className="font-mono-tabular text-[11px] text-amber-400 uppercase font-semibold">
-              Oitavas · Cruzamento 1º × 2º
+              {hasRoundOf32
+                ? '16-avos → Oitavas · 4 classificados por grupo'
+                : 'Oitavas · Cruzamento 1º × 2º'}
             </p>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              Veja quem enfrenta quem assim que os grupos forem apurados. O 1º e o 2º do mesmo grupo só se reencontram na Grande Final.
+              Veja quem enfrenta quem assim que os grupos forem apurados.
             </p>
           </div>
+          {hasRoundOf32 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {Array.from({ length: 16 }, (_, i) => `t${i + 1}`).map((id) =>
+                renderLockedSeedNode(id, false),
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o8'].map((id) =>
               renderLockedSeedNode(id, false),
@@ -809,6 +877,27 @@ export function BracketPage({
             </div>
           </div>
         </section>
+
+        {hasRoundOf32 && (
+          <section className="hidden md:block studio-panel rounded-sm p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  16-avos de Final (32 Classificados · 4 por Grupo)
+                </h2>
+                <p className="text-[11px] text-zinc-400">
+                  Os vencedores avançam diretamente para as Oitavas de Final (O1–O8).
+                </p>
+              </div>
+              <span className="font-mono-tabular text-[11px] text-amber-400">16 Confrontos</span>
+            </div>
+            <div className="grid grid-cols-4 gap-3">
+              {Array.from({ length: 16 }, (_, i) => `t${i + 1}`).map((id) =>
+                renderLockedSeedNode(id, true),
+              )}
+            </div>
+          </section>
+        )}
 
         <FinalCountdownCelebration
           targetIso={groupCountdown.targetIso}
@@ -1065,6 +1154,29 @@ export function BracketPage({
         </div>
       </section>
 
+      {hasRoundOf32 && (
+        <section className="hidden md:block studio-panel rounded-sm p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
+            <div>
+              <h2 className="font-display text-base font-semibold text-white">
+                16-avos de Final (T1–T16)
+              </h2>
+              <p className="text-[11px] text-zinc-400">
+                Clique em qualquer confronto para abrir o duelo correspondente ou trace o caminho até a Final.
+              </p>
+            </div>
+            <span className="font-mono-tabular text-[11px] text-amber-400">
+              {matchups.filter((m) => m.stage === 'round_of_32').length} confrontos
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-3">
+            {Array.from({ length: 16 }, (_, i) => `t${i + 1}`).map((id) =>
+              renderTreeMatchNode(id, true),
+            )}
+          </div>
+        </section>
+      )}
+
       {justVotedBanner && (
         <div className="border border-zinc-700/80 bg-[#0b0b0e] px-5 py-3.5 rounded-sm flex items-center justify-between gap-3 text-xs text-zinc-200">
           <div className="flex items-center gap-2.5">
@@ -1086,9 +1198,11 @@ export function BracketPage({
         <div
           role="tablist"
           aria-label="Fases do mata-mata"
-          className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+          className={`grid gap-2 ${
+            stages.length >= 5 ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'
+          }`}
         >
-          {KNOCKOUT_STAGES.map((st, idx) => {
+          {stages.map((st, idx) => {
             const active = selectedStage === st.id;
             const stageOpenCount = matchups.filter(
               (m) => m.stage === st.id && getVotingStatusInfo(m, nowMs).effectiveStatus === 'open',
@@ -1107,7 +1221,7 @@ export function BracketPage({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] font-mono-tabular">
-                  <span className="opacity-70">Fase 0{idx + 2}</span>
+                  <span className="opacity-70">Fase 0{idx + 1}</span>
                   {stageOpenCount > 0 && (
                     <span className={active ? 'text-zinc-900 font-semibold' : 'text-zinc-200'}>
                       {stageOpenCount} aberta{stageOpenCount > 1 ? 's' : ''}

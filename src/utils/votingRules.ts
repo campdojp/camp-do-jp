@@ -108,7 +108,7 @@ export function resolvePreRegistrationSlots(
 }
 
 export function isKnockoutStageUnlocked(
-  config: Pick<ChampionshipConfig, 'knockoutUnlocked' | 'status'>,
+  config: Pick<ChampionshipConfig, 'knockoutUnlocked' | 'status' | 'votingFocusEnabled' | 'votingFocusScope'>,
   groups: Array<Pick<Group, 'votingStatus' | 'votingOpensAt' | 'votingClosesAt' | 'resultsPublished'>>,
   matchups: Array<Pick<Matchup, 'votingStatus' | 'votingOpensAt' | 'votingClosesAt' | 'resultsPublished' | 'winnerId'>>,
   isPreviewDemo: boolean,
@@ -116,6 +116,9 @@ export function isKnockoutStageUnlocked(
 ): boolean {
   if (isPreviewDemo) return false;
   if (config.knockoutUnlocked) return true;
+  if (config.votingFocusEnabled && config.votingFocusScope && config.votingFocusScope !== 'groups') {
+    return true;
+  }
   const allGroupsFinishedAndPublished =
     groups.length > 0 &&
     groups.every((g) => getGroupPublicState(g, false, nowMs).kind === 'published');
@@ -145,6 +148,8 @@ export function getChampionshipStatusLabel(status: ChampionshipStatus): string {
 
 export function getKnockoutStageLabel(stage: KnockoutStage): string {
   switch (stage) {
+    case 'round_of_32':
+      return '16-avos de Final';
     case 'round_of_16':
       return 'Oitavas de Final';
     case 'quarterfinals':

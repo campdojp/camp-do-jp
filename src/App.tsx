@@ -10,6 +10,7 @@ import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AdminPage } from './pages/AdminPage';
 import { HomePage } from './pages/HomePage';
 import type { ComponentType } from 'react';
@@ -63,6 +64,9 @@ const RegulationPage = lazyWithRetry(() =>
 const ResultsPage = lazyWithRetry(() =>
   import('./pages/ResultsPage').then((m) => ({ default: m.ResultsPage })),
 );
+const SettingsPage = lazyWithRetry(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
 import { subscribeAuthSession } from './services/authService';
 import { fetchChampionshipBundle } from './services/championshipService';
 import { resolveMissingChannelAvatarsBatch } from './services/youtubeLookupService';
@@ -77,6 +81,8 @@ import type {
 
 function AppShell() {
   const { pathname, navigate } = useRouter();
+  const { setTheme, soundEnabled, activeToast, dismissToast } = useTheme();
+
   const [authSession, setAuthSession] = useState<AuthSessionState>({
     ready: false,
     user: null,
@@ -97,10 +103,9 @@ function AppShell() {
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
 
-  // @JPEdits00 Easter Eggs: Secret Clapperboard, Konami Code, and 2026 / anonovo celebration
+  // Hidden studio triggers (unadvertised, zero public spoilers)
   const [easterEggOpen, setEasterEggOpen] = useState(false);
   const [easterEggTab, setEasterEggTab] = useState<EasterEggTab>('claquete');
-  const [newYearEggToast, setNewYearEggToast] = useState(false);
 
   useEffect(() => {
     let buffer = '';
@@ -138,7 +143,7 @@ function AppShell() {
       }
 
       if (e.key.length === 1) {
-        buffer = (buffer + e.key.toLowerCase()).slice(-10);
+        buffer = (buffer + e.key.toLowerCase()).slice(-12);
         if (buffer.endsWith('jp00') || buffer.endsWith('jpedits')) {
           setEasterEggTab('claquete');
           setEasterEggOpen(true);
@@ -146,14 +151,18 @@ function AppShell() {
         } else if (buffer.endsWith('2026') || buffer.endsWith('anonovo')) {
           buffer = '';
           document.documentElement.classList.add('newyear-gold-theme');
-          setNewYearEggToast(true);
-          window.setTimeout(() => setNewYearEggToast(false), 6000);
+        } else if (buffer.endsWith('ouro')) {
+          buffer = '';
+          setTheme('dourado');
+        } else if (buffer.endsWith('cinema') || buffer.endsWith('pb')) {
+          buffer = '';
+          setTheme('pb');
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [setTheme, soundEnabled]);
 
   useEffect(() => {
     return subscribeAuthSession((session) => {
@@ -188,7 +197,6 @@ function AppShell() {
         setParticipants(bundle.participants);
         setPublishedResults(bundle.publishedResults);
 
-        // Background auto-enrichment for participants/partners missing YouTube channel avatar
         const missingItems: Array<{ key: string; channelUrl?: string; youtubeUrl?: string }> = [];
         for (const p of bundle.participants) {
           const itemKey = `p:${p.id}`;
@@ -277,7 +285,6 @@ function AppShell() {
     void refreshData();
   }, [refreshData]);
 
-  // Adaptive live background polling for public routes so open windows, videos, and results stay synced
   useEffect(() => {
     if (!authSession.ready || cleanPath === '/admin') return;
     let disposed = false;
@@ -308,7 +315,6 @@ function AppShell() {
     };
   }, [authSession.ready, cleanPath, refreshData]);
 
-  // Safety fallback so initial loading screen never hangs indefinitely on slow connections
   useEffect(() => {
     const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 6000);
     return () => window.clearTimeout(safetyTimer);
@@ -319,6 +325,11 @@ function AppShell() {
       Carregando seção do CAMP JP...
     </div>
   );
+
+  const openEggModal = (tab: EasterEggTab = 'claquete') => {
+    setEasterEggTab(tab);
+    setEasterEggOpen(true);
+  };
 
   const renderPage = () => {
     if (cleanPath === '/') {
@@ -333,10 +344,7 @@ function AppShell() {
           isPreviewDemo={isPreviewDemo}
           serverClockOffsetMs={serverClockOffsetMs}
           onRefreshData={() => refreshData({ silent: true })}
-          onSecretTrigger={() => {
-            setEasterEggTab('claquete');
-            setEasterEggOpen(true);
-          }}
+          onSecretTrigger={() => openEggModal('claquete')}
         />
       );
     }
@@ -451,6 +459,16 @@ function AppShell() {
       );
     }
 
+    if (cleanPath === '/configuracoes') {
+      return (
+        <div key="configuracoes">
+          <Suspense fallback={lazyFallback}>
+            <SettingsPage />
+          </Suspense>
+        </div>
+      );
+    }
+
     if (cleanPath === '/admin') {
       return (
         <AdminPage
@@ -486,15 +504,20 @@ function AppShell() {
   const isBootLoading = !authSession.ready || !hasLoadedOnce;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#050506] text-zinc-100">
+    <div className="min-h-screen flex flex-col studio-backdrop text-zinc-100">
       <AppLoadingScreen visible={isBootLoading} />
 
-      <Navbar
-        onSecretTrigger={() => {
-          setEasterEggTab('claquete');
-          setEasterEggOpen(true);
-        }}
-      />
+      <Navbar onSecretTrigger={() => openEggModal('claquete')} />
+
+      {cleanPath !== '/admin' && config.maintenanceMode && (
+        <div
+          role="status"
+          className="border-b border-amber-400/50 bg-amber-400/10 px-4 py-2.5 text-xs text-amber-200 text-center font-medium"
+        >
+          {config.maintenanceMessage?.trim() ||
+            'CAMP JP em atualização programada — voltamos ao vivo em instantes.'}
+        </div>
+      )}
 
       {loadError && (
         <div
@@ -530,10 +553,8 @@ function AppShell() {
       )}
 
       <Footer
-        onSecretTrigger={() => {
-          setEasterEggTab('claquete');
-          setEasterEggOpen(true);
-        }}
+        customFooterNote={config.customFooterNote}
+        onSecretTrigger={() => openEggModal('claquete')}
       />
 
       <MobileBottomNav />
@@ -545,15 +566,17 @@ function AppShell() {
       />
 
       <AnimatePresence>
-        {newYearEggToast && (
-          <motion.div
+        {activeToast && (
+          <motion.button
+            type="button"
+            onClick={dismissToast}
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 16 }}
-            className="fixed bottom-20 md:bottom-6 right-4 z-50 border border-amber-400/50 bg-[#12110b] px-4 py-3 rounded-sm shadow-2xl text-xs text-amber-100 max-w-xs"
+            className="fixed bottom-20 md:bottom-6 right-4 z-50 border border-amber-400/55 bg-[#12110b] px-4 py-3 rounded-sm shadow-2xl text-xs text-amber-100 max-w-xs text-left"
           >
-            Modo Especial Ano Novo ativado — Edição de Ano Novo CAMP JP!
-          </motion.div>
+            {activeToast}
+          </motion.button>
         )}
       </AnimatePresence>
     </div>
@@ -563,9 +586,11 @@ function AppShell() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <RouterProvider>
-        <AppShell />
-      </RouterProvider>
+      <ThemeProvider>
+        <RouterProvider>
+          <AppShell />
+        </RouterProvider>
+      </ThemeProvider>
     </ErrorBoundary>
   );
 }

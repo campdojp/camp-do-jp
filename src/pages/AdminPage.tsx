@@ -1,16 +1,13 @@
 import {
   AlertCircle,
-  Award,
   BarChart2,
   CheckCircle2,
-  ClipboardList,
   Cloud,
   CloudOff,
+  Compass,
   Database,
   Dices,
   ExternalLink,
-  Eye,
-  EyeOff,
   Film,
   GitBranch,
   Layers,
@@ -20,8 +17,10 @@ import {
   Megaphone,
   MessageSquare,
   RefreshCw,
+  Search,
   ShieldAlert,
   Sliders,
+  Sparkles,
   Users,
   Vote,
 } from 'lucide-react';
@@ -32,7 +31,6 @@ import {
   type DramaticDrawQueueItem,
 } from '../components/DramaticDrawStage';
 import { AdminAnnouncementsTab } from '../components/admin/AdminAnnouncementsPartnersTabs';
-import { AdminAuditTab } from '../components/admin/AdminAuditTab';
 import { AdminChatTab } from '../components/admin/AdminChatTab';
 import { AdminDrawTab, AdminGroupsTab } from '../components/admin/AdminDrawGroupsTabs';
 import { AdminKnockoutTab } from '../components/admin/AdminKnockoutTab';
@@ -45,12 +43,13 @@ import { AdminRolesTab } from '../components/admin/AdminRolesTab';
 import { AdminSettingsTab } from '../components/admin/AdminSettingsTab';
 import { AdminVideosTab } from '../components/admin/AdminVideosTab';
 import { AdminVotingTab } from '../components/admin/AdminVotingTab';
-import { VotingFocusControls } from '../components/admin/VotingFocusControls';
 import {
   type AdminTab,
+  type AdminWorkspace,
   formatAdminError,
   formatTimestamp,
   looksLikeYouTubeInput,
+  resolveAdminNavigation,
   secureShuffle,
 } from '../components/admin/adminUtils';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
@@ -76,6 +75,7 @@ import {
   initializeChampionshipInFirestore,
   removeExampleParticipants,
   saveChampionshipConfig,
+  updateVotingFocusConfig,
   upsertGroup,
   upsertParticipant,
 } from '../services/championshipService';
@@ -151,10 +151,20 @@ export function AdminPage({
   onRefreshData,
 }: AdminPageProps) {
   const { navigate } = useRouter();
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
-  const [participantsSubTab, setParticipantsSubTab] = useState<'roster' | 'registrations' | 'registry'>('roster');
-  const [bracketSubTab, setBracketSubTab] = useState<'draw' | 'groups' | 'knockout'>('draw');
+  const [activeTab, setActiveTab] = useState<AdminWorkspace>('overview');
+  const [votingSubRequest, setVotingSubRequest] = useState<
+    'votes' | 'oitavas' | 'groups' | 'tools' | null
+  >(null);
+  const [participantsSubTab, setParticipantsSubTab] = useState<
+    'roster' | 'videos' | 'registrations' | 'registry'
+  >('roster');
+  const [bracketSubTab, setBracketSubTab] = useState<'knockout' | 'groups' | 'draw'>('knockout');
+  const [communitySubTab, setCommunitySubTab] = useState<
+    'chat' | 'announcements' | 'roles' | 'moderation'
+  >('chat');
   const [settingsSubRequest, setSettingsSubRequest] = useState<string | null>(null);
+  const [commandJumpQuery, setCommandJumpQuery] = useState('');
+  const [commandJumpOpen, setCommandJumpOpen] = useState(false);
   const [inspectedUserUuid, setInspectedUserUuid] = useState<string>('');
   const [registrySearch, setRegistrySearch] = useState('');
 
@@ -370,15 +380,22 @@ export function AdminPage({
   }, [authSession.ready, authSession.isAdmin, busyAction, loadAdminRecords, onRefreshData]);
 
   const handleNavigate = (tab: AdminTab, subTab?: string) => {
-    setActiveTab(tab);
-    if (tab === 'participants' && (subTab === 'roster' || subTab === 'registrations' || subTab === 'registry')) {
-      setParticipantsSubTab(subTab);
+    const resolved = resolveAdminNavigation(tab, subTab);
+    setActiveTab(resolved.workspace);
+    if (resolved.votingSub) {
+      setVotingSubRequest(resolved.votingSub);
     }
-    if (tab === 'bracket' && (subTab === 'draw' || subTab === 'groups' || subTab === 'knockout')) {
-      setBracketSubTab(subTab);
+    if (resolved.participantsSub) {
+      setParticipantsSubTab(resolved.participantsSub);
     }
-    if (tab === 'settings' && subTab) {
-      setSettingsSubRequest(subTab);
+    if (resolved.bracketSub) {
+      setBracketSubTab(resolved.bracketSub);
+    }
+    if (resolved.communitySub) {
+      setCommunitySubTab(resolved.communitySub);
+    }
+    if (resolved.settingsSub) {
+      setSettingsSubRequest(resolved.settingsSub);
     }
   };
 
@@ -575,6 +592,19 @@ export function AdminPage({
             >
               <RefreshCw className={`w-3.5 h-3.5 ${signingIn ? 'animate-spin' : ''}`} />
               <span>{signingIn ? 'Verificando...' : 'Verificar acesso novamente'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => {
+                setSigningIn(true);
+                void signOutAdmin()
+                  .then(() => handleGoogleSignIn(false))
+                  .finally(() => setSigningIn(false));
+              }}
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 rounded-sm"
+            >
+              <span>Trocar conta Google</span>
             </button>
             <button
               type="button"
@@ -899,11 +929,12 @@ export function AdminPage({
           buckets.get(target.id)?.push(editor);
         });
 
+        const targetSlots = Math.max(4, configDraft.slotsPerGroup || 4);
         let exIdx = 0;
         for (const g of orderedGroups) {
           const list = buckets.get(g.id)!;
           if (list.length === 0) {
-            while (list.length < 4 && exIdx < shuffledExamples.length) {
+            while (list.length < targetSlots && exIdx < shuffledExamples.length) {
               list.push(shuffledExamples[exIdx++]);
             }
           }
@@ -1048,11 +1079,12 @@ export function AdminPage({
       });
 
       if (drawMode === 'real_only' && realEditors.length > 0) {
+        const targetSlots = Math.max(4, configDraft.slotsPerGroup || 4);
         let exIdx = 0;
         const shuffledExamples = secureShuffle(exampleSlots);
         for (const g of orderedGroups) {
           if ((groupSlotCounters.get(g.id) || 0) === 0) {
-            while (staticBuckets[g.id].length < 4 && exIdx < shuffledExamples.length) {
+            while (staticBuckets[g.id].length < targetSlots && exIdx < shuffledExamples.length) {
               const ex = shuffledExamples[exIdx++];
               staticBuckets[g.id].push({
                 id: ex.id,
@@ -1202,11 +1234,12 @@ export function AdminPage({
 
     if (!ok) return;
 
+    const configuredSlotsPerGroup = Math.max(4, configDraft.slotsPerGroup || 4);
     if (addNextAfterSave) {
       let nextGroupId =
         participantToSave.groupId === '__random__' ? '__random__' : normalized.groupId;
       let nextSlot = normalized.slotOrder + 1;
-      if (nextGroupId !== '__random__' && nextSlot > 4) {
+      if (nextGroupId !== '__random__' && nextSlot > configuredSlotsPerGroup) {
         const currentIdx = safeGroups.findIndex((g) => g.id === normalized.groupId);
         if (currentIdx >= 0 && currentIdx + 1 < safeGroups.length) {
           nextGroupId = safeGroups[currentIdx + 1].id;
@@ -1244,69 +1277,72 @@ export function AdminPage({
   const realParticipantsList = safeParticipants.filter((p) => !p.isDemo);
   const missingVideosCount = realParticipantsList.filter((p) => !p.youtubeUrl?.trim()).length;
   const activePunishmentsCount = safeChatPunishments.filter((p) => p.active).length;
+  const secretNewYearCount = Math.max(
+    safePreRegistrations.filter(
+      (p) => p.editionTag === 'Ano Novo · 64 Vagas (Geral Secreta)',
+    ).length,
+    Number(configDraft.secretNewYearRegCount) || 0,
+  );
+  const configuredSlotsPerGroup = Math.max(4, configDraft.slotsPerGroup || 4);
 
-  // 11 Organized Admin Areas
+  // 3 Clear Sections for Studio Sidebar + Quick Command Shortcuts
   const navGroups: Array<{
     section: string;
-    items: Array<{ id: AdminTab; label: string; icon: typeof BarChart2; badge: number }>;
+    items: Array<{
+      id: AdminWorkspace;
+      label: string;
+      hint?: string;
+      icon: typeof BarChart2;
+      badge: number;
+    }>;
   }> = [
     {
-      section: 'Operação do Torneio',
+      section: 'Comando & Apuração',
       items: [
-        { id: 'overview', label: 'Visão Geral', icon: BarChart2, badge: 0 },
+        { id: 'overview', label: 'Visão Geral', hint: 'Painel & KPIs', icon: BarChart2, badge: 0 },
+        {
+          id: 'voting',
+          label: 'Votações & Ver Votos',
+          hint: 'Oitavas · Foco · Ao Vivo',
+          icon: Vote,
+          badge: 0,
+        },
+      ],
+    },
+    {
+      section: 'Torneio & Comunidade',
+      items: [
+        {
+          id: 'bracket',
+          label: 'Chaveamento & Sorteio',
+          hint: configDraft.tournamentFormat === '64_8x8' ? '64 vagas (16-avos)' : '32 vagas (Oitavas)',
+          icon: GitBranch,
+          badge: 0,
+        },
         {
           id: 'participants',
-          label: 'Participantes',
+          label: 'Elenco & 64 Vagas',
+          hint: 'Editores · Vídeos · Convite',
           icon: Users,
-          badge: pendingRegistrationsCount,
+          badge: pendingRegistrationsCount + missingVideosCount,
         },
         {
-          id: 'videos',
-          label: 'Vídeos',
-          icon: Film,
-          badge: missingVideosCount,
-        },
-        { id: 'voting', label: 'Votações', icon: Vote, badge: 0 },
-        { id: 'bracket', label: 'Chaveamento', icon: GitBranch, badge: 0 },
-      ],
-    },
-    {
-      section: 'Comunidade & Moderação',
-      items: [
-        {
-          id: 'chat',
-          label: 'Chat',
+          id: 'community',
+          label: 'Chat, Anúncios & Cargos',
+          hint: 'Estúdio ao vivo · Moderação',
           icon: MessageSquare,
-          badge: safeChatMessages.filter((m) => !m.deletedAt).length,
-        },
-        {
-          id: 'roles',
-          label: 'Cargos e permissões',
-          icon: Award,
-          badge: safeChatRoles.length,
-        },
-        {
-          id: 'moderation',
-          label: 'Moderação',
-          icon: ShieldAlert,
           badge: activePunishmentsCount,
         },
-        {
-          id: 'announcements',
-          label: 'Anúncios ao vivo',
-          icon: Megaphone,
-          badge: safeAnnouncements.filter((a) => a.status !== 'closed').length,
-        },
       ],
     },
     {
-      section: 'Sistema & Auditoria',
+      section: 'Central de Configurações',
       items: [
-        { id: 'settings', label: 'Configurações gerais', icon: Sliders, badge: 0 },
         {
-          id: 'audit',
-          label: 'Histórico administrativo',
-          icon: ClipboardList,
+          id: 'settings',
+          label: 'Todas as Configurações',
+          hint: '9 categorias do sistema',
+          icon: Sliders,
           badge: 0,
         },
       ],
@@ -1314,6 +1350,36 @@ export function AdminPage({
   ];
 
   const flatNavItems = navGroups.flatMap((g) => g.items);
+
+  const quickCommands: Array<{
+    label: string;
+    area: string;
+    tab: AdminTab;
+    sub?: string;
+  }> = [
+    { label: 'Explorar & Ver Votos ao Vivo', area: 'Votações', tab: 'voting', sub: 'votes' },
+    { label: 'Configurar & Agendar Oitavas', area: 'Votações', tab: 'voting', sub: 'oitavas' },
+    { label: 'Foco de Votação & Rotação Automática', area: 'Configurações', tab: 'settings', sub: 'votacao' },
+    { label: 'Alternar Formato 32 vs 64 Vagas (16-avos)', area: 'Configurações', tab: 'settings', sub: 'estrutura' },
+    { label: 'Link Secreto 64 Vagas · Ano Novo', area: 'Inscrições', tab: 'participants', sub: 'registrations' },
+    { label: 'Criar & Editar Cargos do Chat', area: 'Comunidade', tab: 'community', sub: 'roles' },
+    { label: 'Chat ao Vivo & Modo Lento (Slow Mode)', area: 'Configurações', tab: 'settings', sub: 'comunidade' },
+    { label: 'Nome, Edição, Hero & Rodapé do Site', area: 'Configurações', tab: 'settings', sub: 'identidade' },
+    { label: 'Inscrições, Pré-Inscrição & Limites', area: 'Configurações', tab: 'settings', sub: 'inscricoes' },
+    { label: 'Fases & Cronograma na Home', area: 'Configurações', tab: 'settings', sub: 'timeline' },
+    { label: 'Regulamento Oficial (Capítulos 01–08)', area: 'Configurações', tab: 'settings', sub: 'regulamento' },
+    { label: 'Parceiros YouTube & Sincronizar Fotos', area: 'Configurações', tab: 'settings', sub: 'parceiros' },
+    { label: 'Admins, Exportar JSON & Auditoria', area: 'Configurações', tab: 'settings', sub: 'sistema' },
+    { label: 'Sorteio ao Vivo dos Grupos', area: 'Chaveamento', tab: 'bracket', sub: 'draw' },
+    { label: 'Vídeos & Participantes Pendentes', area: 'Elenco', tab: 'participants', sub: 'videos' },
+    { label: 'Anúncios Oficiais no Site', area: 'Comunidade', tab: 'community', sub: 'announcements' },
+  ];
+
+  const matchingCommands = quickCommands.filter((cmd) => {
+    const q = commandJumpQuery.trim().toLowerCase();
+    if (!q) return true;
+    return cmd.label.toLowerCase().includes(q) || cmd.area.toLowerCase().includes(q);
+  });
 
   const filteredChannelRegistry = safeChannelRegistry.filter((c) => {
     const q = registrySearch.trim().toLowerCase();
@@ -1333,6 +1399,9 @@ export function AdminPage({
       })
     : null;
 
+  const focusActive = Boolean(configDraft.votingFocusEnabled ?? configDraft.votingFocusMode);
+  const openGroupsCount = safeGroups.filter((g) => g.votingStatus === 'open').length;
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 6 }}
@@ -1341,34 +1410,91 @@ export function AdminPage({
       className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-6"
     >
       {/* Top Admin Studio Header */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-zinc-800/80 pb-5">
+      <div className="studio-panel-accent p-5 sm:p-6 rounded-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-            <span className="font-mono-tabular text-amber-400">Painel de Controle</span>
+            <span className="font-mono-tabular text-amber-400 font-semibold">
+              CAMP JP STUDIO
+            </span>
             <span>·</span>
-            <span>{config?.edition || 'CAMP JP'}</span>
+            <span>{configDraft?.edition || 'Edição Oficial'}</span>
             <span>·</span>
             <span className="truncate">{authSession.user.email || authSession.user.uid}</span>
+            {actorRole && (
+              <span className="px-1.5 py-0.5 text-[10px] font-mono-tabular border border-amber-400/40 text-amber-300 rounded-sm">
+                {actorRole}
+              </span>
+            )}
           </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            Administração — {config?.title || 'CAMP JP'}
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+            Painel de Comando — {configDraft?.title || 'CAMP JP'}
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Quick Command Search / Jumper */}
+          <div className="relative">
+            <div className="relative flex items-center">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 pointer-events-none" />
+              <input
+                type="search"
+                value={commandJumpQuery}
+                onFocus={() => setCommandJumpOpen(true)}
+                onBlur={() => {
+                  window.setTimeout(() => setCommandJumpOpen(false), 180);
+                }}
+                onChange={(e) => {
+                  setCommandJumpQuery(e.target.value);
+                  setCommandJumpOpen(true);
+                }}
+                placeholder="Ir rápido para..."
+                className="w-48 sm:w-56 min-h-[42px] pl-9 pr-3 py-2 text-xs bg-[#0b0b0e] border border-zinc-700 hover:border-amber-400/50 rounded-sm text-white"
+              />
+            </div>
+
+            {commandJumpOpen && (
+              <div className="absolute right-0 left-0 sm:left-auto sm:w-80 top-[46px] z-40 border border-zinc-700 bg-[#0b0b0e] rounded-sm shadow-2xl max-h-80 overflow-y-auto divide-y divide-zinc-800/70">
+                {matchingCommands.length === 0 ? (
+                  <p className="px-3.5 py-4 text-xs text-zinc-500 text-center">
+                    Nenhum atalho encontrado.
+                  </p>
+                ) : (
+                  matchingCommands.map((cmd) => (
+                    <button
+                      key={`${cmd.tab}-${cmd.sub || 'root'}-${cmd.label}`}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleNavigate(cmd.tab, cmd.sub);
+                        setCommandJumpOpen(false);
+                        setCommandJumpQuery('');
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-[#141418] flex items-center justify-between gap-3 text-xs transition-colors"
+                    >
+                      <span className="font-medium text-zinc-100 truncate">{cmd.label}</span>
+                      <span className="font-mono-tabular text-[10px] text-amber-400 shrink-0">
+                        {cmd.area}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Persistent Real Auto-Save Visual Indicator */}
           {!dbConfiguredState ? (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-300 rounded-sm">
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-300 rounded-sm">
               <CloudOff className="w-3.5 h-3.5 shrink-0" />
-              <span>Banco Pendente (Configure DATABASE_URL)</span>
+              <span>Banco Pendente</span>
             </div>
           ) : autoSave.status === 'saving' ? (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-zinc-700 bg-[#121216] text-amber-300 rounded-sm">
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-zinc-700 bg-[#121216] text-amber-300 rounded-sm">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               <span>Salvando...</span>
             </div>
           ) : autoSave.status === 'reconnecting' ? (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-200 rounded-sm">
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-200 rounded-sm">
               <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
               <span>Reconectando...</span>
             </div>
@@ -1381,18 +1507,18 @@ export function AdminPage({
                 onClick={() => void autoSave.flushNow(configDraft, true)}
                 className="px-2 py-0.5 bg-red-500 hover:bg-red-400 text-white font-semibold rounded-sm"
               >
-                Tentar novamente
+                Tentar
               </button>
             </div>
           ) : (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-emerald-800/60 bg-emerald-950/20 text-emerald-200 rounded-sm">
+            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-emerald-800/60 bg-emerald-950/20 text-emerald-200 rounded-sm">
               <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>
                 {autoSave.status === 'saved' && savedTimeFormatted
-                  ? `Salvo automaticamente às ${savedTimeFormatted}`
+                  ? `Salvo ${savedTimeFormatted}`
                   : autoSave.hasUnsavedChanges
-                    ? 'Alterações detectadas...'
-                    : 'Salvo no PostgreSQL'}
+                    ? 'Alterações...'
+                    : 'PostgreSQL OK'}
               </span>
               {autoSave.hasUnsavedChanges && (
                 <button
@@ -1400,7 +1526,7 @@ export function AdminPage({
                   onClick={() => void autoSave.flushNow(configDraft, true)}
                   className="px-2 py-0.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold rounded-sm"
                 >
-                  Salvar agora
+                  Salvar
                 </button>
               )}
             </div>
@@ -1411,7 +1537,7 @@ export function AdminPage({
             onClick={() => navigate('/')}
             className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm whitespace-nowrap"
           >
-            <span>Ver Site Público</span>
+            <span>Ver Site</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </button>
 
@@ -1422,7 +1548,7 @@ export function AdminPage({
               configDirtyRef.current = false;
               void Promise.allSettled([onRefreshData(), loadAdminRecords()]);
             }}
-            className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm whitespace-nowrap"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingAdmin ? 'animate-spin' : ''}`} />
             <span>Atualizar</span>
@@ -1431,12 +1557,79 @@ export function AdminPage({
           <button
             type="button"
             onClick={() => void signOutAdmin()}
-            className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sair</span>
           </button>
         </div>
+      </div>
+
+      {/* Live 4-Card Operational Telemetry Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <button
+          type="button"
+          onClick={() => handleNavigate('voting', 'votes')}
+          className="studio-panel p-3.5 rounded-sm text-left hover:border-amber-400/50 transition-colors flex items-center justify-between gap-2"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-mono-tabular uppercase text-zinc-400">Votação & Foco</p>
+            <p className="font-semibold text-white truncate mt-0.5">
+              {focusActive
+                ? `Foco: ${(configDraft.votingFocusGroupId || 'a').toUpperCase()}`
+                : `${openGroupsCount}/${safeGroups.length} grupos abertos`}
+            </p>
+          </div>
+          <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavigate('settings', 'estrutura')}
+          className="studio-panel p-3.5 rounded-sm text-left hover:border-amber-400/50 transition-colors flex items-center justify-between gap-2"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-mono-tabular uppercase text-zinc-400">Formato Ativo</p>
+            <p className="font-semibold text-white truncate mt-0.5">
+              {configDraft.tournamentFormat === '64_8x8'
+                ? '64 Vagas (8×8 · 16-avos)'
+                : '32 Vagas (8×4 · Oitavas)'}
+            </p>
+          </div>
+          <Layers className="w-4 h-4 text-amber-400 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavigate('settings', 'comunidade')}
+          className="studio-panel p-3.5 rounded-sm text-left hover:border-amber-400/50 transition-colors flex items-center justify-between gap-2"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-mono-tabular uppercase text-zinc-400">Chat ao Vivo</p>
+            <p className="font-semibold text-white truncate mt-0.5">
+              {configDraft.liveChatEnabled === false
+                ? 'Oculto'
+                : configDraft.liveChatLocked || configDraft.liveChatOpen === false
+                  ? 'Somente leitura'
+                  : `Aberto · Slow ${configDraft.liveChatSlowModeSeconds ?? 10}s`}
+            </p>
+          </div>
+          <MessageSquare className="w-4 h-4 text-emerald-400 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavigate('participants', 'registrations')}
+          className="studio-panel p-3.5 rounded-sm text-left hover:border-amber-400/50 transition-colors flex items-center justify-between gap-2"
+        >
+          <div className="min-w-0">
+            <p className="text-[10px] font-mono-tabular uppercase text-zinc-400">Ano Novo 64 Vagas</p>
+            <p className="font-semibold text-white truncate mt-0.5">
+              {secretNewYearCount}/{configDraft.secretNewYearRegLimit || 64} convite secreto
+            </p>
+          </div>
+          <Compass className="w-4 h-4 text-amber-400 shrink-0" />
+        </button>
       </div>
 
       {/* Server Verify Diagnostic Banner */}
@@ -1529,53 +1722,6 @@ export function AdminPage({
         </div>
       )}
 
-      {/* Always-visible Compact Live KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 studio-panel rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 text-xs">
-        <div className="p-4">
-          <p className="text-zinc-500">Votos reais</p>
-          <p className="font-mono-tabular text-2xl font-semibold text-white mt-1">
-            {stats.totalVotes}
-          </p>
-        </div>
-        <div className="p-4">
-          <p className="text-zinc-500">Participantes</p>
-          <p className="font-mono-tabular text-2xl font-semibold text-white mt-1">
-            {safeParticipants.length}
-          </p>
-        </div>
-        <div className="p-4">
-          <p className="text-zinc-500">Mais votado</p>
-          <p className="text-sm font-semibold text-white mt-1 truncate">
-            {stats.topParticipant && stats.topParticipant.votes > 0
-              ? `${stats.topParticipant.participant.name} (${stats.topParticipant.votes})`
-              : 'Sem votos ainda'}
-          </p>
-        </div>
-        <div className="p-4">
-          <p className="text-zinc-500">Grupo líder</p>
-          <p className="text-sm font-semibold text-white mt-1 truncate">
-            {stats.topGroup && stats.topGroup.votes > 0
-              ? `${stats.topGroup.group.name} (${stats.topGroup.votes})`
-              : 'Sem votos ainda'}
-          </p>
-        </div>
-      </div>
-
-      {/* Quick 1-Click Independent Foco da Votação Strip */}
-      <VotingFocusControls
-        variant="bar"
-        config={configDraft}
-        groups={safeGroups}
-        isPreviewDemo={isPreviewDemo}
-        busyAction={busyAction}
-        nowMs={nowMs}
-        runAction={runAction}
-        onConfigConfirmed={applyConfirmedConfig}
-        onRefreshDue={() => {
-          void Promise.allSettled([onRefreshData({ silent: true }), loadAdminRecords({ silent: true })]);
-        }}
-      />
-
       {/* Main Categorized Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Mobile Horizontal Category Bar */}
@@ -1613,7 +1759,7 @@ export function AdminPage({
           })}
         </nav>
 
-        {/* Desktop Categorized Sidebar (11 Areas) */}
+        {/* Desktop Categorized Studio Sidebar */}
         <aside className="hidden lg:block lg:col-span-3 studio-panel rounded-sm p-3 space-y-5">
           {navGroups.map((group) => (
             <div key={group.section} className="space-y-1">
@@ -1628,19 +1774,34 @@ export function AdminPage({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-sm transition-colors text-left ${
+                    className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-sm transition-colors text-left ${
                       active
                         ? 'bg-zinc-100 text-zinc-950 font-semibold'
-                        : 'text-zinc-400 hover:text-zinc-100 hover:bg-[#121216]'
+                        : 'text-zinc-300 hover:text-white hover:bg-[#121216]'
                     }`}
                   >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{tab.label}</span>
+                    <span className="flex items-start gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                          active ? 'text-zinc-950' : 'text-amber-400'
+                        }`}
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate">{tab.label}</span>
+                        {tab.hint && (
+                          <span
+                            className={`block text-[10px] truncate ${
+                              active ? 'text-zinc-700' : 'text-zinc-500'
+                            }`}
+                          >
+                            {tab.hint}
+                          </span>
+                        )}
+                      </span>
                     </span>
                     {tab.badge > 0 && (
                       <span
-                        className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-sm ${
+                        className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-sm shrink-0 ${
                           active ? 'bg-zinc-950 text-amber-400' : 'bg-amber-400/15 text-amber-400'
                         }`}
                       >
@@ -1652,6 +1813,31 @@ export function AdminPage({
               })}
             </div>
           ))}
+
+          {/* Direct Settings Quick Shortcuts inside Sidebar */}
+          <div className="pt-3 border-t border-zinc-800/80 space-y-1">
+            <p className="px-3 pb-1 text-[10px] font-mono-tabular uppercase tracking-wider text-zinc-500">
+              Atalhos de Configuração
+            </p>
+            {(
+              [
+                { label: 'Identidade & Textos', sub: 'identidade' },
+                { label: 'Formato 32 / 64 Vagas', sub: 'estrutura' },
+                { label: 'Foco & Cronômetro', sub: 'votacao' },
+                { label: 'Chat & Manutenção', sub: 'comunidade' },
+                { label: 'Regulamento (01–08)', sub: 'regulamento' },
+              ] as const
+            ).map((shortcut) => (
+              <button
+                key={shortcut.sub}
+                type="button"
+                onClick={() => handleNavigate('settings', shortcut.sub)}
+                className="w-full px-3 py-1.5 text-left text-[11px] text-zinc-400 hover:text-amber-300 hover:bg-[#121216] rounded-sm transition-colors truncate"
+              >
+                → {shortcut.label}
+              </button>
+            ))}
+          </div>
         </aside>
 
         {/* Active Tab Workspace */}
@@ -1661,18 +1847,161 @@ export function AdminPage({
               dbConfigured={dbConfiguredState}
               dbCounts={dashboard?.dbCounts}
               systemStatus={dashboard?.systemStatus}
+              config={configDraft}
               groups={safeGroups}
+              matchups={safeMatchups}
               participants={safeParticipants}
               votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
               stats={stats}
               registrationsCount={safeRegistrations.length}
               pendingRegistrationsCount={pendingRegistrationsCount}
               preRegistrationsCount={safePreRegistrations.length}
+              secretNewYearCount={secretNewYearCount}
+              busyAction={busyAction}
+              onFocusOitavas={() =>
+                void runAction(
+                  'overview-focus-oitavas',
+                  async () => {
+                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                    const saved = await updateVotingFocusConfig({
+                      votingFocusEnabled: true,
+                      votingFocusMode: true,
+                      votingFocusScope: 'round_of_16',
+                      votingFocusGroupId: 'o1',
+                    });
+                    applyConfirmedConfig(saved);
+                  },
+                  'Foco da Home atualizado para as Oitavas de Final!',
+                )
+              }
               onNavigateTab={handleNavigate}
               onDataMigrated={async () => {
                 await Promise.allSettled([onRefreshData(), loadAdminRecords()]);
               }}
             />
+          )}
+
+          {activeTab === 'voting' && (
+            <AdminVotingTab
+              configDraft={configDraft}
+              setConfigDraft={setConfigDraft}
+              onConfigConfirmed={applyConfirmedConfig}
+              onRefreshDue={() => {
+                void Promise.allSettled([
+                  onRefreshData({ silent: true }),
+                  loadAdminRecords({ silent: true }),
+                ]);
+              }}
+              requestedSubSection={votingSubRequest}
+              groups={safeGroups}
+              matchups={safeMatchups}
+              matchupsPersisted={matchupsPersisted}
+              participants={safeParticipants}
+              votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
+              votesByContest={dashboard?.votesByContest || {}}
+              totalVotesByContest={dashboard?.totalVotesByContest || {}}
+              isPreviewDemo={isPreviewDemo}
+              busyAction={busyAction}
+              nowMs={nowMs}
+              runAction={runAction}
+            />
+          )}
+
+          {activeTab === 'bracket' && (
+            <div className="space-y-6">
+              <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    {
+                      id: 'knockout',
+                      label:
+                        configDraft.tournamentFormat === '64_8x8'
+                          ? 'Mata-Mata (16-avos → Final)'
+                          : 'Mata-Mata (Oitavas → Final)',
+                      icon: GitBranch,
+                    },
+                    { id: 'groups', label: `Grupos (${safeGroups.length})`, icon: Layers },
+                    { id: 'draw', label: 'Sorteio ao Vivo', icon: Dices },
+                  ] as const
+                ).map((sub) => {
+                  const Icon = sub.icon;
+                  const active = bracketSubTab === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setBracketSubTab(sub.id)}
+                      className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm font-semibold transition-colors ${
+                        active
+                          ? 'bg-zinc-100 text-zinc-950'
+                          : 'text-zinc-400 hover:text-white hover:bg-[#121216]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{sub.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {bracketSubTab === 'knockout' && (
+                <AdminKnockoutTab
+                  config={config}
+                  configDraft={configDraft}
+                  setConfigDraft={setConfigDraft}
+                  groups={safeGroups}
+                  matchups={safeMatchups}
+                  matchupsPersisted={matchupsPersisted}
+                  participants={safeParticipants}
+                  votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
+                  votesByContest={dashboard?.votesByContest || {}}
+                  isPreviewDemo={isPreviewDemo}
+                  busyAction={busyAction}
+                  nowMs={nowMs}
+                  runAction={runAction}
+                />
+              )}
+
+              {bracketSubTab === 'groups' && (
+                <AdminGroupsTab
+                  groups={safeGroups}
+                  participants={safeParticipants}
+                  isPreviewDemo={isPreviewDemo}
+                  slotsPerGroup={configuredSlotsPerGroup}
+                  busyAction={busyAction}
+                  isDrawing={isDrawing}
+                  runAction={runAction}
+                  onTriggerFairDrawPreview={triggerFairDrawPreview}
+                  onOpenParticipantEditor={openParticipantEditor}
+                  onOpenGroupModal={(g) => {
+                    setEditingGroup(g);
+                    setIsGroupModalOpen(true);
+                  }}
+                />
+              )}
+
+              {bracketSubTab === 'draw' && (
+                <AdminDrawTab
+                  groups={safeGroups}
+                  participants={safeParticipants}
+                  registrations={safeRegistrations}
+                  isPreviewDemo={isPreviewDemo}
+                  slotsPerGroup={configuredSlotsPerGroup}
+                  busyAction={busyAction}
+                  runAction={runAction}
+                  drawMode={drawMode}
+                  setDrawMode={setDrawMode}
+                  drawSource={drawSource}
+                  setDrawSource={setDrawSource}
+                  drawDraft={drawDraft}
+                  drawRemovedIds={drawRemovedIds}
+                  drawSeed={drawSeed}
+                  isDrawing={isDrawing}
+                  onTriggerFairDrawPreview={triggerFairDrawPreview}
+                  onOpenDramaticDrawStage={openDramaticDrawStage}
+                />
+              )}
+            </div>
           )}
 
           {activeTab === 'participants' && (
@@ -1686,8 +2015,13 @@ export function AdminPage({
                       icon: Users,
                     },
                     {
+                      id: 'videos',
+                      label: `Vídeos (${missingVideosCount} pend.)`,
+                      icon: Film,
+                    },
+                    {
                       id: 'registrations',
-                      label: `Inscrições & Pré (${safeRegistrations.length} · ${pendingRegistrationsCount} pend.)`,
+                      label: `Inscrições & 64 Vagas (${safeRegistrations.length})`,
                       icon: Layers,
                     },
                     {
@@ -1730,6 +2064,16 @@ export function AdminPage({
                   onTriggerFairDrawPreview={triggerFairDrawPreview}
                   onOpenParticipantEditor={openParticipantEditor}
                   onOpenNewParticipantForGroup={openNewParticipantForGroup}
+                />
+              )}
+
+              {participantsSubTab === 'videos' && (
+                <AdminVideosTab
+                  groups={safeGroups}
+                  participants={safeParticipants}
+                  isPreviewDemo={isPreviewDemo}
+                  busyAction={busyAction}
+                  runAction={runAction}
                 />
               )}
 
@@ -1840,58 +2184,40 @@ export function AdminPage({
             </div>
           )}
 
-          {activeTab === 'videos' && (
-            <AdminVideosTab
-              groups={safeGroups}
-              participants={safeParticipants}
-              isPreviewDemo={isPreviewDemo}
-              busyAction={busyAction}
-              runAction={runAction}
-            />
-          )}
-
-          {activeTab === 'voting' && (
-            <AdminVotingTab
-              configDraft={configDraft}
-              setConfigDraft={setConfigDraft}
-              onConfigConfirmed={applyConfirmedConfig}
-              onRefreshDue={() => {
-                void Promise.allSettled([
-                  onRefreshData({ silent: true }),
-                  loadAdminRecords({ silent: true }),
-                ]);
-              }}
-              groups={safeGroups}
-              matchups={safeMatchups}
-              matchupsPersisted={matchupsPersisted}
-              participants={safeParticipants}
-              votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
-              votesByContest={dashboard?.votesByContest || {}}
-              totalVotesByContest={dashboard?.totalVotesByContest || {}}
-              isPreviewDemo={isPreviewDemo}
-              busyAction={busyAction}
-              nowMs={nowMs}
-              runAction={runAction}
-            />
-          )}
-
-          {activeTab === 'bracket' && (
+          {activeTab === 'community' && (
             <div className="space-y-6">
               <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">
                 {(
                   [
-                    { id: 'draw', label: 'Sorteio A–H', icon: Dices },
-                    { id: 'groups', label: `Grupos (${safeGroups.length})`, icon: Layers },
-                    { id: 'knockout', label: 'Mata-Mata (Oitavas → Final)', icon: GitBranch },
+                    {
+                      id: 'chat',
+                      label: `Chat ao Vivo (${safeChatMessages.filter((m) => !m.deletedAt).length})`,
+                      icon: MessageSquare,
+                    },
+                    {
+                      id: 'announcements',
+                      label: `Anúncios (${safeAnnouncements.filter((a) => a.status !== 'closed').length})`,
+                      icon: Megaphone,
+                    },
+                    {
+                      id: 'roles',
+                      label: `Cargos (${safeChatRoles.length})`,
+                      icon: Users,
+                    },
+                    {
+                      id: 'moderation',
+                      label: `Moderação (${activePunishmentsCount})`,
+                      icon: ShieldAlert,
+                    },
                   ] as const
                 ).map((sub) => {
                   const Icon = sub.icon;
-                  const active = bracketSubTab === sub.id;
+                  const active = communitySubTab === sub.id;
                   return (
                     <button
                       key={sub.id}
                       type="button"
-                      onClick={() => setBracketSubTab(sub.id)}
+                      onClick={() => setCommunitySubTab(sub.id)}
                       className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm font-semibold transition-colors ${
                         active
                           ? 'bg-zinc-100 text-zinc-950'
@@ -1905,108 +2231,52 @@ export function AdminPage({
                 })}
               </div>
 
-              {bracketSubTab === 'draw' && (
-                <AdminDrawTab
-                  groups={safeGroups}
-                  participants={safeParticipants}
-                  registrations={safeRegistrations}
-                  isPreviewDemo={isPreviewDemo}
+              {communitySubTab === 'chat' && (
+                <AdminChatTab
+                  configDraft={configDraft}
+                  setConfigDraft={setConfigDraft}
+                  chatMessages={safeChatMessages}
+                  chatRoles={safeChatRoles}
                   busyAction={busyAction}
                   runAction={runAction}
-                  drawMode={drawMode}
-                  setDrawMode={setDrawMode}
-                  drawSource={drawSource}
-                  setDrawSource={setDrawSource}
-                  drawDraft={drawDraft}
-                  drawRemovedIds={drawRemovedIds}
-                  drawSeed={drawSeed}
-                  isDrawing={isDrawing}
-                  onTriggerFairDrawPreview={triggerFairDrawPreview}
-                  onOpenDramaticDrawStage={openDramaticDrawStage}
-                />
-              )}
-
-              {bracketSubTab === 'groups' && (
-                <AdminGroupsTab
-                  groups={safeGroups}
-                  participants={safeParticipants}
-                  isPreviewDemo={isPreviewDemo}
-                  busyAction={busyAction}
-                  isDrawing={isDrawing}
-                  runAction={runAction}
-                  onTriggerFairDrawPreview={triggerFairDrawPreview}
-                  onOpenParticipantEditor={openParticipantEditor}
-                  onOpenGroupModal={(g) => {
-                    setEditingGroup(g);
-                    setIsGroupModalOpen(true);
+                  onInspectUser={(uuid) => {
+                    setInspectedUserUuid(uuid);
+                    setCommunitySubTab('moderation');
                   }}
                 />
               )}
 
-              {bracketSubTab === 'knockout' && (
-                <AdminKnockoutTab
-                  config={config}
+              {communitySubTab === 'announcements' && (
+                <AdminAnnouncementsTab
                   configDraft={configDraft}
                   setConfigDraft={setConfigDraft}
-                  groups={safeGroups}
-                  matchups={safeMatchups}
-                  matchupsPersisted={matchupsPersisted}
-                  participants={safeParticipants}
-                  votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
-                  votesByContest={dashboard?.votesByContest || {}}
                   isPreviewDemo={isPreviewDemo}
                   busyAction={busyAction}
-                  nowMs={nowMs}
+                  runAction={runAction}
+                  onNavigateTab={handleNavigate}
+                />
+              )}
+
+              {communitySubTab === 'roles' && (
+                <AdminRolesTab
+                  chatRoles={safeChatRoles}
+                  chatUsers={Array.isArray(dashboard?.chatUsers) ? dashboard.chatUsers : []}
+                  busyAction={busyAction}
+                  runAction={runAction}
+                />
+              )}
+
+              {communitySubTab === 'moderation' && (
+                <AdminModerationTab
+                  chatUsers={Array.isArray(dashboard?.chatUsers) ? dashboard.chatUsers : []}
+                  chatPunishments={safeChatPunishments}
+                  inspectedUuid={inspectedUserUuid}
+                  setInspectedUuid={setInspectedUserUuid}
+                  busyAction={busyAction}
                   runAction={runAction}
                 />
               )}
             </div>
-          )}
-
-          {activeTab === 'chat' && (
-            <AdminChatTab
-              configDraft={configDraft}
-              setConfigDraft={setConfigDraft}
-              chatMessages={safeChatMessages}
-              chatRoles={safeChatRoles}
-              busyAction={busyAction}
-              runAction={runAction}
-              onInspectUser={(uuid) => {
-                setInspectedUserUuid(uuid);
-                setActiveTab('moderation');
-              }}
-            />
-          )}
-
-          {activeTab === 'roles' && (
-            <AdminRolesTab
-              chatRoles={safeChatRoles}
-              chatUsers={Array.isArray(dashboard?.chatUsers) ? dashboard.chatUsers : []}
-              busyAction={busyAction}
-              runAction={runAction}
-            />
-          )}
-
-          {activeTab === 'moderation' && (
-            <AdminModerationTab
-              chatUsers={Array.isArray(dashboard?.chatUsers) ? dashboard.chatUsers : []}
-              chatPunishments={safeChatPunishments}
-              inspectedUuid={inspectedUserUuid}
-              setInspectedUuid={setInspectedUserUuid}
-              busyAction={busyAction}
-              runAction={runAction}
-            />
-          )}
-
-          {activeTab === 'announcements' && (
-            <AdminAnnouncementsTab
-              configDraft={configDraft}
-              setConfigDraft={setConfigDraft}
-              isPreviewDemo={isPreviewDemo}
-              busyAction={busyAction}
-              runAction={runAction}
-              onNavigateTab={handleNavigate}
-            />
           )}
 
           {activeTab === 'settings' && (
@@ -2016,17 +2286,14 @@ export function AdminPage({
               configDraft={configDraft}
               setConfigDraft={setConfigDraft}
               admins={Array.isArray(dashboard?.admins) ? dashboard.admins : []}
+              auditLogs={Array.isArray(dashboard?.auditLogs) ? dashboard.auditLogs : []}
+              systemStatus={dashboard?.systemStatus}
               isPreviewDemo={isPreviewDemo}
               busyAction={busyAction}
               runAction={runAction}
               onSyncAllAvatars={handleSyncAllAvatars}
               requestedSubSection={settingsSubRequest}
-            />
-          )}
-
-          {activeTab === 'audit' && (
-            <AdminAuditTab
-              auditLogs={Array.isArray(dashboard?.auditLogs) ? dashboard.auditLogs : []}
+              onNavigateTab={handleNavigate}
             />
           )}
         </div>
@@ -2058,6 +2325,7 @@ export function AdminPage({
         groups={safeGroups}
         participants={safeParticipants}
         busyAction={busyAction}
+        slotsPerGroup={configuredSlotsPerGroup}
         lookupLoading={lookupLoading}
         lookupError={lookupError}
         lookupPreview={lookupPreview}

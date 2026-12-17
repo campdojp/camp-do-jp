@@ -1,6 +1,20 @@
 export type ChampionshipStatus = 'draft' | 'open' | 'evaluating' | 'finished';
 export type VotingStatus = 'scheduled' | 'open' | 'closed';
-export type KnockoutStage = 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
+export type KnockoutStage =
+  | 'round_of_32'
+  | 'round_of_16'
+  | 'quarterfinals'
+  | 'semifinals'
+  | 'final';
+export type TournamentFormat = '32_8x4' | '64_8x8';
+export type VotingFocusScope =
+  | 'groups'
+  | 'round_of_32'
+  | 'round_of_16'
+  | 'quarterfinals'
+  | 'semifinals'
+  | 'final'
+  | 'knockout';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
 export type RegistrationMode = 'open' | 'paused' | 'finished';
 export type PreRegistrationStatus =
@@ -130,6 +144,7 @@ export interface ChampionshipConfig {
   preRegistrationHidden?: boolean;
   votingFocusMode?: boolean;
   votingFocusEnabled?: boolean;
+  votingFocusScope?: VotingFocusScope;
   votingFocusGroupId?: string;
   votingFocusAutoRotate?: boolean;
   votingFocusAutoPaused?: boolean;
@@ -140,6 +155,15 @@ export interface ChampionshipConfig {
   votingFocusLastSwitchedAtMs?: number;
   preRegistrationTitle?: string;
   preRegistrationDescription?: string;
+  tournamentFormat?: TournamentFormat;
+  slotsPerGroup?: number;
+  qualifiedPerGroup?: number;
+  secretNewYearRegEnabled?: boolean;
+  secretNewYearRegToken?: string;
+  secretNewYearRegLimit?: number;
+  secretNewYearRegCount?: number;
+  secretNewYearRegTitle?: string;
+  secretNewYearRegDescription?: string;
   knockoutUnlocked?: boolean;
   announcement?: ChampionshipAnnouncement;
   partnerYoutubers?: PartnerYouTuber[];
@@ -148,6 +172,13 @@ export interface ChampionshipConfig {
   liveChatOpen?: boolean;
   liveChatLocked?: boolean;
   liveChatSlowModeSeconds?: number;
+  heroBadgeLabel?: string;
+  heroTagline?: string;
+  customFooterNote?: string;
+  publicVoteBannerText?: string;
+  maintenanceMode?: boolean;
+  maintenanceMessage?: string;
+  autoSortOpenGroupsFirst?: boolean;
   updatedAt?: unknown;
 }
 

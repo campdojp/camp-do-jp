@@ -7,20 +7,136 @@ import type {
   VoteRecord,
 } from '../../types/championship';
 
-export type AdminTab =
+export type AdminWorkspace =
   | 'overview'
-  | 'participants'
-  | 'videos'
   | 'voting'
   | 'bracket'
+  | 'participants'
+  | 'community'
+  | 'settings';
+
+export type AdminTab =
+  | AdminWorkspace
+  | 'videos'
   | 'chat'
   | 'roles'
   | 'moderation'
   | 'announcements'
-  | 'settings'
   | 'audit';
 
 export type AdminNavigateFn = (tab: AdminTab, subTab?: string) => void;
+
+export type AdminSettingsSection =
+  | 'identidade'
+  | 'estrutura'
+  | 'votacao'
+  | 'inscricoes'
+  | 'comunidade'
+  | 'timeline'
+  | 'regulamento'
+  | 'parceiros'
+  | 'sistema';
+
+export interface ResolvedAdminRoute {
+  workspace: AdminWorkspace;
+  votingSub?: 'votes' | 'oitavas' | 'groups' | 'tools';
+  bracketSub?: 'knockout' | 'groups' | 'draw';
+  participantsSub?: 'roster' | 'videos' | 'registrations' | 'registry';
+  communitySub?: 'chat' | 'announcements' | 'roles' | 'moderation';
+  settingsSub?: AdminSettingsSection;
+}
+
+export function normalizeSettingsSubSection(raw?: string): AdminSettingsSection | undefined {
+  switch (raw) {
+    case 'identidade':
+    case 'identity':
+      return 'identidade';
+    case 'estrutura':
+      return 'estrutura';
+    case 'votacao':
+      return 'votacao';
+    case 'inscricoes':
+      return 'inscricoes';
+    case 'comunidade':
+      return 'comunidade';
+    case 'timeline':
+      return 'timeline';
+    case 'regulamento':
+    case 'regulation':
+      return 'regulamento';
+    case 'parceiros':
+    case 'partners':
+      return 'parceiros';
+    case 'sistema':
+    case 'admins':
+    case 'audit':
+      return 'sistema';
+    default:
+      return undefined;
+  }
+}
+
+export function resolveAdminNavigation(tab: AdminTab, subTab?: string): ResolvedAdminRoute {
+  switch (tab) {
+    case 'overview':
+      return { workspace: 'overview' };
+    case 'voting':
+      return {
+        workspace: 'voting',
+        votingSub:
+          subTab === 'votes' || subTab === 'groups' || subTab === 'tools' || subTab === 'oitavas'
+            ? subTab
+            : undefined,
+      };
+    case 'bracket':
+      return {
+        workspace: 'bracket',
+        bracketSub:
+          subTab === 'draw' || subTab === 'groups' || subTab === 'knockout'
+            ? subTab
+            : undefined,
+      };
+    case 'participants':
+      return {
+        workspace: 'participants',
+        participantsSub:
+          subTab === 'roster' ||
+          subTab === 'videos' ||
+          subTab === 'registrations' ||
+          subTab === 'registry'
+            ? subTab
+            : undefined,
+      };
+    case 'videos':
+      return { workspace: 'participants', participantsSub: 'videos' };
+    case 'community':
+      return {
+        workspace: 'community',
+        communitySub:
+          subTab === 'chat' ||
+          subTab === 'announcements' ||
+          subTab === 'roles' ||
+          subTab === 'moderation'
+            ? subTab
+            : undefined,
+      };
+    case 'chat':
+      return { workspace: 'community', communitySub: 'chat' };
+    case 'announcements':
+      return { workspace: 'community', communitySub: 'announcements' };
+    case 'roles':
+      return { workspace: 'community', communitySub: 'roles' };
+    case 'moderation':
+      return { workspace: 'community', communitySub: 'moderation' };
+    case 'audit':
+      return { workspace: 'settings', settingsSub: 'sistema' };
+    case 'settings':
+      return {
+        workspace: 'settings',
+        settingsSub: normalizeSettingsSubSection(subTab),
+      };
+  }
+}
 
 export type AdminActionRunner = (
   key: string,

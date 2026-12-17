@@ -49,6 +49,7 @@ export interface AdminSystemStatus {
   firebaseServiceAccountConfigured: boolean;
   hmacSecretConfigured: boolean;
   adminEmailsConfigured: boolean;
+  envAdminEmails?: string[];
   appUrlConfigured: boolean;
   youtubeApiConfigured: boolean;
   environment: string;
@@ -218,6 +219,9 @@ export function normalizeAdminDashboardResponse(
           firebaseServiceAccountConfigured: Boolean(rawSys.firebaseServiceAccountConfigured),
           hmacSecretConfigured: Boolean(rawSys.hmacSecretConfigured),
           adminEmailsConfigured: Boolean(rawSys.adminEmailsConfigured),
+          envAdminEmails: Array.isArray(rawSys.envAdminEmails)
+            ? rawSys.envAdminEmails.filter((e): e is string => typeof e === 'string')
+            : [],
           appUrlConfigured: Boolean(rawSys.appUrlConfigured),
           youtubeApiConfigured: Boolean(rawSys.youtubeApiConfigured),
           environment: String(rawSys.environment || 'local'),

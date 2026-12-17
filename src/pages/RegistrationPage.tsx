@@ -28,8 +28,10 @@ import {
   normalizeYouTubeChannelInput,
   submitPreRegistration,
   submitRegistration,
+  validateSecretNewYearInvite,
   type LocalPreRegistrationReceipt,
   type LocalRegistrationReceipt,
+  type SecretInviteValidationResult,
 } from '../services/registrationService';
 import { lookupPublicChannelPreview } from '../services/youtubeLookupService';
 import type {
@@ -60,6 +62,46 @@ function normalizeHandleForMatch(urlOrHandle: string | undefined): string {
     .replace(/\/+$/, '');
 }
 
+const LOCAL_SECRET_NY_RECEIPT_KEY = 'campjp_secret_newyear_receipt_v1';
+
+interface LocalSecretNewYearReceipt {
+  id: string;
+  name: string;
+  channelUrl: string;
+  channelHandle: string;
+  avatarUrl?: string;
+  slotCount?: number;
+  slotLimit?: number;
+  submittedAtIso: string;
+}
+
+function getLocalSecretNewYearReceipt(): LocalSecretNewYearReceipt | null {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_SECRET_NY_RECEIPT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalSecretNewYearReceipt;
+    return parsed?.id && parsed?.channelUrl ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalSecretNewYearReceipt(rec: LocalSecretNewYearReceipt): void {
+  try {
+    window.localStorage.setItem(LOCAL_SECRET_NY_RECEIPT_KEY, JSON.stringify(rec));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function clearLocalSecretNewYearReceipt(): void {
+  try {
+    window.localStorage.removeItem(LOCAL_SECRET_NY_RECEIPT_KEY);
+  } catch {
+    // Ignore storage error
+  }
+}
+
 export function RegistrationPage({
   config,
   groups,
@@ -67,6 +109,51 @@ export function RegistrationPage({
   onRefreshData,
 }: RegistrationPageProps) {
   const { search, navigate } = useRouter();
+  const inviteToken = useMemo(() => {
+    const params = new URLSearchParams(search || '');
+    return (params.get('convite') || '').trim();
+  }, [search]);
+  const isSecretInviteMode = inviteToken.length > 0;
+
+  const [inviteStatus, setInviteStatus] = useState<SecretInviteValidationResult | null>(null);
+  const [inviteLoading, setInviteLoading] = useState<boolean>(isSecretInviteMode);
+  const [secretReceipt, setSecretReceipt] = useState<LocalSecretNewYearReceipt | null>(() =>
+    getLocalSecretNewYearReceipt(),
+  );
+
+  useEffect(() => {
+    if (!isSecretInviteMode) {
+      setInviteStatus(null);
+      setInviteLoading(false);
+      return;
+    }
+    let active = true;
+    setInviteLoading(true);
+    void validateSecretNewYearInvite(inviteToken)
+      .then((res) => {
+        if (!active) return;
+        setInviteStatus(res);
+      })
+      .catch(() => {
+        if (!active) return;
+        setInviteStatus({
+          valid: false,
+          enabled: false,
+          full: false,
+          count: 0,
+          limit: 64,
+          title: 'Inscrição Geral · Edição de Ano Novo (64 Vagas)',
+          description: '',
+        });
+      })
+      .finally(() => {
+        if (active) setInviteLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inviteToken, isSecretInviteMode]);
+
   const nowMs = useNowTick(1000);
   const registrationMode = resolveRegistrationMode(config, nowMs);
   const isRegistrationOpen = registrationMode === 'open';
@@ -370,6 +457,58 @@ export function RegistrationPage({
     }
   };
 
+  const handleSubmitSecretNewYear = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteStatus?.valid || !inviteStatus.enabled || inviteStatus.full || submitting) return;
+    setErrorMsg(null);
+    setSubmitting(true);
+    try {
+      const resolvedAvatarUrl = await resolveAvatarBeforeSubmit();
+      const saved = await submitPreRegistration({
+        name,
+        channelInput,
+        avatarUrl: resolvedAvatarUrl,
+        notes,
+        firstTimePriority: false,
+        editionTag: 'Ano Novo · 64 Vagas (Geral Secreta)',
+        inviteToken,
+      });
+      const nextCount = saved.preRegistrationCount || (inviteStatus.count || 0) + 1;
+      const nextLimit = saved.preRegistrationLimit || inviteStatus.limit || 64;
+      const localRec: LocalSecretNewYearReceipt = {
+        id: saved.id,
+        name: saved.name,
+        channelUrl: saved.channelUrl,
+        channelHandle: saved.channelHandle,
+        avatarUrl: saved.avatarUrl,
+        slotCount: nextCount,
+        slotLimit: nextLimit,
+        submittedAtIso: new Date().toISOString(),
+      };
+      saveLocalSecretNewYearReceipt(localRec);
+      setSecretReceipt(localRec);
+      setInviteStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              count: nextCount,
+              full: nextLimit > 0 && nextCount >= nextLimit,
+            }
+          : prev,
+      );
+      setName('');
+      setChannelInput('');
+      setNotes('');
+      await onRefreshData?.().catch(() => {});
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível concluir sua inscrição por convite.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const partnerList = useMemo(
     () => (config.showPartnersCorner === false ? [] : config.partnerYoutubers || []),
     [config.partnerYoutubers, config.showPartnersCorner],
@@ -421,7 +560,7 @@ export function RegistrationPage({
                   </div>
                 </div>
                 <a
-                  href={channelPreview.url}
+                  href={isSafeHttpUrl(channelPreview.url) ? channelPreview.url : undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-emerald-200 underline underline-offset-4 whitespace-nowrap hover:text-white shrink-0"
@@ -466,6 +605,221 @@ export function RegistrationPage({
       )}
     </div>
   );
+
+  if (isSecretInviteMode) {
+    const slotLimit = Math.max(1, inviteStatus?.limit || 64);
+    const slotCount = Math.max(0, inviteStatus?.count || 0);
+    const slotPct = Math.min(100, Math.round((slotCount / slotLimit) * 100));
+    const slotRemaining = Math.max(0, slotLimit - slotCount);
+
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        className="max-w-4xl mx-auto px-4 sm:px-6 pt-10 pb-20 space-y-8"
+      >
+        <header className="space-y-3 border-b border-zinc-800/80 pb-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
+            <span className="text-amber-400">
+              Convite Exclusivo · 64 Vagas · 8 Grupos × 8 · 16-avos de Final
+            </span>
+            {inviteStatus && (
+              <span className="text-zinc-200 font-semibold">
+                {slotCount}/{slotLimit} vagas preenchidas
+              </span>
+            )}
+          </div>
+          <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white [text-wrap:balance]">
+            {inviteStatus?.title || 'Inscrição Geral · Edição de Ano Novo (64 Vagas)'}
+          </h1>
+          <p className="text-sm text-zinc-400 leading-relaxed max-w-2xl">
+            {inviteStatus?.description ||
+              'Acesso reservado por convite oficial para a temporada expandida: 8 grupos com 8 competidores em cada, classificando 4 por grupo para os 16-avos de Final.'}
+          </p>
+        </header>
+
+        {inviteLoading ? (
+          <div className="studio-panel p-8 rounded-sm text-center text-xs text-zinc-400">
+            Validando convite oficial...
+          </div>
+        ) : secretReceipt ? (
+          <section className="studio-panel-accent p-6 sm:p-8 rounded-sm space-y-5">
+            <div className="flex items-start gap-4">
+              <ParticipantAvatar
+                name={secretReceipt.name}
+                channelName={secretReceipt.channelHandle}
+                avatarUrl={secretReceipt.avatarUrl}
+                channelUrl={secretReceipt.channelUrl}
+                sizeClass="w-14 h-14"
+              />
+              <div className="space-y-1.5">
+                <p className="font-mono-tabular text-[11px] text-amber-400">
+                  Vaga Confirmada · Edição Especial Ano Novo (64 Vagas)
+                </p>
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
+                  {secretReceipt.name}, sua inscrição exclusiva foi registrada!
+                </h2>
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  Canal vinculado ({secretReceipt.channelHandle}) na lista geral secreta de Ano Novo.
+                </p>
+              </div>
+            </div>
+
+            <div className="border border-zinc-800 bg-[#050506] p-4 rounded-sm flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Youtube className="w-4 h-4 text-red-400 shrink-0" />
+                <span className="text-zinc-200 font-medium truncate">
+                  {secretReceipt.channelUrl}
+                </span>
+              </div>
+              <a
+                href={isSafeHttpUrl(secretReceipt.channelUrl) ? secretReceipt.channelUrl : undefined}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0"
+              >
+                <span>Abrir canal</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800/80">
+              <button
+                type="button"
+                onClick={() => navigate('/grupos')}
+                className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+              >
+                Acompanhar Temporada Atual
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearLocalSecretNewYearReceipt();
+                  setSecretReceipt(null);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors whitespace-nowrap shrink-0"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Registrar outro editor</span>
+              </button>
+            </div>
+          </section>
+        ) : !inviteStatus?.valid || !inviteStatus.enabled ? (
+          <section className="studio-panel p-8 sm:p-10 rounded-sm text-center space-y-4">
+            <AlertCircle className="w-9 h-9 text-amber-400 mx-auto" />
+            <div className="space-y-1.5 max-w-md mx-auto">
+              <h2 className="font-display text-xl font-bold text-white">
+                {inviteStatus?.full
+                  ? 'Todas as vagas foram preenchidas'
+                  : 'Link de convite indisponível'}
+              </h2>
+              <p className="text-sm text-zinc-400 leading-relaxed">
+                {inviteStatus?.full
+                  ? `As ${slotLimit} vagas desta edição especial já foram ocupadas.`
+                  : 'Este link de convite foi pausado, substituído ou expirou pela organização.'}
+              </p>
+            </div>
+            <div className="pt-2 flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/grupos')}
+                className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm"
+              >
+                Ver Grupos Atuais
+              </button>
+            </div>
+          </section>
+        ) : inviteStatus.full ? (
+          <section className="studio-panel p-8 sm:p-10 rounded-sm text-center space-y-4">
+            <CheckCircle2 className="w-9 h-9 text-amber-400 mx-auto" />
+            <h2 className="font-display text-xl font-bold text-white">
+              Todas as {slotLimit} vagas foram preenchidas
+            </h2>
+            <p className="text-sm text-zinc-400 max-w-md mx-auto">
+              A Inscrição Geral de Ano Novo atingiu a capacidade máxima.
+            </p>
+          </section>
+        ) : (
+          <section className="studio-panel-accent p-6 sm:p-8 rounded-sm space-y-6">
+            <div className="space-y-2 border-b border-zinc-800/80 pb-4">
+              <div className="flex items-center justify-between text-xs font-mono-tabular">
+                <span className="text-amber-300 font-semibold">
+                  Capacidade · 8 Grupos com 8 Vagas (32 avançam aos 16-avos)
+                </span>
+                <span className="text-white font-semibold">
+                  {slotCount}/{slotLimit} ({slotRemaining} restantes)
+                </span>
+              </div>
+              <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                <div
+                  className="h-full bg-amber-400 transition-all duration-300"
+                  style={{ width: `${slotPct}%` }}
+                />
+              </div>
+            </div>
+
+            <form onSubmit={(e) => void handleSubmitSecretNewYear(e)} className="space-y-5">
+              <div>
+                <label htmlFor="secret-ny-name" className="block text-xs font-medium text-zinc-300 mb-2">
+                  Nome do editor (vulgo) *
+                </label>
+                <input
+                  id="secret-ny-name"
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Ex: JP Edits"
+                  className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                />
+              </div>
+
+              {renderChannelInputWithPreview('secret-ny-channel')}
+
+              <div>
+                <label htmlFor="secret-ny-notes" className="block text-xs font-medium text-zinc-300 mb-2">
+                  Estilo de edição ou observação (opcional)
+                </label>
+                <textarea
+                  id="secret-ny-notes"
+                  rows={3}
+                  maxLength={400}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Ex: After Effects · AMV / Velocity / 3D Motion..."
+                  className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                />
+              </div>
+
+              {errorMsg && (
+                <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-sm text-xs text-red-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-zinc-800/80">
+                <p className="text-[11px] text-zinc-500">
+                  Inscrição por convite secreto · Estrutura de 64 vagas (16-avos de Final).
+                </p>
+                <button
+                  type="submit"
+                  disabled={submitting || !channelPreview.ok}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] text-sm font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{submitting ? 'Confirmando vaga...' : 'Garantir Vaga (64 Vagas)'}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+      </motion.div>
+    );
+  }
 
   return (
     <motion.div
@@ -867,7 +1221,7 @@ export function RegistrationPage({
                     </span>
                   </div>
                   <a
-                    href={preReceipt.channelUrl}
+                    href={isSafeHttpUrl(preReceipt.channelUrl) ? preReceipt.channelUrl : undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0"
@@ -1173,7 +1527,7 @@ export function RegistrationPage({
                   <span className="text-zinc-200 font-medium truncate">{receipt.channelUrl}</span>
                 </div>
                 <a
-                  href={receipt.channelUrl}
+                  href={isSafeHttpUrl(receipt.channelUrl) ? receipt.channelUrl : undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0"

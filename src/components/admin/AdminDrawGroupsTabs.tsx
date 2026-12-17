@@ -14,6 +14,7 @@ interface AdminDrawTabProps {
   participants: Participant[];
   registrations: RegistrationRecord[];
   isPreviewDemo: boolean;
+  slotsPerGroup?: number;
   busyAction: string | null;
   runAction: AdminActionRunner;
   drawMode: 'real_only' | 'all';
@@ -33,6 +34,7 @@ export function AdminDrawTab({
   participants,
   registrations,
   isPreviewDemo,
+  slotsPerGroup = 4,
   busyAction,
   runAction,
   drawMode,
@@ -62,7 +64,7 @@ export function AdminDrawTab({
               <span>Sorteio Aleatório & Justo · Palco ao Vivo p/ Anúncio no Canal</span>
             </div>
             <h2 className="font-display text-xl font-bold text-white">
-              Sorteio Oficial dos Grupos (A–H)
+              Sorteio Oficial dos Grupos (A–H · {Math.max(4, slotsPerGroup)} por grupo)
             </h2>
             <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
               Use o <span className="text-amber-300 font-medium">Palco Dramático</span> para revelar
@@ -289,6 +291,7 @@ interface AdminGroupsTabProps {
   groups: Group[];
   participants: Participant[];
   isPreviewDemo: boolean;
+  slotsPerGroup?: number;
   busyAction: string | null;
   isDrawing: boolean;
   runAction: AdminActionRunner;
@@ -301,6 +304,7 @@ export function AdminGroupsTab({
   groups,
   participants,
   isPreviewDemo,
+  slotsPerGroup = 4,
   busyAction,
   isDrawing,
   runAction,
@@ -314,7 +318,8 @@ export function AdminGroupsTab({
         <div className="space-y-1">
           <h2 className="font-display text-lg font-semibold text-white">Gerenciar Chaves e Grupos</h2>
           <p className="text-xs text-zinc-400">
-            Organize as chaves, quantos classificam em cada grupo (ex: Top 2) ou crie novas chaves.
+            Organize as chaves ({Math.max(4, slotsPerGroup)} competidores por grupo), defina quantos
+            classificam ou edite cada participante.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">

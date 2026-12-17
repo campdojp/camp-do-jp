@@ -1,4 +1,4 @@
-import { KNOCKOUT_LINEAGE, ROUND_OF_16_SEEDS } from '../config/constants';
+import { getMatchupSeedLabels } from '../config/constants';
 import type {
   ChampionshipConfig,
   Matchup,
@@ -106,8 +106,9 @@ export async function exportFullBracketPng(params: {
   publishedResults?: PublishedResult[];
 }): Promise<void> {
   const { config, matchups, participants, publishedResults = [] } = params;
-  const width = 1920;
-  const height = 1080;
+  const hasRoundOf32 = matchups.some((m) => m.stage === 'round_of_32');
+  const width = hasRoundOf32 ? 2480 : 1920;
+  const height = hasRoundOf32 ? 1280 : 1080;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -171,12 +172,18 @@ export async function exportFullBracketPng(params: {
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 42px "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(`${config.title} — Oitavas até a Grande Final`, 64, 128);
+  ctx.fillText(
+    `${config.title} — ${hasRoundOf32 ? '16-avos até a Grande Final' : 'Oitavas até a Grande Final'}`,
+    64,
+    128,
+  );
 
   ctx.fillStyle = '#a1a1aa';
   ctx.font = '500 18px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText(
-    `${config.edition}  ·  Cruzamento 1º vs 2º dos Grupos A–H`,
+    hasRoundOf32
+      ? `${config.edition}  ·  64 Vagas (8 Grupos × 8 · 4 Classificados por Chave)`
+      : `${config.edition}  ·  Cruzamento 1º vs 2º dos Grupos A–H`,
     64,
     160,
   );
@@ -201,83 +208,141 @@ export async function exportFullBracketPng(params: {
   ctx.lineTo(width - 64, 184);
   ctx.stroke();
 
-  // Compute node positions for symmetrical 7-column tree inside [64..1856, 220..1010]
-  const boxW = 224;
-  const boxH = 104;
-  const finalW = 276;
+  const boxW = hasRoundOf32 ? 210 : 224;
+  const boxH = hasRoundOf32 ? 84 : 104;
+  const finalW = hasRoundOf32 ? 256 : 276;
   const finalH = 132;
 
-  const colX = {
-    r16L: 64,
-    qfL: 326,
-    sfL: 588,
-    final: (width - finalW) / 2,
-    sfR: width - 588 - boxW,
-    qfR: width - 326 - boxW,
-    r16R: width - 64 - boxW,
-  };
+  const nodes: Record<string, NodeBox> = {};
+  const connectors: Array<[string, string, 'L' | 'R']> = [];
+  let finalY = 0;
 
-  const r16Ys = [255, 430, 650, 825];
-  const qfYs = [
-    (r16Ys[0] + r16Ys[1]) / 2,
-    (r16Ys[2] + r16Ys[3]) / 2,
-  ];
-  const sfY = (qfYs[0] + qfYs[1]) / 2;
-  const finalY = sfY - (finalH - boxH) / 2;
+  if (hasRoundOf32) {
+    const colX = {
+      r32L: 64,
+      r16L: 312,
+      qfL: 560,
+      sfL: 808,
+      final: (width - finalW) / 2,
+      sfR: width - 808 - boxW,
+      qfR: width - 560 - boxW,
+      r16R: width - 312 - boxW,
+      r32R: width - 64 - boxW,
+    };
+    const r32Ys = Array.from({ length: 8 }, (_, idx) => 240 + idx * 114);
+    const r16Ys = [
+      (r32Ys[0] + r32Ys[1]) / 2,
+      (r32Ys[2] + r32Ys[3]) / 2,
+      (r32Ys[4] + r32Ys[5]) / 2,
+      (r32Ys[6] + r32Ys[7]) / 2,
+    ];
+    const qfYs = [(r16Ys[0] + r16Ys[1]) / 2, (r16Ys[2] + r16Ys[3]) / 2];
+    const sfY = (qfYs[0] + qfYs[1]) / 2;
+    finalY = sfY - (finalH - boxH) / 2;
 
-  const nodes: Record<string, NodeBox> = {
-    o1: { id: 'o1', x: colX.r16L, y: r16Ys[0], w: boxW, h: boxH },
-    o2: { id: 'o2', x: colX.r16L, y: r16Ys[1], w: boxW, h: boxH },
-    o3: { id: 'o3', x: colX.r16L, y: r16Ys[2], w: boxW, h: boxH },
-    o4: { id: 'o4', x: colX.r16L, y: r16Ys[3], w: boxW, h: boxH },
-    q1: { id: 'q1', x: colX.qfL, y: qfYs[0], w: boxW, h: boxH },
-    q2: { id: 'q2', x: colX.qfL, y: qfYs[1], w: boxW, h: boxH },
-    s1: { id: 's1', x: colX.sfL, y: sfY, w: boxW, h: boxH },
-    f1: { id: 'f1', x: colX.final, y: finalY, w: finalW, h: finalH },
-    s2: { id: 's2', x: colX.sfR, y: sfY, w: boxW, h: boxH },
-    q3: { id: 'q3', x: colX.qfR, y: qfYs[0], w: boxW, h: boxH },
-    q4: { id: 'q4', x: colX.qfR, y: qfYs[1], w: boxW, h: boxH },
-    o5: { id: 'o5', x: colX.r16R, y: r16Ys[0], w: boxW, h: boxH },
-    o6: { id: 'o6', x: colX.r16R, y: r16Ys[1], w: boxW, h: boxH },
-    o7: { id: 'o7', x: colX.r16R, y: r16Ys[2], w: boxW, h: boxH },
-    o8: { id: 'o8', x: colX.r16R, y: r16Ys[3], w: boxW, h: boxH },
-  };
+    for (let i = 0; i < 8; i++) {
+      nodes[`t${i + 1}`] = { id: `t${i + 1}`, x: colX.r32L, y: r32Ys[i], w: boxW, h: boxH };
+      nodes[`t${i + 9}`] = { id: `t${i + 9}`, x: colX.r32R, y: r32Ys[i], w: boxW, h: boxH };
+    }
+    for (let i = 0; i < 4; i++) {
+      nodes[`o${i + 1}`] = { id: `o${i + 1}`, x: colX.r16L, y: r16Ys[i], w: boxW, h: boxH };
+      nodes[`o${i + 5}`] = { id: `o${i + 5}`, x: colX.r16R, y: r16Ys[i], w: boxW, h: boxH };
+    }
+    nodes.q1 = { id: 'q1', x: colX.qfL, y: qfYs[0], w: boxW, h: boxH };
+    nodes.q2 = { id: 'q2', x: colX.qfL, y: qfYs[1], w: boxW, h: boxH };
+    nodes.q3 = { id: 'q3', x: colX.qfR, y: qfYs[0], w: boxW, h: boxH };
+    nodes.q4 = { id: 'q4', x: colX.qfR, y: qfYs[1], w: boxW, h: boxH };
+    nodes.s1 = { id: 's1', x: colX.sfL, y: sfY, w: boxW, h: boxH };
+    nodes.s2 = { id: 's2', x: colX.sfR, y: sfY, w: boxW, h: boxH };
+    nodes.f1 = { id: 'f1', x: colX.final, y: finalY, w: finalW, h: finalH };
 
-  // Column Headings
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#71717a';
-  ctx.font = '700 13px "JetBrains Mono", monospace';
-  ctx.fillText('OITAVAS (LADO A)', colX.r16L + boxW / 2, 224);
-  ctx.fillText('QUARTAS', colX.qfL + boxW / 2, 224);
-  ctx.fillText('SEMIFINAL 01', colX.sfL + boxW / 2, 224);
-  ctx.fillStyle = '#fbbf24';
-  ctx.fillText('GRANDE FINAL', colX.final + finalW / 2, 224);
-  ctx.fillStyle = '#71717a';
-  ctx.fillText('SEMIFINAL 02', colX.sfR + boxW / 2, 224);
-  ctx.fillText('QUARTAS', colX.qfR + boxW / 2, 224);
-  ctx.fillText('OITAVAS (LADO B)', colX.r16R + boxW / 2, 224);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#71717a';
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.fillText('16-AVOS (LADO A)', colX.r32L + boxW / 2, 220);
+    ctx.fillText('OITAVAS', colX.r16L + boxW / 2, 220);
+    ctx.fillText('QUARTAS', colX.qfL + boxW / 2, 220);
+    ctx.fillText('SEMIFINAL 01', colX.sfL + boxW / 2, 220);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('GRANDE FINAL', colX.final + finalW / 2, 220);
+    ctx.fillStyle = '#71717a';
+    ctx.fillText('SEMIFINAL 02', colX.sfR + boxW / 2, 220);
+    ctx.fillText('QUARTAS', colX.qfR + boxW / 2, 220);
+    ctx.fillText('OITAVAS', colX.r16R + boxW / 2, 220);
+    ctx.fillText('16-AVOS (LADO B)', colX.r32R + boxW / 2, 220);
 
-  // Draw orthogonal bracket connectors (The Path!)
-  const connectors: Array<[string, string, 'L' | 'R']> = [
-    ['o1', 'q1', 'L'],
-    ['o2', 'q1', 'L'],
-    ['o3', 'q2', 'L'],
-    ['o4', 'q2', 'L'],
-    ['q1', 's1', 'L'],
-    ['q2', 's1', 'L'],
-    ['s1', 'f1', 'L'],
-    ['o5', 'q3', 'R'],
-    ['o6', 'q3', 'R'],
-    ['o7', 'q4', 'R'],
-    ['o8', 'q4', 'R'],
-    ['q3', 's2', 'R'],
-    ['q4', 's2', 'R'],
-    ['s2', 'f1', 'R'],
-  ];
+    connectors.push(
+      ['t1', 'o1', 'L'], ['t2', 'o1', 'L'], ['t3', 'o2', 'L'], ['t4', 'o2', 'L'],
+      ['t5', 'o3', 'L'], ['t6', 'o3', 'L'], ['t7', 'o4', 'L'], ['t8', 'o4', 'L'],
+      ['o1', 'q1', 'L'], ['o2', 'q1', 'L'], ['o3', 'q2', 'L'], ['o4', 'q2', 'L'],
+      ['q1', 's1', 'L'], ['q2', 's1', 'L'], ['s1', 'f1', 'L'],
+      ['t9', 'o5', 'R'], ['t10', 'o5', 'R'], ['t11', 'o6', 'R'], ['t12', 'o6', 'R'],
+      ['t13', 'o7', 'R'], ['t14', 'o7', 'R'], ['t15', 'o8', 'R'], ['t16', 'o8', 'R'],
+      ['o5', 'q3', 'R'], ['o6', 'q3', 'R'], ['o7', 'q4', 'R'], ['o8', 'q4', 'R'],
+      ['q3', 's2', 'R'], ['q4', 's2', 'R'], ['s2', 'f1', 'R'],
+    );
+  } else {
+    const colX = {
+      r16L: 64,
+      qfL: 326,
+      sfL: 588,
+      final: (width - finalW) / 2,
+      sfR: width - 588 - boxW,
+      qfR: width - 326 - boxW,
+      r16R: width - 64 - boxW,
+    };
+
+    const r16Ys = [255, 430, 650, 825];
+    const qfYs = [
+      (r16Ys[0] + r16Ys[1]) / 2,
+      (r16Ys[2] + r16Ys[3]) / 2,
+    ];
+    const sfY = (qfYs[0] + qfYs[1]) / 2;
+    finalY = sfY - (finalH - boxH) / 2;
+
+    Object.assign(nodes, {
+      o1: { id: 'o1', x: colX.r16L, y: r16Ys[0], w: boxW, h: boxH },
+      o2: { id: 'o2', x: colX.r16L, y: r16Ys[1], w: boxW, h: boxH },
+      o3: { id: 'o3', x: colX.r16L, y: r16Ys[2], w: boxW, h: boxH },
+      o4: { id: 'o4', x: colX.r16L, y: r16Ys[3], w: boxW, h: boxH },
+      q1: { id: 'q1', x: colX.qfL, y: qfYs[0], w: boxW, h: boxH },
+      q2: { id: 'q2', x: colX.qfL, y: qfYs[1], w: boxW, h: boxH },
+      s1: { id: 's1', x: colX.sfL, y: sfY, w: boxW, h: boxH },
+      f1: { id: 'f1', x: colX.final, y: finalY, w: finalW, h: finalH },
+      s2: { id: 's2', x: colX.sfR, y: sfY, w: boxW, h: boxH },
+      q3: { id: 'q3', x: colX.qfR, y: qfYs[0], w: boxW, h: boxH },
+      q4: { id: 'q4', x: colX.qfR, y: qfYs[1], w: boxW, h: boxH },
+      o5: { id: 'o5', x: colX.r16R, y: r16Ys[0], w: boxW, h: boxH },
+      o6: { id: 'o6', x: colX.r16R, y: r16Ys[1], w: boxW, h: boxH },
+      o7: { id: 'o7', x: colX.r16R, y: r16Ys[2], w: boxW, h: boxH },
+      o8: { id: 'o8', x: colX.r16R, y: r16Ys[3], w: boxW, h: boxH },
+    });
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#71717a';
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.fillText('OITAVAS (LADO A)', colX.r16L + boxW / 2, 224);
+    ctx.fillText('QUARTAS', colX.qfL + boxW / 2, 224);
+    ctx.fillText('SEMIFINAL 01', colX.sfL + boxW / 2, 224);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('GRANDE FINAL', colX.final + finalW / 2, 224);
+    ctx.fillStyle = '#71717a';
+    ctx.fillText('SEMIFINAL 02', colX.sfR + boxW / 2, 224);
+    ctx.fillText('QUARTAS', colX.qfR + boxW / 2, 224);
+    ctx.fillText('OITAVAS (LADO B)', colX.r16R + boxW / 2, 224);
+
+    connectors.push(
+      ['o1', 'q1', 'L'], ['o2', 'q1', 'L'], ['o3', 'q2', 'L'], ['o4', 'q2', 'L'],
+      ['q1', 's1', 'L'], ['q2', 's1', 'L'], ['s1', 'f1', 'L'],
+      ['o5', 'q3', 'R'], ['o6', 'q3', 'R'], ['o7', 'q4', 'R'], ['o8', 'q4', 'R'],
+      ['q3', 's2', 'R'], ['q4', 's2', 'R'], ['s2', 'f1', 'R'],
+    );
+  }
 
   for (const [fromId, toId, dir] of connectors) {
     const fromBox = nodes[fromId];
     const toBox = nodes[toId];
+    if (!fromBox || !toBox) continue;
     const fromMatch = matchups.find((m) => m.id === fromId);
     const hasWinner = Boolean(fromMatch?.winnerId);
 
@@ -311,10 +376,7 @@ export async function exportFullBracketPng(params: {
     const isFinal = m.stage === 'final';
     const partA = m.participantAId ? participants.find((p) => p.id === m.participantAId) : undefined;
     const partB = m.participantBId ? participants.find((p) => p.id === m.participantBId) : undefined;
-    const r16 = ROUND_OF_16_SEEDS[m.id];
-    const lin = KNOCKOUT_LINEAGE[m.id];
-    const seedA = r16?.seedA || lin?.labelA || 'Lado A';
-    const seedB = r16?.seedB || lin?.labelB || 'Lado B';
+    const { seedA, seedB } = getMatchupSeedLabels(m.id, hasRoundOf32);
     const published = publishedResults.find((r) => r.groupId === m.id && r.published);
 
     // Card background

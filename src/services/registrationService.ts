@@ -44,6 +44,16 @@ export interface PreRegistrationSubmissionResult extends PreRegistrationRecord {
   preRegistrationLimit: number;
 }
 
+export interface SecretInviteValidationResult {
+  valid: boolean;
+  enabled: boolean;
+  full: boolean;
+  count: number;
+  limit: number;
+  title: string;
+  description: string;
+}
+
 export function normalizeYouTubeChannelInput(rawInput: string): NormalizedChannelResult {
   const raw = (rawInput || '').trim();
   if (!raw) {
@@ -224,6 +234,37 @@ export async function checkChannelInRegistry(
   }
 }
 
+export async function validateSecretNewYearInvite(
+  token: string,
+): Promise<SecretInviteValidationResult> {
+  const clean = (token || '').trim();
+  if (!clean) {
+    return {
+      valid: false,
+      enabled: false,
+      full: false,
+      count: 0,
+      limit: 64,
+      title: '',
+      description: '',
+    };
+  }
+  const res = await fetch(
+    `/api/registrations?validateInvite=${encodeURIComponent(clean)}`,
+    { cache: 'no-store' },
+  );
+  const { data } = await safeParseResponseJson<Partial<SecretInviteValidationResult>>(res);
+  return {
+    valid: Boolean(data?.valid),
+    enabled: Boolean(data?.enabled),
+    full: Boolean(data?.full),
+    count: Number(data?.count ?? 0),
+    limit: Number(data?.limit ?? 64),
+    title: data?.title || 'Inscrição Geral · Edição de Ano Novo (64 Vagas)',
+    description: data?.description || '',
+  };
+}
+
 export async function fetchChannelRegistryForAdmin(): Promise<ChannelRegistryRecord[]> {
   const dash = await fetchAdminDashboard();
   return dash.channelRegistry;
@@ -305,6 +346,7 @@ export async function submitPreRegistration(input: {
   notes?: string;
   firstTimePriority: boolean;
   editionTag?: string;
+  inviteToken?: string;
 }): Promise<PreRegistrationSubmissionResult> {
   const cleanName = input.name.trim().slice(0, 100);
   if (!cleanName || cleanName.length < 2) {
@@ -326,11 +368,14 @@ export async function submitPreRegistration(input: {
       notes: (input.notes || '').trim().slice(0, 400),
       firstTimePriority: input.firstTimePriority,
       editionTag: (input.editionTag || 'Edição de Ano Novo').trim().slice(0, 60),
+      inviteToken: (input.inviteToken || '').trim().slice(0, 120),
     }),
   });
   const data = await parseApiJson<{
     ok?: boolean;
     record?: PreRegistrationRecord & { autoClosedNow?: boolean };
+    preRegistrationCount?: number;
+    preRegistrationLimit?: number;
     error?: string;
   }>(res, 'Não foi possível confirmar sua pré-inscrição.');
   if (!data.record) {
@@ -359,8 +404,8 @@ export async function submitPreRegistration(input: {
   return {
     ...data.record,
     autoClosedNow: Boolean(data.record.autoClosedNow),
-    preRegistrationCount: 0,
-    preRegistrationLimit: 0,
+    preRegistrationCount: Number(data.preRegistrationCount ?? 0),
+    preRegistrationLimit: Number(data.preRegistrationLimit ?? 0),
   };
 }
 

@@ -78,7 +78,6 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
       : getSavedChatChannelProfile().channelName,
   );
   const [messageInput, setMessageInput] = useState('');
-  const [sendingMsg, setSendingMsg] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [cooldownSec, setCooldownSec] = useState(0);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -95,11 +94,14 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
     });
   }, []);
 
+  const lastMessageId =
+    feed.chatMessages.length > 0 ? feed.chatMessages[feed.chatMessages.length - 1].id : '';
+
   useEffect(() => {
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [feed.chatMessages.length]);
+  }, [feed.chatMessages.length, lastMessageId]);
 
   const effectiveSlowModeSeconds = Math.max(
     0,
@@ -143,21 +145,26 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
 
   const handleSendChat = async (e: React.FormEvent) => {
     e.preventDefault();
+    const draft = messageInput;
+    if (!draft.trim()) return;
+    if (channelName.trim().length < 2) {
+      setChatError('Informe o nome do seu canal (mínimo 2 caracteres) para falar no chat.');
+      return;
+    }
     setChatError(null);
-    setSendingMsg(true);
+    setMessageInput('');
+    setCooldownSec(canBypassSlowMode ? 0 : effectiveSlowModeSeconds);
     try {
       await sendLiveChatMessage({
         channelName,
-        message: messageInput,
+        message: draft,
         isAdmin: authSession.isAdmin,
         config,
       });
-      setMessageInput('');
-      setCooldownSec(canBypassSlowMode ? 0 : effectiveSlowModeSeconds);
     } catch (err) {
+      setMessageInput((cur) => (cur ? cur : draft));
+      setCooldownSec(canBypassSlowMode ? 0 : getChatSlowModeRemainingSec(effectiveSlowModeSeconds));
       setChatError(err instanceof Error ? err.message : 'Falha ao enviar mensagem.');
-    } finally {
-      setSendingMsg(false);
     }
   };
 
@@ -386,10 +393,13 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
             ) : feed.chatMessages.length > 0 ? (
               feed.chatMessages.map((msg) => {
                 const roles = Array.isArray(msg.roles) ? msg.roles : [];
+                const isOptimistic = msg.id.startsWith('opt_');
                 return (
                   <div
                     key={msg.id}
-                    className={`px-3 py-2 rounded-sm border text-xs flex items-start justify-between gap-2 ${
+                    className={`px-3 py-2 rounded-sm border text-xs flex items-start justify-between gap-2 transition-opacity ${
+                      isOptimistic ? 'opacity-80' : ''
+                    } ${
                       msg.isAdminBadge
                         ? 'border-amber-400/45 bg-amber-500/10'
                         : 'border-zinc-800/70 bg-[#111115]'
@@ -429,13 +439,13 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                           );
                         })}
                         <span className="font-mono-tabular text-zinc-500">
-                          · {formatMessageTime(msg.createdAt)}
+                          · {isOptimistic ? 'enviando...' : formatMessageTime(msg.createdAt)}
                         </span>
                       </div>
                       <p className="text-zinc-200 leading-relaxed break-words">{msg.message}</p>
                     </div>
 
-                    {authSession.isAdmin && (
+                    {authSession.isAdmin && !isOptimistic && (
                       <button
                         type="button"
                         onClick={() => void deleteLiveChatMessage(msg.id)}
@@ -541,7 +551,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                         id="live-chat-msg"
                         type="text"
                         maxLength={280}
-                        disabled={!canPost || sendingMsg}
+                        disabled={!canPost}
                         value={messageInput}
                         onChange={(e) => setMessageInput(e.target.value)}
                         placeholder={
@@ -553,7 +563,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                       />
                       <button
                         type="submit"
-                        disabled={!canPost || sendingMsg || !messageInput.trim()}
+                        disabled={!canPost || !messageInput.trim()}
                         aria-label="Enviar mensagem no chat"
                         className="min-h-[42px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0"
                       >

@@ -21,8 +21,10 @@ import { LiveCommunityDeck } from '../components/LiveCommunityDeck';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { YouTubePlayer } from '../components/YouTubePlayer';
-import { isSafeHttpUrl } from '../config/constants';
+import { getMatchupSeedLabels, isSafeHttpUrl } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
+import { useTheme } from '../context/ThemeContext';
+import { resolveFocusCandidateIds, resolveFocusScope } from '../server/votingFocusRotation';
 import { fetchAllVoterReceipts } from '../services/votingService';
 import type {
   AuthSessionState,
@@ -34,6 +36,7 @@ import type {
 import {
   getChampionshipStatusLabel,
   getGroupPublicState,
+  getKnockoutStageLabel,
   getVotingStatusInfo,
   isKnockoutStageUnlocked,
   resolvePreRegistrationSlots,
@@ -74,6 +77,7 @@ export function HomePage({
   onSecretTrigger,
 }: HomePageProps) {
   const { navigate } = useRouter();
+  const { theme } = useTheme();
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [votedGroupIds, setVotedGroupIds] = useState<Record<string, boolean>>({});
   const [groupFilterTab, setGroupFilterTab] = useState<'all' | 'open' | 'pending'>('all');
@@ -145,13 +149,38 @@ export function HomePage({
   const votingFocusActive = Boolean(
     config.votingFocusEnabled || config.votingFocusMode || config.preRegistrationHidden,
   );
+  const focusScope = resolveFocusScope(config);
+  const isGroupFocus = focusScope === 'groups';
+  const hasRoundOf32 =
+    config.tournamentFormat === '64_8x8' || matchups.some((m) => m.stage === 'round_of_32');
+
   const focusGroup = useMemo(() => {
-    if (!votingFocusActive || groups.length === 0) return null;
+    if (!votingFocusActive || !isGroupFocus || groups.length === 0) return null;
     const targetId = (config.votingFocusGroupId || 'a').trim().toLowerCase();
     return groups.find((g) => g.id.toLowerCase() === targetId) || groups[0] || null;
-  }, [votingFocusActive, config.votingFocusGroupId, groups]);
+  }, [votingFocusActive, isGroupFocus, config.votingFocusGroupId, groups]);
 
-  const focusAutoRotate = Boolean(focusGroup && config.votingFocusAutoRotate);
+  const focusCandidateIds = useMemo(() => {
+    if (!votingFocusActive || isGroupFocus) return [];
+    return resolveFocusCandidateIds({
+      scope: focusScope,
+      orderedGroupIds: groups.map((g) => g.id),
+      matchups,
+    });
+  }, [votingFocusActive, isGroupFocus, focusScope, groups, matchups]);
+
+  const focusMatchup = useMemo(() => {
+    if (!votingFocusActive || isGroupFocus || matchups.length === 0) return null;
+    const targetId = (config.votingFocusGroupId || '').trim().toLowerCase();
+    return (
+      matchups.find((m) => m.id.toLowerCase() === targetId) ||
+      matchups.find((m) => m.id.toLowerCase() === (focusCandidateIds[0] || '').toLowerCase()) ||
+      matchups.find((m) => m.stage === focusScope) ||
+      null
+    );
+  }, [votingFocusActive, isGroupFocus, config.votingFocusGroupId, focusCandidateIds, focusScope, matchups]);
+
+  const focusAutoRotate = Boolean((focusGroup || focusMatchup) && config.votingFocusAutoRotate);
   const focusAutoPaused = Boolean(focusAutoRotate && config.votingFocusAutoPaused);
   const focusNextSwitchMs =
     focusAutoRotate &&
@@ -218,10 +247,20 @@ export function HomePage({
         summary: `${champion.name} conquistou o título oficial desta temporada.`,
       };
     }
+    if (votingFocusActive && !isGroupFocus && focusMatchup) {
+      const stageLabel = getKnockoutStageLabel(focusMatchup.stage);
+      const isMatchOpen = getVotingStatusInfo(focusMatchup, syncedNowMs).effectiveStatus === 'open';
+      return {
+        tag: `${stageLabel} · Foco Oficial`,
+        summary: isMatchOpen
+          ? 'Duelo eliminatório com votação aberta. Assista às edições e registre seu voto secreto.'
+          : `Preparação oficial para ${stageLabel.toLowerCase()}: acompanhe os cruzamentos e horários de abertura.`,
+      };
+    }
     if (knockoutUnlocked) {
       return {
         tag: 'Mata-Mata em Andamento',
-        summary: 'Os dois melhores de cada grupo duelam no cruzamento 1º × 2º.',
+        summary: 'Os classificados de cada grupo duelam no chaveamento eliminatório oficial.',
       };
     }
     if (openGroups.length > 0) {
@@ -240,20 +279,47 @@ export function HomePage({
       tag: getChampionshipStatusLabel(config.status),
       summary: 'Acompanhe o cronômetro oficial e confira os competidores de cada grupo.',
     };
-  }, [champion, knockoutUnlocked, openGroups.length, registrationMode, config.status]);
+  }, [
+    champion,
+    votingFocusActive,
+    isGroupFocus,
+    focusMatchup,
+    syncedNowMs,
+    knockoutUnlocked,
+    openGroups.length,
+    registrationMode,
+    config.status,
+  ]);
 
   const displayedGroups = useMemo(() => {
+    let list = groups;
     if (groupFilterTab === 'open') {
-      return groups.filter((g) => getGroupPublicState(g, isPreviewDemo, nowMs).kind === 'open');
-    }
-    if (groupFilterTab === 'pending') {
-      return groups.filter(
+      list = groups.filter((g) => getGroupPublicState(g, isPreviewDemo, nowMs).kind === 'open');
+    } else if (groupFilterTab === 'pending') {
+      list = groups.filter(
         (g) =>
           !votedGroupIds[g.id] && getGroupPublicState(g, isPreviewDemo, nowMs).kind === 'open',
       );
     }
-    return groups;
-  }, [groups, groupFilterTab, isPreviewDemo, nowMs, votedGroupIds]);
+
+    if (theme === 'esmeralda' || config.autoSortOpenGroupsFirst) {
+      return [...list].sort((a, b) => {
+        const aOpen = getGroupPublicState(a, isPreviewDemo, nowMs).kind === 'open' ? 1 : 0;
+        const bOpen = getGroupPublicState(b, isPreviewDemo, nowMs).kind === 'open' ? 1 : 0;
+        return bOpen - aOpen || a.order - b.order;
+      });
+    }
+
+    return list;
+  }, [
+    groups,
+    groupFilterTab,
+    isPreviewDemo,
+    nowMs,
+    votedGroupIds,
+    theme,
+    config.autoSortOpenGroupsFirst,
+  ]);
 
   return (
     <motion.div
@@ -296,7 +362,7 @@ export function HomePage({
                   <span aria-hidden="true" className="text-zinc-700">
                     ·
                   </span>
-                  <span>{config.edition}</span>
+                  <span>{config.heroBadgeLabel?.trim() || config.edition}</span>
                   <span aria-hidden="true" className="text-zinc-700">
                     ·
                   </span>
@@ -304,11 +370,11 @@ export function HomePage({
                 </div>
 
                 <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white text-balance leading-[1.06]">
-                  {config.title} — Campeonato Oficial de Edição
+                  {config.title} — {config.heroTagline?.trim() || 'Campeonato Oficial de Edição'}
                 </h1>
 
                 <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-xl">
-                  {phaseHeadline.summary}
+                  {config.publicVoteBannerText?.trim() || phaseHeadline.summary}
                 </p>
 
                 <p className="inline-flex items-center gap-2 text-xs text-zinc-400 pt-0.5">
@@ -376,7 +442,11 @@ export function HomePage({
 
             {/* Right Official Countdown & Essential Counters */}
             <div className="lg:col-span-5">
-              <div className="h-full studio-panel rounded-sm p-5 sm:p-6 flex flex-col justify-between gap-5">
+              <div
+                className={`h-full rounded-sm p-5 sm:p-6 flex flex-col justify-between gap-5 ${
+                  theme === 'dourado' ? 'studio-panel-accent' : 'studio-panel'
+                }`}
+              >
                 <div className="flex items-center justify-between text-[11px] font-mono-tabular text-zinc-400 border-b border-zinc-800/80 pb-3">
                   <button
                     type="button"
@@ -470,7 +540,7 @@ export function HomePage({
         </div>
       </section>
 
-      {/* 1.5 Independent Foco da Votação Spotlight (highlights 1 chosen group + shortcuts to other open groups) */}
+      {/* 1.5 Independent Foco da Votação Spotlight (Groups OR Knockout Matchup / Oitavas) */}
       {focusGroup && (
         <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
           {(() => {
@@ -487,14 +557,11 @@ export function HomePage({
               <div className="studio-panel-accent rounded-sm p-5 sm:p-6 space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-amber-400/20 pb-4">
                   <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-tabular uppercase">
-                      <span className="px-2 py-0.5 bg-amber-400 text-zinc-950 font-bold rounded-sm">
-                        Foco da Votação
-                      </span>
-                      <span className="text-amber-300 font-semibold">
-                        Chave {focusGroup.letter}
-                      </span>
-                      <span className="text-zinc-600">·</span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tabular">
+                      <span className="text-amber-400 font-bold">Foco da Votação</span>
+                      <span aria-hidden="true" className="text-zinc-600">·</span>
+                      <span className="text-zinc-200 font-semibold">Chave {focusGroup.letter}</span>
+                      <span aria-hidden="true" className="text-zinc-600">·</span>
                       <span
                         className={
                           focusPubState.kind === 'open'
@@ -506,7 +573,7 @@ export function HomePage({
                       </span>
                       {focusAutoRotate && (
                         <>
-                          <span className="text-zinc-600">·</span>
+                          <span aria-hidden="true" className="text-zinc-600">·</span>
                           <span className="inline-flex items-center gap-1 text-zinc-300">
                             <Clock className="w-3 h-3 text-amber-400 shrink-0" />
                             <span>
@@ -547,7 +614,7 @@ export function HomePage({
 
                 {focusMembers.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    {focusMembers.slice(0, 4).map((member) => (
+                    {focusMembers.map((member) => (
                       <article
                         key={member.id}
                         className="border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 rounded-sm overflow-hidden flex flex-col justify-between transition-colors"
@@ -624,6 +691,171 @@ export function HomePage({
         </section>
       )}
 
+      {!isGroupFocus && focusMatchup && (
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
+          {(() => {
+            const statusInfo = getVotingStatusInfo(focusMatchup, syncedNowMs);
+            const isMatchOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
+            const { seedA, seedB } = getMatchupSeedLabels(focusMatchup.id, hasRoundOf32);
+            const partA = focusMatchup.participantAId
+              ? participants.find((p) => p.id === focusMatchup.participantAId)
+              : undefined;
+            const partB = focusMatchup.participantBId
+              ? participants.find((p) => p.id === focusMatchup.participantBId)
+              : undefined;
+            const stageLabel = getKnockoutStageLabel(focusMatchup.stage);
+
+            return (
+              <div className="studio-panel-accent rounded-sm p-5 sm:p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-amber-400/20 pb-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tabular">
+                      <span className="text-amber-400 font-bold">Foco da Votação</span>
+                      <span aria-hidden="true" className="text-zinc-600">·</span>
+                      <span className="text-zinc-200 font-semibold">{stageLabel}</span>
+                      <span aria-hidden="true" className="text-zinc-600">·</span>
+                      <span className={isMatchOpen ? 'text-emerald-400 font-semibold' : 'text-zinc-300'}>
+                        {statusInfo.label}
+                      </span>
+                      {focusAutoRotate && (
+                        <>
+                          <span aria-hidden="true" className="text-zinc-600">·</span>
+                          <span className="inline-flex items-center gap-1 text-zinc-300">
+                            <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+                            <span>
+                              {focusAutoPaused
+                                ? 'Alternância pausada'
+                                : focusNextSwitchMs > 0
+                                  ? `Próximo duelo em ${formatFocusCountdown(focusRemainingMs)}`
+                                  : `Alternância ${config.votingFocusIntervalMinutes || 10}m`}
+                            </span>
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                      {focusMatchup.label} em Destaque
+                    </h2>
+                    <p className="text-xs text-zinc-300">
+                      {partA || partB
+                        ? 'Assista às duas edições deste confronto eliminatório e vote direto no chaveamento.'
+                        : 'Confronto em preparação: as vagas são preenchidas automaticamente com os classificados ao encerrar a etapa anterior.'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/chaveamento?duelo=${focusMatchup.id}`)}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+                  >
+                    <Vote className="w-4 h-4 shrink-0" />
+                    <span>{isMatchOpen ? 'Votar neste Confronto' : 'Abrir Duelo no Chaveamento'}</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                  {[
+                    { participant: partA, seed: seedA, side: 'Lado A' },
+                    { participant: partB, seed: seedB, side: 'Lado B' },
+                  ].map(({ participant: member, seed, side }) =>
+                    member ? (
+                      <article
+                        key={member.id}
+                        className="border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 rounded-sm overflow-hidden flex flex-col justify-between transition-colors"
+                      >
+                        <div>
+                          <VideoThumbnail
+                            participant={member}
+                            onWatch={() => setTheaterParticipant(member)}
+                          />
+                          <div className="p-3.5 space-y-1.5">
+                            <p className="text-[11px] font-mono-tabular text-amber-400">{seed}</p>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <ParticipantAvatar
+                                name={member.name}
+                                channelName={member.channelName?.trim() || member.name}
+                                avatarUrl={member.avatarUrl}
+                                channelUrl={member.channelUrl}
+                                youtubeUrl={member.youtubeUrl}
+                                sizeClass="w-8 h-8"
+                              />
+                              <p className="font-display text-sm font-bold text-white truncate">
+                                {member.name}
+                              </p>
+                            </div>
+                            <p className="text-xs text-zinc-300 line-clamp-1">{member.editTitle}</p>
+                          </div>
+                        </div>
+
+                        <div className="px-3.5 pb-3.5 pt-2 border-t border-zinc-800/70 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setTheaterParticipant(member)}
+                            className="min-h-[36px] inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-white"
+                          >
+                            <Play className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Assistir</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/chaveamento?duelo=${focusMatchup.id}`)}
+                            className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm"
+                          >
+                            <Vote className="w-3.5 h-3.5" />
+                            <span>{isMatchOpen ? 'Votar no Duelo' : 'Ver no Chaveamento'}</span>
+                          </button>
+                        </div>
+                      </article>
+                    ) : (
+                      <div
+                        key={side}
+                        className="border border-zinc-800/80 bg-[#08080a] rounded-sm p-5 flex flex-col justify-center items-center text-center min-h-[180px] space-y-2"
+                      >
+                        <span className="font-mono-tabular text-xs font-semibold text-amber-400">
+                          {seed}
+                        </span>
+                        <p className="text-sm font-medium text-zinc-200">
+                          Vaga aguardando definição
+                        </p>
+                        <p className="text-xs text-zinc-500 max-w-xs">
+                          Confronto programado para {stageLabel.toLowerCase()} ({statusInfo.label}).
+                        </p>
+                      </div>
+                    ),
+                  )}
+                </div>
+
+                {focusCandidateIds.length > 1 && (
+                  <div className="pt-2 border-t border-zinc-800/80 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-zinc-400 font-medium mr-1">
+                      Confrontos de {stageLabel}:
+                    </span>
+                    {focusCandidateIds.map((cid) => {
+                      const isCurrent = cid.toLowerCase() === focusMatchup.id.toLowerCase();
+                      return (
+                        <button
+                          key={cid}
+                          type="button"
+                          onClick={() => navigate(`/chaveamento?duelo=${cid}`)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] border rounded-sm transition-colors whitespace-nowrap font-mono-tabular font-semibold ${
+                            isCurrent
+                              ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                              : 'border-zinc-700 bg-[#08080a] hover:border-amber-400/60 hover:text-amber-300 text-zinc-200'
+                          }`}
+                        >
+                          <span>{cid.toUpperCase()}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </section>
+      )}
+
       {/* 2. Live Announcements & Chat (shown near top only when NOT in Voting Focus mode) */}
       {!votingFocusActive && (
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
@@ -678,7 +910,10 @@ export function HomePage({
                         participant={p}
                         onWatch={() => setTheaterParticipant(p)}
                       />
-                      <span className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 bg-black/80 border border-zinc-700 text-[10px] font-mono-tabular uppercase text-amber-300 rounded-sm">
+                      <span
+                        data-preserve-dark="true"
+                        className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 bg-black/80 border border-zinc-700 text-[10px] font-mono-tabular uppercase text-amber-300 rounded-sm"
+                      >
                         {g ? g.name : `Grupo ${p.groupId.toUpperCase()}`}
                       </span>
                     </div>
@@ -800,9 +1035,10 @@ export function HomePage({
                 .filter((p) => p.groupId === group.id)
                 .sort((a, b) => a.slotOrder - b.slotOrder);
               const realMembers = groupMembers.filter((m) => !m.isDemo);
+              const slotsLimit = Math.max(4, config.slotsPerGroup || 4);
               const previewMembers = (realMembers.length > 0 ? realMembers : groupMembers).slice(
                 0,
-                4,
+                slotsLimit,
               );
 
               return (

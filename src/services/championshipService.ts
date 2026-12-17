@@ -64,6 +64,7 @@ export function buildChampionshipConfigPayload(config: ChampionshipConfig): Cham
     ...config,
     votingFocusEnabled: Boolean(config.votingFocusEnabled),
     votingFocusMode: Boolean(config.votingFocusEnabled ?? config.votingFocusMode),
+    votingFocusScope: config.votingFocusScope || 'groups',
     votingFocusGroupId: (config.votingFocusGroupId || 'a').toLowerCase(),
     votingFocusAutoRotate: Boolean(config.votingFocusAutoRotate),
     votingFocusAutoPaused: Boolean(config.votingFocusAutoPaused),
@@ -76,6 +77,18 @@ export function buildChampionshipConfigPayload(config: ChampionshipConfig): Cham
     votingFocusNextSwitchAtMs: Number(config.votingFocusNextSwitchAtMs || 0),
     votingFocusRemainingMs: Number(config.votingFocusRemainingMs || 0),
     votingFocusLastSwitchedAtMs: Number(config.votingFocusLastSwitchedAtMs || 0),
+    tournamentFormat: config.tournamentFormat === '64_8x8' ? '64_8x8' : '32_8x4',
+    slotsPerGroup: Number(config.slotsPerGroup || (config.tournamentFormat === '64_8x8' ? 8 : 4)),
+    qualifiedPerGroup: Number(
+      config.qualifiedPerGroup || (config.tournamentFormat === '64_8x8' ? 4 : 2),
+    ),
+    secretNewYearRegEnabled: Boolean(config.secretNewYearRegEnabled),
+    secretNewYearRegToken: (config.secretNewYearRegToken || '').trim(),
+    secretNewYearRegLimit: Math.max(1, Number(config.secretNewYearRegLimit) || 64),
+    secretNewYearRegTitle:
+      config.secretNewYearRegTitle || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle,
+    secretNewYearRegDescription:
+      config.secretNewYearRegDescription || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription,
     liveChatOpen: config.liveChatOpen !== false && config.liveChatEnabled !== false,
     liveChatEnabled: config.liveChatEnabled !== false,
     liveChatLocked: Boolean(config.liveChatLocked),
@@ -445,6 +458,35 @@ export async function populateRoundOf16FromGroups(
   await adminAction('populate-round-of-16', {});
 }
 
+export async function populateRoundOf32FromGroups(): Promise<void> {
+  await adminAction('populate-round-of-32', {});
+}
+
+export async function applyTournamentFormat(
+  format: '32_8x4' | '64_8x8',
+  options?: { fillEmptyDemoSlots?: boolean },
+): Promise<ChampionshipConfig> {
+  const res = await adminAction<{ ok: boolean; config: ChampionshipConfig }>(
+    'apply-tournament-format',
+    {
+      format,
+      fillEmptyDemoSlots: Boolean(options?.fillEmptyDemoSlots),
+    },
+  );
+  return res.config;
+}
+
+export async function generateSecretNewYearToken(
+  enabled = true,
+  limit = 64,
+): Promise<ChampionshipConfig> {
+  const res = await adminAction<{ ok: boolean; config: ChampionshipConfig }>(
+    'generate-secret-newyear-token',
+    { enabled, limit },
+  );
+  return res.config;
+}
+
 export async function advanceWinnerToNextMatchup(
   matchup: Matchup,
   winnerId: string,
@@ -485,4 +527,12 @@ export async function addAdminUser(
 
 export async function removeAdminUser(emailOrUid: string): Promise<void> {
   await adminAction('remove-admin', { email: emailOrUid });
+}
+
+export async function revokeAllSecondaryAdmins(): Promise<{ removedCount: number }> {
+  const res = await adminAction<{ ok: boolean; removedCount?: number }>(
+    'revoke-all-secondary-admins',
+    {},
+  );
+  return { removedCount: Number(res.removedCount || 0) };
 }

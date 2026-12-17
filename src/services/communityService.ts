@@ -147,6 +147,44 @@ const feedErrorListeners = new Set<(err: Error) => void>();
 let pollTimer: number | null = null;
 let inFlightFetch: Promise<void> | null = null;
 let visibilityBound = false;
+let lastMutationSeq = 0;
+let pendingOptimisticMessages: LiveChatMessage[] = [];
+const recentlyDeletedIds = new Set<string>();
+
+function emitFeedSnapshot() {
+  for (const listener of feedListeners) {
+    listener(latestSnapshot);
+  }
+}
+
+function mergeChatMessages(serverMsgs: LiveChatMessage[], fetchStartSeq: number): LiveChatMessage[] {
+  const filteredServer = serverMsgs.filter((m) => !recentlyDeletedIds.has(m.id));
+  const serverIds = new Set(filteredServer.map((m) => m.id));
+  const merged = [...filteredServer];
+
+  // If a send/delete completed while this GET request was in-flight, keep newly confirmed messages
+  // until the next poll picks them up so the message never disappears briefly.
+  if (fetchStartSeq !== lastMutationSeq) {
+    for (const localMsg of latestSnapshot.chatMessages) {
+      if (
+        !localMsg.id.startsWith('opt_') &&
+        !recentlyDeletedIds.has(localMsg.id) &&
+        !serverIds.has(localMsg.id)
+      ) {
+        merged.push(localMsg);
+        serverIds.add(localMsg.id);
+      }
+    }
+  }
+
+  for (const optMsg of pendingOptimisticMessages) {
+    if (!serverIds.has(optMsg.id)) {
+      merged.push(optMsg);
+    }
+  }
+
+  return merged.slice(-80);
+}
 
 function scheduleNextPoll() {
   if (pollTimer !== null) {
@@ -155,7 +193,7 @@ function scheduleNextPoll() {
   }
   if (feedListeners.size === 0) return;
   const intervalMs =
-    typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 12000 : 2500;
+    typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 10000 : 1200;
   pollTimer = window.setTimeout(() => {
     void refreshCommunityFeedNow().finally(scheduleNextPoll);
   }, intervalMs);
@@ -200,6 +238,7 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
   }
 
   inFlightFetch = (async () => {
+    const fetchStartSeq = lastMutationSeq;
     try {
       const res = await fetch('/api/community?includeClosed=1', {
         method: 'GET',
@@ -235,10 +274,12 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
         : latestSnapshot.likedAnnouncementIds;
       saveCachedLikedSet(new Set(likedIds));
 
+      const rawMessages = Array.isArray(raw.chatMessages) ? raw.chatMessages : [];
+
       latestSnapshot = {
         announcements: activeAnns,
         closedAnnouncements: closedAnns,
-        chatMessages: Array.isArray(raw.chatMessages) ? raw.chatMessages : [],
+        chatMessages: mergeChatMessages(rawMessages, fetchStartSeq),
         likedAnnouncementIds: likedIds,
         chatSettings: raw.chatSettings || latestSnapshot.chatSettings,
         userStatus: raw.userStatus || null,
@@ -247,9 +288,7 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
         serverTimeMs: typeof raw.serverTimeMs === 'number' ? raw.serverTimeMs : Date.now(),
       };
 
-      for (const listener of feedListeners) {
-        listener(latestSnapshot);
-      }
+      emitFeedSnapshot();
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Erro de conexão com a comunidade ao vivo.');
       for (const errListener of feedErrorListeners) {
@@ -329,7 +368,7 @@ export async function likeLiveAnnouncement(
     error?: string;
   }>(res, 'Não foi possível registrar sua curtida.');
 
-  await refreshCommunityFeedNow();
+  void refreshCommunityFeedNow();
   return {
     liked: Boolean(data.liked),
     likesCount: Number(data.likesCount ?? 0),
@@ -355,44 +394,104 @@ export async function sendLiveChatMessage(params: {
 
   saveChatChannelProfile({ channelName: cleanChannel, channelUrl: params.channelUrl });
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...getVisitorIdentityHeaders(),
+  const tempId = `opt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const deviceId = getDeviceVoterIdSync();
+  const optimisticMessage: LiveChatMessage = {
+    id: tempId,
+    userUuid: latestSnapshot.visitorUuid || getCachedVisitorUuidSync() || undefined,
+    channelName: cleanChannel,
+    channelUrl: params.channelUrl || '',
+    avatarUrl: params.avatarUrl || '',
+    message: cleanMessage,
+    senderDeviceId: deviceId,
+    isAdminBadge: params.isAdmin,
+    roles: latestSnapshot.userStatus?.roles || [],
+    createdAt: new Date().toISOString(),
   };
 
-  if (auth.currentUser) {
-    const idToken = await auth.currentUser.getIdToken().catch(() => null);
-    if (idToken) {
-      headers['Authorization'] = `Bearer ${idToken}`;
+  lastMutationSeq += 1;
+  pendingOptimisticMessages = [...pendingOptimisticMessages, optimisticMessage];
+  latestSnapshot = {
+    ...latestSnapshot,
+    chatMessages: [...latestSnapshot.chatMessages, optimisticMessage].slice(-80),
+  };
+  emitFeedSnapshot();
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...getVisitorIdentityHeaders(),
+    };
+
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken().catch(() => null);
+      if (idToken) {
+        headers['Authorization'] = `Bearer ${idToken}`;
+      }
     }
-  }
 
-  const res = await fetch('/api/community', {
-    method: 'POST',
-    credentials: 'include',
-    headers,
-    body: JSON.stringify({
-      action: 'send-message',
-      channelName: cleanChannel,
-      channelUrl: params.channelUrl || '',
-      avatarUrl: params.avatarUrl || '',
-      message: cleanMessage,
-      fallbackDeviceId: getDeviceVoterIdSync(),
-    }),
-  });
-  const data = await parseApiJson<{
-    ok?: boolean;
-    visitorUuid?: string;
-    error?: string;
-  }>(res, 'Não foi possível enviar a mensagem no chat.');
+    const res = await fetch('/api/community', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({
+        action: 'send-message',
+        channelName: cleanChannel,
+        channelUrl: params.channelUrl || '',
+        avatarUrl: params.avatarUrl || '',
+        message: cleanMessage,
+        fallbackDeviceId: deviceId,
+      }),
+    });
+    const data = await parseApiJson<{
+      ok?: boolean;
+      message?: LiveChatMessage;
+      visitorUuid?: string;
+      error?: string;
+    }>(res, 'Não foi possível enviar a mensagem no chat.');
 
-  if (data.visitorUuid) {
-    updateCachedVisitorTokens({ userUuid: data.visitorUuid });
+    if (data.visitorUuid) {
+      updateCachedVisitorTokens({ userUuid: data.visitorUuid });
+    }
+    if (!params.isAdmin) {
+      recordChatSentTimestamp();
+    }
+
+    pendingOptimisticMessages = pendingOptimisticMessages.filter((m) => m.id !== tempId);
+    const confirmedMsg = data.message;
+    lastMutationSeq += 1;
+
+    if (confirmedMsg && confirmedMsg.id) {
+      const alreadyHasConfirmed = latestSnapshot.chatMessages.some((m) => m.id === confirmedMsg.id);
+      const nextMessages = alreadyHasConfirmed
+        ? latestSnapshot.chatMessages.filter((m) => m.id !== tempId)
+        : latestSnapshot.chatMessages.map((m) => (m.id === tempId ? confirmedMsg : m));
+      if (!alreadyHasConfirmed && !nextMessages.some((m) => m.id === confirmedMsg.id)) {
+        nextMessages.push(confirmedMsg);
+      }
+      latestSnapshot = {
+        ...latestSnapshot,
+        visitorUuid: data.visitorUuid || latestSnapshot.visitorUuid,
+        chatMessages: nextMessages.slice(-80),
+      };
+    } else {
+      latestSnapshot = {
+        ...latestSnapshot,
+        visitorUuid: data.visitorUuid || latestSnapshot.visitorUuid,
+      };
+    }
+    emitFeedSnapshot();
+    scheduleNextPoll();
+  } catch (err) {
+    pendingOptimisticMessages = pendingOptimisticMessages.filter((m) => m.id !== tempId);
+    lastMutationSeq += 1;
+    latestSnapshot = {
+      ...latestSnapshot,
+      chatMessages: latestSnapshot.chatMessages.filter((m) => m.id !== tempId),
+    };
+    emitFeedSnapshot();
+    throw err;
   }
-  if (!params.isAdmin) {
-    recordChatSentTimestamp();
-  }
-  await refreshCommunityFeedNow();
 }
 
 export async function createLiveAnnouncement(input: {
@@ -448,11 +547,32 @@ export async function deleteLiveAnnouncement(announcementId: string): Promise<vo
 }
 
 export async function deleteLiveChatMessage(messageId: string, hardDelete = false): Promise<void> {
-  await adminAction('delete-chat-message', { messageId, hardDelete });
-  void refreshCommunityFeedNow();
+  recentlyDeletedIds.add(messageId);
+  window.setTimeout(() => recentlyDeletedIds.delete(messageId), 15000);
+  lastMutationSeq += 1;
+  latestSnapshot = {
+    ...latestSnapshot,
+    chatMessages: latestSnapshot.chatMessages.filter((m) => m.id !== messageId),
+  };
+  emitFeedSnapshot();
+
+  try {
+    await adminAction('delete-chat-message', { messageId, hardDelete });
+    scheduleNextPoll();
+  } catch (err) {
+    recentlyDeletedIds.delete(messageId);
+    void refreshCommunityFeedNow();
+    throw err;
+  }
 }
 
 export async function clearAllLiveChatMessages(): Promise<number> {
+  lastMutationSeq += 1;
+  latestSnapshot = {
+    ...latestSnapshot,
+    chatMessages: [],
+  };
+  emitFeedSnapshot();
   const res = await adminAction<{ ok: boolean; count?: number }>('clear-all-chat-messages', {});
   void refreshCommunityFeedNow();
   return res.count || 0;

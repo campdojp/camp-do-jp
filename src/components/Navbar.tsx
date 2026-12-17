@@ -1,7 +1,8 @@
-import { Menu, X } from 'lucide-react';
+import { Menu, Palette, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useRef, useState } from 'react';
 import { useRouter } from '../context/RouterContext';
+import { useTheme } from '../context/ThemeContext';
 
 const NAV_ITEMS = [
   { label: 'Início', path: '/' },
@@ -18,6 +19,7 @@ interface NavbarProps {
 
 export function Navbar({ onSecretTrigger }: NavbarProps) {
   const { pathname, navigate } = useRouter();
+  const { themeMeta } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
   const tapTimesRef = useRef<number[]>([]);
 
@@ -45,24 +47,29 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#050506]/95 backdrop-blur-md">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-6">
+      {/* Subtle architectural gold/accent hairline along top edge */}
+      <div
+        aria-hidden="true"
+        className="h-[1px] w-full bg-gradient-to-r from-transparent via-amber-400/55 to-transparent"
+      />
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-4 lg:gap-6">
         {/* Zone 1: Brand wordmark (5 rapid clicks unlocks @JPEdits00 Director's Cut) */}
         <motion.a
           href="/"
           whileTap={{ scale: 0.97 }}
           onClick={handleBrandClick}
-          className="inline-flex items-baseline gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm select-none"
+          className="inline-flex items-baseline gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-sm select-none"
         >
           <span className="font-display text-base font-extrabold tracking-tight text-white">
-            CAMP JP
+            CAMP <span className="text-amber-400">JP</span>
           </span>
-          <span className="hidden lg:inline text-[11px] font-mono-tabular text-zinc-500">
+          <span className="hidden xl:inline text-[11px] font-mono-tabular text-zinc-500">
             · @JPEdits00
           </span>
         </motion.a>
 
         {/* Zone 2: Public navigation (6 focused single-line links) */}
-        <nav aria-label="Navegação principal" className="hidden md:flex items-center gap-5 lg:gap-7">
+        <nav aria-label="Navegação principal" className="hidden md:flex items-center gap-4 lg:gap-6">
           {NAV_ITEMS.map((item) => {
             const active = isActive(item.path);
             return (
@@ -73,7 +80,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
                   e.preventDefault();
                   handleNav(item.path);
                 }}
-                className={`relative py-1 text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 rounded-sm ${
+                className={`relative py-1 text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-sm ${
                   active ? 'text-white' : 'text-zinc-400 hover:text-zinc-100'
                 }`}
               >
@@ -91,15 +98,32 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           })}
         </nav>
 
-        {/* Zone 3: Subtle separated admin entry + mobile menu trigger */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Settings/Theme Studio + Admin entry + mobile menu trigger */}
+        <div className="flex items-center gap-2 shrink-0">
+          <a
+            href="/configuracoes"
+            onClick={(e) => {
+              e.preventDefault();
+              handleNav('/configuracoes');
+            }}
+            title={`Configurações e Temas (${themeMeta.name})`}
+            className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+              isActive('/configuracoes')
+                ? 'border-amber-400/75 bg-amber-400/15 text-amber-300'
+                : 'border-zinc-800/90 text-zinc-300 hover:border-amber-400/50 hover:text-white'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>Configurações</span>
+          </a>
+
           <a
             href="/admin"
             onClick={(e) => {
               e.preventDefault();
               handleNav('/admin');
             }}
-            className={`hidden md:inline-flex items-center justify-center px-3.5 py-1.5 text-xs font-medium rounded-sm border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
+            className={`hidden md:inline-flex items-center justify-center px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
               isActive('/admin')
                 ? 'border-amber-400/70 bg-amber-400/10 text-amber-200'
                 : 'border-zinc-800/90 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
@@ -113,7 +137,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
             aria-label={mobileOpen ? 'Fechar menu' : 'Abrir menu'}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="md:hidden inline-flex items-center justify-center w-11 h-11 text-zinc-200 hover:text-white border border-zinc-800/90 bg-[#0b0b0e] rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            className="md:hidden inline-flex items-center justify-center w-11 h-11 text-zinc-200 hover:text-white border border-zinc-800/90 bg-[#0b0b0e] rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -146,7 +170,22 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
               </button>
             );
           })}
-          <div className="pt-2 border-t border-zinc-800/80">
+          <div className="pt-2 border-t border-zinc-800/80 space-y-1">
+            <button
+              type="button"
+              onClick={() => handleNav('/configuracoes')}
+              className={`w-full min-h-[44px] text-left px-3.5 py-2.5 text-sm font-medium rounded-sm flex items-center justify-between ${
+                isActive('/configuracoes')
+                  ? 'bg-[#121216] text-amber-300 border border-amber-400/50'
+                  : 'text-zinc-200 hover:text-white hover:bg-[#121216]/60'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Palette className="w-4 h-4 text-amber-400" />
+                <span>Configurações & Temas</span>
+              </span>
+              <span className="text-[11px] font-mono-tabular text-amber-400">{themeMeta.name}</span>
+            </button>
             <button
               type="button"
               onClick={() => handleNav('/admin')}
