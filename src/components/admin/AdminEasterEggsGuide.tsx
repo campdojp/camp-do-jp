@@ -23,23 +23,48 @@ interface ThemeSecretDoc {
 
 const GLOBAL_EASTER_EGGS: GlobalEggDoc[] = [
   {
-    title: 'Estúdio Secreto @JPEdits00 (Claquete + Beat-Sync Pro + Ranking Top 15)',
+    title: 'Arcade Público Liberado · Beat-Sync Pro + Ranking Top 15',
     trigger:
-      'Dê 5 cliques rápidos na logo "CAMP JP" no topo OU clique no relógio "00:24:00" no rodapé OU digite "jp00" / "jpedits" fora de caixas de texto.',
+      'Agora é aberto para todos! Acesse pelo botão "Arcade · Beat-Sync" no rodapé ou no topo da página Configurações.',
     effect:
-      'Abre a janela secreta dos bastidores com Claquete interativa, minigame Beat-Sync Pro, Ranking Global Top 15 e atalhos rápidos de filtro.',
+      'Abre diretamente o minigame rítmico Beat-Sync Pro (com modo Normal, Pro e Insano + Ranking Global Top 15).',
   },
   {
-    title: 'Código Konami (Direto no Beat-Sync Pro)',
-    trigger: 'Pressione no teclado: ↑ ↑ ↓ ↓ ← → ← → B A (em qualquer página pública).',
-    effect: 'Abre diretamente na aba do minigame Beat-Sync Pro pronto para jogar.',
+    title: 'Minigame Secreto #1 · FRAME RUSH (Timeline 24FPS)',
+    trigger: 'Clique no código de timecode "00:24:00" no rodapé esquerdo do site.',
+    effect:
+      'Desbloqueia um jogo secreto de 3 pistas verticais (CORTE · FLASH · DROP) usando A/S/D ou toque no celular com combo 2X.',
   },
   {
-    title: 'Atalhos Secretos de Teclado',
-    trigger:
-      'Digite "ouro" (Ouro Imperial), "cinema" ou "pb" (Película 35mm P&B) ou "2026" / "anonovo" (Ativa brilho dourado especial).',
+    title: '5 Cliques na Logo CAMP JP · Cabine VIP & Claquete @JPEdits00',
+    trigger: 'Dê 5 cliques rápidos na marca "CAMP JP" no cabeçalho superior.',
     effect:
-      'Alterna instantaneamente os visuais do estúdio sem precisar abrir a tela de Configurações.',
+      'Abre os bastidores da Claquete interativa, HUD Estúdio REC e seletores rápidos de palco.',
+  },
+  {
+    title: 'Código Konami · Console do Diretor (Soundboard FX + Modo CRT 1999)',
+    trigger: 'Pressione no teclado: ↑ ↑ ↓ ↓ ← → ← → B A em qualquer página pública.',
+    effect:
+      'Abre a mesa sonora com 6 efeitos de edição (Sub Drop, Glitch, Transition, Claquete...) e ativa/desativa o filtro CRT retro no site.',
+  },
+  {
+    title: '3 Cliques em "CRONÔMETRO OFICIAL" · Cofre Criptografado',
+    trigger: 'Dê 3 cliques rápidos sobre o título do cronômetro oficial na Página Inicial.',
+    effect:
+      'Abre o Cofre Temporal com pistas misteriosas decifráveis sobre a próxima edição (sem revelar formatos secretos).',
+  },
+  {
+    title: 'Digitar "jp00" ou "jpedits" · Fita VHS Secreta do Criador',
+    trigger: 'Digite "jp00" ou "jpedits" fora de caixas de texto em qualquer tela.',
+    effect:
+      'Abre a Fita VHS Secreta de @JPEdits00 com notas de estúdio, troca rápida de temas e acesso direto aos minigames.',
+  },
+  {
+    title: 'Atalhos Rápidos de Teclado',
+    trigger:
+      'Digite "ouro" (Ouro Imperial), "cinema" ou "pb" (Película 35mm P&B) ou "2026" / "anonovo" (Brilho dourado especial).',
+    effect:
+      'Alterna instantaneamente o tema visual do estúdio sem precisar ir até Configurações.',
   },
 ];
 

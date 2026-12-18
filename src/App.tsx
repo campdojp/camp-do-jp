@@ -2,9 +2,15 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
+import {
+  EasterEggSecretModals,
+  type UniqueSecretModalKind,
+} from './components/EasterEggSecretModals';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
+import { FrameRushSecretGame } from './components/FrameRushSecretGame';
 import { JpEditsEasterEgg, type EasterEggTab } from './components/JpEditsEasterEgg';
+import { LiveBroadcastStageOverlay } from './components/LiveBroadcastStageOverlay';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
@@ -104,9 +110,31 @@ function AppShell() {
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
 
-  // Hidden studio triggers (unadvertised, zero public spoilers)
+  // Separated Easter Egg & Unlocked Arcade states (every trigger goes somewhere distinct!)
   const [easterEggOpen, setEasterEggOpen] = useState(false);
-  const [easterEggTab, setEasterEggTab] = useState<EasterEggTab>('claquete');
+  const [easterEggTab, setEasterEggTab] = useState<EasterEggTab>('beatsync');
+  const [frameRushOpen, setFrameRushOpen] = useState(false);
+  const [uniqueSecretModal, setUniqueSecretModal] = useState<UniqueSecretModalKind>(null);
+  const [liveSyncedCue, setLiveSyncedCue] = useState<ChampionshipConfig['liveStageCue']>();
+
+  useEffect(() => {
+    const onOpenArcade = () => {
+      setEasterEggTab('beatsync');
+      setEasterEggOpen(true);
+    };
+    const onStageCueSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<ChampionshipConfig['liveStageCue']>).detail;
+      if (detail) {
+        setLiveSyncedCue(detail);
+      }
+    };
+    window.addEventListener('campjp:open-arcade', onOpenArcade);
+    window.addEventListener('campjp:stage-cue-sync', onStageCueSync);
+    return () => {
+      window.removeEventListener('campjp:open-arcade', onOpenArcade);
+      window.removeEventListener('campjp:stage-cue-sync', onStageCueSync);
+    };
+  }, []);
 
   useEffect(() => {
     let buffer = '';
@@ -136,8 +164,7 @@ function AppShell() {
         konamiIdx += 1;
         if (konamiIdx === konamiSequence.length) {
           konamiIdx = 0;
-          setEasterEggTab('beatsync');
-          setEasterEggOpen(true);
+          setUniqueSecretModal('konami_soundboard');
         }
       } else {
         konamiIdx = keyNormalized === konamiSequence[0] ? 1 : 0;
@@ -146,8 +173,7 @@ function AppShell() {
       if (e.key.length === 1) {
         buffer = (buffer + e.key.toLowerCase()).slice(-12);
         if (buffer.endsWith('jp00') || buffer.endsWith('jpedits')) {
-          setEasterEggTab('claquete');
-          setEasterEggOpen(true);
+          setUniqueSecretModal('vhs_notes');
           buffer = '';
         } else if (buffer.endsWith('2026') || buffer.endsWith('anonovo')) {
           buffer = '';
@@ -193,6 +219,7 @@ function AppShell() {
         setMatchupsPersisted(bundle.matchupsPersisted);
         setDbConfigured(bundle.dbConfigured !== false);
         setConfig(bundle.config);
+        setLiveSyncedCue(bundle.config.liveStageCue);
         setGroups(bundle.groups);
         setMatchups(bundle.matchups);
         setParticipants(bundle.participants);
@@ -345,7 +372,7 @@ function AppShell() {
           isPreviewDemo={isPreviewDemo}
           serverClockOffsetMs={serverClockOffsetMs}
           onRefreshData={() => refreshData({ silent: true })}
-          onSecretTrigger={() => openEggModal('claquete')}
+          onSecretTrigger={() => setUniqueSecretModal('chrono_vault')}
         />
       );
     }
@@ -555,7 +582,8 @@ function AppShell() {
 
       <Footer
         customFooterNote={config.customFooterNote}
-        onSecretTrigger={() => openEggModal('claquete')}
+        onSecretTrigger={() => setFrameRushOpen(true)}
+        onOpenArcade={() => openEggModal('beatsync')}
       />
 
       <MobileBottomNav />
@@ -565,6 +593,23 @@ function AppShell() {
         initialTab={easterEggTab}
         onClose={() => setEasterEggOpen(false)}
       />
+
+      <FrameRushSecretGame
+        open={frameRushOpen}
+        onClose={() => setFrameRushOpen(false)}
+      />
+
+      <EasterEggSecretModals
+        activeModal={uniqueSecretModal}
+        config={config}
+        onClose={() => setUniqueSecretModal(null)}
+        onOpenArcade={() => openEggModal('beatsync')}
+        onOpenFrameRush={() => setFrameRushOpen(true)}
+      />
+
+      {cleanPath !== '/admin' && (
+        <LiveBroadcastStageOverlay cue={liveSyncedCue || config.liveStageCue} />
+      )}
 
       <ThemeSecretFeatures
         config={config}

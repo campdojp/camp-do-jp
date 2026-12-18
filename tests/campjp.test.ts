@@ -43,8 +43,10 @@ import {
   deleteSandboxVoteInDb,
   getEnvAdminEmails,
   isEmailAuthorizedAdmin,
+  mergeWithDefaultConfig,
   sanitizeBeatSyncPlayerName,
   sanitizeOptionalSafeUrl,
+  sanitizePublicConfig,
 } from '../src/server/dbService.js';
 import {
   applyManualFocusPatch,
@@ -585,6 +587,47 @@ test('Beat-Sync leaderboard sanitization & 5s isolated sandbox vote lifecycle', 
   }
 });
 
+test('Public config zero-leak guard (64 vagas sigilo) & liveStageCue / newYearTeaser normalization', () => {
+  const merged = mergeWithDefaultConfig({
+    tournamentFormat: '32_8x4',
+    secretNewYearRegEnabled: true,
+    secretNewYearRegToken: 'TOP_SECRET_TOKEN_64',
+    secretNewYearRegLimit: 64,
+    secretNewYearRegCount: 19,
+    secretNewYearRegTitle: 'Edição Especial · 64 Vagas e 16-avos',
+    secretNewYearRegDescription: '8 grupos de 8 editores',
+    liveStageCue: {
+      active: true,
+      preset: 'oitavas_start',
+      badge: 'TRANSMISSÃO',
+      title: 'Início das Oitavas!',
+      subtitle: 'Votação liberada.',
+      theme: 'gold',
+      ctaRoute: 'javascript:alert(1)',
+      durationSec: 999,
+      pinned: true,
+    },
+    newYearTeaser: {
+      enabled: true,
+      level: 'enigma',
+      title: 'Temporada Especial',
+      clueCode: 'SIGNO // 2026',
+    },
+  });
 
+  // Bounds & safe route sanitization on stage cue
+  assert.equal(merged.liveStageCue?.durationSec, 60);
+  assert.equal(merged.liveStageCue?.ctaRoute, '/chaveamento');
+  assert.equal(merged.liveStageCue?.pinned, true);
+  assert.equal(merged.newYearTeaser?.level, 'enigma');
 
-
+  // Public serialization MUST strip token and zero out 64-slot metadata while in 32_8x4 mode
+  const pub = sanitizePublicConfig(merged);
+  assert.equal(pub.secretNewYearRegToken, '');
+  assert.equal(pub.secretNewYearRegEnabled, true);
+  assert.equal(pub.secretNewYearRegLimit, 0);
+  assert.equal(pub.secretNewYearRegCount, 0);
+  assert.equal((pub.secretNewYearRegTitle || '').includes('64'), false);
+  assert.equal((pub.secretNewYearRegTitle || '').includes('16-avos'), false);
+  assert.equal((pub.secretNewYearRegDescription || '').includes('8 grupos de 8'), false);
+});

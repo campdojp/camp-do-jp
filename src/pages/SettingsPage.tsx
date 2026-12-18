@@ -11,6 +11,7 @@ import {
   Type,
   Volume2,
   VolumeX,
+  Zap,
   ZoomIn,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -82,6 +83,14 @@ export function SettingsPage() {
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Voltar para Início</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('campjp:open-arcade'))}
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold border border-amber-400/60 bg-amber-400/10 hover:bg-amber-400/20 text-amber-300 rounded-sm transition-colors"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>Arcade · Beat-Sync Pro</span>
           </button>
           <button
             type="button"

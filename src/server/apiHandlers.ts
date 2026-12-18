@@ -9,6 +9,7 @@ import {
   executeAdminAction,
   getAdminFullState,
   getBeatSyncLeaderboardInDb,
+  getChatFastSnapshotInDb,
   getCommunityFeed,
   getEnvAdminEmails,
   getPublicChampionshipState,
@@ -1077,6 +1078,17 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
         const limitParam = Number(query.get('limit') || 15);
         const leaderboard = await getBeatSyncLeaderboardInDb(limitParam);
         sendJson(res, 200, { ok: true, leaderboard });
+        return;
+      }
+      if (query.get('view') === 'chat-fast') {
+        const fast = await getChatFastSnapshotInDb({
+          userUuid: identity.userUuid,
+        });
+        sendJson(res, 200, {
+          ...fast,
+          visitorUuid: identity.userUuid,
+          uuidToken: identity.uuidToken,
+        });
         return;
       }
       const includeClosed = query.get('includeClosed') !== '0';

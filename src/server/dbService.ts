@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   DEFAULT_CHAMPIONSHIP_CONFIG,
+  DEFAULT_LIVE_STAGE_CUE,
+  DEFAULT_NEW_YEAR_TEASER,
   ROUND_OF_16_SEEDS,
   ROUND_OF_32_SEEDS,
   buildDemoParticipants,
@@ -63,13 +65,17 @@ import type {
   Group,
   LiveAnnouncement,
   LiveChatMessage,
+  LiveStageCue,
   Matchup,
   MigrationReport,
+  NewYearTeaserConfig,
   Participant,
   PreRegistrationRecord,
   PublishedResult,
   RegistrationRecord,
   SandboxTestVote,
+  StageCuePreset,
+  StageCueTheme,
   StandingEntry,
   SystemSelfTestItem,
   SystemSelfTestReport,
@@ -166,6 +172,109 @@ export function mergeWithDefaultConfig(
     input['announcement'] && typeof input['announcement'] === 'object'
       ? (input['announcement'] as Record<string, unknown>)
       : {};
+  const stageCueRaw =
+    input['liveStageCue'] && typeof input['liveStageCue'] === 'object'
+      ? (input['liveStageCue'] as Record<string, unknown>)
+      : {};
+  const teaserRaw =
+    input['newYearTeaser'] && typeof input['newYearTeaser'] === 'object'
+      ? (input['newYearTeaser'] as Record<string, unknown>)
+      : {};
+
+  const validPresets = new Set<StageCuePreset>([
+    'oitavas_start',
+    'oitavas_end',
+    'voting_open',
+    'quartas_start',
+    'semis_start',
+    'final_start',
+    'ny_teaser',
+    'custom',
+  ]);
+  const validCueThemes = new Set<StageCueTheme>([
+    'gold',
+    'crimson',
+    'emerald',
+    'cinema',
+    'newyear',
+  ]);
+  const cuePreset = validPresets.has(stageCueRaw['preset'] as StageCuePreset)
+    ? (stageCueRaw['preset'] as StageCuePreset)
+    : DEFAULT_LIVE_STAGE_CUE.preset;
+  const cueTheme = validCueThemes.has(stageCueRaw['theme'] as StageCueTheme)
+    ? (stageCueRaw['theme'] as StageCueTheme)
+    : DEFAULT_LIVE_STAGE_CUE.theme;
+  const normalizedStageCue: LiveStageCue = {
+    id:
+      typeof stageCueRaw['id'] === 'string' && stageCueRaw['id'].trim()
+        ? stageCueRaw['id'].trim().slice(0, 64)
+        : DEFAULT_LIVE_STAGE_CUE.id,
+    active: Boolean(stageCueRaw['active']),
+    preset: cuePreset,
+    badge:
+      typeof stageCueRaw['badge'] === 'string' && stageCueRaw['badge'].trim()
+        ? stageCueRaw['badge'].trim().slice(0, 64)
+        : DEFAULT_LIVE_STAGE_CUE.badge,
+    title:
+      typeof stageCueRaw['title'] === 'string' && stageCueRaw['title'].trim()
+        ? stageCueRaw['title'].trim().slice(0, 96)
+        : DEFAULT_LIVE_STAGE_CUE.title,
+    subtitle:
+      typeof stageCueRaw['subtitle'] === 'string'
+        ? stageCueRaw['subtitle'].trim().slice(0, 220)
+        : DEFAULT_LIVE_STAGE_CUE.subtitle,
+    theme: cueTheme,
+    ctaLabel:
+      typeof stageCueRaw['ctaLabel'] === 'string'
+        ? stageCueRaw['ctaLabel'].trim().slice(0, 48)
+        : DEFAULT_LIVE_STAGE_CUE.ctaLabel,
+    ctaRoute: sanitizeSafeRouteOrUrl(
+      stageCueRaw['ctaRoute'],
+      DEFAULT_LIVE_STAGE_CUE.ctaRoute || '/chaveamento',
+    ),
+    durationSec:
+      typeof stageCueRaw['durationSec'] === 'number' && Number.isFinite(stageCueRaw['durationSec'])
+        ? Math.max(4, Math.min(60, Math.round(stageCueRaw['durationSec'])))
+        : DEFAULT_LIVE_STAGE_CUE.durationSec,
+    pinned: Boolean(stageCueRaw['pinned']),
+    triggeredAtMs:
+      typeof stageCueRaw['triggeredAtMs'] === 'number' &&
+      Number.isFinite(stageCueRaw['triggeredAtMs']) &&
+      stageCueRaw['triggeredAtMs'] > 0
+        ? Math.round(stageCueRaw['triggeredAtMs'])
+        : 0,
+  };
+
+  const teaserLevel =
+    teaserRaw['level'] === 'off' ||
+    teaserRaw['level'] === 'subtle' ||
+    teaserRaw['level'] === 'enigma'
+      ? teaserRaw['level']
+      : DEFAULT_NEW_YEAR_TEASER.level;
+  const normalizedTeaser: NewYearTeaserConfig = {
+    enabled: Boolean(teaserRaw['enabled']) && teaserLevel !== 'off',
+    level: teaserLevel,
+    badge:
+      typeof teaserRaw['badge'] === 'string' && teaserRaw['badge'].trim()
+        ? teaserRaw['badge'].trim().slice(0, 72)
+        : DEFAULT_NEW_YEAR_TEASER.badge,
+    title:
+      typeof teaserRaw['title'] === 'string' && teaserRaw['title'].trim()
+        ? teaserRaw['title'].trim().slice(0, 96)
+        : DEFAULT_NEW_YEAR_TEASER.title,
+    message:
+      typeof teaserRaw['message'] === 'string' && teaserRaw['message'].trim()
+        ? teaserRaw['message'].trim().slice(0, 260)
+        : DEFAULT_NEW_YEAR_TEASER.message,
+    targetDateIso:
+      typeof teaserRaw['targetDateIso'] === 'string'
+        ? teaserRaw['targetDateIso'].trim().slice(0, 48)
+        : '',
+    clueCode:
+      typeof teaserRaw['clueCode'] === 'string' && teaserRaw['clueCode'].trim()
+        ? teaserRaw['clueCode'].trim().slice(0, 32)
+        : DEFAULT_NEW_YEAR_TEASER.clueCode,
+  };
 
   const merged: ChampionshipConfig = {
     ...DEFAULT_CHAMPIONSHIP_CONFIG,
@@ -291,18 +400,30 @@ export function mergeWithDefaultConfig(
       typeof input['liveChatSlowModeSeconds'] === 'number' && input['liveChatSlowModeSeconds'] >= 0
         ? Math.min(300, Math.round(input['liveChatSlowModeSeconds']))
         : 10,
+    liveStageCue: normalizedStageCue,
+    newYearTeaser: normalizedTeaser,
   };
 
   return merged;
 }
 
 export function sanitizePublicConfig(config: ChampionshipConfig): ChampionshipConfig {
+  const is64Active = config.tournamentFormat === '64_8x8';
   return {
     ...config,
     secretNewYearRegEnabled: Boolean(
       config.secretNewYearRegEnabled && (config.secretNewYearRegToken || '').trim().length > 0,
     ),
     secretNewYearRegToken: '',
+    ...(is64Active
+      ? {}
+      : {
+          secretNewYearRegLimit: 0,
+          secretNewYearRegCount: 0,
+          secretNewYearRegTitle: 'Edição Especial · Convite Oficial',
+          secretNewYearRegDescription:
+            'Acesso restrito para editores convidados pela organização do CAMP JP.',
+        }),
   };
 }
 
@@ -1160,10 +1281,10 @@ export async function validateSecretNewYearInviteInDb(token: string): Promise<{
     return {
       valid: false,
       enabled: false,
-      title: DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle || 'Inscrição Geral Secreta · Ano Novo',
-      description: DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription || '',
+      title: 'Convite Oficial · CAMP JP',
+      description: 'Acesso reservado por convite oficial da organização.',
       count: 0,
-      limit: 64,
+      limit: 0,
       full: false,
       reason: 'Banco de dados indisponível.',
     };
@@ -1175,10 +1296,10 @@ export async function validateSecretNewYearInviteInDb(token: string): Promise<{
     return {
       valid: false,
       enabled: false,
-      title: DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle || 'Inscrição Geral Secreta · Ano Novo',
-      description: DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription || '',
+      title: 'Convite Oficial · CAMP JP',
+      description: 'Acesso reservado por convite oficial da organização.',
       count: 0,
-      limit: 64,
+      limit: 0,
       full: false,
       reason: 'Convite ausente.',
     };
@@ -1206,11 +1327,11 @@ export async function validateSecretNewYearInviteInDb(token: string): Promise<{
     return {
       valid: false,
       enabled: false,
-      title: config.secretNewYearRegTitle || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegTitle || '',
-      description: config.secretNewYearRegDescription || DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription || '',
-      count,
-      limit,
-      full,
+      title: 'Convite Oficial · CAMP JP',
+      description: 'Acesso reservado por convite oficial da organização.',
+      count: 0,
+      limit: 0,
+      full: false,
       reason: 'Convite secreto inválido ou expirado.',
     };
   }
@@ -1529,6 +1650,7 @@ export async function getCommunityFeed(params: {
     liveChatLocked: boolean;
     liveChatSlowModeSeconds: number;
   };
+  liveStageCue?: LiveStageCue;
   userStatus: {
     userUuid: string;
     currentName: string;
@@ -1653,6 +1775,106 @@ export async function getCommunityFeed(params: {
       liveChatLocked: Boolean(config.liveChatLocked),
       liveChatSlowModeSeconds: Number(config.liveChatSlowModeSeconds ?? 10),
     },
+    liveStageCue: config.liveStageCue,
+    userStatus,
+    dbConfigured: true,
+    serverTimeMs: nowMs,
+  };
+}
+
+export async function getChatFastSnapshotInDb(params: {
+  userUuid?: string;
+}): Promise<{
+  chatMessages: LiveChatMessage[];
+  chatSettings: {
+    liveChatEnabled: boolean;
+    liveChatOpen: boolean;
+    liveChatLocked: boolean;
+    liveChatSlowModeSeconds: number;
+  };
+  liveStageCue?: LiveStageCue;
+  userStatus: {
+    userUuid: string;
+    currentName: string;
+    roles: ChatRoleBadge[];
+    permissions: ChatRolePermissions;
+    activeMute: ChatPunishment | null;
+    activeBan: ChatPunishment | null;
+  } | null;
+  dbConfigured: boolean;
+  serverTimeMs: number;
+}> {
+  if (!isDatabaseConfigured()) {
+    return {
+      chatMessages: [],
+      chatSettings: {
+        liveChatEnabled: true,
+        liveChatOpen: true,
+        liveChatLocked: false,
+        liveChatSlowModeSeconds: 10,
+      },
+      userStatus: null,
+      dbConfigured: false,
+      serverTimeMs: Date.now(),
+    };
+  }
+
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  const [cfgRows, msgRows, userExtra] = await Promise.all([
+    db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+    db
+      .select()
+      .from(liveChatMessagesTable)
+      .where(isNull(liveChatMessagesTable.deletedAt))
+      .orderBy(desc(liveChatMessagesTable.createdAt))
+      .limit(80),
+    params.userUuid
+      ? Promise.all([
+          db
+            .select()
+            .from(chatUsersTable)
+            .where(eq(chatUsersTable.userUuid, params.userUuid))
+            .limit(1),
+          resolveUserRolesAndPunishments(params.userUuid),
+        ])
+      : Promise.resolve(null),
+  ]);
+
+  const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+  const nowMs = Date.now();
+  const chatMessages: LiveChatMessage[] = [...msgRows].reverse().map((r) => ({
+    id: r.id,
+    userUuid: r.userUuid || r.senderDeviceId,
+    channelName: r.channelName,
+    channelUrl: r.channelUrl || '',
+    avatarUrl: r.avatarUrl || '',
+    message: r.message,
+    senderDeviceId: r.senderDeviceId || r.userUuid,
+    isAdminBadge: Boolean(r.isAdminBadge),
+    roles: Array.isArray(r.rolesSnapshot) ? (r.rolesSnapshot as unknown as ChatRoleBadge[]) : [],
+    createdAt: r.createdAt.toISOString(),
+  }));
+
+  const userStatus =
+    params.userUuid && userExtra
+      ? {
+          userUuid: params.userUuid,
+          currentName: userExtra[0][0]?.currentName || '',
+          ...userExtra[1],
+        }
+      : null;
+
+  return {
+    chatMessages,
+    chatSettings: {
+      liveChatEnabled: config.liveChatEnabled !== false,
+      liveChatOpen: config.liveChatOpen !== false && config.liveChatEnabled !== false,
+      liveChatLocked: Boolean(config.liveChatLocked),
+      liveChatSlowModeSeconds: Number(config.liveChatSlowModeSeconds ?? 10),
+    },
+    liveStageCue: config.liveStageCue,
     userStatus,
     dbConfigured: true,
     serverTimeMs: nowMs,
@@ -4784,6 +5006,133 @@ export async function executeAdminAction(
       }
       const votesList = await getSandboxVotesInDb(contestId || undefined);
       return { ok: true, votes: votesList, serverTimeMs: Date.now() };
+    }
+
+    case 'trigger-stage-cue': {
+      const cueRaw =
+        payload['cue'] && typeof payload['cue'] === 'object'
+          ? (payload['cue'] as Record<string, unknown>)
+          : payload;
+      const now = new Date();
+      const nowMs = now.getTime();
+      const cueId = `cue_${crypto.randomBytes(4).toString('hex')}`;
+
+      const saved = await db.transaction(async (tx) => {
+        const cfgRows = await tx
+          .select()
+          .from(championshipConfigTable)
+          .where(eq(championshipConfigTable.id, 'main'))
+          .limit(1);
+        const currentVersion = cfgRows[0]?.version ?? 1;
+        const nextVersion = currentVersion + 1;
+        const existingData = (cfgRows[0]?.data || DEFAULT_CHAMPIONSHIP_CONFIG) as Record<string, unknown>;
+        const normalized = mergeWithDefaultConfig(
+          {
+            ...existingData,
+            liveStageCue: {
+              ...cueRaw,
+              id: cueId,
+              active: true,
+              triggeredAtMs: nowMs,
+            },
+          },
+          nextVersion,
+        );
+
+        await tx
+          .insert(championshipConfigTable)
+          .values({
+            id: 'main',
+            version: nextVersion,
+            data: normalized as unknown as Record<string, unknown>,
+            updatedAt: now,
+            updatedBy: actorEmail,
+          })
+          .onConflictDoUpdate({
+            target: championshipConfigTable.id,
+            set: {
+              version: nextVersion,
+              data: normalized as unknown as Record<string, unknown>,
+              updatedAt: now,
+              updatedBy: actorEmail,
+            },
+          });
+
+        await tx.insert(adminAuditLogsTable).values({
+          actorEmail,
+          action: 'trigger_stage_cue',
+          entityType: 'championship_config',
+          entityId: 'main',
+          summary: `Telão ao vivo acionado: "${normalized.liveStageCue?.title || 'Animação de Palco'}".`,
+          metadata: { preset: normalized.liveStageCue?.preset, cueId },
+        });
+
+        return {
+          ...normalized,
+          updatedAt: now.toISOString(),
+        };
+      });
+
+      return { ok: true, config: saved, liveStageCue: saved.liveStageCue };
+    }
+
+    case 'clear-stage-cue': {
+      const now = new Date();
+      const saved = await db.transaction(async (tx) => {
+        const cfgRows = await tx
+          .select()
+          .from(championshipConfigTable)
+          .where(eq(championshipConfigTable.id, 'main'))
+          .limit(1);
+        const currentVersion = cfgRows[0]?.version ?? 1;
+        const nextVersion = currentVersion + 1;
+        const currentCfg = mergeWithDefaultConfig(cfgRows[0]?.data, currentVersion);
+        const normalized = mergeWithDefaultConfig(
+          {
+            ...currentCfg,
+            liveStageCue: {
+              ...(currentCfg.liveStageCue || DEFAULT_LIVE_STAGE_CUE),
+              active: false,
+            },
+          },
+          nextVersion,
+        );
+
+        await tx
+          .insert(championshipConfigTable)
+          .values({
+            id: 'main',
+            version: nextVersion,
+            data: normalized as unknown as Record<string, unknown>,
+            updatedAt: now,
+            updatedBy: actorEmail,
+          })
+          .onConflictDoUpdate({
+            target: championshipConfigTable.id,
+            set: {
+              version: nextVersion,
+              data: normalized as unknown as Record<string, unknown>,
+              updatedAt: now,
+              updatedBy: actorEmail,
+            },
+          });
+
+        await tx.insert(adminAuditLogsTable).values({
+          actorEmail,
+          action: 'clear_stage_cue',
+          entityType: 'championship_config',
+          entityId: 'main',
+          summary: 'Telão ao vivo encerrado manualmente pelo administrador.',
+          metadata: {},
+        });
+
+        return {
+          ...normalized,
+          updatedAt: now.toISOString(),
+        };
+      });
+
+      return { ok: true, config: saved };
     }
 
     default:

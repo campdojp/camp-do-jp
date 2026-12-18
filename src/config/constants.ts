@@ -2,9 +2,13 @@ import type {
   ChampionshipConfig,
   Group,
   KnockoutStage,
+  LiveStageCue,
   Matchup,
+  NewYearTeaserConfig,
   Participant,
   RegulationSections,
+  StageCuePreset,
+  StageCueTheme,
   StageRecord,
 } from '../types/championship.js';
 
@@ -186,6 +190,141 @@ export const DEFAULT_STAGE_HISTORY: StageRecord[] = [
   },
 ];
 
+export const DEFAULT_LIVE_STAGE_CUE: LiveStageCue = {
+  id: 'cue_default',
+  active: false,
+  preset: 'oitavas_start',
+  badge: 'MATA-MATA · OITAVAS DE FINAL',
+  title: 'As Oitavas de Final Começaram!',
+  subtitle:
+    'Os melhores editores da fase de grupos agora duelam em confrontos diretos. Assista e vote em cada duelo.',
+  theme: 'gold',
+  ctaLabel: 'Ir para o Chaveamento',
+  ctaRoute: '/chaveamento',
+  durationSec: 12,
+  pinned: false,
+  triggeredAtMs: 0,
+};
+
+export const DEFAULT_NEW_YEAR_TEASER: NewYearTeaserConfig = {
+  enabled: false,
+  level: 'enigma',
+  badge: 'TRANSMISSÃO CRIPTOGRAFADA · PRÓXIMA TEMPORADA',
+  title: 'Temporada de Ano Novo em Preparação',
+  message:
+    'Novos arquivos, mais vagas que você imagina e um formato inédito estão sendo montados nos bastidores. Os dados oficiais serão revelados no momento certo.',
+  targetDateIso: '',
+  clueCode: 'NY-2026-SIGILO',
+};
+
+export const STAGE_CUE_PRESETS: Array<{
+  preset: StageCuePreset;
+  shortLabel: string;
+  badge: string;
+  title: string;
+  subtitle: string;
+  theme: StageCueTheme;
+  ctaLabel: string;
+  ctaRoute: string;
+  durationSec: number;
+}> = [
+  {
+    preset: 'oitavas_start',
+    shortLabel: 'Início das Oitavas',
+    badge: 'MATA-MATA · OITAVAS DE FINAL',
+    title: 'As Oitavas de Final Começaram!',
+    subtitle:
+      'Os classificados da fase de grupos agora se enfrentam em duelos eliminatórios. Assista às edições e vote.',
+    theme: 'gold',
+    ctaLabel: 'Ir para as Oitavas',
+    ctaRoute: '/chaveamento',
+    durationSec: 12,
+  },
+  {
+    preset: 'oitavas_end',
+    shortLabel: 'Fim das Oitavas',
+    badge: 'ENCERRAMENTO · OITAVAS DE FINAL',
+    title: 'Oitavas de Final Encerradas!',
+    subtitle:
+      'Votações encerradas! Confira no chaveamento quem avançou para as Quartas de Final do CAMP JP.',
+    theme: 'cinema',
+    ctaLabel: 'Ver Classificados',
+    ctaRoute: '/chaveamento',
+    durationSec: 12,
+  },
+  {
+    preset: 'voting_open',
+    shortLabel: 'Votação Aberta',
+    badge: 'CABINE LIBERADA · AO VIVO',
+    title: 'Votação Oficial Aberta Agora!',
+    subtitle:
+      'Os confrontos e grupos abertos estão recebendo votos agora. Avalie com calma e registre seu voto.',
+    theme: 'emerald',
+    ctaLabel: 'Votar Agora',
+    ctaRoute: '/grupos',
+    durationSec: 10,
+  },
+  {
+    preset: 'quartas_start',
+    shortLabel: 'Início das Quartas',
+    badge: 'MATA-MATA · QUARTAS DE FINAL',
+    title: 'Quartas de Final no Ar!',
+    subtitle:
+      'Os 8 sobreviventes disputam vaga nas Semifinais. Cada detalhe de edição pesa na decisão.',
+    theme: 'gold',
+    ctaLabel: 'Abrir Chaveamento',
+    ctaRoute: '/chaveamento',
+    durationSec: 12,
+  },
+  {
+    preset: 'semis_start',
+    shortLabel: 'Início das Semis',
+    badge: 'RETA DECISIVA · SEMIFINAIS',
+    title: 'Semifinais do CAMP JP!',
+    subtitle:
+      'Quatro editores, duas vagas para a Grande Final. Assista aos duelos e decida os finalistas.',
+    theme: 'crimson',
+    ctaLabel: 'Ver Semifinais',
+    ctaRoute: '/chaveamento',
+    durationSec: 12,
+  },
+  {
+    preset: 'final_start',
+    shortLabel: 'Grande Final',
+    badge: 'DECISÃO HISTÓRICA · GRANDE FINAL',
+    title: 'A Grande Final Começou!',
+    subtitle:
+      'Os dois finalistas estão frente a frente pelo troféu oficial. Vote e faça história no CAMP JP!',
+    theme: 'gold',
+    ctaLabel: 'Votar na Final',
+    ctaRoute: '/chaveamento',
+    durationSec: 14,
+  },
+  {
+    preset: 'ny_teaser',
+    shortLabel: 'Spoiler Ano Novo',
+    badge: 'TRANSMISSÃO CRIPTOGRAFADA · @JPEdits00',
+    title: 'Algo Grande Vem Aí no Ano Novo...',
+    subtitle:
+      'Os bastidores da próxima temporada já estão em movimento. Prepare suas melhores transições — detalhes secretos em breve.',
+    theme: 'newyear',
+    ctaLabel: 'Ver Pré-Lista',
+    ctaRoute: '/inscricao',
+    durationSec: 12,
+  },
+  {
+    preset: 'custom',
+    shortLabel: 'Personalizado',
+    badge: 'COMUNICADO AO VIVO · CAMP JP',
+    title: 'Momento Especial no Estúdio',
+    subtitle: 'Acompanhe as novidades oficiais agora no painel do campeonato.',
+    theme: 'gold',
+    ctaLabel: 'Explorar Site',
+    ctaRoute: '/',
+    durationSec: 10,
+  },
+];
+
 export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   id: 'main',
   version: 1,
@@ -245,6 +384,8 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
     ctaRoute: '/grupos',
     updatedAtIso: '',
   },
+  liveStageCue: DEFAULT_LIVE_STAGE_CUE,
+  newYearTeaser: DEFAULT_NEW_YEAR_TEASER,
   partnerYoutubers: [],
   showPartnersCorner: true,
   liveChatEnabled: true,

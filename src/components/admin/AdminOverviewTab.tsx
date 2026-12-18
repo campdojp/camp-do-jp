@@ -1,18 +1,25 @@
 import {
   AlertTriangle,
+  ArrowRight,
   BarChart2,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
+  Clapperboard,
   Database,
   Download,
   ExternalLink,
+  Film,
   FlaskConical,
   GitBranch,
   KeyRound,
   Lock,
+  Radio,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   UploadCloud,
+  Users,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useRouter } from '../../context/RouterContext';
@@ -36,7 +43,9 @@ import type {
   Participant,
   VoteRecord,
 } from '../../types/championship';
+import { AdminStageCueControl } from './AdminStageCueControl';
 import {
+  type AdminActionRunner,
   type AdminNavigateFn,
   type AdminStatsSummary,
   formatTimestamp,
@@ -47,6 +56,7 @@ interface AdminOverviewTabProps {
   dbCounts?: AdminDbCounts;
   systemStatus?: AdminSystemStatus;
   config: ChampionshipConfig;
+  setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
   groups: Group[];
   matchups: Matchup[];
   participants: Participant[];
@@ -57,6 +67,7 @@ interface AdminOverviewTabProps {
   preRegistrationsCount: number;
   secretNewYearCount?: number;
   busyAction?: string | null;
+  runAction: AdminActionRunner;
   onFocusOitavas?: () => void;
   onNavigateTab: AdminNavigateFn;
   onDataMigrated: () => Promise<void>;
@@ -67,6 +78,7 @@ export function AdminOverviewTab({
   dbCounts,
   systemStatus,
   config,
+  setConfigDraft,
   groups,
   matchups,
   participants,
@@ -77,12 +89,14 @@ export function AdminOverviewTab({
   preRegistrationsCount,
   secretNewYearCount = 0,
   busyAction,
+  runAction,
   onFocusOitavas,
   onNavigateTab,
   onDataMigrated,
 }: AdminOverviewTabProps) {
   const { navigate } = useRouter();
   const realCount = participants.filter((p) => !p.isDemo).length;
+  const missingVideosCount = participants.filter((p) => !p.isDemo && !p.youtubeUrl?.trim()).length;
   const publishedGroupsCount = groups.filter((g) => g.resultsPublished).length;
 
   const r16Matchups = matchups.filter((m) => m.stage === 'round_of_16');
@@ -94,7 +108,10 @@ export function AdminOverviewTab({
   const focusActive = Boolean(config.votingFocusEnabled ?? config.votingFocusMode);
   const focusScope = resolveFocusScope(config);
   const secretLimit = Math.max(1, Number(config.secretNewYearRegLimit) || 64);
+  const teaserOn = Boolean(config.newYearTeaser?.enabled && config.newYearTeaser.level !== 'off');
+  const stageCueLive = Boolean(config.liveStageCue?.active);
 
+  const [showStageDrawer, setShowStageDrawer] = useState<boolean>(stageCueLive);
   const [scanningFirestore, setScanningFirestore] = useState(false);
   const [migratingPg, setMigratingPg] = useState(false);
   const [exportingPg, setExportingPg] = useState(false);
@@ -123,7 +140,7 @@ export function AdminOverviewTab({
     if (!snapshotSummary) return;
     if (snapshotSummary.collectionErrors.length > 0) {
       setMigrationError(
-        `Migração bloqueada: ${snapshotSummary.collectionErrors.length} coleção(ões) falharam na leitura do Firestore. Resolva as permissões e clique em "1. Ler Dados do Firestore" novamente.`,
+        `Migração bloqueada: ${snapshotSummary.collectionErrors.length} coleção(ões) retornaram erro de leitura do Firestore.`,
       );
       return;
     }
@@ -160,51 +177,66 @@ export function AdminOverviewTab({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Operational Command Banner: Oitavas + Secret 64-slot Prep */}
-      <div className="studio-panel p-5 rounded-sm space-y-4">
+    <div className="space-y-5">
+      {/* 1. Executive Header + Fast Live Actions */}
+      <section className="studio-panel-accent rounded-sm p-5 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tabular text-amber-400">
               <BarChart2 className="w-4 h-4 shrink-0" />
-              <span>Central de Comando · Operação do Torneio</span>
+              <span>VISÃO GERAL · CABINE DE DIREÇÃO</span>
+              {stageCueLive && (
+                <>
+                  <span className="text-zinc-600">·</span>
+                  <span className="text-emerald-400 font-semibold">TELÃO NO AR</span>
+                </>
+              )}
             </div>
-            <h2 className="font-display text-xl font-bold text-white">
+            <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white">
               {config.tournamentFormat === '64_8x8'
-                ? 'Modo 64 Vagas (8 Grupos × 8 · 16-avos → Final)'
-                : 'Oitavas de Final & Preparação de Ano Novo'}
+                ? 'Modo 64 Vagas · 16-avos até a Final'
+                : 'Oitavas de Final & Temporada em Andamento'}
             </h2>
-            <p className="text-xs text-zinc-400 max-w-2xl">
+            <p className="text-xs text-zinc-400 leading-relaxed">
               Foco na Home:{' '}
               <strong className="text-zinc-200">
                 {focusActive
                   ? `${focusScope === 'round_of_16' ? 'Oitavas' : focusScope === 'groups' ? 'Grupos' : focusScope} (${(config.votingFocusGroupId || 'a').toUpperCase()})`
-                  : 'Desativado'}
+                  : 'Todos os grupos'}
               </strong>{' '}
-              · Oitavas prontas:{' '}
+              · Duelos das Oitavas:{' '}
               <strong className="text-zinc-200 font-mono-tabular">
-                {r16FilledCount}/8 duelos ({r16OpenCount} abertos)
-              </strong>{' '}
-              · Link Secreto Ano Novo:{' '}
-              <strong className="text-zinc-200 font-mono-tabular">
-                {secretNewYearCount}/{secretLimit} vagas
+                {r16FilledCount}/8 preenchidos ({r16OpenCount} abertos)
               </strong>
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowStageDrawer((prev) => !prev)}
+              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-bold rounded-sm whitespace-nowrap transition-colors ${
+                showStageDrawer || stageCueLive
+                  ? 'bg-emerald-400 text-zinc-950 hover:bg-emerald-300'
+                  : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+              }`}
+            >
+              <Clapperboard className="w-3.5 h-3.5 shrink-0" />
+              <span>{showStageDrawer ? 'Ocultar Telão' : 'Telão Ao Vivo'}</span>
+            </button>
+
             {onFocusOitavas && (
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
                 onClick={onFocusOitavas}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap disabled:opacity-45"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 rounded-sm whitespace-nowrap disabled:opacity-45"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {focusActive && focusScope === 'round_of_16'
-                    ? 'Foco nas Oitavas ATIVO'
-                    : 'Focar Oitavas na Home'}
+                    ? 'Foco Oitavas ATIVO'
+                    : 'Focar Oitavas'}
                 </span>
               </button>
             )}
@@ -212,126 +244,257 @@ export function AdminOverviewTab({
             <button
               type="button"
               onClick={() => onNavigateTab('voting', 'oitavas')}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap"
             >
-              <GitBranch className="w-3.5 h-3.5" />
-              <span>Configurar Oitavas</span>
+              <GitBranch className="w-3.5 h-3.5 shrink-0" />
+              <span>Abrir Oitavas</span>
             </button>
 
             <button
               type="button"
               onClick={() => onNavigateTab('voting', 'tools')}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/60 bg-[#121216] rounded-sm whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/60 bg-[#121216] rounded-sm whitespace-nowrap"
             >
-              <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
-              <span>Testes & Simulador 5s</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateTab('participants', 'registrations')}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/60 bg-[#121216] rounded-sm whitespace-nowrap"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-              <span>Link Secreto 64 Vagas</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 font-medium text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm whitespace-nowrap"
-            >
-              <span>Ver Site</span>
-              <ExternalLink className="w-3.5 h-3.5" />
+              <FlaskConical className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>Simulador 5s</span>
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Primary KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 studio-panel rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80">
-        <div className="p-5">
-          <p className="text-xs text-zinc-500">Total de Votos</p>
-          <p className="font-mono-tabular text-3xl font-semibold text-white mt-2">
+        {/* Clean Actionable Priority Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-zinc-800/80 text-xs">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('participants', 'registrations')}
+            className="p-3 rounded-sm border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] text-zinc-400">Inscrições Pendentes</p>
+              <p className="font-mono-tabular font-bold text-white mt-0.5">
+                {pendingRegistrationsCount} pendentes · {registrationsCount} totais
+              </p>
+            </div>
+            <Users className="w-4 h-4 text-amber-400 shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('participants', 'videos')}
+            className="p-3 rounded-sm border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] text-zinc-400">Vídeos dos Editores</p>
+              <p className="font-mono-tabular font-bold text-white mt-0.5">
+                {missingVideosCount === 0
+                  ? 'Todos os vídeos vinculados'
+                  : `${missingVideosCount} sem vídeo no YouTube`}
+              </p>
+            </div>
+            <Film className="w-4 h-4 text-amber-400 shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="p-3 rounded-sm border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] text-zinc-400">Site Público ao Vivo</p>
+              <p className="font-semibold text-amber-300 mt-0.5 truncate">
+                Abrir Página Inicial &amp; Conferir
+              </p>
+            </div>
+            <ExternalLink className="w-4 h-4 text-amber-400 shrink-0" />
+          </button>
+        </div>
+      </section>
+
+      {/* 2. Collapsible Remote Broadcast Stage Control (Desktop & Mobile) */}
+      {showStageDrawer && (
+        <AdminStageCueControl
+          configDraft={config}
+          setConfigDraft={setConfigDraft}
+          busyAction={busyAction || null}
+          runAction={runAction}
+          compact
+        />
+      )}
+
+      {/* 3. Primary KPI Table Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 studio-panel rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80">
+        <div className="p-4 sm:p-5">
+          <p className="text-xs text-zinc-500">Votos Auditados</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
             {stats.totalVotes}
           </p>
           <p className="text-[11px] text-zinc-500 mt-1">
-            {publishedGroupsCount}/{groups.length} grupos publicados
+            {publishedGroupsCount}/{groups.length} chaves publicadas
           </p>
         </div>
-        <div className="p-5">
-          <p className="text-xs text-zinc-500">Participantes</p>
-          <p className="font-mono-tabular text-3xl font-semibold text-white mt-2">
+        <div className="p-4 sm:p-5">
+          <p className="text-xs text-zinc-500">Competidores Ativos</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
             {realCount}
           </p>
           <p className="text-[11px] text-zinc-500 mt-1">
-            {participants.length} totais ({Math.max(0, participants.length - realCount)} exemplos)
+            {participants.length} totais ({Math.max(0, participants.length - realCount)} demos)
           </p>
         </div>
-        <div className="p-5">
+        <div className="p-4 sm:p-5">
           <p className="text-xs text-zinc-500">Mais Votado</p>
-          <p className="text-sm font-semibold text-white mt-2 truncate">
+          <p className="text-sm sm:text-base font-bold text-white mt-2 truncate">
             {stats.topParticipant && stats.topParticipant.votes > 0
               ? stats.topParticipant.participant.name
               : 'Sem votos ainda'}
           </p>
-          <p className="font-mono-tabular text-xs text-zinc-500 mt-0.5">
+          <p className="font-mono-tabular text-xs text-amber-400 mt-0.5">
             {stats.topParticipant ? `${stats.topParticipant.votes} votos` : '0 votos'}
           </p>
         </div>
-        <div className="p-5">
-          <p className="text-xs text-zinc-500">Inscrições Pendentes</p>
-          <p className="font-mono-tabular text-3xl font-semibold text-white mt-2">
-            {pendingRegistrationsCount}
+        <div className="p-4 sm:p-5">
+          <p className="text-xs text-zinc-500">Fila Ano Novo / Secreta</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
+            {preRegistrationsCount}
           </p>
           <p className="text-[11px] text-zinc-500 mt-1">
-            {registrationsCount} atuais · {preRegistrationsCount} pré/Ano Novo
+            {secretNewYearCount}/{secretLimit} convites secretos
           </p>
         </div>
       </div>
 
-      {/* Participation by Group */}
-      <div className="studio-panel rounded-sm p-6 space-y-5">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="font-display text-lg font-semibold text-white">
-              Participação por Grupo
-            </h3>
-            <p className="text-xs text-zinc-500">
-              Contagem real apurada diretamente do banco de votos
-            </p>
+      {/* 4. Balanced 2-Column Executive Grid: Group Activity + Travel & Secret New Year Prep */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left: Participation by Group */}
+        <section className="lg:col-span-7 studio-panel rounded-sm p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+            <div>
+              <h3 className="font-display text-base sm:text-lg font-bold text-white">
+                Movimento de Votos por Grupo
+              </h3>
+              <p className="text-xs text-zinc-400">
+                Apuração em tempo real direto do banco PostgreSQL
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('voting', 'votes')}
+              className="text-xs font-medium text-amber-400 hover:text-amber-300 inline-flex items-center gap-1 whitespace-nowrap"
+            >
+              <span>Ver Votos</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <span className="font-mono-tabular text-xs text-zinc-400">{groups.length} chaves</span>
-        </div>
 
-        <div className="space-y-3">
-          {groups.map((g) => {
-            const count = stats.votesByGroup.get(g.id) || 0;
-            const ratio = count / stats.maxGroupVotes;
-            return (
-              <div key={g.id} className="grid grid-cols-12 items-center gap-3 text-xs">
-                <span className="col-span-3 sm:col-span-2 font-medium text-zinc-300 truncate">
-                  {g.name}
-                </span>
-                <div className="col-span-7 sm:col-span-8 h-2 bg-zinc-900 rounded-sm overflow-hidden">
-                  <div
-                    style={{
-                      transform: `scaleX(${Math.max(0.01, ratio)})`,
-                      transformOrigin: 'left',
-                    }}
-                    className="h-full w-full bg-amber-400/85 transition-transform duration-300"
-                  />
+          <div className="space-y-3">
+            {groups.map((g) => {
+              const count = stats.votesByGroup.get(g.id) || 0;
+              const ratio = count / Math.max(1, stats.maxGroupVotes);
+              return (
+                <div key={g.id} className="grid grid-cols-12 items-center gap-3 text-xs">
+                  <span className="col-span-3 sm:col-span-2 font-medium text-zinc-200 truncate">
+                    {g.name}
+                  </span>
+                  <div className="col-span-7 sm:col-span-8 h-2 bg-zinc-900 rounded-sm overflow-hidden">
+                    <div
+                      style={{
+                        transform: `scaleX(${Math.max(0.015, ratio)})`,
+                        transformOrigin: 'left',
+                      }}
+                      className="h-full w-full bg-amber-400/90 transition-transform duration-300"
+                    />
+                  </div>
+                  <span className="col-span-2 text-right font-mono-tabular font-semibold text-zinc-200">
+                    {count}
+                  </span>
                 </div>
-                <span className="col-span-2 text-right font-mono-tabular text-zinc-300">
-                  {count}
-                </span>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Right: Travel & Secret New Year Preparedness Checklist */}
+        <section className="lg:col-span-5 studio-panel rounded-sm p-5 sm:p-6 space-y-4 text-xs">
+          <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <CalendarClock className="w-4 h-4 text-amber-400 shrink-0" />
+              <h3 className="font-display text-base font-bold text-white truncate">
+                Preparação Viagem &amp; Ano Novo
+              </h3>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] font-mono-tabular text-emerald-400 shrink-0">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>SIGILO OK</span>
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="p-3 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-zinc-100">Estrutura Secreta 64 Vagas (8×8)</p>
+                <p className="text-[11px] text-zinc-400">
+                  16-avos → Oitavas → Quartas → Semis → Final oculta até você ativar
+                </p>
               </div>
-            );
-          })}
-        </div>
+              <span className="font-mono-tabular text-[11px] font-semibold text-amber-300 shrink-0">
+                {config.tournamentFormat === '64_8x8' ? 'ATIVA' : 'PRONTA'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-zinc-100">Spoilers Misteriosos na Home</p>
+                <p className="text-[11px] text-zinc-400">
+                  Gera hype público sem citar 64 vagas ou 16-avos
+                </p>
+              </div>
+              <span
+                className={`font-mono-tabular text-[11px] font-semibold shrink-0 ${
+                  teaserOn ? 'text-emerald-400' : 'text-zinc-500'
+                }`}
+              >
+                {teaserOn ? 'ATIVO' : 'PAUSADO'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-zinc-100">Convite Privado (?convite=...)</p>
+                <p className="text-[11px] text-zinc-400 font-mono-tabular">
+                  {secretNewYearCount}/{secretLimit} vagas usadas
+                </p>
+              </div>
+              <span
+                className={`font-mono-tabular text-[11px] font-semibold shrink-0 ${
+                  config.secretNewYearRegEnabled ? 'text-emerald-400' : 'text-zinc-400'
+                }`}
+              >
+                {config.secretNewYearRegEnabled ? 'ABERTO' : 'SEGURO'}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('settings', 'inscricoes')}
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap"
+            >
+              <Radio className="w-3.5 h-3.5" />
+              <span>Spoilers &amp; Datas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('participants', 'registrations')}
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm whitespace-nowrap"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+              <span>Link Secreto 64</span>
+            </button>
+          </div>
+        </section>
       </div>
 
-      {/* Collapsible Recent Votes Log */}
+      {/* 5. Collapsible Recent Votes Audit Log */}
       <details className="studio-panel rounded-sm group overflow-hidden text-xs">
         <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-[#111116] transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -388,7 +551,7 @@ export function AdminOverviewTab({
         </div>
       </details>
 
-      {/* Collapsible Technical Diagnostics, Backup & Migration Panel */}
+      {/* 6. Collapsible Technical Diagnostics, Backup & Migration Panel */}
       <details
         open={!dbConfigured}
         className="studio-panel rounded-sm group overflow-hidden text-xs"
@@ -397,11 +560,11 @@ export function AdminOverviewTab({
           <div className="flex items-center gap-2.5 min-w-0">
             <Database className="w-4 h-4 text-zinc-400 shrink-0" />
             <span className="font-display text-sm font-semibold text-white">
-              Diagnóstico Neon, Backup (.json) & Migração Firestore
+              Diagnóstico Neon, Backup (.json) &amp; Migração
             </span>
             {dbConfigured ? (
               <span className="font-mono-tabular text-[11px] text-emerald-400">
-                · PostgreSQL Conectado
+                · PostgreSQL OK
               </span>
             ) : (
               <span className="font-mono-tabular text-[11px] text-amber-300">
@@ -420,15 +583,15 @@ export function AdminOverviewTab({
                 <span>PostgreSQL Externo Pendente (Configure DATABASE_URL)</span>
               </div>
               <p className="text-zinc-300 leading-relaxed">
-                Adicione a variável <code className="px-1 bg-zinc-900 text-amber-300">DATABASE_URL</code>{' '}
-                no painel da Vercel (Environment Variables → Production) para habilitar salvamento completo.
+                Adicione <code className="px-1 bg-zinc-900 text-amber-300">DATABASE_URL</code>{' '}
+                nas variáveis da Vercel para habilitar salvamento completo.
               </p>
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 border border-emerald-800/50 bg-emerald-950/15 px-4 py-3 rounded-sm">
               <div className="flex items-center gap-2 text-emerald-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>PostgreSQL operacional e sincronizado com o site público.</span>
+                <span>PostgreSQL operacional e pronto para produção.</span>
               </div>
               <button
                 type="button"

@@ -1356,6 +1356,8 @@ export function AdminPage({
     tab: AdminTab;
     sub?: string;
   }> = [
+    { label: 'Soltar Animação Ao Vivo (Telão)', area: 'Visão Geral', tab: 'overview' },
+    { label: 'Spoilers Misteriosos & Viagem (Ano Novo)', area: 'Configurações', tab: 'settings', sub: 'inscricoes' },
     { label: 'Explorar & Ver Votos ao Vivo', area: 'Votações', tab: 'voting', sub: 'votes' },
     { label: 'Configurar & Agendar Oitavas', area: 'Votações', tab: 'voting', sub: 'oitavas' },
     { label: 'Executar Testes Gerais & Simulador 5s', area: 'Votações', tab: 'voting', sub: 'tools' },
@@ -1797,6 +1799,7 @@ export function AdminPage({
                 { label: 'Identidade & Textos', sub: 'identidade' },
                 { label: 'Formato 32 / 64 Vagas', sub: 'estrutura' },
                 { label: 'Foco & Cronômetro', sub: 'votacao' },
+                { label: 'Spoilers & Viagem', sub: 'inscricoes' },
                 { label: 'Chat & Manutenção', sub: 'comunidade' },
                 { label: 'Regulamento (01–08)', sub: 'regulamento' },
                 { label: 'Easter Eggs & Sistema', sub: 'sistema' },
@@ -1822,6 +1825,7 @@ export function AdminPage({
               dbCounts={dashboard?.dbCounts}
               systemStatus={dashboard?.systemStatus}
               config={configDraft}
+              setConfigDraft={setConfigDraft}
               groups={safeGroups}
               matchups={safeMatchups}
               participants={safeParticipants}
@@ -1832,6 +1836,7 @@ export function AdminPage({
               preRegistrationsCount={safePreRegistrations.length}
               secretNewYearCount={secretNewYearCount}
               busyAction={busyAction}
+              runAction={runAction}
               onFocusOitavas={() =>
                 void runAction(
                   'overview-focus-oitavas',

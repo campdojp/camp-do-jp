@@ -118,6 +118,43 @@ export interface ChannelRegistryRecord {
   updatedAt?: unknown;
 }
 
+export type StageCuePreset =
+  | 'oitavas_start'
+  | 'oitavas_end'
+  | 'voting_open'
+  | 'quartas_start'
+  | 'semis_start'
+  | 'final_start'
+  | 'ny_teaser'
+  | 'custom';
+
+export type StageCueTheme = 'gold' | 'crimson' | 'emerald' | 'cinema' | 'newyear';
+
+export interface LiveStageCue {
+  id: string;
+  active: boolean;
+  preset: StageCuePreset;
+  badge: string;
+  title: string;
+  subtitle: string;
+  theme: StageCueTheme;
+  ctaLabel?: string;
+  ctaRoute?: string;
+  durationSec: number;
+  pinned?: boolean;
+  triggeredAtMs: number;
+}
+
+export interface NewYearTeaserConfig {
+  enabled: boolean;
+  level: 'off' | 'subtle' | 'enigma';
+  badge: string;
+  title: string;
+  message: string;
+  targetDateIso?: string;
+  clueCode?: string;
+}
+
 export interface ChampionshipConfig {
   id?: string;
   version?: number;
@@ -166,6 +203,8 @@ export interface ChampionshipConfig {
   secretNewYearRegDescription?: string;
   knockoutUnlocked?: boolean;
   announcement?: ChampionshipAnnouncement;
+  liveStageCue?: LiveStageCue;
+  newYearTeaser?: NewYearTeaserConfig;
   partnerYoutubers?: PartnerYouTuber[];
   showPartnersCorner?: boolean;
   liveChatEnabled?: boolean;

@@ -24,7 +24,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { DEFAULT_CHAMPIONSHIP_CONFIG } from '../../config/constants';
+import { DEFAULT_CHAMPIONSHIP_CONFIG, DEFAULT_NEW_YEAR_TEASER } from '../../config/constants';
 import type { AdminSystemStatus } from '../../services/adminApiClient';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../../services/authService';
 import {
@@ -47,6 +47,7 @@ import { resolveRegistrationMode } from '../../utils/votingRules';
 import { AdminPartnersTab } from './AdminAnnouncementsPartnersTabs';
 import { AdminAuditTab } from './AdminAuditTab';
 import { AdminEasterEggsGuide } from './AdminEasterEggsGuide';
+import { AdminStageCueControl } from './AdminStageCueControl';
 import {
   type AdminActionRunner,
   type AdminNavigateFn,
@@ -1290,6 +1291,138 @@ export function AdminSettingsTab({
                         </button>
                       )}
                     </div>
+
+                    {/* Spoilero Seguros & Viagem (Ano Novo) */}
+                    {(() => {
+                      const teaser = configDraft.newYearTeaser || DEFAULT_NEW_YEAR_TEASER;
+                      const updateTeaser = (patch: Partial<typeof teaser>) =>
+                        setConfigDraft({
+                          ...configDraft,
+                          newYearTeaser: {
+                            ...DEFAULT_NEW_YEAR_TEASER,
+                            ...teaser,
+                            ...patch,
+                          },
+                        });
+                      return (
+                        <div className="border-t border-zinc-800/80 pt-5 space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-mono-tabular text-[11px] uppercase tracking-wider text-amber-400">
+                              Spoilers Misteriosos &amp; Modo Viagem (Ano Novo)
+                            </p>
+                            <span className="px-2 py-0.5 text-[10px] font-mono-tabular border border-emerald-700/60 bg-emerald-950/30 text-emerald-300 rounded-sm">
+                              Sigilo 64 vagas blindado
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-zinc-400 leading-relaxed">
+                            Gera expectativa na Página Inicial para a próxima temporada enquanto você viaja, sem jamais revelar a estrutura de 64 vagas, 8 grupos de 8 ou 16-avos de final.
+                          </p>
+
+                          <SettingSwitchRow
+                            label="Exibir Banner de Spoiler Misterioso na Home"
+                            description="Fica visível automaticamente enquanto o campeonato estiver no formato clássico e some sozinho quando o 64 vagas entrar no ar."
+                            checked={Boolean(teaser.enabled && teaser.level !== 'off')}
+                            onChange={(checked) =>
+                              updateTeaser({
+                                enabled: checked,
+                                level: checked ? (teaser.level === 'off' ? 'enigma' : teaser.level) : 'off',
+                              })
+                            }
+                            badge={teaser.enabled ? teaser.level.toUpperCase() : 'OCULTO'}
+                          />
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-zinc-300 font-medium mb-1.5">
+                                Nível do Mistério
+                              </label>
+                              <select
+                                value={teaser.level}
+                                onChange={(e) => {
+                                  const nextLevel = e.target.value as 'off' | 'subtle' | 'enigma';
+                                  updateTeaser({
+                                    level: nextLevel,
+                                    enabled: nextLevel !== 'off',
+                                  });
+                                }}
+                                className="w-full px-3 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                              >
+                                <option value="off">Desligado</option>
+                                <option value="subtle">Sutil (apenas aviso elegante)</option>
+                                <option value="enigma">Enigma + Pista Decodificável</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-zinc-300 font-medium mb-1.5">
+                                Selo / Etiqueta Pública
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={48}
+                                value={teaser.badge}
+                                onChange={(e) => updateTeaser({ badge: e.target.value })}
+                                placeholder="Sinal Criptografado · Próxima Temporada"
+                                className="w-full px-3 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-zinc-300 font-medium mb-1.5">
+                                Data Alvo (opcional)
+                              </label>
+                              <input
+                                type="datetime-local"
+                                value={toDatetimeLocalValue(teaser.targetDateIso || '')}
+                                onChange={(e) => {
+                                  const { iso } = parseDatetimeLocalInput(e.target.value);
+                                  updateTeaser({ targetDateIso: iso });
+                                }}
+                                className="w-full px-3 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-zinc-200 font-mono-tabular"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-zinc-300 font-medium mb-1.5">
+                                Título do Spoiler (sem números reveladores)
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={100}
+                                value={teaser.title}
+                                onChange={(e) => updateTeaser({ title: e.target.value })}
+                                className="w-full px-3 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-zinc-300 font-medium mb-1.5">
+                                Código / Pista Enigma (ao decodificar)
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={96}
+                                value={teaser.clueCode}
+                                onChange={(e) => updateTeaser({ clueCode: e.target.value })}
+                                className="w-full px-3 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-amber-300 font-mono-tabular"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-zinc-300 font-medium mb-1.5">
+                              Texto Misterioso Público
+                            </label>
+                            <textarea
+                              rows={2}
+                              maxLength={260}
+                              value={teaser.message}
+                              onChange={(e) => updateTeaser({ message: e.target.value })}
+                              className="w-full px-3.5 py-2.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -1677,6 +1810,16 @@ export function AdminSettingsTab({
                 </button>
               </div>
             </form>
+          )}
+
+          {section === 'votacao' && (
+            <AdminStageCueControl
+              configDraft={configDraft}
+              setConfigDraft={setConfigDraft}
+              busyAction={busyAction}
+              runAction={runAction}
+              compact
+            />
           )}
         </div>
       </div>

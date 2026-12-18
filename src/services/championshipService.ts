@@ -11,6 +11,7 @@ import type {
   ChampionshipConfig,
   Group,
   KnockoutStage,
+  LiveStageCue,
   Matchup,
   Participant,
   PublishedResult,
@@ -536,3 +537,20 @@ export async function revokeAllSecondaryAdmins(): Promise<{ removedCount: number
   );
   return { removedCount: Number(res.removedCount || 0) };
 }
+
+export async function triggerLiveStageCue(
+  cue: Partial<LiveStageCue>,
+): Promise<{ config?: ChampionshipConfig; liveStageCue?: LiveStageCue }> {
+  return adminAction<{ ok: boolean; config?: ChampionshipConfig; liveStageCue?: LiveStageCue }>(
+    'trigger-stage-cue',
+    { cue },
+  );
+}
+
+export async function clearLiveStageCue(): Promise<{ config?: ChampionshipConfig }> {
+  return adminAction<{ ok: boolean; config?: ChampionshipConfig }>(
+    'clear-stage-cue',
+    {},
+  );
+}
+

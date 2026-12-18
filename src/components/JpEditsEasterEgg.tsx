@@ -40,7 +40,7 @@ const DIRECTOR_TAKES = [
   'Ritmo, impacto e sound design decidem o campeão do CAMP JP.',
   'Respeita o corte na batida — bem-vindo aos bastidores do @JPEdits00.',
   'Da fase de grupos até a Grande Final, cada frame conta.',
-  'Edição de Ano Novo vem aí: 64 editores buscando o topo do ranking!',
+  'Grandes novidades estão sendo preparadas nos bastidores do estúdio!',
 ];
 
 const DIFFICULTY_CFG: Record<

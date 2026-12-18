@@ -151,6 +151,63 @@ let visibilityBound = false;
 let lastMutationSeq = 0;
 let pendingOptimisticMessages: LiveChatMessage[] = [];
 const recentlyDeletedIds = new Set<string>();
+let pollTickCounter = 0;
+let cachedTokenInfo: { uid: string; token: string; fetchedAt: number } | null = null;
+let broadcastChannel: BroadcastChannel | null = null;
+
+function ensureBroadcastChannel(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
+  if (broadcastChannel) return broadcastChannel;
+  try {
+    broadcastChannel = new BroadcastChannel('campjp_live_chat_v1');
+    broadcastChannel.onmessage = (event) => {
+      const data = event.data as
+        | { type?: string; message?: LiveChatMessage; deletedId?: string }
+        | undefined;
+      if (!data || !data.type) return;
+      if (data.type === 'new_message' && data.message?.id) {
+        const msg = data.message;
+        if (recentlyDeletedIds.has(msg.id)) return;
+        if (latestSnapshot.chatMessages.some((m) => m.id === msg.id)) return;
+        lastMutationSeq += 1;
+        latestSnapshot = {
+          ...latestSnapshot,
+          chatMessages: [...latestSnapshot.chatMessages, msg].slice(-80),
+        };
+        emitFeedSnapshot();
+      } else if (data.type === 'delete_message' && data.deletedId) {
+        recentlyDeletedIds.add(data.deletedId);
+        lastMutationSeq += 1;
+        latestSnapshot = {
+          ...latestSnapshot,
+          chatMessages: latestSnapshot.chatMessages.filter((m) => m.id !== data.deletedId),
+        };
+        emitFeedSnapshot();
+      } else if (data.type === 'clear_all') {
+        lastMutationSeq += 1;
+        latestSnapshot = { ...latestSnapshot, chatMessages: [] };
+        emitFeedSnapshot();
+      }
+    };
+  } catch {
+    broadcastChannel = null;
+  }
+  return broadcastChannel;
+}
+
+async function resolveFastAdminToken(): Promise<string | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  const now = Date.now();
+  if (cachedTokenInfo && cachedTokenInfo.uid === user.uid && now - cachedTokenInfo.fetchedAt < 240_000) {
+    return cachedTokenInfo.token;
+  }
+  const token = await user.getIdToken(false).catch(() => null);
+  if (token) {
+    cachedTokenInfo = { uid: user.uid, token, fetchedAt: now };
+  }
+  return token;
+}
 
 function emitFeedSnapshot() {
   for (const listener of feedListeners) {
@@ -193,10 +250,16 @@ function scheduleNextPoll() {
     pollTimer = null;
   }
   if (feedListeners.size === 0) return;
-  const intervalMs =
-    typeof document !== 'undefined' && document.visibilityState === 'hidden' ? 10000 : 1200;
+  const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  const intervalMs = isHidden ? 8000 : 650;
   pollTimer = window.setTimeout(() => {
-    void refreshCommunityFeedNow().finally(scheduleNextPoll);
+    pollTickCounter += 1;
+    // Alternate light chat-fast ticks (every 650ms) with full announcement sync every 6th tick (~4s)
+    const run =
+      pollTickCounter % 6 === 0
+        ? refreshCommunityFeedNow()
+        : refreshChatFastNow();
+    void run.finally(scheduleNextPoll);
   }, intervalMs);
 }
 
@@ -211,6 +274,7 @@ function handleVisibilityChange() {
 
 function ensurePollerActive() {
   if (typeof window === 'undefined') return;
+  ensureBroadcastChannel();
   if (!visibilityBound && typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     visibilityBound = true;
@@ -229,6 +293,69 @@ function cleanupPollerIfIdle() {
 }
 
 export function getCommunitySnapshot(): CommunityFeedSnapshot {
+  return latestSnapshot;
+}
+
+export async function refreshChatFastNow(): Promise<CommunityFeedSnapshot> {
+  if (inFlightFetch) {
+    await inFlightFetch;
+    return latestSnapshot;
+  }
+
+  inFlightFetch = (async () => {
+    const fetchStartSeq = lastMutationSeq;
+    try {
+      const res = await fetch('/api/community?view=chat-fast', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: getVisitorIdentityHeaders(),
+      });
+      const raw = await parseApiJson<{
+        chatMessages?: LiveChatMessage[];
+        chatSettings?: CommunityFeedSnapshot['chatSettings'];
+        liveStageCue?: ChampionshipConfig['liveStageCue'];
+        userStatus?: CommunityFeedSnapshot['userStatus'];
+        visitorUuid?: string;
+        uuidToken?: string;
+        dbConfigured?: boolean;
+        serverTimeMs?: number;
+      }>(res, 'Falha ao sincronizar chat ao vivo.');
+
+      if (raw.visitorUuid || raw.uuidToken) {
+        updateCachedVisitorTokens({
+          userUuid: raw.visitorUuid,
+          uuidToken: raw.uuidToken,
+        });
+      }
+
+      if (raw.liveStageCue && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('campjp:stage-cue-sync', { detail: raw.liveStageCue }),
+        );
+      }
+
+      const rawMessages = Array.isArray(raw.chatMessages) ? raw.chatMessages : [];
+
+      latestSnapshot = {
+        ...latestSnapshot,
+        chatMessages: mergeChatMessages(rawMessages, fetchStartSeq),
+        chatSettings: raw.chatSettings || latestSnapshot.chatSettings,
+        userStatus: raw.userStatus || latestSnapshot.userStatus,
+        visitorUuid: raw.visitorUuid || latestSnapshot.visitorUuid || getCachedVisitorUuidSync(),
+        dbConfigured: raw.dbConfigured !== false,
+        serverTimeMs: typeof raw.serverTimeMs === 'number' ? raw.serverTimeMs : Date.now(),
+      };
+
+      emitFeedSnapshot();
+    } catch {
+      // Non-fatal fast poll tick; next full sync recovers automatically
+    } finally {
+      inFlightFetch = null;
+    }
+  })();
+
+  await inFlightFetch;
   return latestSnapshot;
 }
 
@@ -252,6 +379,7 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
         chatMessages?: LiveChatMessage[];
         likedAnnouncementIds?: string[];
         chatSettings?: CommunityFeedSnapshot['chatSettings'];
+        liveStageCue?: ChampionshipConfig['liveStageCue'];
         userStatus?: CommunityFeedSnapshot['userStatus'];
         visitorUuid?: string;
         uuidToken?: string;
@@ -264,6 +392,12 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
           userUuid: raw.visitorUuid,
           uuidToken: raw.uuidToken,
         });
+      }
+
+      if (raw.liveStageCue && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('campjp:stage-cue-sync', { detail: raw.liveStageCue }),
+        );
       }
 
       const allAnns = Array.isArray(raw.announcements) ? raw.announcements : [];
@@ -424,11 +558,9 @@ export async function sendLiveChatMessage(params: {
       ...getVisitorIdentityHeaders(),
     };
 
-    if (auth.currentUser) {
-      const idToken = await auth.currentUser.getIdToken().catch(() => null);
-      if (idToken) {
-        headers['Authorization'] = `Bearer ${idToken}`;
-      }
+    const idToken = await resolveFastAdminToken();
+    if (idToken) {
+      headers['Authorization'] = `Bearer ${idToken}`;
     }
 
     const res = await fetch('/api/community', {
@@ -475,6 +607,7 @@ export async function sendLiveChatMessage(params: {
         visitorUuid: data.visitorUuid || latestSnapshot.visitorUuid,
         chatMessages: nextMessages.slice(-80),
       };
+      ensureBroadcastChannel()?.postMessage({ type: 'new_message', message: confirmedMsg });
     } else {
       latestSnapshot = {
         ...latestSnapshot,
@@ -559,6 +692,7 @@ export async function deleteLiveChatMessage(messageId: string, hardDelete = fals
 
   try {
     await adminAction('delete-chat-message', { messageId, hardDelete });
+    ensureBroadcastChannel()?.postMessage({ type: 'delete_message', deletedId: messageId });
     scheduleNextPoll();
   } catch (err) {
     recentlyDeletedIds.delete(messageId);
@@ -574,6 +708,7 @@ export async function clearAllLiveChatMessages(): Promise<number> {
     chatMessages: [],
   };
   emitFeedSnapshot();
+  ensureBroadcastChannel()?.postMessage({ type: 'clear_all' });
   const res = await adminAction<{ ok: boolean; count?: number }>('clear-all-chat-messages', {});
   void refreshCommunityFeedNow();
   return res.count || 0;

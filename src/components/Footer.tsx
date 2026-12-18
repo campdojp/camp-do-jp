@@ -3,9 +3,10 @@ import { useRouter } from '../context/RouterContext';
 interface FooterProps {
   customFooterNote?: string;
   onSecretTrigger?: () => void;
+  onOpenArcade?: () => void;
 }
 
-export function Footer({ customFooterNote, onSecretTrigger }: FooterProps) {
+export function Footer({ customFooterNote, onSecretTrigger, onOpenArcade }: FooterProps) {
   const { navigate } = useRouter();
 
   return (
@@ -59,6 +60,15 @@ export function Footer({ customFooterNote, onSecretTrigger }: FooterProps) {
               {item.label}
             </button>
           ))}
+          {onOpenArcade && (
+            <button
+              type="button"
+              onClick={onOpenArcade}
+              className="min-h-[36px] text-left text-amber-400 hover:text-amber-300 font-semibold transition-colors whitespace-nowrap"
+            >
+              Arcade · Beat-Sync
+            </button>
+          )}
         </div>
       </div>
     </footer>

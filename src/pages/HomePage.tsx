@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { LiveCommunityDeck } from '../components/LiveCommunityDeck';
+import { NewYearSpoilerBanner } from '../components/NewYearSpoilerBanner';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { YouTubePlayer } from '../components/YouTubePlayer';
@@ -1149,6 +1150,9 @@ export function HomePage({
           <LiveCommunityDeck config={config} authSession={authSession} />
         </div>
       )}
+
+      {/* 4.5 Mysterious Non-Spoiling Next-Season Teaser */}
+      <NewYearSpoilerBanner config={config} />
 
       {/* 5. Compact Organizer Spotlight & Partner Creators */}
       {config.partnerYoutubers && config.partnerYoutubers.length > 0 && (
