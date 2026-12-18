@@ -7,6 +7,7 @@ import {
   DEFAULT_CHAMPIONSHIP_CONFIG,
   ROUND_OF_16_SEEDS,
   ROUND_OF_32_SEEDS,
+  applyParticipantStageVideo,
   buildInitialGroups,
   buildInitialGroups64,
   buildInitialMatchups,
@@ -15,6 +16,7 @@ import {
   getKnockoutStagesForFormat,
   getMatchupSeedLabels,
   isSafeHttpUrl,
+  resolveParticipantVideoForStage,
 } from '../src/config/constants.js';
 import {
   extractErrorMessageFromResponse,
@@ -630,4 +632,92 @@ test('Public config zero-leak guard (64 vagas sigilo) & liveStageCue / newYearTe
   assert.equal((pub.secretNewYearRegTitle || '').includes('64'), false);
   assert.equal((pub.secretNewYearRegTitle || '').includes('16-avos'), false);
   assert.equal((pub.secretNewYearRegDescription || '').includes('8 grupos de 8'), false);
+});
+
+test('Stage video swaps (Oitavas -> Quartas/Semis inheritance -> Final) & Home showcase fairness defaults', () => {
+  const baseParticipant = {
+    id: 'p_stage_1',
+    name: 'Editor Alpha',
+    channelName: '@alpha',
+    channelUrl: 'https://youtube.com/@alpha',
+    groupId: 'a',
+    slotOrder: 1,
+    avatarUrl: '',
+    bannerUrl: '',
+    youtubeUrl: 'https://www.youtube.com/watch?v=AAAAAAAAAAA',
+    thumbnailUrl: 'https://i.ytimg.com/vi/AAAAAAAAAAA/hqdefault.jpg',
+    editTitle: 'Edit Grupos',
+    description: '',
+    isDemo: false,
+    qualified: true,
+  };
+
+  const merged = mergeWithDefaultConfig({
+    stageVideoRules: {
+      allowStageVideoSwaps: true,
+      requireNewEditInOitavas: true,
+      requireNewEditInFinal: true,
+      inheritPreviousStageEdit: true,
+    },
+    participantStageVideos: {
+      [baseParticipant.id]: {
+        round_of_16: {
+          youtubeUrl: 'https://www.youtube.com/watch?v=BBBBBBBBBBB',
+          editTitle: 'Edit Oitavas',
+        },
+        final: {
+          youtubeUrl: 'https://www.youtube.com/watch?v=CCCCCCCCCCC',
+          editTitle: 'Edit Grande Final',
+        },
+        // Unsafe URL should be sanitized/dropped
+        quarterfinals: {
+          youtubeUrl: 'javascript:alert(1)',
+          editTitle: 'Bad',
+        },
+      },
+    },
+  });
+
+  // Home videos showcase is hidden by default to prevent favoring Group A
+  assert.equal(merged.hideHomeVideosShowcase, true);
+  assert.equal(merged.shuffleHomeVideosShowcase, true);
+
+  // Sanitization strips unsafe stage override URLs
+  assert.equal(merged.participantStageVideos?.[baseParticipant.id]?.quarterfinals, undefined);
+  assert.equal(
+    merged.participantStageVideos?.[baseParticipant.id]?.round_of_16?.youtubeUrl,
+    'https://www.youtube.com/watch?v=BBBBBBBBBBB',
+  );
+
+  // Groups keeps base video
+  const grp = resolveParticipantVideoForStage(baseParticipant, 'groups', merged);
+  assert.equal(grp.isStageSwap, false);
+  assert.equal(grp.youtubeUrl, baseParticipant.youtubeUrl);
+
+  // Oitavas uses explicit Oitavas edit
+  const oit = resolveParticipantVideoForStage(baseParticipant, 'round_of_16', merged);
+  assert.equal(oit.isStageSwap, true);
+  assert.equal(oit.isInherited, false);
+  assert.equal(oit.activeStage, 'round_of_16');
+  assert.equal(oit.editTitle, 'Edit Oitavas');
+
+  // Quartas & Semis inherit Oitavas edit automatically
+  const qrt = resolveParticipantVideoForStage(baseParticipant, 'quarterfinals', merged);
+  assert.equal(qrt.isStageSwap, true);
+  assert.equal(qrt.isInherited, true);
+  assert.equal(qrt.activeStage, 'round_of_16');
+  assert.equal(qrt.youtubeUrl, 'https://www.youtube.com/watch?v=BBBBBBBBBBB');
+
+  // Final uses explicit Final edit
+  const fin = applyParticipantStageVideo(baseParticipant, 'final', merged);
+  assert.equal(fin.youtubeUrl, 'https://www.youtube.com/watch?v=CCCCCCCCCCC');
+  assert.equal(fin.editTitle, 'Edit Grande Final');
+
+  // Disabling swaps globally falls back cleanly to base edit
+  const disabledRes = resolveParticipantVideoForStage(baseParticipant, 'final', {
+    ...merged,
+    stageVideoRules: { ...merged.stageVideoRules!, allowStageVideoSwaps: false },
+  });
+  assert.equal(disabledRes.isStageSwap, false);
+  assert.equal(disabledRes.youtubeUrl, baseParticipant.youtubeUrl);
 });

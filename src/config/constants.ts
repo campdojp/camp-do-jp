@@ -10,6 +10,7 @@ import type {
   StageCuePreset,
   StageCueTheme,
   StageRecord,
+  StageVideoRules,
 } from '../types/championship.js';
 
 export const GROUP_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
@@ -217,6 +218,13 @@ export const DEFAULT_NEW_YEAR_TEASER: NewYearTeaserConfig = {
   clueCode: 'NY-2026-SIGILO',
 };
 
+export const DEFAULT_STAGE_VIDEO_RULES: StageVideoRules = {
+  allowStageVideoSwaps: true,
+  requireNewEditInOitavas: false,
+  requireNewEditInFinal: true,
+  inheritPreviousStageEdit: true,
+};
+
 export const STAGE_CUE_PRESETS: Array<{
   preset: StageCuePreset;
   shortLabel: string;
@@ -386,6 +394,10 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   },
   liveStageCue: DEFAULT_LIVE_STAGE_CUE,
   newYearTeaser: DEFAULT_NEW_YEAR_TEASER,
+  hideHomeVideosShowcase: true,
+  shuffleHomeVideosShowcase: true,
+  stageVideoRules: DEFAULT_STAGE_VIDEO_RULES,
+  participantStageVideos: {},
   partnerYoutubers: [],
   showPartnersCorner: true,
   liveChatEnabled: true,
@@ -642,6 +654,113 @@ export function resolveVideoThumbnailUrl(participant: Pick<Participant, 'thumbna
     return participant.thumbnailUrl;
   }
   return getYouTubeThumbnailUrl(participant.youtubeUrl);
+}
+
+const KNOCKOUT_STAGE_SEQUENCE: ReadonlyArray<KnockoutStage> = [
+  'round_of_32',
+  'round_of_16',
+  'quarterfinals',
+  'semifinals',
+  'final',
+];
+
+export interface ResolvedStageVideo {
+  youtubeUrl: string;
+  editTitle: string;
+  thumbnailUrl: string;
+  activeStage: 'groups' | KnockoutStage;
+  isStageSwap: boolean;
+  isInherited: boolean;
+}
+
+export function resolveParticipantVideoForStage(
+  participant: Pick<Participant, 'id' | 'youtubeUrl' | 'editTitle' | 'thumbnailUrl'>,
+  stage: 'groups' | KnockoutStage,
+  config?: Pick<ChampionshipConfig, 'participantStageVideos' | 'stageVideoRules'>,
+): ResolvedStageVideo {
+  const baseYoutube = (participant.youtubeUrl || '').trim();
+  const baseTitle = (participant.editTitle || '').trim();
+  const baseThumb = (participant.thumbnailUrl || '').trim();
+
+  const rules = config?.stageVideoRules || DEFAULT_STAGE_VIDEO_RULES;
+  const overrides = config?.participantStageVideos?.[participant.id];
+
+  if (stage === 'groups' || !rules.allowStageVideoSwaps || !overrides) {
+    return {
+      youtubeUrl: baseYoutube,
+      editTitle: baseTitle,
+      thumbnailUrl: baseThumb,
+      activeStage: 'groups',
+      isStageSwap: false,
+      isInherited: false,
+    };
+  }
+
+  const exact = overrides[stage];
+  if (exact && exact.youtubeUrl?.trim()) {
+    const nextUrl = exact.youtubeUrl.trim();
+    const nextTitle = exact.editTitle?.trim() || baseTitle;
+    const nextThumb =
+      exact.thumbnailUrl?.trim() ||
+      getYouTubeThumbnailUrl(nextUrl) ||
+      baseThumb;
+    return {
+      youtubeUrl: nextUrl,
+      editTitle: nextTitle,
+      thumbnailUrl: nextThumb,
+      activeStage: stage,
+      isStageSwap: true,
+      isInherited: false,
+    };
+  }
+
+  if (rules.inheritPreviousStageEdit !== false) {
+    const idx = KNOCKOUT_STAGE_SEQUENCE.indexOf(stage);
+    for (let i = idx - 1; i >= 0; i--) {
+      const prevStage = KNOCKOUT_STAGE_SEQUENCE[i];
+      const prev = overrides[prevStage];
+      if (prev && prev.youtubeUrl?.trim()) {
+        const nextUrl = prev.youtubeUrl.trim();
+        const nextTitle = prev.editTitle?.trim() || baseTitle;
+        const nextThumb =
+          prev.thumbnailUrl?.trim() ||
+          getYouTubeThumbnailUrl(nextUrl) ||
+          baseThumb;
+        return {
+          youtubeUrl: nextUrl,
+          editTitle: nextTitle,
+          thumbnailUrl: nextThumb,
+          activeStage: prevStage,
+          isStageSwap: true,
+          isInherited: true,
+        };
+      }
+    }
+  }
+
+  return {
+    youtubeUrl: baseYoutube,
+    editTitle: baseTitle,
+    thumbnailUrl: baseThumb,
+    activeStage: 'groups',
+    isStageSwap: false,
+    isInherited: false,
+  };
+}
+
+export function applyParticipantStageVideo<T extends Participant>(
+  participant: T,
+  stage: 'groups' | KnockoutStage,
+  config?: Pick<ChampionshipConfig, 'participantStageVideos' | 'stageVideoRules'>,
+): T {
+  const resolved = resolveParticipantVideoForStage(participant, stage, config);
+  if (!resolved.isStageSwap) return participant;
+  return {
+    ...participant,
+    youtubeUrl: resolved.youtubeUrl,
+    editTitle: resolved.editTitle || participant.editTitle,
+    thumbnailUrl: resolved.thumbnailUrl || participant.thumbnailUrl,
+  };
 }
 
 export function isSafeHttpUrl(url: string): boolean {

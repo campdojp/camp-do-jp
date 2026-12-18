@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   FileText,
+  Film,
   GitBranch,
   KeyRound,
   Layers,
@@ -24,7 +25,11 @@ import {
   Youtube,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { DEFAULT_CHAMPIONSHIP_CONFIG, DEFAULT_NEW_YEAR_TEASER } from '../../config/constants';
+import {
+  DEFAULT_CHAMPIONSHIP_CONFIG,
+  DEFAULT_NEW_YEAR_TEASER,
+  DEFAULT_STAGE_VIDEO_RULES,
+} from '../../config/constants';
 import type { AdminSystemStatus } from '../../services/adminApiClient';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../../services/authService';
 import {
@@ -98,10 +103,10 @@ const SETTING_CATEGORIES: SettingCategoryDef[] = [
   },
   {
     id: 'votacao',
-    label: 'Votação & Cronômetro',
-    shortDesc: 'Foco na Home, rotação, avisos',
+    label: 'Votação & Edits por Fase',
+    shortDesc: 'Foco, vitrine justa e troca nas Oitavas/Final',
     icon: Vote,
-    keywords: 'votacao cronometro foco auto rotacao intervalo oitavas banner aviso',
+    keywords: 'votacao cronometro foco auto rotacao intervalo oitavas final banner aviso ocultar videos grupo a vitrine troca edit fase',
   },
   {
     id: 'inscricoes',
@@ -1088,8 +1093,91 @@ export function AdminSettingsTab({
                       )}
                     </div>
 
+                    <div className="space-y-3 border-t border-zinc-800/80 pt-5">
+                      <p className="font-mono-tabular text-[11px] uppercase tracking-wider text-amber-400">
+                        Vitrine de Vídeos na Home (Imparcialidade entre Grupos)
+                      </p>
+
+                      <SettingSwitchRow
+                        label="Ocultar bloco 'Edits dos Participantes' na Página Inicial"
+                        description="Esconde a grade de vídeos na Home para evitar favorecer os editores do Grupo A que apareciam primeiro. As edits continuam visíveis dentro de /grupos, /chaveamento e na página de cada participante."
+                        badge={configDraft.hideHomeVideosShowcase !== false ? 'Oculto (Recomendado)' : 'Visível na Home'}
+                        checked={configDraft.hideHomeVideosShowcase !== false}
+                        onChange={(checked) =>
+                          setConfigDraft({ ...configDraft, hideHomeVideosShowcase: checked })
+                        }
+                      />
+
+                      {configDraft.hideHomeVideosShowcase === false && (
+                        <SettingSwitchRow
+                          label="Misturar ordem justa entre os grupos (A–H)"
+                          description="Intercala os vídeos de todos os grupos (1 de cada grupo por vez) caso você reative a vitrine na Página Inicial, evitando agrupar só o Grupo A no topo."
+                          checked={configDraft.shuffleHomeVideosShowcase !== false}
+                          onChange={(checked) =>
+                            setConfigDraft({ ...configDraft, shuffleHomeVideosShowcase: checked })
+                          }
+                        />
+                      )}
+                    </div>
+
+                    <div className="space-y-3 border-t border-zinc-800/80 pt-5">
+                      <p className="font-mono-tabular text-[11px] uppercase tracking-wider text-amber-400">
+                        Troca de Edits por Fase (Oitavas, Quartas, Semis & Final)
+                      </p>
+
+                      {(() => {
+                        const stageRules = {
+                          ...DEFAULT_STAGE_VIDEO_RULES,
+                          ...(configDraft.stageVideoRules || {}),
+                        };
+                        const updateStageRules = (patch: Partial<typeof stageRules>) =>
+                          setConfigDraft({
+                            ...configDraft,
+                            stageVideoRules: { ...stageRules, ...patch },
+                          });
+                        return (
+                          <>
+                            <SettingSwitchRow
+                              label="Permitir troca de edit por fase do Mata-Mata"
+                              description="Ativa vídeos específicos por fase (Oitavas de Final, Quartas, Semis e Grande Final) na exibição do Foco, do Chaveamento e do perfil do competidor."
+                              checked={stageRules.allowStageVideoSwaps}
+                              onChange={(checked) => updateStageRules({ allowStageVideoSwaps: checked })}
+                            />
+                            <SettingSwitchRow
+                              label="Sinalizar / exigir nova edit nas Oitavas de Final"
+                              description="Marca no Painel de Vídeos quem ainda está com a edit da Fase de Grupos e precisa enviar um novo vídeo para as Oitavas."
+                              badge={stageRules.requireNewEditInOitavas ? 'Obrigatória p/ Oitavas' : 'Opcional'}
+                              checked={stageRules.requireNewEditInOitavas}
+                              onChange={(checked) => updateStageRules({ requireNewEditInOitavas: checked })}
+                            />
+                            <SettingSwitchRow
+                              label="Sinalizar / exigir nova edit na Grande Final"
+                              description="Destaca os finalistas que ainda precisam cadastrar uma edit exclusiva para a decisão do título."
+                              badge={stageRules.requireNewEditInFinal ? 'Obrigatória na Final' : 'Opcional'}
+                              checked={stageRules.requireNewEditInFinal}
+                              onChange={(checked) => updateStageRules({ requireNewEditInFinal: checked })}
+                            />
+                            <SettingSwitchRow
+                              label="Manter edit das Oitavas até surgir troca na Final"
+                              description="Herdar automaticamente a última edit cadastrada (ex: a edit das Oitavas continua valendo nas Quartas e Semis até você trocar na Final)."
+                              checked={stageRules.inheritPreviousStageEdit}
+                              onChange={(checked) => updateStageRules({ inheritPreviousStageEdit: checked })}
+                            />
+                          </>
+                        );
+                      })()}
+                    </div>
+
                     {onNavigateTab && (
                       <div className="flex flex-wrap gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab('participants', 'videos')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold rounded-sm"
+                        >
+                          <Film className="w-3.5 h-3.5" />
+                          <span>Gerenciar Edits por Fase (Grupos / Oitavas / Final)</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => onNavigateTab('voting', 'votes')}

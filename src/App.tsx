@@ -453,6 +453,7 @@ function AppShell() {
           <Suspense fallback={lazyFallback}>
             <ParticipantDetailPage
               participantId={participantId}
+              config={config}
               groups={groups}
               participants={participants}
             />

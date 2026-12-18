@@ -2050,6 +2050,9 @@ export function AdminPage({
                 <AdminVideosTab
                   groups={safeGroups}
                   participants={safeParticipants}
+                  matchups={safeMatchups}
+                  configDraft={configDraft}
+                  setConfigDraft={setConfigDraft}
                   isPreviewDemo={isPreviewDemo}
                   busyAction={busyAction}
                   runAction={runAction}

@@ -1109,6 +1109,7 @@ export function BracketPage({
               <KnockoutMatchupCard
                 key={matchup.id}
                 matchup={matchup}
+                config={config}
                 participants={participants}
                 seedA={seeds.a}
                 seedB={seeds.b}

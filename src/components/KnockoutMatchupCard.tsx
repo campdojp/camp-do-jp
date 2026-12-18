@@ -9,21 +9,27 @@ import {
   Trash2,
   Vote,
 } from 'lucide-react';
-import { isSafeHttpUrl } from '../config/constants';
+import {
+  applyParticipantStageVideo,
+  isSafeHttpUrl,
+  resolveParticipantVideoForStage,
+} from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import type {
+  ChampionshipConfig,
   Matchup,
   Participant,
   PublishedResult,
   SandboxTestVote,
   VoterReceipt,
 } from '../types/championship';
-import { getVotingStatusInfo } from '../utils/votingRules';
+import { getKnockoutStageLabel, getVotingStatusInfo } from '../utils/votingRules';
 import { ParticipantAvatar } from './ParticipantAvatar';
 import { VideoThumbnail } from './VideoThumbnail';
 
 interface KnockoutMatchupCardProps {
   matchup: Matchup;
+  config?: ChampionshipConfig;
   participants: Participant[];
   seedA: string;
   seedB: string;
@@ -47,6 +53,7 @@ interface KnockoutMatchupCardProps {
 
 export function KnockoutMatchupCard({
   matchup,
+  config,
   participants,
   seedA,
   seedB,
@@ -81,8 +88,14 @@ export function KnockoutMatchupCard({
     : [];
 
   const renderCompetitorSide = (participantId: string, seedLabel: string) => {
-    const participant = participantId
+    const rawParticipant = participantId
       ? participants.find((p) => p.id === participantId)
+      : undefined;
+    const stageVideoInfo = rawParticipant
+      ? resolveParticipantVideoForStage(rawParticipant, matchup.stage, config)
+      : null;
+    const participant = rawParticipant
+      ? applyParticipantStageVideo(rawParticipant, matchup.stage, config)
       : undefined;
     const isWinner = Boolean(
       matchup.winnerId && participant && matchup.winnerId === participant.id,
@@ -187,7 +200,14 @@ export function KnockoutMatchupCard({
               </div>
             </div>
 
-            <p className="text-xs text-zinc-300 line-clamp-1">{participant.editTitle}</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-zinc-300 line-clamp-1">{participant.editTitle}</p>
+              {stageVideoInfo?.isStageSwap && stageVideoInfo.activeStage !== 'groups' && (
+                <span className="text-[10px] font-mono-tabular text-amber-300 shrink-0">
+                  Edit · {getKnockoutStageLabel(stageVideoInfo.activeStage)}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

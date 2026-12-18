@@ -6,25 +6,34 @@ import { ParticipantCard } from '../components/ParticipantCard';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { isSafeHttpUrl } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
-import type { Group, Participant } from '../types/championship';
-import { getVotingStatusInfo } from '../utils/votingRules';
+import type {
+  ChampionshipConfig,
+  Group,
+  KnockoutStage,
+  Participant,
+} from '../types/championship';
+import { getKnockoutStageLabel, getVotingStatusInfo } from '../utils/votingRules';
 
 interface ParticipantDetailPageProps {
   participantId: string;
+  config?: ChampionshipConfig;
   groups: Group[];
   participants: Participant[];
 }
 
 export function ParticipantDetailPage({
   participantId,
+  config,
   groups,
   participants,
 }: ParticipantDetailPageProps) {
   const { navigate } = useRouter();
   const [bannerError, setBannerError] = useState(false);
+  const [selectedVideoStage, setSelectedVideoStage] = useState<'groups' | KnockoutStage>('groups');
 
   useEffect(() => {
     setBannerError(false);
+    setSelectedVideoStage('groups');
   }, [participantId]);
 
   const participant = participants.find((p) => p.id === participantId);
@@ -56,6 +65,33 @@ export function ParticipantDetailPage({
     .filter((p) => p.groupId === group.id && p.id !== participant.id)
     .sort((a, b) => a.slotOrder - b.slotOrder);
   const statusInfo = getVotingStatusInfo(group);
+
+  const stageOverrides = config?.participantStageVideos?.[participant.id] || {};
+  const availableStages: Array<{
+    id: 'groups' | KnockoutStage;
+    label: string;
+    youtubeUrl: string;
+    editTitle: string;
+  }> = [
+    {
+      id: 'groups',
+      label: 'Fase de Grupos',
+      youtubeUrl: participant.youtubeUrl,
+      editTitle: participant.editTitle,
+    },
+    ...(
+      ['round_of_32', 'round_of_16', 'quarterfinals', 'semifinals', 'final'] as KnockoutStage[]
+    )
+      .filter((st) => Boolean(stageOverrides[st]?.youtubeUrl?.trim()))
+      .map((st) => ({
+        id: st,
+        label: getKnockoutStageLabel(st),
+        youtubeUrl: stageOverrides[st]!.youtubeUrl,
+        editTitle: stageOverrides[st]?.editTitle?.trim() || participant.editTitle,
+      })),
+  ];
+  const activeStageVideo =
+    availableStages.find((item) => item.id === selectedVideoStage) || availableStages[0];
 
   const channelTitle = participant.channelName?.trim() || participant.name;
   const hasChannelUrl = Boolean(
@@ -131,7 +167,7 @@ export function ParticipantDetailPage({
                 Canal: <span className="text-zinc-200">{channelTitle}</span>
                 {participant.isDemo ? ' · Espaço de exemplo' : ''}
               </p>
-              <p className="text-xs text-zinc-300">{participant.editTitle}</p>
+              <p className="text-xs text-zinc-300">{activeStageVideo.editTitle}</p>
             </div>
           </div>
 
@@ -158,9 +194,29 @@ export function ParticipantDetailPage({
           </div>
         </div>
 
+        {availableStages.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-zinc-800/80 pt-4 text-xs">
+            <span className="text-zinc-400 mr-1">Edits por fase:</span>
+            {availableStages.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setSelectedVideoStage(st.id)}
+                className={`min-h-[36px] px-3 py-1.5 rounded-sm border font-medium transition-colors ${
+                  activeStageVideo.id === st.id
+                    ? 'border-amber-400 bg-amber-400/15 text-amber-300 font-semibold'
+                    : 'border-zinc-800 bg-[#08080a] text-zinc-400 hover:text-white'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <YouTubePlayer
-          youtubeUrl={participant.youtubeUrl}
-          title={participant.editTitle}
+          youtubeUrl={activeStageVideo.youtubeUrl}
+          title={activeStageVideo.editTitle}
           participantName={participant.name}
         />
 

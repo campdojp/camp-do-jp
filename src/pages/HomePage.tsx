@@ -22,7 +22,11 @@ import { NewYearSpoilerBanner } from '../components/NewYearSpoilerBanner';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { YouTubePlayer } from '../components/YouTubePlayer';
-import { getMatchupSeedLabels, isSafeHttpUrl } from '../config/constants';
+import {
+  applyParticipantStageVideo,
+  getMatchupSeedLabels,
+  isSafeHttpUrl,
+} from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import { useTheme } from '../context/ThemeContext';
 import { resolveFocusCandidateIds, resolveFocusScope } from '../server/votingFocusRotation';
@@ -221,13 +225,38 @@ export function HomePage({
   const organizerPartners = (config.partnerYoutubers || []).filter((p) => Boolean(p.isOrganizer));
   const regularPartners = (config.partnerYoutubers || []).filter((p) => !p.isOrganizer);
 
-  const featuredVideoParticipants = useMemo(
-    () =>
-      participants
-        .filter((p) => !p.isDemo && Boolean(p.youtubeUrl?.trim()))
-        .sort((a, b) => a.groupId.localeCompare(b.groupId) || a.slotOrder - b.slotOrder),
-    [participants],
-  );
+  const featuredVideoParticipants = useMemo(() => {
+    const withVideos = participants
+      .filter((p) => !p.isDemo && Boolean(p.youtubeUrl?.trim()))
+      .sort((a, b) => a.groupId.localeCompare(b.groupId) || a.slotOrder - b.slotOrder);
+    if (config.shuffleHomeVideosShowcase === false || withVideos.length <= 1) {
+      return withVideos;
+    }
+    const buckets = new Map<string, Participant[]>();
+    for (const p of withVideos) {
+      const key = p.groupId.toLowerCase();
+      const arr = buckets.get(key) || [];
+      arr.push(p);
+      buckets.set(key, arr);
+    }
+    const keys = Array.from(buckets.keys()).sort();
+    const balanced: Participant[] = [];
+    let added = true;
+    while (added) {
+      added = false;
+      for (const k of keys) {
+        const bucket = buckets.get(k);
+        if (bucket && bucket.length > 0) {
+          balanced.push(bucket.shift()!);
+          added = true;
+        }
+      }
+    }
+    return balanced;
+  }, [participants, config.shuffleHomeVideosShowcase]);
+
+  const showHomeVideosShowcase =
+    config.hideHomeVideosShowcase === false && featuredVideoParticipants.length > 0;
 
   const visibleVideoParticipants = showAllVideos
     ? featuredVideoParticipants
@@ -710,11 +739,17 @@ export function HomePage({
             const statusInfo = getVotingStatusInfo(focusMatchup, syncedNowMs);
             const isMatchOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
             const { seedA, seedB } = getMatchupSeedLabels(focusMatchup.id, hasRoundOf32);
-            const partA = focusMatchup.participantAId
+            const rawPartA = focusMatchup.participantAId
               ? participants.find((p) => p.id === focusMatchup.participantAId)
               : undefined;
-            const partB = focusMatchup.participantBId
+            const rawPartB = focusMatchup.participantBId
               ? participants.find((p) => p.id === focusMatchup.participantBId)
+              : undefined;
+            const partA = rawPartA
+              ? applyParticipantStageVideo(rawPartA, focusMatchup.stage, config)
+              : undefined;
+            const partB = rawPartB
+              ? applyParticipantStageVideo(rawPartB, focusMatchup.stage, config)
               : undefined;
             const stageLabel = getKnockoutStageLabel(focusMatchup.stage);
 
@@ -876,8 +911,8 @@ export function HomePage({
         </div>
       )}
 
-      {/* 3. Featured Participant Edit Videos Showcase */}
-      {featuredVideoParticipants.length > 0 && (
+      {/* 3. Featured Participant Edit Videos Showcase (hidden by default so Group A is never favored) */}
+      {showHomeVideosShowcase && (
         <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
             <div>

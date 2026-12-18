@@ -1,12 +1,40 @@
-import { Check, ExternalLink, Film, Play, RefreshCw, Save, Search, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { getYouTubeThumbnailUrl, isSafeHttpUrl } from '../../config/constants';
+import {
+  AlertTriangle,
+  Check,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Film,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  DEFAULT_STAGE_VIDEO_RULES,
+  getYouTubeThumbnailUrl,
+  isSafeHttpUrl,
+  resolveParticipantVideoForStage,
+} from '../../config/constants';
 import {
   batchUpdateParticipantVideos,
   ensureChampionshipInitialized,
+  saveChampionshipConfig,
 } from '../../services/championshipService';
 import { lookupYouTubeMetadata } from '../../services/youtubeLookupService';
-import type { Group, Participant } from '../../types/championship';
+import type {
+  ChampionshipConfig,
+  Group,
+  KnockoutStage,
+  Matchup,
+  Participant,
+  StageVideoOverride,
+} from '../../types/championship';
+import { getKnockoutStageLabel } from '../../utils/votingRules';
 import { ParticipantAvatar } from '../ParticipantAvatar';
 import { VideoThumbnail } from '../VideoThumbnail';
 import { YouTubePlayer } from '../YouTubePlayer';
@@ -15,10 +43,15 @@ import type { AdminActionRunner } from './adminUtils';
 interface AdminVideosTabProps {
   groups: Group[];
   participants: Participant[];
+  matchups?: Matchup[];
+  configDraft: ChampionshipConfig;
+  setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
   isPreviewDemo: boolean;
   busyAction: string | null;
   runAction: AdminActionRunner;
 }
+
+type VideoStageScope = 'groups' | KnockoutStage;
 
 interface DraftVideoEntry {
   youtubeUrl: string;
@@ -29,34 +62,119 @@ interface DraftVideoEntry {
 export function AdminVideosTab({
   groups,
   participants,
+  matchups = [],
+  configDraft,
+  setConfigDraft,
   isPreviewDemo,
   busyAction,
   runAction,
 }: AdminVideosTabProps) {
+  const [selectedStage, setSelectedStage] = useState<VideoStageScope>('groups');
   const [groupFilter, setGroupFilter] = useState<string>('all');
   const [onlyMissing, setOnlyMissing] = useState<boolean>(false);
+  const [onlyStageCompetitors, setOnlyStageCompetitors] = useState<boolean>(true);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [drafts, setDrafts] = useState<Record<string, DraftVideoEntry>>({});
+  const [stageDrafts, setStageDrafts] = useState<
+    Partial<Record<KnockoutStage, Record<string, DraftVideoEntry>>>
+  >({});
   const [lookingUpId, setLookingUpId] = useState<string | null>(null);
   const [previewParticipant, setPreviewParticipant] = useState<Participant | null>(null);
+  const [previewStageLabel, setPreviewStageLabel] = useState<string>('Fase de Grupos');
   const [lookupFeedback, setLookupFeedback] = useState<string | null>(null);
+
+  const stageRules = useMemo(
+    () => ({
+      ...DEFAULT_STAGE_VIDEO_RULES,
+      ...(configDraft.stageVideoRules || {}),
+    }),
+    [configDraft.stageVideoRules],
+  );
+
+  const stageVideoMap = useMemo(
+    () => configDraft.participantStageVideos || {},
+    [configDraft.participantStageVideos],
+  );
+
+  const availableStages = useMemo<Array<{ id: VideoStageScope; label: string; short: string }>>(() => {
+    const stages: Array<{ id: VideoStageScope; label: string; short: string }> = [
+      { id: 'groups', label: 'Fase de Grupos (Base)', short: 'Grupos' },
+    ];
+    if (configDraft.tournamentFormat === '64_8x8') {
+      stages.push({ id: 'round_of_32', label: '16-avos de Final', short: '16-avos' });
+    }
+    stages.push(
+      { id: 'round_of_16', label: 'Oitavas de Final', short: 'Oitavas' },
+      { id: 'quarterfinals', label: 'Quartas de Final', short: 'Quartas' },
+      { id: 'semifinals', label: 'Semifinais', short: 'Semis' },
+      { id: 'final', label: 'Grande Final', short: 'Final' },
+    );
+    return stages;
+  }, [configDraft.tournamentFormat]);
+
+  const stageCompetitorIds = useMemo(() => {
+    if (selectedStage === 'groups') return new Set<string>();
+    const ids = new Set<string>();
+    for (const m of matchups) {
+      if (m.stage === selectedStage) {
+        if (m.participantAId) ids.add(m.participantAId);
+        if (m.participantBId) ids.add(m.participantBId);
+      }
+    }
+    return ids;
+  }, [matchups, selectedStage]);
+
+  // If no competitors are populated yet for the selected knockout stage, show all editors by default
+  useEffect(() => {
+    if (selectedStage !== 'groups') {
+      setOnlyStageCompetitors(stageCompetitorIds.size > 0);
+    }
+  }, [selectedStage, stageCompetitorIds.size]);
 
   const realParticipants = useMemo(
     () => participants.filter((p) => !p.isDemo),
     [participants],
   );
-
   const pool = realParticipants.length > 0 ? realParticipants : participants;
-  const linkedCount = pool.filter((p) => Boolean(p.youtubeUrl?.trim())).length;
+
+  const isGroupStage = selectedStage === 'groups';
+
+  const countStageOverrides = (st: KnockoutStage): number => {
+    let total = 0;
+    for (const p of pool) {
+      if (stageVideoMap[p.id]?.[st]?.youtubeUrl?.trim()) total += 1;
+    }
+    return total;
+  };
+
+  const linkedCount = useMemo(() => {
+    if (isGroupStage) {
+      return pool.filter((p) => Boolean(p.youtubeUrl?.trim())).length;
+    }
+    return countStageOverrides(selectedStage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pool, isGroupStage, selectedStage, stageVideoMap]);
+
   const missingCount = pool.length - linkedCount;
 
   const filteredList = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return pool
       .filter((p) => {
+        if (!isGroupStage && onlyStageCompetitors && stageCompetitorIds.size > 0) {
+          if (!stageCompetitorIds.has(p.id)) return false;
+        }
         if (groupFilter !== 'all' && p.groupId !== groupFilter) return false;
-        const currentUrl = drafts[p.id]?.youtubeUrl ?? p.youtubeUrl ?? '';
-        if (onlyMissing && currentUrl.trim()) return false;
+
+        if (isGroupStage) {
+          const currentUrl = drafts[p.id]?.youtubeUrl ?? p.youtubeUrl ?? '';
+          if (onlyMissing && currentUrl.trim()) return false;
+        } else {
+          const exactOverride = stageVideoMap[p.id]?.[selectedStage];
+          const currentStageUrl = stageDrafts[selectedStage]?.[p.id]?.youtubeUrl ?? exactOverride?.youtubeUrl ?? '';
+          if (onlyMissing && currentStageUrl.trim()) return false;
+        }
+
         if (q) {
           const hay = `${p.name} ${p.channelName || ''} ${p.editTitle || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -64,9 +182,58 @@ export function AdminVideosTab({
         return true;
       })
       .sort((a, b) => a.groupId.localeCompare(b.groupId) || a.slotOrder - b.slotOrder);
-  }, [pool, groupFilter, onlyMissing, searchTerm, drafts]);
+  }, [
+    pool,
+    isGroupStage,
+    onlyStageCompetitors,
+    stageCompetitorIds,
+    groupFilter,
+    onlyMissing,
+    searchTerm,
+    drafts,
+    stageDrafts,
+    stageVideoMap,
+    selectedStage,
+  ]);
 
-  const dirtyIds = useMemo(() => {
+  const getBaseDraft = (p: Participant): DraftVideoEntry =>
+    drafts[p.id] || {
+      youtubeUrl: p.youtubeUrl || '',
+      editTitle: p.editTitle || '',
+      thumbnailUrl: p.thumbnailUrl || '',
+    };
+
+  const getStageDraft = (p: Participant, st: KnockoutStage): DraftVideoEntry => {
+    const inMem = stageDrafts[st]?.[p.id];
+    if (inMem) return inMem;
+    const saved = stageVideoMap[p.id]?.[st];
+    return {
+      youtubeUrl: saved?.youtubeUrl || '',
+      editTitle: saved?.editTitle || '',
+      thumbnailUrl: saved?.thumbnailUrl || '',
+    };
+  };
+
+  const setActiveField = (p: Participant, patch: Partial<DraftVideoEntry>) => {
+    if (isGroupStage) {
+      const base = getBaseDraft(p);
+      setDrafts((prev) => ({
+        ...prev,
+        [p.id]: { ...base, ...patch },
+      }));
+      return;
+    }
+    const base = getStageDraft(p, selectedStage);
+    setStageDrafts((prev) => ({
+      ...prev,
+      [selectedStage]: {
+        ...(prev[selectedStage] || {}),
+        [p.id]: { ...base, ...patch },
+      },
+    }));
+  };
+
+  const dirtyGroupIds = useMemo(() => {
     return Object.keys(drafts).filter((id) => {
       const orig = participants.find((p) => p.id === id);
       if (!orig) return false;
@@ -79,29 +246,44 @@ export function AdminVideosTab({
     });
   }, [drafts, participants]);
 
-  const getDraft = (p: Participant): DraftVideoEntry => {
-    return (
-      drafts[p.id] || {
-        youtubeUrl: p.youtubeUrl || '',
-        editTitle: p.editTitle || '',
-        thumbnailUrl: p.thumbnailUrl || '',
-      }
+  const dirtyStageIds = useMemo(() => {
+    if (isGroupStage) return [];
+    const currentMap = stageDrafts[selectedStage] || {};
+    return Object.keys(currentMap).filter((id) => {
+      const saved = stageVideoMap[id]?.[selectedStage];
+      const d = currentMap[id];
+      return (
+        d.youtubeUrl.trim() !== (saved?.youtubeUrl || '').trim() ||
+        d.editTitle.trim() !== (saved?.editTitle || '').trim() ||
+        (d.thumbnailUrl || '').trim() !== (saved?.thumbnailUrl || '').trim()
+      );
+    });
+  }, [isGroupStage, selectedStage, stageDrafts, stageVideoMap]);
+
+  const handleToggleHomeShowcase = async () => {
+    const currentlyHidden = configDraft.hideHomeVideosShowcase !== false;
+    const nextConfig: ChampionshipConfig = {
+      ...configDraft,
+      hideHomeVideosShowcase: !currentlyHidden,
+    };
+    setConfigDraft(nextConfig);
+    await runAction(
+      'toggle-home-videos-showcase',
+      async () => {
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(false, nextConfig);
+        } else {
+          await saveChampionshipConfig(nextConfig);
+        }
+      },
+      !currentlyHidden
+        ? 'Vitrine de vídeos ocultada na Página Inicial (evita favorecer o Grupo A).'
+        : 'Vitrine de vídeos liberada na Página Inicial com ordem justa entre grupos.',
     );
   };
 
-  const setField = (p: Participant, patch: Partial<DraftVideoEntry>) => {
-    const base = getDraft(p);
-    setDrafts((prev) => ({
-      ...prev,
-      [p.id]: {
-        ...base,
-        ...patch,
-      },
-    }));
-  };
-
   const handleAutoFetchVideoMeta = async (p: Participant) => {
-    const current = getDraft(p);
+    const current = isGroupStage ? getBaseDraft(p) : getStageDraft(p, selectedStage);
     const url = current.youtubeUrl.trim();
     if (!url) return;
     setLookingUpId(p.id);
@@ -112,9 +294,10 @@ export function AdminVideosTab({
         channelUrl: p.channelUrl || '',
       });
       const derivedThumb = res.thumbnailUrl || getYouTubeThumbnailUrl(url) || '';
-      setField(p, {
+      const stageSuffix = isGroupStage ? '' : ` · ${getKnockoutStageLabel(selectedStage)}`;
+      setActiveField(p, {
         youtubeUrl: url,
-        editTitle: res.videoTitle || current.editTitle || `Edição — ${p.name}`,
+        editTitle: res.videoTitle || current.editTitle || `Edição${stageSuffix} — ${p.name}`,
         thumbnailUrl: derivedThumb,
       });
     } catch (err) {
@@ -125,91 +308,261 @@ export function AdminVideosTab({
       );
       const fallbackThumb = getYouTubeThumbnailUrl(url) || '';
       if (fallbackThumb) {
-        setField(p, { thumbnailUrl: fallbackThumb });
+        setActiveField(p, { thumbnailUrl: fallbackThumb });
       }
     } finally {
       setLookingUpId(null);
     }
   };
 
-  const handleSaveSingle = async (p: Participant) => {
-    const d = getDraft(p);
+  const persistStageOverridesPatch = async (
+    nextParticipantStageVideos: NonNullable<ChampionshipConfig['participantStageVideos']>,
+    actionId: string,
+    successMessage: string,
+    clearIds?: string[],
+  ) => {
+    const nextConfig: ChampionshipConfig = {
+      ...configDraft,
+      participantStageVideos: nextParticipantStageVideos,
+    };
+    setConfigDraft(nextConfig);
     await runAction(
-      `save-video-${p.id}`,
+      actionId,
       async () => {
-        if (isPreviewDemo) await ensureChampionshipInitialized(false);
-        await batchUpdateParticipantVideos(
-          [
-            {
-              id: p.id,
-              youtubeUrl: d.youtubeUrl,
-              editTitle: d.editTitle,
-              thumbnailUrl: d.thumbnailUrl,
-            },
-          ],
-          participants,
-        );
-        setDrafts((prev) => {
-          const next = { ...prev };
-          delete next[p.id];
-          return next;
-        });
+        if (isPreviewDemo) {
+          await ensureChampionshipInitialized(false, nextConfig);
+        } else {
+          await saveChampionshipConfig(nextConfig);
+        }
+        if (!isGroupStage && clearIds && clearIds.length > 0) {
+          setStageDrafts((prev) => {
+            const stMap = { ...(prev[selectedStage] || {}) };
+            for (const cid of clearIds) {
+              delete stMap[cid];
+            }
+            return { ...prev, [selectedStage]: stMap };
+          });
+        }
       },
-      `Vídeo de "${p.name}" salvo e exibido ao vivo no site!`,
+      successMessage,
+    );
+  };
+
+  const handleSaveSingle = async (p: Participant) => {
+    if (isGroupStage) {
+      const d = getBaseDraft(p);
+      await runAction(
+        `save-video-${p.id}`,
+        async () => {
+          if (isPreviewDemo) await ensureChampionshipInitialized(false);
+          await batchUpdateParticipantVideos(
+            [
+              {
+                id: p.id,
+                youtubeUrl: d.youtubeUrl,
+                editTitle: d.editTitle,
+                thumbnailUrl: d.thumbnailUrl,
+              },
+            ],
+            participants,
+          );
+          setDrafts((prev) => {
+            const next = { ...prev };
+            delete next[p.id];
+            return next;
+          });
+        },
+        `Vídeo base (Fase de Grupos) de "${p.name}" salvo com sucesso!`,
+      );
+      return;
+    }
+
+    const d = getStageDraft(p, selectedStage);
+    const nextMap = { ...stageVideoMap };
+    const existingForPlayer = { ...(nextMap[p.id] || {}) };
+    const trimmedUrl = d.youtubeUrl.trim();
+    if (!trimmedUrl) {
+      delete existingForPlayer[selectedStage];
+    } else {
+      const override: StageVideoOverride = {
+        youtubeUrl: trimmedUrl,
+        editTitle: d.editTitle.trim(),
+        thumbnailUrl: (d.thumbnailUrl || '').trim() || getYouTubeThumbnailUrl(trimmedUrl) || '',
+        updatedAtIso: new Date().toISOString(),
+      };
+      existingForPlayer[selectedStage] = override;
+    }
+
+    if (Object.keys(existingForPlayer).length === 0) {
+      delete nextMap[p.id];
+    } else {
+      nextMap[p.id] = existingForPlayer;
+    }
+
+    await persistStageOverridesPatch(
+      nextMap,
+      `save-stage-video-${selectedStage}-${p.id}`,
+      trimmedUrl
+        ? `Edit de ${getKnockoutStageLabel(selectedStage)} para "${p.name}" salva!`
+        : `Troca de ${getKnockoutStageLabel(selectedStage)} removida — "${p.name}" voltou para a edit herdada.`,
+      [p.id],
+    );
+  };
+
+  const handleClearStageOverride = async (p: Participant) => {
+    if (isGroupStage) return;
+    const nextMap = { ...stageVideoMap };
+    const existingForPlayer = { ...(nextMap[p.id] || {}) };
+    delete existingForPlayer[selectedStage];
+    if (Object.keys(existingForPlayer).length === 0) {
+      delete nextMap[p.id];
+    } else {
+      nextMap[p.id] = existingForPlayer;
+    }
+
+    await persistStageOverridesPatch(
+      nextMap,
+      `clear-stage-video-${selectedStage}-${p.id}`,
+      `"${p.name}" voltou a usar a edit herdada em ${getKnockoutStageLabel(selectedStage)}.`,
+      [p.id],
     );
   };
 
   const handleSaveAllDirty = async () => {
-    if (dirtyIds.length === 0) return;
-    const updates = dirtyIds.map((id) => {
-      const d = drafts[id];
-      return {
-        id,
-        youtubeUrl: d.youtubeUrl,
-        editTitle: d.editTitle,
-        thumbnailUrl: d.thumbnailUrl,
-      };
-    });
-    await runAction(
-      'save-videos-batch',
-      async () => {
-        if (isPreviewDemo) await ensureChampionshipInitialized(false);
-        await batchUpdateParticipantVideos(updates, participants);
-        setDrafts({});
-      },
-      `${updates.length} vídeo(s) salvo(s) com sucesso e publicados no site!`,
+    if (isGroupStage) {
+      if (dirtyGroupIds.length === 0) return;
+      const updates = dirtyGroupIds.map((id) => {
+        const d = drafts[id];
+        return {
+          id,
+          youtubeUrl: d.youtubeUrl,
+          editTitle: d.editTitle,
+          thumbnailUrl: d.thumbnailUrl,
+        };
+      });
+      await runAction(
+        'save-videos-batch',
+        async () => {
+          if (isPreviewDemo) await ensureChampionshipInitialized(false);
+          await batchUpdateParticipantVideos(updates, participants);
+          setDrafts({});
+        },
+        `${updates.length} vídeo(s) da Fase de Grupos salvos com sucesso!`,
+      );
+      return;
+    }
+
+    if (dirtyStageIds.length === 0) return;
+    const currentMap = stageDrafts[selectedStage] || {};
+    const nextMap = { ...stageVideoMap };
+    for (const id of dirtyStageIds) {
+      const d = currentMap[id];
+      const existingForPlayer = { ...(nextMap[id] || {}) };
+      const trimmedUrl = d.youtubeUrl.trim();
+      if (!trimmedUrl) {
+        delete existingForPlayer[selectedStage];
+      } else {
+        existingForPlayer[selectedStage] = {
+          youtubeUrl: trimmedUrl,
+          editTitle: d.editTitle.trim(),
+          thumbnailUrl: (d.thumbnailUrl || '').trim() || getYouTubeThumbnailUrl(trimmedUrl) || '',
+          updatedAtIso: new Date().toISOString(),
+        };
+      }
+      if (Object.keys(existingForPlayer).length === 0) {
+        delete nextMap[id];
+      } else {
+        nextMap[id] = existingForPlayer;
+      }
+    }
+
+    await persistStageOverridesPatch(
+      nextMap,
+      `save-stage-videos-batch-${selectedStage}`,
+      `${dirtyStageIds.length} troca(s) de edit em ${getKnockoutStageLabel(selectedStage)} publicadas no site!`,
+      dirtyStageIds,
     );
   };
 
+  const isHomeShowcaseHidden = configDraft.hideHomeVideosShowcase !== false;
+  const activeDirtyCount = isGroupStage ? dirtyGroupIds.length : dirtyStageIds.length;
+
   return (
     <div className="space-y-6">
-      <div className="studio-panel p-6 rounded-sm space-y-5">
+      {/* Home Showcase Impartiality Quick Banner */}
+      <div
+        className={`border rounded-sm p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+          isHomeShowcaseHidden
+            ? 'border-emerald-500/35 bg-emerald-500/5'
+            : 'border-amber-500/40 bg-amber-500/10'
+        }`}
+      >
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-2 text-xs font-semibold text-white">
+            {isHomeShowcaseHidden ? (
+              <EyeOff className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <Eye className="w-4 h-4 text-amber-400 shrink-0" />
+            )}
+            <span>
+              {isHomeShowcaseHidden
+                ? 'Vitrine "Edits dos Participantes" oculta na Home (Imparcial)'
+                : 'Vitrine "Edits dos Participantes" visível na Home'}
+            </span>
+          </div>
+          <p className="text-[11px] text-zinc-400 leading-relaxed max-w-3xl">
+            {isHomeShowcaseHidden
+              ? 'Os vídeos não aparecem em grade na Página Inicial para não favorecer o Grupo A. O público assiste normalmente em /grupos, no Foco de Votação, em /chaveamento e no perfil do editor.'
+              : 'Quando visível, os vídeos são intercalados entre todos os grupos (A–H) para não privilegiar apenas o primeiro grupo.'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={Boolean(busyAction)}
+          onClick={() => void handleToggleHomeShowcase()}
+          className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-sm border transition-colors shrink-0 whitespace-nowrap ${
+            isHomeShowcaseHidden
+              ? 'border-zinc-700 bg-[#121216] hover:border-amber-400/60 text-zinc-200'
+              : 'border-emerald-500/50 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200'
+          }`}
+        >
+          {isHomeShowcaseHidden ? 'Reexibir na Home (Ordem Justa)' : 'Ocultar Vitrine na Home'}
+        </button>
+      </div>
+
+      <div className="studio-panel p-5 sm:p-6 rounded-sm space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
               <Film className="w-4 h-4" />
-              <span>Central de Edições · Links Oficiais do Campeonato</span>
+              <span>Central de Edições por Fase · Grupos, Oitavas & Grande Final</span>
             </div>
             <h2 className="font-display text-xl font-bold text-white">
-              Vídeos dos Participantes
+              {isGroupStage
+                ? 'Vídeos Base (Fase de Grupos)'
+                : `Troca de Edits · ${getKnockoutStageLabel(selectedStage)}`}
             </h2>
             <p className="text-xs text-zinc-400 max-w-2xl">
-              Cole aqui o link do YouTube e o título da edit de cada competidor. Todos os vídeos
-              salvos ficam visíveis na Página Inicial, nos Grupos e na página do Participante antes
-              e durante a votação.
+              {isGroupStage
+                ? 'Configure a edit principal usada na Fase de Grupos. Se um editor não trocar de vídeo no mata-mata, esta edit continua valendo como base.'
+                : 'Cadastre aqui a nova edit de cada classificado para esta fase. Quando a herança está ativa, uma edit colocada nas Oitavas segue para Quartas e Semis até ser substituída na Final.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <div className="px-3 py-2 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs font-mono-tabular">
               <span className="text-emerald-300 font-semibold">{linkedCount}</span>
-              <span className="text-zinc-500"> / {pool.length} com vídeo</span>
-              {missingCount > 0 && (
+              <span className="text-zinc-500">
+                {' '}
+                / {pool.length} {isGroupStage ? 'com vídeo' : 'com edit própria'}
+              </span>
+              {isGroupStage && missingCount > 0 && (
                 <span className="text-amber-300 ml-2">({missingCount} faltando)</span>
               )}
             </div>
 
-            {dirtyIds.length > 0 && (
+            {activeDirtyCount > 0 && (
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
@@ -218,17 +571,86 @@ export function AdminVideosTab({
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>
-                  {busyAction === 'save-videos-batch'
+                  {busyAction?.startsWith('save-videos-batch') ||
+                  busyAction?.startsWith('save-stage-videos-batch')
                     ? 'Salvando...'
-                    : `Salvar Alterações (${dirtyIds.length})`}
+                    : `Salvar Alterações (${activeDirtyCount})`}
                 </span>
               </button>
             )}
           </div>
         </div>
 
+        {/* Stage Switcher Bar */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-mono-tabular uppercase tracking-wider text-zinc-400">
+              Selecione a fase das edits:
+            </span>
+            <div className="flex flex-wrap items-center gap-2 text-zinc-400">
+              <span
+                className={`px-2 py-0.5 rounded-sm border ${
+                  stageRules.allowStageVideoSwaps
+                    ? 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
+                    : 'border-zinc-700 text-zinc-400 bg-zinc-900'
+                }`}
+              >
+                {stageRules.allowStageVideoSwaps ? 'Trocas por fase ativas' : 'Trocas por fase desativadas'}
+              </span>
+              {stageRules.inheritPreviousStageEdit && (
+                <span className="px-2 py-0.5 rounded-sm border border-zinc-700 text-zinc-300 bg-[#121216]">
+                  Herança automática ligada
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {availableStages.map((st) => {
+              const active = selectedStage === st.id;
+              const overrideCount = st.id === 'groups' ? linkedCount : countStageOverrides(st.id);
+              const needsNotice =
+                (st.id === 'round_of_16' && stageRules.requireNewEditInOitavas) ||
+                (st.id === 'final' && stageRules.requireNewEditInFinal);
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setSelectedStage(st.id)}
+                  className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm border text-xs font-semibold whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-amber-400 border-amber-400 text-zinc-950'
+                      : 'bg-[#111115] border-zinc-800 text-zinc-300 hover:border-amber-400/50 hover:text-white'
+                  }`}
+                >
+                  <Sparkles className={`w-3.5 h-3.5 ${active ? 'text-zinc-950' : 'text-amber-400'}`} />
+                  <span>{st.short}</span>
+                  <span
+                    className={`font-mono-tabular text-[10px] px-1.5 py-0.5 rounded-sm ${
+                      active ? 'bg-zinc-950/15 text-zinc-950' : 'bg-[#09090c] text-zinc-400'
+                    }`}
+                  >
+                    {st.id === 'groups' ? `${overrideCount}/${pool.length}` : `${overrideCount} trocas`}
+                  </span>
+                  {needsNotice && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-sm border ${
+                        active
+                          ? 'border-zinc-950/30 bg-zinc-950/10 text-zinc-950'
+                          : 'border-amber-400/40 text-amber-300'
+                      }`}
+                    >
+                      Exige nova edit
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Filters Row */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs pt-1">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             <button
               type="button"
@@ -257,7 +679,19 @@ export function AdminVideosTab({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            {!isGroupStage && stageCompetitorIds.size > 0 && (
+              <label className="inline-flex items-center gap-2 text-amber-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyStageCompetitors}
+                  onChange={(e) => setOnlyStageCompetitors(e.target.checked)}
+                  className="accent-amber-400 w-3.5 h-3.5"
+                />
+                <span>Só classificados na fase ({stageCompetitorIds.size})</span>
+              </label>
+            )}
+
             <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -265,8 +699,9 @@ export function AdminVideosTab({
                 onChange={(e) => setOnlyMissing(e.target.checked)}
                 className="accent-amber-400 w-3.5 h-3.5"
               />
-              <span>Só sem vídeo</span>
+              <span>{isGroupStage ? 'Só sem vídeo' : 'Só sem troca própria'}</span>
             </label>
+
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -290,26 +725,62 @@ export function AdminVideosTab({
         {filteredList.length > 0 ? (
           <div className="space-y-3">
             {filteredList.map((p) => {
-              const d = getDraft(p);
               const group = groups.find((g) => g.id === p.groupId);
-              const isDirty =
-                d.youtubeUrl.trim() !== (p.youtubeUrl || '').trim() ||
-                d.editTitle.trim() !== (p.editTitle || '').trim() ||
-                (d.thumbnailUrl || '').trim() !== (p.thumbnailUrl || '').trim();
+              const d = isGroupStage ? getBaseDraft(p) : getStageDraft(p, selectedStage);
+
+              const savedOverride = !isGroupStage ? stageVideoMap[p.id]?.[selectedStage] : undefined;
+              const resolvedStageVideo = !isGroupStage
+                ? resolveParticipantVideoForStage(p, selectedStage, configDraft)
+                : null;
+
+              const isDirty = isGroupStage
+                ? d.youtubeUrl.trim() !== (p.youtubeUrl || '').trim() ||
+                  d.editTitle.trim() !== (p.editTitle || '').trim() ||
+                  (d.thumbnailUrl || '').trim() !== (p.thumbnailUrl || '').trim()
+                : d.youtubeUrl.trim() !== (savedOverride?.youtubeUrl || '').trim() ||
+                  d.editTitle.trim() !== (savedOverride?.editTitle || '').trim() ||
+                  (d.thumbnailUrl || '').trim() !== (savedOverride?.thumbnailUrl || '').trim();
+
+              const effectiveUrl = isGroupStage
+                ? d.youtubeUrl
+                : d.youtubeUrl.trim() || resolvedStageVideo?.youtubeUrl || '';
+              const effectiveTitle = isGroupStage
+                ? d.editTitle || p.editTitle
+                : d.editTitle.trim() || resolvedStageVideo?.editTitle || p.editTitle;
               const cleanPreviewThumb =
                 (d.thumbnailUrl && isSafeHttpUrl(d.thumbnailUrl) ? d.thumbnailUrl : '') ||
-                getYouTubeThumbnailUrl(d.youtubeUrl) ||
+                getYouTubeThumbnailUrl(effectiveUrl) ||
+                resolvedStageVideo?.thumbnailUrl ||
                 '';
+
+              const requiresNewEditHere =
+                !isGroupStage &&
+                ((selectedStage === 'round_of_16' && stageRules.requireNewEditInOitavas) ||
+                  (selectedStage === 'final' && stageRules.requireNewEditInFinal)) &&
+                !savedOverride?.youtubeUrl?.trim() &&
+                !d.youtubeUrl.trim();
+
+              const stageStatusLabel = isGroupStage
+                ? d.youtubeUrl.trim()
+                  ? 'Com vídeo'
+                  : 'Pendente'
+                : savedOverride?.youtubeUrl?.trim()
+                  ? `Edit Própria · ${getKnockoutStageLabel(selectedStage)}`
+                  : resolvedStageVideo?.isStageSwap && resolvedStageVideo.activeStage !== 'groups'
+                    ? `Herdando de ${getKnockoutStageLabel(resolvedStageVideo.activeStage)}`
+                    : 'Usando Edit Base (Grupos)';
 
               return (
                 <div
-                  key={p.id}
+                  key={`${selectedStage}-${p.id}`}
                   className={`border rounded-sm p-4 transition-colors ${
                     isDirty
                       ? 'border-amber-400/60 bg-[#14130f]'
-                      : d.youtubeUrl.trim()
-                        ? 'border-zinc-800/80 bg-[#0d0d11]'
-                        : 'border-zinc-800/60 bg-[#09090c]'
+                      : requiresNewEditHere
+                        ? 'border-amber-500/40 bg-[#12100c]'
+                        : effectiveUrl.trim()
+                          ? 'border-zinc-800/80 bg-[#0d0d11]'
+                          : 'border-zinc-800/60 bg-[#09090c]'
                   }`}
                 >
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
@@ -317,18 +788,21 @@ export function AdminVideosTab({
                     <div className="lg:col-span-4 flex items-center gap-3.5 min-w-0">
                       <button
                         type="button"
-                        disabled={!d.youtubeUrl.trim()}
-                        onClick={() =>
+                        disabled={!effectiveUrl.trim()}
+                        onClick={() => {
+                          setPreviewStageLabel(
+                            isGroupStage ? 'Fase de Grupos' : getKnockoutStageLabel(selectedStage),
+                          );
                           setPreviewParticipant({
                             ...p,
-                            youtubeUrl: d.youtubeUrl,
-                            editTitle: d.editTitle || p.editTitle,
+                            youtubeUrl: effectiveUrl,
+                            editTitle: effectiveTitle || p.name,
                             thumbnailUrl: cleanPreviewThumb,
-                          })
-                        }
+                          });
+                        }}
                         className="relative w-28 aspect-video rounded-sm overflow-hidden border border-zinc-800 bg-black shrink-0 group disabled:opacity-60"
                         title={
-                          d.youtubeUrl.trim()
+                          effectiveUrl.trim()
                             ? 'Assistir vídeo da edit no player'
                             : 'Adicione um link de vídeo ao lado'
                         }
@@ -336,13 +810,13 @@ export function AdminVideosTab({
                         <VideoThumbnail
                           participant={{
                             ...p,
-                            youtubeUrl: d.youtubeUrl,
-                            editTitle: d.editTitle || p.name,
+                            youtubeUrl: effectiveUrl,
+                            editTitle: effectiveTitle || p.name,
                             thumbnailUrl: cleanPreviewThumb,
                           }}
                           compact
                         />
-                        {d.youtubeUrl.trim() && (
+                        {effectiveUrl.trim() && (
                           <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                             <Play className="w-5 h-5 text-white fill-white" />
                           </span>
@@ -350,15 +824,22 @@ export function AdminVideosTab({
                       </button>
 
                       <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2 text-[11px] font-mono-tabular text-amber-400">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-tabular text-amber-400">
                           <span>{group ? `Grupo ${group.letter}` : p.groupId}</span>
                           <span className="text-zinc-600">·</span>
                           <span>#{p.slotOrder}</span>
-                          {d.youtubeUrl.trim() ? (
-                            <span className="text-emerald-300">· Com vídeo</span>
-                          ) : (
-                            <span className="text-zinc-500">· Pendente</span>
-                          )}
+                          <span className="text-zinc-600">·</span>
+                          <span
+                            className={
+                              savedOverride?.youtubeUrl?.trim() || (isGroupStage && d.youtubeUrl.trim())
+                                ? 'text-emerald-300'
+                                : requiresNewEditHere
+                                  ? 'text-amber-300'
+                                  : 'text-zinc-400'
+                            }
+                          >
+                            {stageStatusLabel}
+                          </span>
                         </div>
                         <div className="flex items-center gap-2 min-w-0">
                           <ParticipantAvatar
@@ -371,6 +852,15 @@ export function AdminVideosTab({
                           <p className="font-display text-sm font-bold text-white truncate">
                             {p.name}
                           </p>
+                          {requiresNewEditHere && (
+                            <span
+                              title="Esta fase está marcada para troca obrigatória de edit"
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded-sm border border-amber-400/50 bg-amber-400/10 text-amber-300 shrink-0"
+                            >
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              <span>Trocar</span>
+                            </span>
+                          )}
                         </div>
                         {p.channelUrl && isSafeHttpUrl(p.channelUrl) && (
                           <a
@@ -387,17 +877,23 @@ export function AdminVideosTab({
                     </div>
 
                     {/* Video URL & Edit Title Inputs */}
-                    <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div>
                         <label className="block text-zinc-400 mb-1">
-                          Link do Vídeo no YouTube
+                          {isGroupStage
+                            ? 'Link do Vídeo no YouTube'
+                            : `Nova Edit (${getKnockoutStageLabel(selectedStage)})`}
                         </label>
                         <div className="flex gap-1.5">
                           <input
                             type="url"
                             value={d.youtubeUrl}
-                            onChange={(e) => setField(p, { youtubeUrl: e.target.value })}
-                            placeholder="https://www.youtube.com/watch?v=..."
+                            onChange={(e) => setActiveField(p, { youtubeUrl: e.target.value })}
+                            placeholder={
+                              isGroupStage
+                                ? 'https://www.youtube.com/watch?v=...'
+                                : 'Deixe vazio para usar edit herdada'
+                            }
                             className="flex-1 min-w-0 px-3 py-2 bg-[#141419] border border-zinc-800 focus:border-amber-400/60 rounded-sm text-white"
                           />
                           <button
@@ -415,36 +911,59 @@ export function AdminVideosTab({
                       </div>
 
                       <div>
-                        <label className="block text-zinc-400 mb-1">Título da Edit</label>
+                        <label className="block text-zinc-400 mb-1">
+                          {isGroupStage ? 'Título da Edit' : 'Título da Edit nesta Fase'}
+                        </label>
                         <input
                           type="text"
                           maxLength={140}
                           value={d.editTitle}
-                          onChange={(e) => setField(p, { editTitle: e.target.value })}
-                          placeholder={`Edição — ${p.name}`}
+                          onChange={(e) => setActiveField(p, { editTitle: e.target.value })}
+                          placeholder={
+                            isGroupStage
+                              ? `Edição — ${p.name}`
+                              : `Ex: Edit ${getKnockoutStageLabel(selectedStage)} — ${p.name}`
+                          }
                           className="w-full px-3 py-2 bg-[#141419] border border-zinc-800 focus:border-amber-400/60 rounded-sm text-white"
                         />
                       </div>
                     </div>
 
-                    {/* Save Button */}
-                    <div className="lg:col-span-2 flex items-center justify-end gap-2">
-                      {d.youtubeUrl.trim() && (
+                    {/* Save / Preview / Clear Actions */}
+                    <div className="lg:col-span-3 flex flex-wrap items-center justify-end gap-2">
+                      {effectiveUrl.trim() && (
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            setPreviewStageLabel(
+                              isGroupStage ? 'Fase de Grupos' : getKnockoutStageLabel(selectedStage),
+                            );
                             setPreviewParticipant({
                               ...p,
-                              youtubeUrl: d.youtubeUrl,
-                              editTitle: d.editTitle || p.editTitle,
+                              youtubeUrl: effectiveUrl,
+                              editTitle: effectiveTitle || p.name,
                               thumbnailUrl: cleanPreviewThumb,
-                            })
-                          }
+                            });
+                          }}
                           className="min-h-[40px] px-3 py-2 text-xs text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm whitespace-nowrap"
                         >
                           Assistir
                         </button>
                       )}
+
+                      {!isGroupStage && savedOverride?.youtubeUrl?.trim() && (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => void handleClearStageOverride(p)}
+                          title="Remover troca desta fase e voltar para a edit herdada"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-700 hover:border-red-400/60 hover:text-red-300 rounded-sm whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Voltar p/ herdada</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         disabled={Boolean(busyAction) || !isDirty}
@@ -458,7 +977,7 @@ export function AdminVideosTab({
                         {isDirty ? (
                           <>
                             <Save className="w-3.5 h-3.5" />
-                            <span>Salvar Vídeo</span>
+                            <span>{isGroupStage ? 'Salvar Vídeo' : 'Salvar Fase'}</span>
                           </>
                         ) : (
                           <>
@@ -474,8 +993,17 @@ export function AdminVideosTab({
             })}
           </div>
         ) : (
-          <div className="border border-dashed border-zinc-800 bg-[#08080a] p-8 rounded-sm text-center text-xs text-zinc-500">
-            Nenhum participante encontrado para o filtro selecionado.
+          <div className="border border-dashed border-zinc-800 bg-[#08080a] p-8 rounded-sm text-center text-xs text-zinc-500 space-y-2">
+            <p>Nenhum participante encontrado para o filtro selecionado.</p>
+            {!isGroupStage && onlyStageCompetitors && (
+              <button
+                type="button"
+                onClick={() => setOnlyStageCompetitors(false)}
+                className="px-3 py-1.5 border border-zinc-700 text-zinc-200 hover:border-amber-400/60 rounded-sm"
+              >
+                Mostrar todos os editores para pré-cadastro
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -491,7 +1019,7 @@ export function AdminVideosTab({
             <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[11px] font-mono-tabular text-amber-400 uppercase">
-                  Prévia Oficial · {previewParticipant.name}
+                  Prévia Oficial · {previewStageLabel} · {previewParticipant.name}
                 </p>
                 <p className="font-display text-sm font-bold text-white truncate">
                   {previewParticipant.editTitle}

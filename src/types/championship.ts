@@ -155,6 +155,20 @@ export interface NewYearTeaserConfig {
   clueCode?: string;
 }
 
+export interface StageVideoOverride {
+  youtubeUrl: string;
+  editTitle?: string;
+  thumbnailUrl?: string;
+  updatedAtIso?: string;
+}
+
+export interface StageVideoRules {
+  allowStageVideoSwaps: boolean;
+  requireNewEditInOitavas: boolean;
+  requireNewEditInFinal: boolean;
+  inheritPreviousStageEdit: boolean;
+}
+
 export interface ChampionshipConfig {
   id?: string;
   version?: number;
@@ -205,6 +219,10 @@ export interface ChampionshipConfig {
   announcement?: ChampionshipAnnouncement;
   liveStageCue?: LiveStageCue;
   newYearTeaser?: NewYearTeaserConfig;
+  hideHomeVideosShowcase?: boolean;
+  shuffleHomeVideosShowcase?: boolean;
+  stageVideoRules?: StageVideoRules;
+  participantStageVideos?: Record<string, Partial<Record<KnockoutStage, StageVideoOverride>>>;
   partnerYoutubers?: PartnerYouTuber[];
   showPartnersCorner?: boolean;
   liveChatEnabled?: boolean;

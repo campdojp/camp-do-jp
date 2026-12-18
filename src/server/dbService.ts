@@ -4,6 +4,7 @@ import {
   DEFAULT_CHAMPIONSHIP_CONFIG,
   DEFAULT_LIVE_STAGE_CUE,
   DEFAULT_NEW_YEAR_TEASER,
+  DEFAULT_STAGE_VIDEO_RULES,
   ROUND_OF_16_SEEDS,
   ROUND_OF_32_SEEDS,
   buildDemoParticipants,
@@ -63,6 +64,7 @@ import type {
   ChatRolePermissions,
   ChatUserRecord,
   Group,
+  KnockoutStage,
   LiveAnnouncement,
   LiveChatMessage,
   LiveStageCue,
@@ -76,6 +78,8 @@ import type {
   SandboxTestVote,
   StageCuePreset,
   StageCueTheme,
+  StageVideoOverride,
+  StageVideoRules,
   StandingEntry,
   SystemSelfTestItem,
   SystemSelfTestReport,
@@ -276,6 +280,71 @@ export function mergeWithDefaultConfig(
         : DEFAULT_NEW_YEAR_TEASER.clueCode,
   };
 
+  const rulesRaw =
+    input['stageVideoRules'] && typeof input['stageVideoRules'] === 'object'
+      ? (input['stageVideoRules'] as Record<string, unknown>)
+      : {};
+  const normalizedStageVideoRules: StageVideoRules = {
+    allowStageVideoSwaps:
+      typeof rulesRaw['allowStageVideoSwaps'] === 'boolean'
+        ? Boolean(rulesRaw['allowStageVideoSwaps'])
+        : DEFAULT_STAGE_VIDEO_RULES.allowStageVideoSwaps,
+    requireNewEditInOitavas:
+      typeof rulesRaw['requireNewEditInOitavas'] === 'boolean'
+        ? Boolean(rulesRaw['requireNewEditInOitavas'])
+        : DEFAULT_STAGE_VIDEO_RULES.requireNewEditInOitavas,
+    requireNewEditInFinal:
+      typeof rulesRaw['requireNewEditInFinal'] === 'boolean'
+        ? Boolean(rulesRaw['requireNewEditInFinal'])
+        : DEFAULT_STAGE_VIDEO_RULES.requireNewEditInFinal,
+    inheritPreviousStageEdit:
+      typeof rulesRaw['inheritPreviousStageEdit'] === 'boolean'
+        ? Boolean(rulesRaw['inheritPreviousStageEdit'])
+        : DEFAULT_STAGE_VIDEO_RULES.inheritPreviousStageEdit,
+  };
+
+  const validKoStages = new Set<KnockoutStage>([
+    'round_of_32',
+    'round_of_16',
+    'quarterfinals',
+    'semifinals',
+    'final',
+  ]);
+  const rawStageVideos =
+    input['participantStageVideos'] && typeof input['participantStageVideos'] === 'object'
+      ? (input['participantStageVideos'] as Record<string, unknown>)
+      : {};
+  const normalizedParticipantStageVideos: Record<
+    string,
+    Partial<Record<KnockoutStage, StageVideoOverride>>
+  > = {};
+  for (const [partId, stagesVal] of Object.entries(rawStageVideos)) {
+    if (!partId || !stagesVal || typeof stagesVal !== 'object') continue;
+    const perStage: Partial<Record<KnockoutStage, StageVideoOverride>> = {};
+    for (const [stKey, ovVal] of Object.entries(stagesVal as Record<string, unknown>)) {
+      if (!validKoStages.has(stKey as KnockoutStage) || !ovVal || typeof ovVal !== 'object') {
+        continue;
+      }
+      const ov = ovVal as Record<string, unknown>;
+      const cleanUrl = sanitizeOptionalSafeUrl(
+        typeof ov['youtubeUrl'] === 'string' ? ov['youtubeUrl'] : '',
+      );
+      if (!cleanUrl) continue;
+      perStage[stKey as KnockoutStage] = {
+        youtubeUrl: cleanUrl,
+        editTitle: typeof ov['editTitle'] === 'string' ? ov['editTitle'].trim().slice(0, 140) : '',
+        thumbnailUrl: sanitizeOptionalSafeUrl(
+          typeof ov['thumbnailUrl'] === 'string' ? ov['thumbnailUrl'] : '',
+        ),
+        updatedAtIso:
+          typeof ov['updatedAtIso'] === 'string' ? ov['updatedAtIso'].trim().slice(0, 48) : '',
+      };
+    }
+    if (Object.keys(perStage).length > 0) {
+      normalizedParticipantStageVideos[partId] = perStage;
+    }
+  }
+
   const merged: ChampionshipConfig = {
     ...DEFAULT_CHAMPIONSHIP_CONFIG,
     ...(input as Partial<ChampionshipConfig>),
@@ -402,6 +471,16 @@ export function mergeWithDefaultConfig(
         : 10,
     liveStageCue: normalizedStageCue,
     newYearTeaser: normalizedTeaser,
+    hideHomeVideosShowcase:
+      typeof input['hideHomeVideosShowcase'] === 'boolean'
+        ? Boolean(input['hideHomeVideosShowcase'])
+        : true,
+    shuffleHomeVideosShowcase:
+      typeof input['shuffleHomeVideosShowcase'] === 'boolean'
+        ? Boolean(input['shuffleHomeVideosShowcase'])
+        : true,
+    stageVideoRules: normalizedStageVideoRules,
+    participantStageVideos: normalizedParticipantStageVideos,
   };
 
   return merged;
