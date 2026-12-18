@@ -1,22 +1,18 @@
 import {
-  Award,
   Camera,
   CheckCircle2,
   Download,
-  ExternalLink,
   GitBranch,
   Lock,
-  Play,
   Trophy,
-  Vote,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
+import { KnockoutMatchupCard } from '../components/KnockoutMatchupCard';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
-import { VideoThumbnail } from '../components/VideoThumbnail';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import {
@@ -24,7 +20,6 @@ import {
   ROUND_OF_32_SEEDS,
   getKnockoutStagesForFormat,
   getMatchupSeedLabels,
-  isSafeHttpUrl,
 } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import {
@@ -382,151 +377,6 @@ export function BracketPage({
           })}
         </div>
       </button>
-    );
-  };
-
-  const renderCompetitorSide = (
-    matchup: Matchup,
-    participantId: string,
-    seedLabel: string,
-    receipt: VoterReceipt | null | undefined,
-    votingOpen: boolean,
-    statusLabel: string,
-  ) => {
-    const participant = participantId ? participants.find((p) => p.id === participantId) : undefined;
-    const isWinner = Boolean(matchup.winnerId && participant && matchup.winnerId === participant.id);
-    const isVotedFor = Boolean(receipt && participant && receipt.participantId === participant.id);
-    const canVote =
-      votingOpen && matchupsPersisted && !isPreviewDemo && (!receipt || matchup.allowVoteChange);
-
-    if (!participant) {
-      return (
-        <div className="p-5 bg-[#08080a] border border-zinc-800/70 rounded-sm flex flex-col justify-center items-center text-center min-h-[210px] space-y-2">
-          <span className="font-mono-tabular text-[11px] text-zinc-400">{seedLabel}</span>
-          <p className="text-sm font-medium text-zinc-300">Aguardando definição</p>
-          <p className="text-xs text-zinc-500 max-w-xs">
-            {matchup.stage === 'round_of_32' || (matchup.stage === 'round_of_16' && !hasRoundOf32)
-              ? `Vaga destinada ao ${seedLabel} na Fase de Grupos.`
-              : `Aguardando resultado de ${seedLabel}.`}
-          </p>
-        </div>
-      );
-    }
-
-    const channelTitle = participant.channelName?.trim() || participant.name;
-    const hasChannelUrl = Boolean(participant.channelUrl && isSafeHttpUrl(participant.channelUrl));
-
-    return (
-      <div
-        className={`border rounded-sm bg-[#08080a] flex flex-col justify-between overflow-hidden transition-colors ${
-          isWinner
-            ? 'border-amber-400/70'
-            : isVotedFor
-              ? 'border-zinc-300'
-              : 'border-zinc-800/80 hover:border-zinc-700'
-        }`}
-      >
-        <div>
-          <VideoThumbnail participant={participant} onWatch={() => setTheaterParticipant(participant)} />
-
-          <div className="p-4 space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <ParticipantAvatar
-                  name={participant.name}
-                  channelName={channelTitle}
-                  avatarUrl={participant.avatarUrl}
-                  channelUrl={participant.channelUrl}
-                  youtubeUrl={participant.youtubeUrl}
-                  sizeClass="w-10 h-10"
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono-tabular text-[10px] text-zinc-500 shrink-0">
-                      {seedLabel}
-                    </span>
-                    {isWinner && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-100 shrink-0">
-                        <Award className="w-2.5 h-2.5" />
-                        <span>Venceu</span>
-                      </span>
-                    )}
-                  </div>
-                  <p className="font-display text-sm font-semibold text-white truncate">
-                    {participant.name}
-                  </p>
-                  <p className="text-xs text-zinc-400 truncate">{channelTitle}</p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {hasChannelUrl && (
-                  <a
-                    href={participant.channelUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Canal de ${participant.name}`}
-                    className="p-1.5 text-zinc-400 hover:text-white border border-zinc-800 rounded-sm transition-colors"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => navigate(`/participantes/${participant.id}`)}
-                  className="px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white border border-zinc-800 rounded-sm"
-                >
-                  Perfil
-                </button>
-              </div>
-            </div>
-
-            <p className="text-xs text-zinc-300 line-clamp-1">{participant.editTitle}</p>
-          </div>
-        </div>
-
-        <div className="px-4 py-3 border-t border-zinc-800/80 bg-[#050506] flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setTheaterParticipant(participant)}
-            className="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-white transition-colors"
-          >
-            <Play className="w-3.5 h-3.5" />
-            <span>Assistir</span>
-          </button>
-
-          {isVotedFor ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-100 border border-zinc-700 bg-[#121216] rounded-sm">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Seu voto</span>
-            </span>
-          ) : (
-            <button
-              type="button"
-              disabled={!canVote || loadingReceipts}
-              onClick={() => openVoteForMatchup(matchup, participant)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap ${
-                canVote
-                  ? 'bg-zinc-100 hover:bg-white text-zinc-950'
-                  : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
-              }`}
-            >
-              <Vote className="w-3.5 h-3.5" />
-              <span>
-                {!matchupsPersisted || isPreviewDemo
-                  ? 'Aguardando abertura'
-                  : !votingOpen
-                    ? statusLabel
-                    : receipt && !matchup.allowVoteChange
-                      ? 'Voto utilizado'
-                      : receipt && matchup.allowVoteChange
-                        ? 'Trocar voto'
-                        : 'Votar neste confronto'}
-              </span>
-            </button>
-          )}
-        </div>
-      </div>
     );
   };
 
@@ -1249,8 +1099,6 @@ export function BracketPage({
 
         <div className="space-y-6">
           {stageMatchups.map((matchup) => {
-            const info = getVotingStatusInfo(matchup, nowMs);
-            const votingOpen = info.effectiveStatus === 'open';
             const receipt = receiptsByContest[matchup.id];
             const published = publishedResults.find(
               (r) => r.groupId === matchup.id && r.published,
@@ -1258,119 +1106,32 @@ export function BracketPage({
             const seeds = getSeedLabels(matchup);
 
             return (
-              <section
-                id={`match-${matchup.id}`}
+              <KnockoutMatchupCard
                 key={matchup.id}
-                className={`border rounded-sm p-5 sm:p-6 space-y-5 bg-[#0b0b0e] transition-colors ${
-                  focusedMatchId === matchup.id ? 'border-zinc-400' : 'border-zinc-800/80'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h3 className="font-display text-lg font-semibold text-white">
-                      {matchup.label}
-                    </h3>
-                    <span aria-hidden="true" className="text-zinc-600">
-                      ·
-                    </span>
-                    <span
-                      className={`text-xs ${
-                        votingOpen ? 'text-zinc-100 font-medium' : 'text-zinc-500'
-                      }`}
-                    >
-                      {info.label}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="font-mono-tabular text-xs text-zinc-500">
-                      {receipt ? 'Voto registrado neste confronto' : '1 voto disponível'}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={exportingImage === matchup.id}
-                      onClick={() => void handleDownloadMatchupCard(matchup)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-200 hover:text-white rounded-sm whitespace-nowrap transition-colors"
-                    >
-                      <Camera className="w-3 h-3 text-amber-400" />
-                      <span>
-                        {exportingImage === matchup.id ? 'Gerando...' : 'Foto do Confronto (PNG)'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-11 gap-4 items-stretch">
-                  <div className="lg:col-span-5">
-                    {renderCompetitorSide(
-                      matchup,
-                      matchup.participantAId,
-                      seeds.a,
-                      receipt,
-                      votingOpen,
-                      info.label,
-                    )}
-                  </div>
-
-                  <div className="lg:col-span-1 flex items-center justify-center py-1">
-                    <span className="font-mono-tabular text-xs font-semibold text-zinc-400 px-3 py-1 border border-zinc-800 bg-[#08080a] rounded-sm">
-                      VS
-                    </span>
-                  </div>
-
-                  <div className="lg:col-span-5">
-                    {renderCompetitorSide(
-                      matchup,
-                      matchup.participantBId,
-                      seeds.b,
-                      receipt,
-                      votingOpen,
-                      info.label,
-                    )}
-                  </div>
-                </div>
-
-                {published && matchup.resultsPublished ? (
-                  <div className="border-t border-zinc-800/80 pt-4 space-y-2">
-                    <div className="flex items-center justify-between text-xs text-zinc-400">
-                      <span>Apuração oficial do confronto</span>
-                      <span className="font-mono-tabular">
-                        {published.totalVotes} votos contabilizados
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {published.standings.map((row) => (
-                        <div
-                          key={row.participantId}
-                          className="border border-zinc-800/80 bg-[#08080a] p-3 rounded-sm space-y-1.5 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-zinc-100 truncate">
-                              {row.participantName}
-                            </span>
-                            <span className="font-mono-tabular text-zinc-300 shrink-0">
-                              {row.votes} ({row.percentage.toFixed(1)}%)
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
-                            <div
-                              style={{ width: `${Math.max(2, row.percentage)}%` }}
-                              className={`h-full ${row.qualified ? 'bg-amber-400' : 'bg-zinc-600'}`}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="border-t border-zinc-800/70 pt-3 flex items-center gap-2 text-[11px] text-zinc-500">
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      Voto secreto — os votos do confronto ficam ocultos até a liberação oficial do organizador.
-                    </span>
-                  </div>
-                )}
-              </section>
+                matchup={matchup}
+                participants={participants}
+                seedA={seeds.a}
+                seedB={seeds.b}
+                hasRoundOf32={hasRoundOf32}
+                receipt={receipt}
+                publishedResult={published}
+                matchupsPersisted={matchupsPersisted}
+                isPreviewDemo={isPreviewDemo}
+                loadingReceipts={loadingReceipts}
+                focused={focusedMatchId === matchup.id}
+                exportingImage={exportingImage === matchup.id}
+                nowMs={nowMs}
+                onWatch={(p) => setTheaterParticipant(p)}
+                onVote={openVoteForMatchup}
+                onDownloadPng={(m) => void handleDownloadMatchupCard(m)}
+                onVsSecretClick={(m) =>
+                  window.dispatchEvent(
+                    new CustomEvent('campjp:theme-secret', {
+                      detail: { theme: 'carmesim', matchupId: m.id, matchupLabel: m.label },
+                    }),
+                  )
+                }
+              />
             );
           })}
         </div>
@@ -1381,10 +1142,10 @@ export function BracketPage({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-8"
         >
-          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-sm overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-t-xl sm:rounded-sm overflow-hidden">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-zinc-800">
               <div className="min-w-0">
                 <p className="text-xs text-zinc-400">
                   {theaterParticipant.name}
@@ -1398,12 +1159,12 @@ export function BracketPage({
                 type="button"
                 onClick={() => setTheaterParticipant(null)}
                 aria-label="Fechar reprodutor"
-                className="p-2 text-zinc-400 hover:text-white rounded-sm"
+                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-sm"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-4 sm:p-6">
+            <div className="p-3 sm:p-6">
               <YouTubePlayer
                 youtubeUrl={theaterParticipant.youtubeUrl}
                 title={theaterParticipant.editTitle}

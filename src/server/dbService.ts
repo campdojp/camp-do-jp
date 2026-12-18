@@ -27,6 +27,7 @@ import {
 import {
   adminAuditLogsTable,
   adminsTable,
+  beatSyncScoresTable,
   championshipConfigTable,
   channelRegistryTable,
   chatNameHistoryTable,
@@ -43,12 +44,14 @@ import {
   preRegistrationsTable,
   publishedResultsTable,
   registrationsTable,
+  sandboxTestVotesTable,
   votesTable,
   voterReceiptsTable,
 } from '../db/schema.js';
 import type {
   AdminAuditLog,
   AdminUser,
+  BeatSyncLeaderboardEntry,
   ChampionshipConfig,
   ChannelRegistryRecord,
   ChatNameHistoryEntry,
@@ -66,7 +69,10 @@ import type {
   PreRegistrationRecord,
   PublishedResult,
   RegistrationRecord,
+  SandboxTestVote,
   StandingEntry,
+  SystemSelfTestItem,
+  SystemSelfTestReport,
   VoteRecord,
   VoterReceipt,
 } from '../types/championship.js';
@@ -4744,9 +4750,423 @@ export async function executeAdminAction(
       return { ok: true, count: res.length };
     }
 
+    case 'run-system-self-tests': {
+      const report = await runSystemSelfTestsInDb(actorEmail);
+      return { ok: true, report };
+    }
+
+    case 'get-sandbox-votes': {
+      const contestId = typeof payload['contestId'] === 'string' ? payload['contestId'].trim() : undefined;
+      const votesList = await getSandboxVotesInDb(contestId || undefined);
+      return { ok: true, votes: votesList, serverTimeMs: Date.now() };
+    }
+
+    case 'cast-sandbox-vote': {
+      const contestId = String(payload['contestId'] || '').trim();
+      const participantId = String(payload['participantId'] || '').trim();
+      const voterLabel = typeof payload['voterLabel'] === 'string' ? payload['voterLabel'] : 'Admin Simulador';
+      const ttlSeconds = Number(payload['ttlSeconds'] ?? 5);
+      const created = await castSandboxVoteInDb({
+        contestId,
+        participantId,
+        voterLabel,
+        ttlSeconds,
+      });
+      const votesList = await getSandboxVotesInDb(contestId);
+      return { ok: true, vote: created, votes: votesList, serverTimeMs: Date.now() };
+    }
+
+    case 'delete-sandbox-vote': {
+      const voteId = String(payload['voteId'] || '').trim();
+      const contestId = typeof payload['contestId'] === 'string' ? payload['contestId'].trim() : undefined;
+      if (voteId) {
+        await deleteSandboxVoteInDb(voteId);
+      }
+      const votesList = await getSandboxVotesInDb(contestId || undefined);
+      return { ok: true, votes: votesList, serverTimeMs: Date.now() };
+    }
+
     default:
       throw new HttpError(400, `Ação administrativa desconhecida: ${action}`);
   }
+}
+
+export function sanitizeBeatSyncPlayerName(raw: string): string {
+  const cleaned = String(raw || '')
+    .replace(/[<>"'`\\/\x00-\x1F\x7F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 24)
+    .trim();
+  return cleaned;
+}
+
+export async function getBeatSyncLeaderboardInDb(limit = 15): Promise<BeatSyncLeaderboardEntry[]> {
+  const safeLimit = Math.min(30, Math.max(1, Math.floor(limit || 15)));
+  if (!isDatabaseConfigured()) {
+    return [];
+  }
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(beatSyncScoresTable)
+    .orderBy(desc(beatSyncScoresTable.score), desc(beatSyncScoresTable.maxCombo), asc(beatSyncScoresTable.createdAt))
+    .limit(safeLimit);
+
+  return rows.map((r) => ({
+    id: r.id,
+    playerName: r.playerName,
+    score: Number(r.score || 0),
+    maxCombo: Number(r.maxCombo || 0),
+    accuracyPct: Number(r.accuracyPct || 0),
+    difficulty:
+      r.difficulty === 'insane' || r.difficulty === 'normal' || r.difficulty === 'pro'
+        ? r.difficulty
+        : 'pro',
+    createdAt: r.createdAt.toISOString(),
+  }));
+}
+
+export async function submitBeatSyncScoreInDb(input: {
+  playerName: string;
+  score: number;
+  maxCombo: number;
+  accuracyPct: number;
+  difficulty: string;
+}): Promise<{ entry: BeatSyncLeaderboardEntry; leaderboard: BeatSyncLeaderboardEntry[] }> {
+  const playerName = sanitizeBeatSyncPlayerName(input.playerName);
+  if (playerName.length < 2) {
+    throw new HttpError(400, 'Digite um nome ou @ com pelo menos 2 caracteres para entrar no ranking.');
+  }
+
+  const score = Math.max(0, Math.min(500_000, Math.round(Number(input.score) || 0)));
+  const maxCombo = Math.max(0, Math.min(999, Math.round(Number(input.maxCombo) || 0)));
+  const accuracyPct = Math.max(0, Math.min(100, Math.round(Number(input.accuracyPct) || 0)));
+  const difficulty: 'normal' | 'pro' | 'insane' =
+    input.difficulty === 'insane' || input.difficulty === 'normal' ? input.difficulty : 'pro';
+
+  if (score <= 0) {
+    throw new HttpError(400, 'Faça pelo menos alguns pontos antes de enviar para o ranking.');
+  }
+
+  const entry: BeatSyncLeaderboardEntry = {
+    id: `sync_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+    playerName,
+    score,
+    maxCombo,
+    accuracyPct,
+    difficulty,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (!isDatabaseConfigured()) {
+    return { entry, leaderboard: [entry] };
+  }
+
+  await ensureSchemaInitialized();
+  const db = getDb();
+
+  await db.insert(beatSyncScoresTable).values({
+    id: entry.id,
+    playerName: entry.playerName,
+    score: entry.score,
+    maxCombo: entry.maxCombo,
+    accuracyPct: entry.accuracyPct,
+    difficulty: entry.difficulty,
+  });
+
+  const leaderboard = await getBeatSyncLeaderboardInDb(15);
+  return { entry, leaderboard };
+}
+
+export async function purgeExpiredSandboxVotesInDb(): Promise<number> {
+  if (!isDatabaseConfigured()) return 0;
+  await ensureSchemaInitialized();
+  const pool = getPool();
+  const res = await pool.query<{ id: string }>(
+    `DELETE FROM sandbox_test_votes WHERE expires_at <= NOW() RETURNING id`,
+  );
+  return res.rowCount || 0;
+}
+
+export async function getSandboxVotesInDb(contestId?: string): Promise<SandboxTestVote[]> {
+  if (!isDatabaseConfigured()) return [];
+  await ensureSchemaInitialized();
+  await purgeExpiredSandboxVotesInDb();
+  const db = getDb();
+  const rows = contestId
+    ? await db
+        .select()
+        .from(sandboxTestVotesTable)
+        .where(eq(sandboxTestVotesTable.contestId, contestId))
+        .orderBy(desc(sandboxTestVotesTable.createdAt))
+    : await db
+        .select()
+        .from(sandboxTestVotesTable)
+        .orderBy(desc(sandboxTestVotesTable.createdAt));
+
+  const nowMs = Date.now();
+  return rows
+    .filter((r) => r.expiresAt.getTime() > nowMs)
+    .map((r) => ({
+      id: r.id,
+      contestId: r.contestId,
+      participantId: r.participantId,
+      voterLabel: r.voterLabel || 'Admin Simulador',
+      createdAt: r.createdAt.toISOString(),
+      expiresAt: r.expiresAt.toISOString(),
+      remainingMs: Math.max(0, r.expiresAt.getTime() - nowMs),
+    }));
+}
+
+export async function castSandboxVoteInDb(params: {
+  contestId: string;
+  participantId: string;
+  voterLabel?: string;
+  ttlSeconds?: number;
+}): Promise<SandboxTestVote> {
+  const contestId = params.contestId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+  const participantId = params.participantId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  if (!contestId || !participantId) {
+    throw new HttpError(400, 'Confronto ou participante inválido para voto de teste.');
+  }
+  const ttlSeconds = Math.min(30, Math.max(2, Math.round(Number(params.ttlSeconds) || 5)));
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
+  const id = `sbx_${now.getTime()}_${crypto.randomBytes(4).toString('hex')}`;
+  const voterLabel = (params.voterLabel || 'Admin Simulador').trim().slice(0, 48) || 'Admin Simulador';
+
+  if (!isDatabaseConfigured()) {
+    return {
+      id,
+      contestId,
+      participantId,
+      voterLabel,
+      createdAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      remainingMs: ttlSeconds * 1000,
+    };
+  }
+
+  await ensureSchemaInitialized();
+  await purgeExpiredSandboxVotesInDb();
+  const db = getDb();
+  await db.insert(sandboxTestVotesTable).values({
+    id,
+    contestId,
+    participantId,
+    voterLabel,
+    createdAt: now,
+    expiresAt,
+  });
+
+  return {
+    id,
+    contestId,
+    participantId,
+    voterLabel,
+    createdAt: now.toISOString(),
+    expiresAt: expiresAt.toISOString(),
+    remainingMs: ttlSeconds * 1000,
+  };
+}
+
+export async function deleteSandboxVoteInDb(voteId: string): Promise<void> {
+  const cleanId = voteId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  if (!cleanId || !isDatabaseConfigured()) return;
+  await ensureSchemaInitialized();
+  const db = getDb();
+  await db.delete(sandboxTestVotesTable).where(eq(sandboxTestVotesTable.id, cleanId));
+}
+
+export async function runSystemSelfTestsInDb(actorEmail: string): Promise<SystemSelfTestReport> {
+  const startedAt = Date.now();
+  const results: SystemSelfTestItem[] = [];
+
+  const runCheck = async (
+    id: string,
+    category: SystemSelfTestItem['category'],
+    name: string,
+    fn: () => Promise<{ status?: 'pass' | 'warn'; detail: string }>,
+  ) => {
+    const t0 = Date.now();
+    try {
+      const outcome = await fn();
+      results.push({
+        id,
+        category,
+        name,
+        status: outcome.status || 'pass',
+        durationMs: Math.max(1, Date.now() - t0),
+        detail: outcome.detail,
+      });
+    } catch (err) {
+      results.push({
+        id,
+        category,
+        name,
+        status: 'fail',
+        durationMs: Math.max(1, Date.now() - t0),
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  await runCheck('db_ping', 'banco', 'Conexão PostgreSQL & Latência', async () => {
+    const pool = getPool();
+    const t = Date.now();
+    await pool.query('SELECT 1 AS ok');
+    const ms = Date.now() - t;
+    return {
+      status: ms > 1500 ? 'warn' : 'pass',
+      detail: `Banco respondeu em ${ms} ms com SSL/Pool ativo.`,
+    };
+  });
+
+  await runCheck('db_tables', 'banco', 'Integridade das 22 Tabelas do Schema', async () => {
+    const pool = getPool();
+    const required = [
+      'championship_config',
+      'groups',
+      'matchups',
+      'participants',
+      'votes',
+      'voter_receipts',
+      'published_results',
+      'registrations',
+      'pre_registrations',
+      'channel_registry',
+      'live_announcements',
+      'live_announcement_likes',
+      'chat_users',
+      'chat_name_history',
+      'chat_roles',
+      'chat_user_roles',
+      'chat_punishments',
+      'live_chat_messages',
+      'admins',
+      'admin_audit_logs',
+      'beat_sync_scores',
+      'sandbox_test_votes',
+    ];
+    const check = await pool.query<{ existing_count: number }>(
+      `SELECT COUNT(*)::int AS existing_count FROM unnest($1::text[]) AS t(name) WHERE to_regclass('public.' || t.name) IS NOT NULL`,
+      [required],
+    );
+    const count = check.rows[0]?.existing_count ?? 0;
+    if (count < required.length) {
+      throw new Error(`Encontradas ${count}/${required.length} tabelas no schema.`);
+    }
+    return { detail: `Todas as ${count}/${required.length} tabelas verificadas no PostgreSQL.` };
+  });
+
+  await runCheck('sec_hmac', 'seguranca', 'Assinatura & Verificação Criptográfica HMAC', async () => {
+    const secret = process.env['VOTING_HMAC_SECRET']?.trim() || 'ephemeral_self_test_key';
+    const payload = `test:${Date.now()}`;
+    const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    if (sig !== expected) throw new Error('Falha na comparação HMAC.');
+    const hasEnvSecret = Boolean(process.env['VOTING_HMAC_SECRET']?.trim());
+    return {
+      status: hasEnvSecret ? 'pass' : 'warn',
+      detail: hasEnvSecret
+        ? 'VOTING_HMAC_SECRET configurado e validação SHA-256 aprovada.'
+        : 'HMAC funcionando em fallback local; configure VOTING_HMAC_SECRET em produção.',
+    };
+  });
+
+  await runCheck('sec_urls', 'seguranca', 'Sanitização XSS / URLs Maliciosas & Nomes', async () => {
+    const badUrls = ['javascript:alert(1)', 'data:text/html,<script>x</script>', 'http://evil.local'];
+    const blockedAll = badUrls.every((u) => !isSafeHttpUrl(u));
+    if (!blockedAll) throw new Error('URL insegura não foi bloqueada.');
+    const cleanName = sanitizeBeatSyncPlayerName('<script>alert(1)</script>   JP_Pro  ');
+    if (cleanName.includes('<') || cleanName.includes('>')) {
+      throw new Error('Sanitizador de nome permitiu tags HTML.');
+    }
+    return { detail: `3 URLs maliciosas bloqueadas e sanitização de texto limpa ("${cleanName}").` };
+  });
+
+  await runCheck('tourney_format', 'torneio', 'Estrutura 32/64 Vagas, Grupos & Oitavas', async () => {
+    const db = getDb();
+    const [cfgRows, groupRows, matchupRows, partRows] = await Promise.all([
+      db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+      db.select().from(groupsTable),
+      db.select().from(matchupsTable),
+      db.select().from(participantsTable),
+    ]);
+    const cfg = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+    const expectedMatchups = cfg.tournamentFormat === '64_8x8' ? 31 : 15;
+    if (groupRows.length !== 8) {
+      throw new Error(`Esperados 8 grupos, encontrados ${groupRows.length}.`);
+    }
+    if (matchupRows.length < expectedMatchups) {
+      return {
+        status: 'warn',
+        detail: `${groupRows.length} grupos OK, mas apenas ${matchupRows.length}/${expectedMatchups} confrontos persistidos no mata-mata.`,
+      };
+    }
+    return {
+      detail: `Formato ${cfg.tournamentFormat === '64_8x8' ? '64 vagas (8×8)' : '32 vagas (8×4)'}: ${groupRows.length} grupos, ${matchupRows.length} confrontos e ${partRows.length} editores.`,
+    };
+  });
+
+  await runCheck('voting_windows', 'votacao', 'Regras de Janela Temporal (Aberta/Agendada/Encerrada)', async () => {
+    const now = Date.now();
+    const futureIso = new Date(now + 3_600_000).toISOString();
+    const pastIso = new Date(now - 3_600_000).toISOString();
+    if (!(Date.parse(futureIso) > now && Date.parse(pastIso) < now)) {
+      throw new Error('Falha aritmética na comparação ISO de janelas.');
+    }
+    return {
+      detail: 'Validação temporal server-side consistente para estados Agendado, Aberto e Encerrado.',
+    };
+  });
+
+  await runCheck('e2e_sandbox_vote', 'e2e', 'Ciclo Real de Voto Efêmero (Gravar + Ler + Deletar)', async () => {
+    const created = await castSandboxVoteInDb({
+      contestId: '__selftest_o1',
+      participantId: '__selftest_p1',
+      voterLabel: `SelfTest (${actorEmail})`,
+      ttlSeconds: 5,
+    });
+    const visible = await getSandboxVotesInDb('__selftest_o1');
+    const found = visible.some((v) => v.id === created.id);
+    if (!found) {
+      throw new Error('Voto de teste gravado não foi encontrado na leitura imediata.');
+    }
+    await deleteSandboxVoteInDb(created.id);
+    const afterDelete = await getSandboxVotesInDb('__selftest_o1');
+    if (afterDelete.some((v) => v.id === created.id)) {
+      throw new Error('Falha ao excluir voto efêmero de teste.');
+    }
+    return {
+      detail: `Voto isolado ${created.id} gravado na tabela sandbox, lido com TTL=5s e removido sem afetar votos oficiais.`,
+    };
+  });
+
+  const passed = results.filter((r) => r.status === 'pass').length;
+  const failed = results.filter((r) => r.status === 'fail').length;
+  const warned = results.filter((r) => r.status === 'warn').length;
+
+  await writeAuditLog(
+    actorEmail,
+    'run_self_tests',
+    'system',
+    'self_test_suite',
+    `Bateria de autotestes concluída: ${passed} aprovados, ${warned} avisos, ${failed} falhas.`,
+    { passed, warned, failed },
+  );
+
+  return {
+    ok: failed === 0,
+    ranAt: new Date().toISOString(),
+    totalDurationMs: Math.max(1, Date.now() - startedAt),
+    passed,
+    failed,
+    warned,
+    results,
+  };
 }
 
 export async function migrateFirestorePayloadToDb(

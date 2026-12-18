@@ -8,6 +8,7 @@ import { JpEditsEasterEgg, type EasterEggTab } from './components/JpEditsEasterE
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
+import { ThemeSecretFeatures } from './components/ThemeSecretFeatures';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
@@ -563,6 +564,14 @@ function AppShell() {
         open={easterEggOpen}
         initialTab={easterEggTab}
         onClose={() => setEasterEggOpen(false)}
+      />
+
+      <ThemeSecretFeatures
+        config={config}
+        groups={groups}
+        matchups={matchups}
+        participants={participants}
+        isPreviewDemo={isPreviewDemo}
       />
 
       <AnimatePresence>

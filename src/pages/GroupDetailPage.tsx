@@ -198,9 +198,19 @@ export function GroupDetailPage({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-              <span className="font-mono-tabular text-amber-400 font-semibold">
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('campjp:theme-secret', {
+                      detail: { theme: 'escuro', source: 'group-detail-badge' },
+                    }),
+                  )
+                }
+                className="font-mono-tabular text-amber-400 font-semibold hover:text-amber-300 transition-colors"
+              >
                 Chave {group.letter}
-              </span>
+              </button>
               <span aria-hidden="true">·</span>
               <span>{groupParticipants.length} competidores</span>
               <span aria-hidden="true">·</span>
@@ -401,8 +411,8 @@ export function GroupDetailPage({
                 </div>
 
                 {/* Action Footer */}
-                <div className="px-5 py-3.5 border-t border-zinc-800/80 bg-[#08080a] flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                <div className="px-4 sm:px-5 py-3.5 border-t border-zinc-800/80 bg-[#08080a] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() =>
@@ -411,9 +421,9 @@ export function GroupDetailPage({
                           [participant.id]: !prev[participant.id],
                         }))
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#121216] hover:border-zinc-600 rounded-sm transition-colors"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#121216] hover:border-zinc-600 rounded-sm transition-colors"
                     >
-                      <Play className="w-3.5 h-3.5" />
+                      <Play className="w-3.5 h-3.5 text-amber-400" />
                       <span>{isInlinePlaying ? 'Ver miniatura' : 'Assistir edição'}</span>
                     </button>
 
@@ -421,7 +431,7 @@ export function GroupDetailPage({
                       type="button"
                       onClick={() => setTheaterParticipant(participant)}
                       title="Abrir em tela ampliada"
-                      className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white transition-colors"
+                      className="min-h-[44px] inline-flex items-center gap-1 px-2.5 text-xs text-zinc-400 hover:text-white transition-colors"
                     >
                       <Maximize2 className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Expandir</span>
@@ -429,7 +439,7 @@ export function GroupDetailPage({
                   </div>
 
                   {isVotedFor ? (
-                    <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-zinc-100 border border-zinc-700 bg-[#121216] rounded-sm">
+                    <span className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-zinc-100 border border-zinc-700 bg-[#121216] rounded-sm">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Voto confirmado</span>
                     </span>
@@ -438,7 +448,7 @@ export function GroupDetailPage({
                       type="button"
                       disabled={!canVoteOrChange || loadingVoteState}
                       onClick={() => openVoteModal(participant)}
-                      className={`inline-flex items-center gap-2 px-4 py-1.5 text-xs font-semibold rounded-sm transition-colors ${
+                      className={`min-h-[44px] inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold rounded-sm transition-colors ${
                         canVoteOrChange
                           ? 'bg-zinc-100 hover:bg-white text-zinc-950'
                           : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'

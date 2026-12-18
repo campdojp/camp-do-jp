@@ -106,13 +106,13 @@ export function ParticipantCard({
       </div>
 
       {/* 3. Clean Touch-Friendly Action Row */}
-      <div className="px-4 py-3 border-t border-zinc-800/80 bg-[#070709] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-4 py-3 border-t border-zinc-800/80 bg-[#070709] flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-3">
           {isExample ? (
             <button
               type="button"
               onClick={() => navigate('/inscricao')}
-              className="min-h-[40px] inline-flex items-center text-xs text-amber-400 hover:text-amber-300 font-medium transition-colors whitespace-nowrap"
+              className="min-h-[44px] inline-flex items-center text-xs text-amber-400 hover:text-amber-300 font-medium transition-colors whitespace-nowrap"
             >
               Inscrever-se nesta vaga →
             </button>
@@ -121,7 +121,7 @@ export function ParticipantCard({
               <button
                 type="button"
                 onClick={handleOpenVideo}
-                className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white transition-colors whitespace-nowrap"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-1 text-xs font-medium text-zinc-200 hover:text-white transition-colors whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5 text-amber-400" />
                 <span>Assistir</span>
@@ -132,7 +132,7 @@ export function ParticipantCard({
                   href={participant.channelUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="min-h-[40px] inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-100 transition-colors whitespace-nowrap"
+                  className="min-h-[44px] inline-flex items-center gap-1 px-1 text-xs text-zinc-400 hover:text-zinc-100 transition-colors whitespace-nowrap"
                 >
                   <span>Canal</span>
                   <ExternalLink className="w-3 h-3" />
@@ -141,7 +141,7 @@ export function ParticipantCard({
                 <button
                   type="button"
                   onClick={() => navigate(`/participantes/${participant.id}`)}
-                  className="min-h-[40px] inline-flex items-center text-xs text-zinc-400 hover:text-zinc-100 transition-colors whitespace-nowrap"
+                  className="min-h-[44px] inline-flex items-center px-1 text-xs text-zinc-400 hover:text-zinc-100 transition-colors whitespace-nowrap"
                 >
                   Detalhes
                 </button>

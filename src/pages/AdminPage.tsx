@@ -4,11 +4,11 @@ import {
   CheckCircle2,
   Cloud,
   CloudOff,
-  Compass,
   Database,
   Dices,
   ExternalLink,
   Film,
+  FlaskConical,
   GitBranch,
   Layers,
   Loader2,
@@ -20,7 +20,6 @@ import {
   Search,
   ShieldAlert,
   Sliders,
-  Sparkles,
   Users,
   Vote,
 } from 'lucide-react';
@@ -1359,6 +1358,7 @@ export function AdminPage({
   }> = [
     { label: 'Explorar & Ver Votos ao Vivo', area: 'Votações', tab: 'voting', sub: 'votes' },
     { label: 'Configurar & Agendar Oitavas', area: 'Votações', tab: 'voting', sub: 'oitavas' },
+    { label: 'Executar Testes Gerais & Simulador 5s', area: 'Votações', tab: 'voting', sub: 'tools' },
     { label: 'Foco de Votação & Rotação Automática', area: 'Configurações', tab: 'settings', sub: 'votacao' },
     { label: 'Alternar Formato 32 vs 64 Vagas (16-avos)', area: 'Configurações', tab: 'settings', sub: 'estrutura' },
     { label: 'Link Secreto 64 Vagas · Ano Novo', area: 'Inscrições', tab: 'participants', sub: 'registrations' },
@@ -1370,6 +1370,7 @@ export function AdminPage({
     { label: 'Regulamento Oficial (Capítulos 01–08)', area: 'Configurações', tab: 'settings', sub: 'regulamento' },
     { label: 'Parceiros YouTube & Sincronizar Fotos', area: 'Configurações', tab: 'settings', sub: 'parceiros' },
     { label: 'Admins, Exportar JSON & Auditoria', area: 'Configurações', tab: 'settings', sub: 'sistema' },
+    { label: 'Guia Privado: Todos os Easter Eggs & Segredos', area: 'Sistema', tab: 'settings', sub: 'sistema' },
     { label: 'Sorteio ao Vivo dos Grupos', area: 'Chaveamento', tab: 'bracket', sub: 'draw' },
     { label: 'Vídeos & Participantes Pendentes', area: 'Elenco', tab: 'participants', sub: 'videos' },
     { label: 'Anúncios Oficiais no Site', area: 'Comunidade', tab: 'community', sub: 'announcements' },
@@ -1565,70 +1566,42 @@ export function AdminPage({
         </div>
       </div>
 
-      {/* Live 4-Card Operational Telemetry Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-        <button
-          type="button"
-          onClick={() => handleNavigate('voting', 'votes')}
-          className="studio-panel p-3.5 rounded-sm text-left hover:border-amber-400/50 transition-colors flex items-center justify-between gap-2"
-        >
-          <div className="min-w-0">
-            <p className="text-[10px] font-mono-tabular uppercase text-zinc-400">Votação & Foco</p>
-            <p className="font-semibold text-white truncate mt-0.5">
+      {/* Compact Single-Line Operational Status Bar */}
+      <div className="studio-panel px-4 py-2.5 rounded-sm flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-zinc-400">
+          <span>
+            Formato:{' '}
+            <strong className="text-zinc-200">
+              {configDraft.tournamentFormat === '64_8x8' ? '64 Vagas (8×8)' : '32 Vagas (8×4)'}
+            </strong>
+          </span>
+          <span>
+            Votação:{' '}
+            <strong className="text-zinc-200">
               {focusActive
-                ? `Foco: ${(configDraft.votingFocusGroupId || 'a').toUpperCase()}`
-                : `${openGroupsCount}/${safeGroups.length} grupos abertos`}
-            </p>
-          </div>
-          <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleNavigate('settings', 'estrutura')}
-          className="studio-panel p-3.5 rounded-sm text-left hover:border-amber-400/50 transition-colors flex items-center justify-between gap-2"
-        >
-          <div className="min-w-0">
-            <p className="text-[10px] font-mono-tabular uppercase text-zinc-400">Formato Ativo</p>
-            <p className="font-semibold text-white truncate mt-0.5">
-              {configDraft.tournamentFormat === '64_8x8'
-                ? '64 Vagas (8×8 · 16-avos)'
-                : '32 Vagas (8×4 · Oitavas)'}
-            </p>
-          </div>
-          <Layers className="w-4 h-4 text-amber-400 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleNavigate('settings', 'comunidade')}
-          className="studio-panel p-3.5 rounded-sm text-left hover:border-amber-400/50 transition-colors flex items-center justify-between gap-2"
-        >
-          <div className="min-w-0">
-            <p className="text-[10px] font-mono-tabular uppercase text-zinc-400">Chat ao Vivo</p>
-            <p className="font-semibold text-white truncate mt-0.5">
+                ? `Foco ${(configDraft.votingFocusGroupId || 'a').toUpperCase()}`
+                : `${openGroupsCount}/${safeGroups.length} abertos`}
+            </strong>
+          </span>
+          <span>
+            Chat:{' '}
+            <strong className="text-zinc-200">
               {configDraft.liveChatEnabled === false
                 ? 'Oculto'
                 : configDraft.liveChatLocked || configDraft.liveChatOpen === false
                   ? 'Somente leitura'
-                  : `Aberto · Slow ${configDraft.liveChatSlowModeSeconds ?? 10}s`}
-            </p>
-          </div>
-          <MessageSquare className="w-4 h-4 text-emerald-400 shrink-0" />
-        </button>
+                  : 'Aberto'}
+            </strong>
+          </span>
+        </div>
 
         <button
           type="button"
-          onClick={() => handleNavigate('participants', 'registrations')}
-          className="studio-panel p-3.5 rounded-sm text-left hover:border-amber-400/50 transition-colors flex items-center justify-between gap-2"
+          onClick={() => handleNavigate('voting', 'tools')}
+          className="inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 font-medium whitespace-nowrap"
         >
-          <div className="min-w-0">
-            <p className="text-[10px] font-mono-tabular uppercase text-zinc-400">Ano Novo 64 Vagas</p>
-            <p className="font-semibold text-white truncate mt-0.5">
-              {secretNewYearCount}/{configDraft.secretNewYearRegLimit || 64} convite secreto
-            </p>
-          </div>
-          <Compass className="w-4 h-4 text-amber-400 shrink-0" />
+          <FlaskConical className="w-3.5 h-3.5" />
+          <span>Testes Gerais &amp; Simulador 5s</span>
         </button>
       </div>
 
@@ -1826,6 +1799,7 @@ export function AdminPage({
                 { label: 'Foco & Cronômetro', sub: 'votacao' },
                 { label: 'Chat & Manutenção', sub: 'comunidade' },
                 { label: 'Regulamento (01–08)', sub: 'regulamento' },
+                { label: 'Easter Eggs & Sistema', sub: 'sistema' },
               ] as const
             ).map((shortcut) => (
               <button

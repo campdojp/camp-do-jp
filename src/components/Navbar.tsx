@@ -19,7 +19,7 @@ interface NavbarProps {
 
 export function Navbar({ onSecretTrigger }: NavbarProps) {
   const { pathname, navigate } = useRouter();
-  const { themeMeta } = useTheme();
+  const { theme, themeMeta } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
   const tapTimesRef = useRef<number[]>([]);
 
@@ -63,7 +63,33 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           <span className="font-display text-base font-extrabold tracking-tight text-white">
             CAMP <span className="text-amber-400">JP</span>
           </span>
-          <span className="hidden xl:inline text-[11px] font-mono-tabular text-zinc-500">
+          <span
+            role="button"
+            tabIndex={0}
+            onClick={(e) => {
+              if (theme === 'pb') {
+                e.preventDefault();
+                e.stopPropagation();
+                window.dispatchEvent(
+                  new CustomEvent('campjp:theme-secret', {
+                    detail: { theme: 'pb', source: 'navbar-tag' },
+                  }),
+                );
+              }
+            }}
+            onKeyDown={(e) => {
+              if ((e.key === 'Enter' || e.key === ' ') && theme === 'pb') {
+                e.preventDefault();
+                e.stopPropagation();
+                window.dispatchEvent(
+                  new CustomEvent('campjp:theme-secret', {
+                    detail: { theme: 'pb', source: 'navbar-tag' },
+                  }),
+                );
+              }
+            }}
+            className="inline text-[10px] sm:text-[11px] font-mono-tabular text-zinc-500 hover:text-zinc-300"
+          >
             · @JPEdits00
           </span>
         </motion.a>

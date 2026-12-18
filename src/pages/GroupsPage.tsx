@@ -471,7 +471,7 @@ export function GroupsPage({
                           onWatch={(p) => setTheaterParticipant(p)}
                           footerSlot={
                             isVotedFor ? (
-                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-100 border border-zinc-600 bg-[#121216] rounded-sm whitespace-nowrap">
+                              <span className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-100 border border-zinc-600 bg-[#121216] rounded-sm whitespace-nowrap">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>Seu voto</span>
                               </span>
@@ -480,7 +480,7 @@ export function GroupsPage({
                                 type="button"
                                 disabled={!canVote}
                                 onClick={() => openVoteModal(group, participant)}
-                                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap ${
+                                className={`min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap ${
                                   canVote
                                     ? 'bg-zinc-100 hover:bg-white text-zinc-950'
                                     : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
@@ -523,10 +523,10 @@ export function GroupsPage({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-8"
         >
-          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-sm overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-t-xl sm:rounded-sm overflow-hidden">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-zinc-800">
               <div className="min-w-0">
                 <p className="text-xs text-zinc-400">
                   {theaterParticipant.name}
@@ -540,12 +540,12 @@ export function GroupsPage({
                 type="button"
                 onClick={() => setTheaterParticipant(null)}
                 aria-label="Fechar reprodutor"
-                className="p-2 text-zinc-400 hover:text-white rounded-sm"
+                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-sm"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-4 sm:p-6">
+            <div className="p-3 sm:p-6">
               <YouTubePlayer
                 youtubeUrl={theaterParticipant.youtubeUrl}
                 title={theaterParticipant.editTitle}

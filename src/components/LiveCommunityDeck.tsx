@@ -192,7 +192,20 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
         <div className="flex items-center gap-2.5">
-          <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+          <button
+            type="button"
+            aria-label="Status ao vivo"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent('campjp:theme-secret', {
+                  detail: { theme: 'esmeralda', source: 'community-live-dot' },
+                }),
+              )
+            }
+            className="p-1.5 -m-1.5 inline-flex items-center justify-center rounded-full cursor-default"
+          >
+            <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+          </button>
           <h2 className="font-display text-lg sm:text-xl font-bold text-white">
             Avisos ao Vivo &amp; Chat dos Canais
           </h2>

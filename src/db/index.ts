@@ -324,6 +324,27 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS admin_audit_logs_created_idx ON admin_audit_logs (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS beat_sync_scores (
+  id TEXT PRIMARY KEY,
+  player_name TEXT NOT NULL,
+  score INTEGER NOT NULL DEFAULT 0,
+  max_combo INTEGER NOT NULL DEFAULT 0,
+  accuracy_pct INTEGER NOT NULL DEFAULT 0,
+  difficulty TEXT NOT NULL DEFAULT 'pro',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS beat_sync_scores_top_idx ON beat_sync_scores (score DESC, max_combo DESC);
+
+CREATE TABLE IF NOT EXISTS sandbox_test_votes (
+  id TEXT PRIMARY KEY,
+  contest_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  voter_label TEXT NOT NULL DEFAULT 'Admin Simulador',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sandbox_test_votes_exp_idx ON sandbox_test_votes (contest_id, expires_at);
 `;
 
 const REQUIRED_TABLES = [
@@ -347,6 +368,8 @@ const REQUIRED_TABLES = [
   'live_chat_messages',
   'admins',
   'admin_audit_logs',
+  'beat_sync_scores',
+  'sandbox_test_votes',
 ];
 
 export async function ensureSchemaInitialized(): Promise<void> {

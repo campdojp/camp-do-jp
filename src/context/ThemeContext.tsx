@@ -105,6 +105,9 @@ interface UiPrefsState {
   studioRecHud: boolean;
   compactCards: boolean;
   expandedTitles: boolean;
+  largeText: boolean;
+  thumbMode: boolean;
+  highContrastBorders: boolean;
 }
 
 const DEFAULT_PREFS: UiPrefsState = {
@@ -113,6 +116,9 @@ const DEFAULT_PREFS: UiPrefsState = {
   studioRecHud: false,
   compactCards: false,
   expandedTitles: false,
+  largeText: false,
+  thumbMode: false,
+  highContrastBorders: false,
 };
 
 export function playStudioTone(
@@ -196,6 +202,12 @@ interface ThemeContextValue {
   setCompactCards: (v: boolean) => void;
   expandedTitles: boolean;
   setExpandedTitles: (v: boolean) => void;
+  largeText: boolean;
+  setLargeText: (v: boolean) => void;
+  thumbMode: boolean;
+  setThumbMode: (v: boolean) => void;
+  highContrastBorders: boolean;
+  setHighContrastBorders: (v: boolean) => void;
   resetVisualDefaults: () => void;
   activeToast: string | null;
   showNotice: (message: string) => void;
@@ -233,6 +245,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         studioRecHud: Boolean(parsed.studioRecHud),
         compactCards: Boolean(parsed.compactCards),
         expandedTitles: Boolean(parsed.expandedTitles),
+        largeText: Boolean(parsed.largeText),
+        thumbMode: Boolean(parsed.thumbMode),
+        highContrastBorders: Boolean(parsed.highContrastBorders),
       };
     } catch {
       return DEFAULT_PREFS;
@@ -270,6 +285,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('theme-dim-chrome', theme === 'escuro');
     root.classList.toggle('theme-finale-tension', theme === 'carmesim');
     root.classList.toggle('newyear-gold-theme', theme === 'dourado' && !prefs.reducedEffects);
+    root.classList.toggle('camp-large-text', prefs.largeText);
+    root.classList.toggle('camp-thumb-mode', prefs.thumbMode);
+    root.classList.toggle('camp-high-contrast', prefs.highContrastBorders);
   }, [
     theme,
     themeMeta.mode,
@@ -277,6 +295,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     prefs.studioRecHud,
     prefs.compactCards,
     prefs.expandedTitles,
+    prefs.largeText,
+    prefs.thumbMode,
+    prefs.highContrastBorders,
   ]);
 
   const setTheme = useCallback(
@@ -342,6 +363,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setCompactCards: (v) => updatePrefs({ compactCards: v }),
     expandedTitles: prefs.expandedTitles,
     setExpandedTitles: (v) => updatePrefs({ expandedTitles: v }),
+    largeText: prefs.largeText,
+    setLargeText: (v) => updatePrefs({ largeText: v }),
+    thumbMode: prefs.thumbMode,
+    setThumbMode: (v) => updatePrefs({ thumbMode: v }),
+    highContrastBorders: prefs.highContrastBorders,
+    setHighContrastBorders: (v) => updatePrefs({ highContrastBorders: v }),
     resetVisualDefaults,
     activeToast,
     showNotice,

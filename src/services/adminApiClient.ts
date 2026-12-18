@@ -18,6 +18,8 @@ import type {
   PreRegistrationRecord,
   PublishedResult,
   RegistrationRecord,
+  SandboxTestVote,
+  SystemSelfTestReport,
   VoteRecord,
 } from '../types/championship';
 
@@ -292,3 +294,52 @@ export async function adminAction<T = Record<string, unknown>>(
   }
   return (data || {}) as T;
 }
+
+export async function runAdminSelfTests(): Promise<SystemSelfTestReport> {
+  const res = await adminAction<{ ok: boolean; report: SystemSelfTestReport }>(
+    'run-system-self-tests',
+    {},
+  );
+  return res.report;
+}
+
+export async function fetchSandboxVotes(contestId?: string): Promise<SandboxTestVote[]> {
+  const res = await adminAction<{ ok: boolean; votes: SandboxTestVote[] }>('get-sandbox-votes', {
+    contestId: contestId || '',
+  });
+  return Array.isArray(res.votes) ? res.votes : [];
+}
+
+export async function castSandboxVote(params: {
+  contestId: string;
+  participantId: string;
+  voterLabel?: string;
+  ttlSeconds?: number;
+}): Promise<{ vote: SandboxTestVote; votes: SandboxTestVote[] }> {
+  const res = await adminAction<{
+    ok: boolean;
+    vote: SandboxTestVote;
+    votes: SandboxTestVote[];
+  }>('cast-sandbox-vote', {
+    contestId: params.contestId,
+    participantId: params.participantId,
+    voterLabel: params.voterLabel || 'Admin Simulador',
+    ttlSeconds: params.ttlSeconds ?? 5,
+  });
+  return {
+    vote: res.vote,
+    votes: Array.isArray(res.votes) ? res.votes : [],
+  };
+}
+
+export async function deleteSandboxVote(
+  voteId: string,
+  contestId?: string,
+): Promise<SandboxTestVote[]> {
+  const res = await adminAction<{ ok: boolean; votes: SandboxTestVote[] }>(
+    'delete-sandbox-vote',
+    { voteId, contestId: contestId || '' },
+  );
+  return Array.isArray(res.votes) ? res.votes : [];
+}
+

@@ -8,6 +8,7 @@ import {
   updateCachedVisitorTokens,
 } from './votingService';
 import type {
+  BeatSyncLeaderboardEntry,
   ChampionshipConfig,
   ChatPunishment,
   ChatRoleBadge,
@@ -577,3 +578,47 @@ export async function clearAllLiveChatMessages(): Promise<number> {
   void refreshCommunityFeedNow();
   return res.count || 0;
 }
+
+export async function fetchSyncLeaderboard(limit = 15): Promise<BeatSyncLeaderboardEntry[]> {
+  const res = await fetch(`/api/community?view=sync-leaderboard&limit=${encodeURIComponent(limit)}`, {
+    method: 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+    headers: getVisitorIdentityHeaders(),
+  });
+  const data = await parseApiJson<{ leaderboard?: BeatSyncLeaderboardEntry[] }>(
+    res,
+    'Não foi possível carregar o ranking do Beat-Sync.',
+  );
+  return Array.isArray(data.leaderboard) ? data.leaderboard : [];
+}
+
+export async function submitSyncScore(input: {
+  playerName: string;
+  score: number;
+  maxCombo: number;
+  accuracyPct: number;
+  difficulty: 'normal' | 'pro' | 'insane';
+}): Promise<{ entry: BeatSyncLeaderboardEntry; leaderboard: BeatSyncLeaderboardEntry[] }> {
+  const res = await fetch('/api/community', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getVisitorIdentityHeaders(),
+    },
+    body: JSON.stringify({
+      action: 'submit-sync-score',
+      ...input,
+    }),
+  });
+  const data = await parseApiJson<{
+    entry: BeatSyncLeaderboardEntry;
+    leaderboard: BeatSyncLeaderboardEntry[];
+  }>(res, 'Não foi possível enviar sua pontuação.');
+  return {
+    entry: data.entry,
+    leaderboard: Array.isArray(data.leaderboard) ? data.leaderboard : [],
+  };
+}
+

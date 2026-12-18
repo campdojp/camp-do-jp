@@ -39,8 +39,11 @@ import {
   verifySubmittedChallengeProof,
 } from '../src/server/apiHandlers.js';
 import {
+  castSandboxVoteInDb,
+  deleteSandboxVoteInDb,
   getEnvAdminEmails,
   isEmailAuthorizedAdmin,
+  sanitizeBeatSyncPlayerName,
   sanitizeOptionalSafeUrl,
 } from '../src/server/dbService.js';
 import {
@@ -553,6 +556,35 @@ test('Security fail-closed PoC: strict admin email checks, HTTP 401 verify guard
     'https://youtube.com/@JPEdits00',
   );
 });
+
+test('Beat-Sync leaderboard sanitization & 5s isolated sandbox vote lifecycle', async () => {
+  assert.equal(sanitizeBeatSyncPlayerName('  <script>  JP   Pro  </script> '), 'script JP Pro script');
+  assert.ok(sanitizeBeatSyncPlayerName('   @JPEdits00_TopPlayer_ExtraLongName12345  ').length <= 24);
+  assert.ok(!sanitizeBeatSyncPlayerName('<img src=x onerror=alert(1)>').includes('<'));
+
+  await assert.rejects(
+    () => castSandboxVoteInDb({ contestId: '!!!', participantId: 'p1', ttlSeconds: 5 }),
+    /inválido/i,
+  );
+
+  const vote = await castSandboxVoteInDb({
+    contestId: '__unit_test_o1',
+    participantId: '__unit_test_p1',
+    voterLabel: 'Unit Test 5s',
+    ttlSeconds: 5,
+  });
+  try {
+    assert.ok(vote.id.startsWith('sbx_'));
+    assert.equal(vote.contestId, '__unit_test_o1');
+    assert.equal(vote.participantId, '__unit_test_p1');
+    assert.equal(vote.remainingMs, 5000);
+    const deltaMs = Date.parse(vote.expiresAt) - Date.parse(vote.createdAt);
+    assert.equal(deltaMs, 5000);
+  } finally {
+    await deleteSandboxVoteInDb(vote.id);
+  }
+});
+
 
 
 

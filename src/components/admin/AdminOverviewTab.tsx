@@ -3,17 +3,16 @@ import {
   BarChart2,
   CheckCircle2,
   ChevronDown,
-  Clock,
   Database,
   Download,
   ExternalLink,
+  FlaskConical,
   GitBranch,
   KeyRound,
   Lock,
   RefreshCw,
   Sparkles,
   UploadCloud,
-  Users,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useRouter } from '../../context/RouterContext';
@@ -84,7 +83,6 @@ export function AdminOverviewTab({
 }: AdminOverviewTabProps) {
   const { navigate } = useRouter();
   const realCount = participants.filter((p) => !p.isDemo).length;
-  const openGroupsCount = groups.filter((g) => g.votingStatus === 'open').length;
   const publishedGroupsCount = groups.filter((g) => g.resultsPublished).length;
 
   const r16Matchups = matchups.filter((m) => m.stage === 'round_of_16');
@@ -222,6 +220,15 @@ export function AdminOverviewTab({
 
             <button
               type="button"
+              onClick={() => onNavigateTab('voting', 'tools')}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/60 bg-[#121216] rounded-sm whitespace-nowrap"
+            >
+              <FlaskConical className="w-3.5 h-3.5 text-amber-400" />
+              <span>Testes & Simulador 5s</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => onNavigateTab('participants', 'registrations')}
               className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/60 bg-[#121216] rounded-sm whitespace-nowrap"
             >
@@ -283,62 +290,6 @@ export function AdminOverviewTab({
         </div>
       </div>
 
-      {/* 3 Quick Workspace Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-        <button
-          type="button"
-          onClick={() => onNavigateTab('voting', 'oitavas')}
-          className="studio-panel p-4 rounded-sm text-left hover:border-amber-400/50 transition-colors space-y-1.5"
-        >
-          <div className="flex items-center justify-between text-emerald-400">
-            <Clock className="w-4 h-4" />
-            <span className="font-mono-tabular">
-              {openGroupsCount}/{groups.length} grupos abertos
-            </span>
-          </div>
-          <p className="font-display text-sm font-bold text-white">Votações & Foco Ao Vivo</p>
-          <p className="text-zinc-400">
-            Agende as Oitavas, controle o Foco da Home e acompanhe a apuração em tempo real.
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigateTab('bracket', 'knockout')}
-          className="studio-panel p-4 rounded-sm text-left hover:border-amber-400/50 transition-colors space-y-1.5"
-        >
-          <div className="flex items-center justify-between text-amber-400">
-            <GitBranch className="w-4 h-4" />
-            <span className="font-mono-tabular">
-              {config.tournamentFormat === '64_8x8' ? '64 vagas (8×8)' : '32 vagas (8×4)'}
-            </span>
-          </div>
-          <p className="font-display text-sm font-bold text-white">Chaveamento & 64 Vagas</p>
-          <p className="text-zinc-400">
-            Monte Oitavas até a Final, sorteie chaves ou prepare a estrutura 8×8 com 16-avos.
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigateTab('participants', 'registrations')}
-          className="studio-panel p-4 rounded-sm text-left hover:border-amber-400/50 transition-colors space-y-1.5"
-        >
-          <div className="flex items-center justify-between text-zinc-300">
-            <Users className="w-4 h-4" />
-            <span className="font-mono-tabular">
-              {secretNewYearCount}/{secretLimit} secreto
-            </span>
-          </div>
-          <p className="font-display text-sm font-bold text-white">
-            Participantes & Link Secreto
-          </p>
-          <p className="text-zinc-400">
-            Gerencie editores, vídeos, fotos e o convite privado de 64 vagas de Ano Novo.
-          </p>
-        </button>
-      </div>
-
       {/* Participation by Group */}
       <div className="studio-panel rounded-sm p-6 space-y-5">
         <div className="flex items-center justify-between">
@@ -380,59 +331,62 @@ export function AdminOverviewTab({
         </div>
       </div>
 
-      {/* Recent Votes Table */}
-      <div className="studio-panel rounded-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-zinc-800/80 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-amber-400" />
-            <h3 className="font-display text-base font-semibold text-white">
+      {/* Collapsible Recent Votes Log */}
+      <details className="studio-panel rounded-sm group overflow-hidden text-xs">
+        <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-[#111116] transition-colors">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="font-display text-sm font-semibold text-white">
               Registro Recente de Votações
-            </h3>
+            </span>
+            <span className="font-mono-tabular text-[11px] text-zinc-500">
+              · {stats.totalVotes} {stats.totalVotes === 1 ? 'voto' : 'votos'} no banco
+            </span>
           </div>
-          <span className="font-mono-tabular text-xs text-zinc-500">
-            Últimos {Math.min(15, votes.length)} registros (Total geral: {stats.totalVotes})
-          </span>
+          <ChevronDown className="w-4 h-4 text-zinc-400 transition-transform group-open:rotate-180 shrink-0" />
+        </summary>
+        <div className="border-t border-zinc-800/80">
+          {votes.length === 0 ? (
+            <div className="p-6 text-center text-xs text-zinc-500">
+              Nenhum voto registrado no banco até o momento.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-zinc-800/80 text-zinc-500 bg-[#08080a]">
+                  <tr>
+                    <th className="px-5 py-3 font-medium">Grupo / Confronto</th>
+                    <th className="px-5 py-3 font-medium">Participante</th>
+                    <th className="px-5 py-3 font-medium">Identificador</th>
+                    <th className="px-5 py-3 font-medium text-right">Data / Hora</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {votes.slice(0, 15).map((v) => {
+                    const part = participants.find((p) => p.id === v.participantId);
+                    const grp = groups.find((g) => g.id === v.groupId);
+                    const mat = matchups.find((m) => m.id === v.groupId);
+                    return (
+                      <tr key={v.id} className="hover:bg-[#121216]">
+                        <td className="px-5 py-3 text-zinc-200">
+                          {grp?.name || mat?.label || v.groupId.toUpperCase()}
+                        </td>
+                        <td className="px-5 py-3 text-zinc-200">{part?.name || v.participantId}</td>
+                        <td className="px-5 py-3 font-mono-tabular text-zinc-500">
+                          {String(v.voterId || '').slice(0, 12)}…
+                        </td>
+                        <td className="px-5 py-3 font-mono-tabular text-zinc-400 text-right">
+                          {formatTimestamp(v.updatedAt || v.createdAt)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-        {votes.length === 0 ? (
-          <div className="p-8 text-center text-xs text-zinc-500">
-            Nenhum voto registrado no banco até o momento.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-zinc-800/80 text-zinc-500 bg-[#08080a]">
-                <tr>
-                  <th className="px-5 py-3 font-medium">Grupo / Confronto</th>
-                  <th className="px-5 py-3 font-medium">Participante</th>
-                  <th className="px-5 py-3 font-medium">Identificador</th>
-                  <th className="px-5 py-3 font-medium text-right">Data / Hora</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/70">
-                {votes.slice(0, 15).map((v) => {
-                  const part = participants.find((p) => p.id === v.participantId);
-                  const grp = groups.find((g) => g.id === v.groupId);
-                  const mat = matchups.find((m) => m.id === v.groupId);
-                  return (
-                    <tr key={v.id} className="hover:bg-[#121216]">
-                      <td className="px-5 py-3 text-zinc-200">
-                        {grp?.name || mat?.label || v.groupId.toUpperCase()}
-                      </td>
-                      <td className="px-5 py-3 text-zinc-200">{part?.name || v.participantId}</td>
-                      <td className="px-5 py-3 font-mono-tabular text-zinc-500">
-                        {String(v.voterId || '').slice(0, 12)}…
-                      </td>
-                      <td className="px-5 py-3 font-mono-tabular text-zinc-400 text-right">
-                        {formatTimestamp(v.updatedAt || v.createdAt)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      </details>
 
       {/* Collapsible Technical Diagnostics, Backup & Migration Panel */}
       <details

@@ -8,6 +8,7 @@ import {
   checkChannelRegistryInDb,
   executeAdminAction,
   getAdminFullState,
+  getBeatSyncLeaderboardInDb,
   getCommunityFeed,
   getEnvAdminEmails,
   getPublicChampionshipState,
@@ -17,6 +18,7 @@ import {
   isEmailAuthorizedAdmin,
   sanitizePublicConfig,
   sendChatMessageInDb,
+  submitBeatSyncScoreInDb,
   submitPreRegistrationInDb,
   submitRegistrationInDb,
   submitVoteInDb,
@@ -1071,6 +1073,12 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
     if (req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store, max-age=0');
       const query = getQueryParams(req);
+      if (query.get('view') === 'sync-leaderboard') {
+        const limitParam = Number(query.get('limit') || 15);
+        const leaderboard = await getBeatSyncLeaderboardInDb(limitParam);
+        sendJson(res, 200, { ok: true, leaderboard });
+        return;
+      }
       const includeClosed = query.get('includeClosed') !== '0';
       const feed = await getCommunityFeed({
         userUuid: identity.userUuid,
@@ -1088,6 +1096,23 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
       if (!verifySameOriginRequest(req, res)) return;
       const body = await readJsonBody(req);
       const action = String(body['action'] || '');
+
+      if (action === 'submit-sync-score') {
+        const ip = getClientIp(req);
+        if (!checkRateLimit(ipRateMap, `beatscore:${ip}`, 15, 60_000)) {
+          sendJson(res, 429, { error: 'Muitos envios seguidos no ranking. Aguarde um instante.' });
+          return;
+        }
+        const saved = await submitBeatSyncScoreInDb({
+          playerName: String(body['playerName'] || ''),
+          score: Number(body['score'] || 0),
+          maxCombo: Number(body['maxCombo'] || 0),
+          accuracyPct: Number(body['accuracyPct'] || 0),
+          difficulty: String(body['difficulty'] || 'pro'),
+        });
+        sendJson(res, 200, { ok: true, ...saved });
+        return;
+      }
 
       if (action === 'toggle-like') {
         const ip = getClientIp(req);

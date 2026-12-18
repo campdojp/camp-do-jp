@@ -265,3 +265,23 @@ export const adminAuditLogsTable = pgTable('admin_audit_logs', {
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const beatSyncScoresTable = pgTable('beat_sync_scores', {
+  id: text('id').primaryKey(),
+  playerName: text('player_name').notNull(),
+  score: integer('score').notNull().default(0),
+  maxCombo: integer('max_combo').notNull().default(0),
+  accuracyPct: integer('accuracy_pct').notNull().default(0),
+  difficulty: text('difficulty').notNull().default('pro'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const sandboxTestVotesTable = pgTable('sandbox_test_votes', {
+  id: text('id').primaryKey(),
+  contestId: text('contest_id').notNull(),
+  participantId: text('participant_id').notNull(),
+  voterLabel: text('voter_label').notNull().default('Admin Simulador'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+});
+

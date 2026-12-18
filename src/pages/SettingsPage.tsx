@@ -1,14 +1,17 @@
 import {
   ArrowLeft,
   Check,
+  Contrast,
   Eye,
   Film,
   LayoutGrid,
   Palette,
   RotateCcw,
+  Smartphone,
   Type,
   Volume2,
   VolumeX,
+  ZoomIn,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useRouter } from '../context/RouterContext';
@@ -34,6 +37,12 @@ export function SettingsPage() {
     setCompactCards,
     expandedTitles,
     setExpandedTitles,
+    largeText,
+    setLargeText,
+    thumbMode,
+    setThumbMode,
+    highContrastBorders,
+    setHighContrastBorders,
     resetVisualDefaults,
     showNotice,
   } = useTheme();
@@ -285,20 +294,92 @@ export function SettingsPage() {
 
             <button
               type="button"
+              onClick={() => setLargeText(!largeText)}
+              aria-pressed={largeText}
+              className={`min-h-[68px] p-4 rounded-sm border flex items-start justify-between gap-3 text-left transition-colors touch-manipulation ${
+                largeText
+                  ? 'border-amber-400/55 bg-amber-400/10'
+                  : 'border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/40'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <ZoomIn className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-white">Texto Ampliado</p>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Aumenta levemente a fonte base do site para leitura fácil no celular.
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono-tabular font-bold text-amber-400 shrink-0">
+                {largeText ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setThumbMode(!thumbMode)}
+              aria-pressed={thumbMode}
+              className={`min-h-[68px] p-4 rounded-sm border flex items-start justify-between gap-3 text-left transition-colors touch-manipulation ${
+                thumbMode
+                  ? 'border-amber-400/55 bg-amber-400/10'
+                  : 'border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/40'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Smartphone className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-white">Botões Amplos Mobile</p>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Expande botões de voto e toque para uso confortável com uma mão.
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono-tabular font-bold text-amber-400 shrink-0">
+                {thumbMode ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHighContrastBorders(!highContrastBorders)}
+              aria-pressed={highContrastBorders}
+              className={`min-h-[68px] p-4 rounded-sm border flex items-start justify-between gap-3 text-left transition-colors touch-manipulation ${
+                highContrastBorders
+                  ? 'border-amber-400/55 bg-amber-400/10'
+                  : 'border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/40'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Contrast className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-white">Alto Contraste</p>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Reforça contornos dos cards e nitidez sob luz forte ou sol.
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono-tabular font-bold text-amber-400 shrink-0">
+                {highContrastBorders ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setReducedEffects(!reducedEffects)}
               aria-pressed={reducedEffects}
-              className={`sm:col-span-2 p-4 rounded-sm border flex items-center justify-between gap-4 text-left transition-colors ${
+              className={`min-h-[68px] p-4 rounded-sm border flex items-start justify-between gap-3 text-left transition-colors touch-manipulation ${
                 reducedEffects
                   ? 'border-amber-400/55 bg-amber-400/10'
                   : 'border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/40'
               }`}
             >
-              <div className="flex items-center gap-3">
-                <Eye className="w-4 h-4 text-amber-400 shrink-0" />
-                <div>
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Eye className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
                   <p className="font-semibold text-white">Modo Foco Estático</p>
-                  <p className="text-[11px] text-zinc-400">
-                    Desativa iluminação radial de fundo para maior leveza visual e contraste limpo.
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Desativa iluminação radial de fundo para maior leveza visual.
                   </p>
                 </div>
               </div>

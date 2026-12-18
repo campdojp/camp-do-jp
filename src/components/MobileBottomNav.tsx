@@ -1,12 +1,12 @@
-import { GitBranch, Home, ScrollText, UserPlus, Vote } from 'lucide-react';
+import { GitBranch, Home, Settings, Trophy, Vote } from 'lucide-react';
 import { useRouter } from '../context/RouterContext';
 
 const MOBILE_TABS = [
   { label: 'Início', path: '/', icon: Home },
   { label: 'Votar', path: '/grupos', icon: Vote },
   { label: 'Chave', path: '/chaveamento', icon: GitBranch },
-  { label: 'Inscrição', path: '/inscricao', icon: UserPlus },
-  { label: 'Regras', path: '/regulamento', icon: ScrollText },
+  { label: 'Placar', path: '/resultados', icon: Trophy },
+  { label: 'Temas', path: '/configuracoes', icon: Settings },
 ] as const;
 
 export function MobileBottomNav() {
@@ -22,7 +22,7 @@ export function MobileBottomNav() {
       aria-label="Navegação rápida mobile"
       className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800/90 bg-[#070709]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="grid grid-cols-5 h-[54px]">
+      <div className="grid grid-cols-5 h-[56px]">
         {MOBILE_TABS.map((item) => {
           const Icon = item.icon;
           const active = isActive(item.path);
@@ -31,8 +31,8 @@ export function MobileBottomNav() {
               key={item.path}
               type="button"
               onClick={() => navigate(item.path)}
-              className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 transition-colors whitespace-nowrap shrink-0 ${
-                active ? 'text-amber-400 bg-amber-400/[0.04]' : 'text-zinc-400 hover:text-zinc-100'
+              className={`relative flex flex-col items-center justify-center gap-1 min-h-[46px] px-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation select-none active:scale-95 ${
+                active ? 'text-amber-400 bg-amber-400/[0.06]' : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
               {active && (
@@ -52,3 +52,4 @@ export function MobileBottomNav() {
     </nav>
   );
 }
+

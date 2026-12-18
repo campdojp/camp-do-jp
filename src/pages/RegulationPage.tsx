@@ -103,9 +103,19 @@ export function RegulationPage({ config }: RegulationPageProps) {
       <header className="space-y-6 border-b border-zinc-800/80 pb-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
-            <p className="text-xs font-mono-tabular text-amber-400">
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('campjp:theme-secret', {
+                    detail: { theme: 'claro', source: 'regulation-header' },
+                  }),
+                )
+              }
+              className="text-left text-xs font-mono-tabular text-amber-400 hover:text-amber-300 transition-colors cursor-default"
+            >
               Documento Oficial · {config.title} · {config.organizer} · {config.edition}
-            </p>
+            </button>
             <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-white [text-wrap:balance]">
               Regulamento do Campeonato
             </h1>

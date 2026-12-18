@@ -437,3 +437,42 @@ export interface MigrationReport {
   warnings: string[];
 }
 
+export interface BeatSyncLeaderboardEntry {
+  id: string;
+  playerName: string;
+  score: number;
+  maxCombo: number;
+  accuracyPct: number;
+  difficulty: 'normal' | 'pro' | 'insane';
+  createdAt: string;
+}
+
+export interface SandboxTestVote {
+  id: string;
+  contestId: string;
+  participantId: string;
+  voterLabel: string;
+  createdAt: string;
+  expiresAt: string;
+  remainingMs: number;
+}
+
+export interface SystemSelfTestItem {
+  id: string;
+  category: 'banco' | 'seguranca' | 'votacao' | 'torneio' | 'e2e';
+  name: string;
+  status: 'pass' | 'fail' | 'warn';
+  durationMs: number;
+  detail: string;
+}
+
+export interface SystemSelfTestReport {
+  ok: boolean;
+  ranAt: string;
+  totalDurationMs: number;
+  passed: number;
+  failed: number;
+  warned: number;
+  results: SystemSelfTestItem[];
+}
+

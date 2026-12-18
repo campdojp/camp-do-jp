@@ -456,7 +456,19 @@ export function HomePage({
                     <Film className="w-3.5 h-3.5 text-amber-400" />
                     <span>CRONÔMETRO OFICIAL</span>
                   </button>
-                  <span>@JPEdits00</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent('campjp:theme-secret', {
+                          detail: { theme: 'dourado', source: 'hero-chrono-handle' },
+                        }),
+                      )
+                    }
+                    className="hover:text-amber-300 transition-colors cursor-default"
+                  >
+                    @JPEdits00
+                  </button>
                 </div>
 
                 <CountdownTimer

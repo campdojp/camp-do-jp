@@ -46,6 +46,7 @@ import type {
 import { resolveRegistrationMode } from '../../utils/votingRules';
 import { AdminPartnersTab } from './AdminAnnouncementsPartnersTabs';
 import { AdminAuditTab } from './AdminAuditTab';
+import { AdminEasterEggsGuide } from './AdminEasterEggsGuide';
 import {
   type AdminActionRunner,
   type AdminNavigateFn,
@@ -138,10 +139,10 @@ const SETTING_CATEGORIES: SettingCategoryDef[] = [
   },
   {
     id: 'sistema',
-    label: 'Admins, Backup & Log',
-    shortDesc: 'Permissões, JSON e auditoria',
+    label: 'Admins, Segredos & Backup',
+    shortDesc: 'Easter eggs, permissões e JSON',
     icon: Shield,
-    keywords: 'admin super_admin email permissoes auditoria backup json exportar',
+    keywords: 'admin super_admin email permissoes auditoria backup json exportar easter eggs segredos temas beat-sync',
   },
 ];
 
@@ -617,6 +618,8 @@ export function AdminSettingsTab({
                   )}
                 </div>
               )}
+
+              <AdminEasterEggsGuide defaultOpen />
 
               <AdminAuditTab auditLogs={auditLogs} />
             </div>
@@ -1659,7 +1662,7 @@ export function AdminSettingsTab({
               </div>
 
               {/* Sticky Publish Bar */}
-              <div className="sticky bottom-[62px] md:bottom-4 z-30 px-4 py-3 border border-zinc-700/80 bg-[#09090b]/95 backdrop-blur-xl rounded-sm shadow-[0_-12px_30px_rgba(0,0,0,0.35)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="sticky bottom-[66px] md:bottom-4 z-30 px-4 py-3 border border-zinc-700/80 bg-[#09090b]/95 backdrop-blur-xl rounded-sm shadow-[0_-12px_30px_rgba(0,0,0,0.35)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <span className="text-xs text-zinc-300">
                   Alterações ficam sincronizadas via auto-save e podem ser publicadas imediatamente.
                 </span>

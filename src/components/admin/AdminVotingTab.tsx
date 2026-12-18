@@ -9,7 +9,6 @@ import {
   Layers,
   Lock,
   RefreshCw,
-  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -42,13 +41,11 @@ import {
 } from '../../services/championshipService';
 import type {
   ChampionshipConfig,
-  ContestTarget,
   Group,
   KnockoutStage,
   Matchup,
   Participant,
   VoteRecord,
-  VoterReceipt,
   VotingStatus,
 } from '../../types/championship';
 import {
@@ -60,7 +57,7 @@ import {
 import { CountdownTimer, resolveActiveCountdown } from '../CountdownTimer';
 import { FinalCountdownCelebration } from '../FinalCountdownCelebration';
 import { ParticipantAvatar } from '../ParticipantAvatar';
-import { VotingConfirmationModal } from '../VotingConfirmationModal';
+import { AdminTestSuitePanel } from './AdminTestSuitePanel';
 import {
   type AdminActionRunner,
   formatTimestamp,
@@ -167,13 +164,6 @@ export function AdminVotingTab({
   }, [koBatchStage, matchups.length]);
 
   const [confirmVoteResetScope, setConfirmVoteResetScope] = useState<string | null>(null);
-
-  // Non-counting Dry-Run Vote Simulator State (0 database writes)
-  const [simContestId, setSimContestId] = useState<string>(() => groups[0]?.id || 'a');
-  const [simCounts, setSimCounts] = useState<Record<string, Record<string, number>>>({});
-  const [simReceipt, setSimReceipt] = useState<Record<string, VoterReceipt>>({});
-  const [simModalParticipant, setSimModalParticipant] = useState<Participant | null>(null);
-  const [simNotice, setSimNotice] = useState<string | null>(null);
   const [testFinalTenKey, setTestFinalTenKey] = useState<number>(0);
 
   const activeTimer = resolveActiveCountdown(configDraft, groups, matchups, nowMs);
@@ -250,73 +240,6 @@ export function AdminVotingTab({
       .filter((v) => recentContestFilter === 'all' || v.groupId === recentContestFilter)
       .slice(0, 40);
   }, [votes, recentContestFilter]);
-
-  const simContestObj: ContestTarget | null = (() => {
-    const grp = groups.find((g) => g.id === simContestId);
-    if (grp) {
-      return {
-        id: grp.id,
-        name: grp.name,
-        votingStatus: 'open',
-        votingOpensAt: grp.votingOpensAt,
-        votingClosesAt: grp.votingClosesAt,
-        allowVoteChange: grp.allowVoteChange,
-      };
-    }
-    const mat = matchups.find((m) => m.id === simContestId);
-    if (mat) {
-      return {
-        id: mat.id,
-        name: mat.label,
-        votingStatus: 'open',
-        votingOpensAt: mat.votingOpensAt,
-        votingClosesAt: mat.votingClosesAt,
-        allowVoteChange: mat.allowVoteChange,
-      };
-    }
-    return null;
-  })();
-
-  const simParticipants: Participant[] = (() => {
-    const grp = groups.find((g) => g.id === simContestId);
-    if (grp) {
-      return participants
-        .filter((p) => p.groupId === grp.id)
-        .sort((a, b) => a.slotOrder - b.slotOrder);
-    }
-    const mat = matchups.find((m) => m.id === simContestId);
-    if (mat) {
-      return [mat.participantAId, mat.participantBId]
-        .filter(Boolean)
-        .map((id) => participants.find((p) => p.id === id))
-        .filter((p): p is Participant => Boolean(p));
-    }
-    return [];
-  })();
-
-  const activeSimCounts = simCounts[simContestId] || {};
-  const totalSimVotes = Object.values(activeSimCounts).reduce((acc, n) => acc + n, 0);
-
-  const applySimulatedVote = (participant: Participant, viaModal: boolean) => {
-    setSimCounts((prev) => {
-      const groupBucket = { ...(prev[simContestId] || {}) };
-      groupBucket[participant.id] = (groupBucket[participant.id] || 0) + 1;
-      return { ...prev, [simContestId]: groupBucket };
-    });
-    setSimReceipt((prev) => ({
-      ...prev,
-      [simContestId]: {
-        id: `sim_${simContestId}_${Date.now()}`,
-        groupId: simContestId,
-        participantId: participant.id,
-        voterId: 'admin_test_simulator',
-        votedAt: new Date().toISOString(),
-      },
-    }));
-    setSimNotice(
-      `Voto de exemplo ${viaModal ? 'confirmado pelo modal' : 'simulado'} em "${participant.name}" (${simContestObj?.name || simContestId}) — NÃO contabilizado no banco de dados.`,
-    );
-  };
 
   const r16List = matchups.filter((m) => m.stage === 'round_of_16');
   const r16Filled = r16List.filter((m) => Boolean(m.participantAId && m.participantBId)).length;
@@ -402,7 +325,7 @@ export function AdminVotingTab({
             { id: 'votes', label: `Ver Votos ao Vivo (${totalServerVotes})`, icon: BarChart3 },
             { id: 'oitavas', label: `Oitavas & Mata-Mata (${r16Filled}/8)`, icon: GitBranch },
             { id: 'groups', label: `Configurar Grupos (${groups.length})`, icon: Layers },
-            { id: 'tools', label: 'Simulador & Limpeza', icon: FlaskConical },
+            { id: 'tools', label: 'Testes & Simulador 5s', icon: FlaskConical },
           ] as const
         ).map((sub) => {
           const Icon = sub.icon;
@@ -1778,135 +1701,18 @@ export function AdminVotingTab({
         </div>
       )}
 
-      {/* SUB-TAB 4: SIMULADOR & LIMPEZA */}
+      {/* SUB-TAB 4: TESTES GERAIS, SIMULADOR 5s & LIMPEZA */}
       {votingSubTab === 'tools' && (
         <div className="space-y-6">
-          <div className="studio-panel-accent p-5 sm:p-6 rounded-sm space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs font-medium text-amber-300">
-                  <FlaskConical className="w-4 h-4" />
-                  <span>Simulador Seguro · Teste Sem Contar Votos Reais</span>
-                </div>
-                <h2 className="font-display text-lg font-bold text-white">
-                  Simulador de Votação do Administrador
-                </h2>
-                <p className="text-xs text-zinc-300 max-w-2xl">
-                  Teste o modal de confirmação, vídeo vinculado e cards em qualquer grupo ou duelo
-                  do mata-mata. Zero gravações no banco.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
-                <select
-                  value={simContestId}
-                  onChange={(e) => {
-                    setSimContestId(e.target.value);
-                    setSimNotice(null);
-                  }}
-                  aria-label="Selecionar grupo ou confronto para testar"
-                  className="min-h-[40px] px-3 py-2 bg-[#121216] border border-zinc-700 rounded-sm text-white"
-                >
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} (Chave {g.letter})
-                    </option>
-                  ))}
-                  {matchups
-                    .filter((m) => m.participantAId || m.participantBId)
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        Mata-Mata · {m.label}
-                      </option>
-                    ))}
-                </select>
-
-                {totalSimVotes > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSimCounts({});
-                      setSimReceipt({});
-                      setSimNotice('Contagem simulada zerada.');
-                    }}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-zinc-200 border border-zinc-700 hover:border-zinc-500 bg-[#121216] rounded-sm"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Zerar Teste ({totalSimVotes})</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {simNotice && (
-              <div className="border border-emerald-700/50 bg-emerald-950/25 px-3.5 py-2.5 rounded-sm text-xs text-emerald-100 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>{simNotice}</span>
-              </div>
-            )}
-
-            {simParticipants.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {simParticipants.map((p) => {
-                  const c = activeSimCounts[p.id] || 0;
-                  const pct = totalSimVotes > 0 ? Math.round((c / totalSimVotes) * 100) : 0;
-                  const isSelected = simReceipt[simContestId]?.participantId === p.id;
-                  return (
-                    <div
-                      key={p.id}
-                      className={`p-3.5 border rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
-                        isSelected
-                          ? 'border-amber-400/70 bg-[#17150f]'
-                          : 'border-zinc-800/80 bg-[#0b0b0e]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <ParticipantAvatar
-                          name={p.name}
-                          channelName={p.channelName}
-                          avatarUrl={p.avatarUrl}
-                          channelUrl={p.channelUrl}
-                          youtubeUrl={p.youtubeUrl}
-                          sizeClass="w-10 h-10"
-                        />
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="font-semibold text-white truncate">{p.name}</p>
-                          <p className="text-[11px] text-zinc-400 truncate">
-                            {p.youtubeUrl ? 'Vídeo ligado ✓' : 'Sem vídeo'} ·{' '}
-                            <span className="font-mono-tabular text-zinc-200">
-                              {c} teste(s) ({pct}%)
-                            </span>
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setSimModalParticipant(p)}
-                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap"
-                        >
-                          <Vote className="w-3.5 h-3.5" />
-                          <span>Testar Voto</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => applySimulatedVote(p, false)}
-                          className="min-h-[38px] px-2.5 py-1.5 font-mono-tabular text-zinc-200 border border-zinc-700 hover:border-amber-400/60 bg-[#141418] rounded-sm whitespace-nowrap"
-                        >
-                          +1 Exemplo
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-xs text-zinc-400">
-                Nenhum competidor vinculado neste grupo ou confronto ainda.
-              </p>
-            )}
-          </div>
+          <AdminTestSuitePanel
+            groups={groups}
+            matchups={matchups}
+            participants={participants}
+            matchupsPersisted={matchupsPersisted}
+            isPreviewDemo={isPreviewDemo}
+            hasRoundOf32={hasRoundOf32}
+            nowMs={nowMs}
+          />
 
           <div className="border border-red-900/40 bg-[#0b0b0e] p-5 rounded-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-3">
@@ -2006,24 +1812,6 @@ export function AdminVotingTab({
             </div>
           </div>
         </div>
-      )}
-
-      {simContestObj && (
-        <VotingConfirmationModal
-          open={Boolean(simModalParticipant)}
-          contest={simContestObj}
-          participant={simModalParticipant}
-          session={null}
-          existingReceipt={simReceipt[simContestId] || null}
-          testMode
-          onClose={() => setSimModalParticipant(null)}
-          onSuccess={() => {
-            if (simModalParticipant) {
-              applySimulatedVote(simModalParticipant, true);
-            }
-            setSimModalParticipant(null);
-          }}
-        />
       )}
 
       <FinalCountdownCelebration

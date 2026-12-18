@@ -896,3 +896,24 @@ input, select, textarea {
     min-width: 0;
   }
 }
+
+html.camp-large-text {
+  font-size: 17px;
+}
+
+html.camp-high-contrast .studio-panel,
+html.camp-high-contrast .studio-panel-accent {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+html[data-theme="claro"].camp-high-contrast .studio-panel,
+html[data-theme="claro"].camp-high-contrast .studio-panel-accent {
+  border-color: rgba(146, 64, 14, 0.55);
+}
+
+@media (max-width: 767px) {
+  html.camp-thumb-mode main :where(button, a[role="button"]) {
+    min-height: 48px;
+  }
+}
+
