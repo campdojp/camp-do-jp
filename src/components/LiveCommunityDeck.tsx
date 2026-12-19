@@ -9,6 +9,7 @@ import {
   Lock,
   Megaphone,
   MessageCircle,
+  Pencil,
   Pin,
   Send,
   ShieldCheck,
@@ -154,19 +155,23 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   const [copiedUuid, setCopiedUuid] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
-  const [channelName, setChannelName] = useState<string>(() =>
-    authSession.isAdmin
-      ? 'JP Edits (@JPEdits00)'
-      : getSavedChatChannelProfile().channelName,
-  );
+  const [channelName, setChannelName] = useState<string>(() => {
+    const saved = getSavedChatChannelProfile().channelName.trim();
+    if (saved) return saved;
+    return authSession.isAdmin ? 'JP Edits (@JPEdits00)' : '';
+  });
   const [messageInput, setMessageInput] = useState('');
   const [chatError, setChatError] = useState<string | null>(null);
   const [cooldownSec, setCooldownSec] = useState(0);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const userNearBottomRef = useRef(true);
+  const adminDefaultAppliedRef = useRef(false);
 
   useEffect(() => {
-    if (authSession.isAdmin && !channelName.trim()) {
+    if (!authSession.isAdmin || adminDefaultAppliedRef.current) return;
+    adminDefaultAppliedRef.current = true;
+    const saved = getSavedChatChannelProfile().channelName.trim();
+    if (!saved && !channelName.trim()) {
       setChannelName('JP Edits (@JPEdits00)');
     }
   }, [authSession.isAdmin, channelName]);
@@ -356,7 +361,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* MAIN: CLEAN BROADCAST CHAT (NO FAKE AVATARS, CLEAR NAME FIELD, SMOOTH MOTION) */}
         <div
-          className={`lg:col-span-7 rounded-lg border border-zinc-800/90 bg-[#09090c] flex-col overflow-hidden min-h-[480px] max-h-[560px] relative ${
+          className={`lg:col-span-7 studio-panel rounded-xl border border-amber-400/20 flex-col overflow-hidden min-h-[480px] max-h-[560px] relative shadow-[0_18px_48px_-32px_rgba(251,191,36,0.35)] ${
             mobilePane === 'chat' ? 'flex' : 'hidden lg:flex'
           }`}
         >
@@ -457,7 +462,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                       <div
                         className={`max-w-[88%] sm:max-w-[80%] rounded-xl px-3.5 py-2 space-y-0.5 ${
                           msg.isAdminBadge
-                            ? 'bg-amber-400/12 border border-amber-400/45'
+                            ? 'bg-amber-400/12 border border-amber-400/50 shadow-[0_0_20px_-10px_rgba(251,191,36,0.45)]'
                             : isMine
                               ? 'bg-zinc-100 text-zinc-950'
                               : 'bg-[#14141b] border border-zinc-800/80 text-zinc-100'
@@ -579,14 +584,20 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                 </div>
               ) : (
                 <>
-                  {/* Clear, Persistent Channel Name Field */}
+                  {/* Clear, Persistent & Editable Channel Name Field (Organizer included!) */}
                   <div className="flex items-center gap-2">
                     <label
                       htmlFor="chat-channel-name-input"
                       className="text-[11px] font-semibold text-zinc-400 inline-flex items-center gap-1 shrink-0"
                     >
-                      <User className="w-3.5 h-3.5 text-amber-400" />
-                      <span className="hidden sm:inline">Seu nome:</span>
+                      {authSession.isAdmin ? (
+                        <Pencil className="w-3.5 h-3.5 text-amber-400" />
+                      ) : (
+                        <User className="w-3.5 h-3.5 text-amber-400" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {authSession.isAdmin ? 'Nome (ORG):' : 'Seu nome:'}
+                      </span>
                     </label>
                     <div className="relative flex-1 min-w-0">
                       <input
@@ -594,16 +605,17 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                         type="text"
                         maxLength={48}
                         value={channelName}
-                        disabled={authSession.isAdmin}
                         onChange={(e) => {
                           const val = e.target.value;
                           setChannelName(val);
-                          if (!authSession.isAdmin) {
-                            saveChatChannelProfile({ channelName: val });
-                          }
+                          saveChatChannelProfile({ channelName: val });
                         }}
-                        placeholder="Digite seu nome ou @canal"
-                        className="w-full min-h-[36px] pl-3 pr-8 py-1.5 bg-[#16161d] border border-zinc-700/80 focus:border-amber-400 rounded-md text-xs text-white placeholder:text-zinc-500 disabled:opacity-75 focus:outline-none"
+                        placeholder={
+                          authSession.isAdmin
+                            ? 'Escolha seu nome exibido (ex: JP Edits)'
+                            : 'Digite seu nome ou @canal'
+                        }
+                        className="w-full min-h-[38px] pl-3 pr-8 py-1.5 bg-[#16161d] border border-zinc-700/80 focus:border-amber-400 rounded-lg text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors"
                       />
                       {nameReady && (
                         <Check
@@ -628,7 +640,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                           : 'Escreva sua mensagem...'
                       }
                       aria-label="Sua mensagem no chat"
-                      className="flex-1 min-w-0 min-h-[44px] px-4 py-2 bg-[#16161d] border border-zinc-700/80 focus:border-amber-400 rounded-full text-xs sm:text-sm text-white placeholder:text-zinc-500 disabled:opacity-50 focus:outline-none"
+                      className="flex-1 min-w-0 min-h-[44px] px-4 py-2 bg-[#16161d] border border-zinc-700/80 focus:border-amber-400 rounded-full text-base sm:text-sm text-white placeholder:text-zinc-500 disabled:opacity-50 focus:outline-none transition-colors"
                     />
                     <motion.button
                       type="submit"
@@ -646,9 +658,11 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                   </div>
 
                   {authSession.isAdmin && (
-                    <p className="text-[10px] text-amber-300/90 flex items-center gap-1">
-                      <ShieldCheck className="w-3 h-3 shrink-0" />
-                      <span>Enviando como Organizador (sem limite de tempo)</span>
+                    <p className="text-[11px] text-amber-300/90 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Organizador verificado · Você pode editar seu nome acima quando quiser (sem limite de tempo)
+                      </span>
                     </p>
                   )}
 
@@ -661,7 +675,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
 
         {/* SIDE: OFFICIAL ANNOUNCEMENTS FEED */}
         <div
-          className={`lg:col-span-5 rounded-lg border border-zinc-800/90 bg-[#09090c] flex-col overflow-hidden min-h-[400px] max-h-[560px] ${
+          className={`lg:col-span-5 studio-panel rounded-xl flex-col overflow-hidden min-h-[400px] max-h-[560px] ${
             mobilePane === 'announcements' ? 'flex' : 'hidden lg:flex'
           }`}
         >

@@ -10,7 +10,11 @@ export function Footer({ customFooterNote, onSecretTrigger, onOpenArcade }: Foot
   const { navigate } = useRouter();
 
   return (
-    <footer className="border-t border-zinc-800/80 bg-[#050506] mt-16">
+    <footer className="relative border-t border-zinc-800/80 bg-[#050506] mt-16">
+      <div
+        aria-hidden="true"
+        className="h-[1px] w-full bg-gradient-to-r from-transparent via-amber-400/40 to-transparent"
+      />
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 text-xs text-zinc-500">
         <div className="space-y-1.5">
           <div className="flex items-center gap-3">

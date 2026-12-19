@@ -227,9 +227,9 @@ export function SettingsPage() {
                     type="button"
                     onClick={() => setTheme(item.id)}
                     aria-pressed={active}
-                    className={`text-left rounded-md p-4 border transition-all flex flex-col gap-3.5 touch-manipulation ${
+                    className={`text-left rounded-xl p-4 border transition-all flex flex-col gap-3.5 touch-manipulation ${
                       active
-                        ? 'studio-panel-accent ring-1 ring-amber-400/50'
+                        ? 'studio-panel-accent ring-1 ring-amber-400/55 shadow-[0_0_26px_-14px_rgba(251,191,36,0.5)]'
                         : 'studio-panel hover:border-amber-400/50'
                     }`}
                   >
@@ -401,7 +401,7 @@ export function SettingsPage() {
 
         {/* Right Sticky Live Preview */}
         <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
-          <section className="studio-panel rounded-md p-5 space-y-4">
+          <section className="studio-panel-accent rounded-xl p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
               <div>
                 <p className="text-[11px] font-mono-tabular text-amber-400">Prévia ao vivo</p>
@@ -474,7 +474,7 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('campjp:open-arcade'))}
-            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-300 rounded-md transition-colors touch-manipulation"
+            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-300 rounded-xl transition-colors touch-manipulation"
           >
             <Gamepad2 className="w-4 h-4" />
             <span>Abrir Beat-Sync e ranking</span>

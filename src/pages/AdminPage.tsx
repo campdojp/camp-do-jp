@@ -314,17 +314,19 @@ export function AdminPage({
     }
   }, [authSession.ready, authSession.isAdmin, isPreviewDemo, loadAdminRecords]);
 
-  // Real Backend-Confirmed Auto-Save Hook
+  // Real Backend-Confirmed Auto-Save Hook (calm 5s idle interval so typing never glitches)
   const autoSave = useAutoSave({
     enabled: authSession.isAdmin && dbConfiguredState && !isPreviewDemo,
     draft: configDraft,
     serverConfig,
-    debounceMs: 650,
-    onSaved: (confirmed) => {
-      configDirtyRef.current = false;
+    debounceMs: 5000,
+    onSaved: (confirmed, hasNewerLocalEdits) => {
       setServerConfig(confirmed);
-      setConfigDraftState(confirmed);
-      void onRefreshData({ silent: true });
+      if (!hasNewerLocalEdits) {
+        configDirtyRef.current = false;
+        setConfigDraftState(confirmed);
+        void onRefreshData({ silent: true });
+      }
     },
     onConflict: (latestServerConfig) => {
       setServerConfig(latestServerConfig);
@@ -350,7 +352,10 @@ export function AdminPage({
     let timerId: number | null = null;
 
     const runSilentSync = async () => {
-      if (disposed || busyAction || autoSaveBusyRef.current) return;
+      const activeTag = document.activeElement?.tagName;
+      const isTyping =
+        activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+      if (disposed || busyAction || autoSaveBusyRef.current || isTyping) return;
       await Promise.allSettled([
         onRefreshData({ silent: true }),
         loadAdminRecords({ silent: true }),
@@ -1528,22 +1533,32 @@ export function AdminPage({
               </button>
             </div>
           ) : (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-emerald-800/60 bg-emerald-950/20 text-emerald-200 rounded-sm">
-              <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <div
+              className={`min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border rounded-sm ${
+                autoSave.hasUnsavedChanges
+                  ? 'border-amber-500/55 bg-amber-500/10 text-amber-200'
+                  : 'border-emerald-800/60 bg-emerald-950/20 text-emerald-200'
+              }`}
+            >
+              <Cloud
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  autoSave.hasUnsavedChanges ? 'text-amber-400' : 'text-emerald-400'
+                }`}
+              />
               <span>
-                {autoSave.status === 'saved' && savedTimeFormatted
-                  ? `Salvo ${savedTimeFormatted}`
-                  : autoSave.hasUnsavedChanges
-                    ? 'Alterações...'
-                    : 'PostgreSQL OK'}
+                {autoSave.hasUnsavedChanges
+                  ? 'Não salvo (salva em 5s)'
+                  : autoSave.status === 'saved' && savedTimeFormatted
+                    ? `Salvo ${savedTimeFormatted}`
+                    : 'Tudo salvo'}
               </span>
               {autoSave.hasUnsavedChanges && (
                 <button
                   type="button"
                   onClick={() => void autoSave.flushNow(configDraft, true)}
-                  className="px-2 py-0.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold rounded-sm"
+                  className="px-2.5 py-0.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold rounded-sm whitespace-nowrap"
                 >
-                  Salvar
+                  Salvar agora
                 </button>
               )}
             </div>

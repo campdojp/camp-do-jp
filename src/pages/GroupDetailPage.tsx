@@ -190,9 +190,9 @@ export function GroupDetailPage({
                   key={g.id}
                   type="button"
                   onClick={() => navigate(`/grupos/${g.id}`)}
-                  className={`min-w-[44px] min-h-[44px] px-3 py-2 border rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-w-[44px] min-h-[44px] px-3 py-2 border rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     isCurrent
-                      ? 'border-amber-400 bg-amber-400 text-zinc-950 font-bold'
+                      ? 'border-amber-400 bg-amber-400 text-zinc-950 font-bold shadow-[0_6px_18px_-8px_rgba(251,191,36,0.75)]'
                       : 'border-zinc-800 bg-[#0b0b0e] text-zinc-400 hover:text-white hover:border-zinc-600'
                   }`}
                 >
@@ -270,7 +270,7 @@ export function GroupDetailPage({
                 );
               })()}
             </div>
-            <div className="border border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 rounded-sm text-xs space-y-1">
+            <div className="studio-panel px-4 py-3 rounded-xl text-xs space-y-1">
               <p className="text-zinc-400">
                 Janela:{' '}
                 <span className="text-zinc-200">
@@ -340,10 +340,10 @@ export function GroupDetailPage({
             return (
               <article
                 key={participant.id}
-                className={`border rounded-sm bg-[#0b0b0e] flex flex-col justify-between overflow-hidden transition-colors duration-150 ${
+                className={`border rounded-xl bg-[#0b0b0e] flex flex-col justify-between overflow-hidden transition-colors duration-150 ${
                   isVotedFor
-                    ? 'border-zinc-300'
-                    : 'border-zinc-800/80 hover:border-zinc-700'
+                    ? 'border-emerald-400/60 shadow-[0_0_24px_-14px_rgba(52,211,153,0.45)]'
+                    : 'border-zinc-800/80 hover:border-amber-400/45'
                 }`}
               >
                 <div>
@@ -463,9 +463,9 @@ export function GroupDetailPage({
                       type="button"
                       disabled={!voteReady || loadingVoteState}
                       onClick={() => openVoteModal(participant)}
-                      className={`min-h-[44px] inline-flex items-center gap-2 px-5 py-2 text-xs font-bold rounded-sm transition-colors whitespace-nowrap ${
+                      className={`min-h-[44px] inline-flex items-center gap-2 px-5 py-2 text-xs font-bold rounded-lg transition-colors whitespace-nowrap ${
                         voteReady
-                          ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                          ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-[0_6px_18px_-10px_rgba(251,191,36,0.75)]'
                           : 'bg-zinc-900 text-zinc-400 border border-zinc-800 cursor-not-allowed'
                       }`}
                     >
@@ -491,7 +491,7 @@ export function GroupDetailPage({
       )}
 
       {/* Official Results Section */}
-      <section className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-6 sm:p-8 space-y-6">
+      <section className="studio-panel rounded-xl p-6 sm:p-8 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
           <div>
             <p className="text-xs text-zinc-500">Apuração Oficial</p>

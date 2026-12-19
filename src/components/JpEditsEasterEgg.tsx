@@ -145,19 +145,42 @@ export function JpEditsEasterEgg({
   const paintPlayhead = useCallback((pct: number) => {
     const el = playheadElRef.current;
     if (!el) return;
-    const x = (pct / 100) * (trackWidthRef.current || 300);
+    const width =
+      trackWidthRef.current > 40
+        ? trackWidthRef.current
+        : trackElRef.current?.getBoundingClientRect().width || 300;
+    if (width > 40) trackWidthRef.current = width;
+    const x = (pct / 100) * width;
     el.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
   }, []);
+
+  // Lock background scroll on mobile while Beat-Sync modal is open
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.body.style.overscrollBehavior = prevOverscroll;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || activeTab !== 'beatsync') return;
     const measure = () => {
       if (trackElRef.current) {
-        trackWidthRef.current = trackElRef.current.clientWidth || 300;
-        paintPlayhead(posRef.current);
+        const w = trackElRef.current.getBoundingClientRect().width;
+        if (w > 40) {
+          trackWidthRef.current = w;
+          paintPlayhead(posRef.current);
+        }
       }
     };
     measure();
+    const rafMeasure = window.requestAnimationFrame(measure);
+    const tMeasure = window.setTimeout(measure, 220);
     const ro =
       typeof ResizeObserver !== 'undefined' && trackElRef.current
         ? new ResizeObserver(measure)
@@ -165,6 +188,8 @@ export function JpEditsEasterEgg({
     if (ro && trackElRef.current) ro.observe(trackElRef.current);
     window.addEventListener('resize', measure);
     return () => {
+      window.cancelAnimationFrame(rafMeasure);
+      window.clearTimeout(tMeasure);
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
@@ -235,11 +260,12 @@ export function JpEditsEasterEgg({
       return;
     }
     if (trackElRef.current) {
-      trackWidthRef.current = trackElRef.current.clientWidth || 300;
+      const w = trackElRef.current.getBoundingClientRect().width;
+      if (w > 40) trackWidthRef.current = w;
     }
     let lastTime = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min(48, now - lastTime);
+      const dt = Math.min(48, Math.max(1, now - lastTime));
       lastTime = now;
       let next = posRef.current + dirRef.current * speedRef.current * (dt / 16.67);
       if (next >= 96) {
@@ -345,6 +371,9 @@ export function JpEditsEasterEgg({
       setJudgeType(isPerfect ? 'perfect' : 'good');
       setJudgeText(isPerfect ? `Perfeito +${gained}` : `No tempo +${gained}`);
       playTone(isPerfect ? 920 : 640, isPerfect ? 1420 : 500, 0.07, 0.12);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(isPerfect ? 16 : 8);
+      }
 
       const nextW = isPerfect ? Math.max(5.8, cfg.zoneWidth - nextCombo * 0.18) : width;
       const nextStart = 10 + Math.floor(Math.random() * Math.max(36, Math.floor(78 - nextW)));
@@ -356,6 +385,9 @@ export function JpEditsEasterEgg({
       persistBest(diff, nextScore);
     } else {
       playTone(170, 80, 0.12, 0.12);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([25, 25, 25]);
+      }
       const nextLives = livesRef.current - 1;
       livesRef.current = nextLives;
       comboRef.current = 0;
@@ -451,11 +483,11 @@ export function JpEditsEasterEgg({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.98 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-lg rounded-t-2xl sm:rounded-lg border border-zinc-800 bg-[#0b0b0f] shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden"
+            className="w-full max-w-lg rounded-t-2xl sm:rounded-lg border border-zinc-800 bg-[#0b0b0f] shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
             data-preserve-dark="true"
           >
             {/* Minimal Header */}
-            <div className="px-4 h-13 border-b border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 bg-[#0f0f15]">
+            <div className="px-4 min-h-[52px] border-b border-zinc-800/80 flex items-center justify-between gap-2 shrink-0 bg-[#0f0f15]">
               <div className="flex items-center gap-2 min-w-0">
                 <Zap className="w-4 h-4 text-amber-400 shrink-0" />
                 <span className="font-display text-sm font-bold text-white truncate">
@@ -514,9 +546,9 @@ export function JpEditsEasterEgg({
             </div>
 
             {/* Scrollable Body */}
-            <div className="overflow-y-auto overscroll-contain flex-1 pb-[env(safe-area-inset-bottom)]">
+            <div className="overflow-y-auto overscroll-contain flex-1 pb-[max(1rem,env(safe-area-inset-bottom))]">
               {activeTab === 'beatsync' && (
-                <div className="p-5 space-y-5 touch-manipulation select-none">
+                <div className="p-4 sm:p-5 space-y-5 select-none">
                   {/* Difficulty Pills + Calibrate */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="grid grid-cols-3 gap-1 p-1 bg-[#060608] border border-zinc-800/80 rounded-md flex-1">
@@ -611,10 +643,19 @@ export function JpEditsEasterEgg({
                     tabIndex={-1}
                     aria-label="Toque na pista para cortar na batida"
                     onPointerDown={(e) => {
+                      if (phaseRef.current !== 'playing') return;
                       e.preventDefault();
                       handleHit();
                     }}
-                    className="relative h-20 rounded-lg border border-zinc-800 bg-[#050507] overflow-hidden cursor-pointer touch-manipulation"
+                    className={`relative h-24 sm:h-22 rounded-xl border bg-[#050507] overflow-hidden cursor-pointer touch-none select-none transition-colors duration-100 ${
+                      judgeType === 'perfect'
+                        ? 'border-amber-400 shadow-[0_0_24px_-6px_rgba(251,191,36,0.5)]'
+                        : judgeType === 'good'
+                          ? 'border-emerald-400/80'
+                          : judgeType === 'miss'
+                            ? 'border-rose-500/80'
+                            : 'border-zinc-800'
+                    }`}
                   >
                     {/* Subtle waveform background */}
                     <div className="absolute inset-0 flex items-center justify-between px-2 pointer-events-none opacity-25">
@@ -672,7 +713,7 @@ export function JpEditsEasterEgg({
                             value={playerNameInput}
                             onChange={(e) => setPlayerNameInput(e.target.value)}
                             placeholder="Seu @ ou nome"
-                            className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-md bg-[#060608] border border-zinc-700 focus:border-amber-400 text-sm text-white placeholder:text-zinc-500 focus:outline-none select-text"
+                            className="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-md bg-[#060608] border border-zinc-700 focus:border-amber-400 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none select-text"
                           />
                           <button
                             type="submit"
@@ -709,20 +750,24 @@ export function JpEditsEasterEgg({
                         </button>
                       </div>
                     </div>
-                  ) : (
+                  ) : phase === 'playing' ? (
                     <button
                       type="button"
                       onPointerDown={(e) => {
                         e.preventDefault();
                         handleHit();
                       }}
-                      className={`w-full min-h-[72px] rounded-lg font-display text-base font-extrabold transition-transform active:scale-[0.98] touch-manipulation ${
-                        phase === 'playing'
-                          ? 'bg-amber-400 text-zinc-950'
-                          : 'bg-zinc-100 text-zinc-950'
-                      }`}
+                      className="w-full min-h-[82px] sm:min-h-[74px] rounded-xl font-display text-lg sm:text-base font-extrabold bg-amber-400 active:bg-amber-300 text-zinc-950 transition-transform active:scale-[0.97] touch-none select-none shadow-[0_8px_28px_-10px_rgba(251,191,36,0.55)]"
                     >
-                      {phase === 'playing' ? 'Cortar na batida' : 'Começar'}
+                      Cortar na batida
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => startNewRun(difficulty)}
+                      className="w-full min-h-[68px] rounded-xl font-display text-base font-extrabold bg-zinc-100 hover:bg-white text-zinc-950 transition-transform active:scale-[0.98] touch-manipulation"
+                    >
+                      Começar
                     </button>
                   )}
                 </div>

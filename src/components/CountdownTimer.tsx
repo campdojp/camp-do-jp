@@ -226,10 +226,10 @@ export function CountdownTimer({
   if (variant === 'inline') {
     return (
       <div
-        className={`inline-flex flex-wrap items-center gap-2.5 border px-3 py-2 rounded-sm text-xs ${
+        className={`inline-flex flex-wrap items-center gap-2 border px-3.5 py-2 rounded-md text-xs ${
           isFinalTen
-            ? 'border-amber-400/80 bg-amber-400/10'
-            : 'border-zinc-800/90 bg-[#0b0b0e]'
+            ? 'border-amber-400/75 bg-amber-400/10'
+            : 'border-zinc-800 bg-[#0c0c10]'
         }`}
       >
         <Clock
@@ -237,7 +237,7 @@ export function CountdownTimer({
             isStartPhase ? 'text-emerald-400' : 'text-amber-400'
           }`}
         />
-        <span className="text-zinc-400">{label}</span>
+        <span className="text-zinc-400 truncate max-w-[200px]">{label}</span>
         <span aria-hidden="true" className="text-zinc-700">
           ·
         </span>
@@ -246,7 +246,7 @@ export function CountdownTimer({
             {isStartPhase ? 'Aberta agora' : 'Encerrado'}
           </span>
         ) : (
-          <span className="font-mono-tabular font-bold text-white">
+          <span className="font-mono-tabular font-bold text-white tracking-tight">
             {parts.days > 0 ? `${pad(parts.days)}d ` : ''}
             {pad(parts.hours)}:{pad(parts.minutes)}:
             <span className={isStartPhase ? 'text-emerald-400' : 'text-amber-400'}>
@@ -270,8 +270,8 @@ export function CountdownTimer({
 
   const statusText = parts.expired
     ? isStartPhase
-      ? 'Abertura iniciada'
-      : 'Janela encerrada'
+      ? 'Aberta agora'
+      : 'Encerrado'
     : isFinalTen
       ? 'Reta final'
       : isStartPhase
@@ -279,6 +279,9 @@ export function CountdownTimer({
         : isUnder24h
           ? 'Últimas horas'
           : 'Restam';
+
+  const accentText = isStartPhase ? 'text-emerald-400' : 'text-amber-400';
+  const accentBar = isStartPhase ? 'bg-emerald-400' : 'bg-amber-400';
 
   const units = [
     { val: pad(parts.days), label: 'Dias', accent: false },
@@ -288,36 +291,33 @@ export function CountdownTimer({
   ];
 
   return (
-    <div className="space-y-5">
-      {/* Clean single-line event description */}
+    <div className="space-y-4">
+      {/* Phase Metadata & Title */}
       <div className="space-y-1">
-        <p className="text-xs font-medium text-zinc-400 flex items-center gap-1.5">
-          <Clock
-            className={`w-3.5 h-3.5 shrink-0 ${
-              isStartPhase ? 'text-emerald-400' : 'text-amber-400'
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span
+            className={`inline-flex items-center gap-1.5 font-semibold ${
+              isFinalTen ? 'text-amber-300' : accentText
             }`}
-          />
-          <span className={isFinalTen ? 'text-amber-300 font-semibold' : ''}>{statusText}</span>
-          <span aria-hidden="true" className="text-zinc-600">
-            ·
+          >
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>{statusText}</span>
           </span>
-          <span className="truncate font-mono-tabular text-zinc-300">
-            {parts.expired
-              ? isStartPhase
-                ? 'Aberta'
-                : 'Encerrado'
-              : formatDateTimeBR(targetIso)}
-          </span>
-        </p>
-        <p className="font-display text-sm sm:text-base font-bold text-white leading-snug">
+          {!parts.expired && (
+            <span className="font-mono-tabular text-[11px] text-zinc-400 truncate">
+              {formatDateTimeBR(targetIso)}
+            </span>
+          )}
+        </div>
+        <p className="font-display text-sm sm:text-[15px] font-bold text-white leading-snug line-clamp-2">
           {label}
         </p>
       </div>
 
-      {/* Open-air broadcast clock — zero nested boxes */}
+      {/* Broadcast Scoreboard Clock */}
       {parts.expired ? (
-        <div className="py-5 text-center space-y-2 border-y border-zinc-800/80">
-          <p className="font-mono-tabular text-4xl sm:text-5xl font-bold tracking-[0.06em] text-white">
+        <div className="rounded-lg border border-zinc-800/90 bg-[#060609] py-6 px-4 text-center space-y-2">
+          <p className="font-mono-tabular text-4xl sm:text-5xl font-extrabold tracking-[0.06em] text-white leading-none">
             00:00:00
           </p>
           {justThankYou ? (
@@ -327,45 +327,41 @@ export function CountdownTimer({
             </p>
           ) : (
             <p className="text-xs text-zinc-400">
-              {isStartPhase ? 'Votação liberada!' : 'Cronômetro finalizado.'}
+              {isStartPhase ? 'Votação liberada!' : 'Janela encerrada.'}
             </p>
           )}
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="py-2 flex items-baseline justify-between gap-1 sm:gap-2">
+        <div className="rounded-lg border border-zinc-800/90 bg-[#060609] overflow-hidden">
+          <div className="px-2 sm:px-4 py-4 sm:py-5 grid grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] items-center">
             {units.map((u, i) => (
               <div key={u.label} className="contents">
-                <div className="flex-1 min-w-0 text-center">
-                  <div className="min-h-[3.2rem] sm:min-h-[4rem] flex items-center justify-center overflow-hidden">
-                    {u.accent && isFinalTen && !shouldReduceMotion ? (
-                      <AnimatePresence mode="popLayout">
+                <div className="text-center min-w-0">
+                  <div className="min-h-[2.6rem] sm:min-h-[3.4rem] flex items-center justify-center overflow-hidden">
+                    {u.accent && !shouldReduceMotion ? (
+                      <AnimatePresence mode="popLayout" initial={false}>
                         <motion.span
                           key={u.val}
-                          initial={{ y: 12, opacity: 0.3 }}
+                          initial={{ y: isFinalTen ? 10 : 5, opacity: 0.4 }}
                           animate={{ y: 0, opacity: 1 }}
-                          exit={{ y: -12, opacity: 0 }}
-                          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                          className="font-mono-tabular text-[2.25rem] sm:text-[3.25rem] font-extrabold leading-none tracking-[-0.04em] text-amber-400"
+                          exit={{ y: isFinalTen ? -10 : -5, opacity: 0 }}
+                          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                          className={`font-mono-tabular text-[clamp(1.75rem,5.8vw,2.95rem)] font-extrabold leading-none tracking-[-0.04em] ${accentText}`}
                         >
                           {u.val}
                         </motion.span>
                       </AnimatePresence>
                     ) : (
                       <span
-                        className={`font-mono-tabular text-[2.25rem] sm:text-[3.25rem] font-extrabold leading-none tracking-[-0.04em] ${
-                          u.accent
-                            ? isStartPhase
-                              ? 'text-emerald-400'
-                              : 'text-amber-400'
-                            : 'text-white'
+                        className={`font-mono-tabular text-[clamp(1.75rem,5.8vw,2.95rem)] font-extrabold leading-none tracking-[-0.04em] ${
+                          u.accent ? accentText : 'text-white'
                         }`}
                       >
                         {u.val}
                       </span>
                     )}
                   </div>
-                  <p className="text-[10px] sm:text-[11px] font-medium text-zinc-400 mt-1.5 tracking-wide">
+                  <p className="text-[10px] sm:text-[11px] font-medium text-zinc-500 mt-1.5">
                     {u.label}
                   </p>
                 </div>
@@ -373,7 +369,7 @@ export function CountdownTimer({
                 {i < units.length - 1 && (
                   <span
                     aria-hidden="true"
-                    className="font-mono-tabular text-2xl sm:text-3xl font-light text-zinc-600 select-none self-start mt-1 sm:mt-2 shrink-0"
+                    className="font-mono-tabular text-lg sm:text-2xl font-light text-zinc-700 select-none pb-4 px-0.5 sm:px-1"
                   >
                     :
                   </span>
@@ -382,21 +378,15 @@ export function CountdownTimer({
             ))}
           </div>
 
-          {/* Hairline progress meter */}
-          <div className="h-[2px] w-full bg-zinc-800/90 overflow-hidden rounded-full">
+          {/* Crisp bottom progress rail */}
+          <div className="h-[3px] w-full bg-zinc-900 overflow-hidden">
             <div
               style={{
                 transform: `scaleX(${progressRatio})`,
                 transformOrigin: 'left center',
               }}
               className={`h-full w-full transition-transform duration-300 ease-linear ${
-                isFinalTen
-                  ? 'bg-amber-400'
-                  : isStartPhase
-                    ? 'bg-emerald-400'
-                    : isUnder24h
-                      ? 'bg-amber-400'
-                      : 'bg-zinc-500'
+                isFinalTen || isUnder24h || isStartPhase ? accentBar : 'bg-zinc-600'
               }`}
             />
           </div>

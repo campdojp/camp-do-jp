@@ -135,7 +135,7 @@ export function LiveAnnouncementToast() {
         <div
           aria-live="assertive"
           role="status"
-          className="fixed top-3 inset-x-0 z-[70] px-3 sm:px-4 pointer-events-none flex justify-center sm:justify-end"
+          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] inset-x-0 z-[70] px-3 sm:px-4 pointer-events-none flex justify-center sm:justify-end"
         >
           <motion.div
             key={activeNotif.id}
@@ -161,13 +161,13 @@ export function LiveAnnouncementToast() {
                     </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <span className="text-[10px] font-mono-tabular text-zinc-400">agora</span>
                   <button
                     type="button"
                     onClick={handleDismiss}
                     aria-label="Fechar notificação"
-                    className="w-6 h-6 rounded-full bg-zinc-800/80 hover:bg-zinc-700 inline-flex items-center justify-center text-zinc-300 transition-colors"
+                    className="w-8 h-8 rounded-full bg-zinc-800/80 hover:bg-zinc-700 inline-flex items-center justify-center text-zinc-300 transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>

@@ -527,7 +527,7 @@ export function RegistrationPage({
         value={channelInput}
         onChange={(e) => setChannelInput(e.target.value)}
         placeholder="Ex: https://www.youtube.com/@JPEdits00 ou @JPEdits00"
-        className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+        className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
       />
       {channelInput.trim() && (
         <div className="mt-3 space-y-2 text-xs">
@@ -742,9 +742,9 @@ export function RegistrationPage({
             </p>
           </section>
         ) : (
-          <section className="studio-panel-accent p-6 sm:p-8 rounded-sm space-y-6">
+          <section className="studio-panel-accent p-6 sm:p-8 rounded-xl space-y-6">
             <div className="space-y-2 border-b border-zinc-800/80 pb-4">
-              <div className="flex items-center justify-between text-xs font-mono-tabular">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular">
                 <span className="text-amber-300 font-semibold">
                   Capacidade · 8 Grupos com 8 Vagas (32 avançam aos 16-avos)
                 </span>
@@ -752,7 +752,7 @@ export function RegistrationPage({
                   {slotCount}/{slotLimit} ({slotRemaining} restantes)
                 </span>
               </div>
-              <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
+              <div className="h-2 w-full bg-zinc-900 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-amber-400 transition-all duration-300"
                   style={{ width: `${slotPct}%` }}
@@ -773,7 +773,7 @@ export function RegistrationPage({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Ex: JP Edits"
-                  className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                  className="w-full px-3.5 py-2.5 min-h-[46px] text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
                 />
               </div>
 
@@ -790,12 +790,12 @@ export function RegistrationPage({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Ex: After Effects · AMV / Velocity / 3D Motion..."
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                  className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
                 />
               </div>
 
               {errorMsg && (
-                <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-sm text-xs text-red-200 flex items-start gap-2">
+                <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-lg text-xs text-red-200 flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                   <span>{errorMsg}</span>
                 </div>
@@ -808,7 +808,7 @@ export function RegistrationPage({
                 <button
                   type="submit"
                   disabled={submitting || !channelPreview.ok}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] text-sm font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[48px] text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                 >
                   <Send className="w-4 h-4" />
                   <span>{submitting ? 'Confirmando vaga...' : 'Garantir Vaga (64 Vagas)'}</span>
@@ -877,7 +877,7 @@ export function RegistrationPage({
             <div
               role="tablist"
               aria-label="Escolher modalidade de inscrição"
-              className="inline-flex flex-wrap items-center p-1 bg-[#0b0b0e] border border-zinc-800/90 rounded-sm self-start lg:self-end shrink-0"
+              className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-[#0b0b0e] border border-zinc-800/90 rounded-lg self-stretch lg:self-end shrink-0 gap-1"
             >
               <button
                 type="button"
@@ -887,20 +887,20 @@ export function RegistrationPage({
                   setErrorMsg(null);
                   setMode('current');
                 }}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   mode === 'current'
                     ? 'bg-zinc-100 text-zinc-950'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                <Users className="w-3.5 h-3.5" />
+                <Users className="w-3.5 h-3.5 shrink-0" />
                 <span>
-                  Edição Atual (
+                  Atual (
                   {registrationMode === 'open'
                     ? 'Aberta'
                     : registrationMode === 'paused'
                       ? 'Pausada'
-                      : 'Finalizada'}
+                      : 'Fim'}
                   )
                 </span>
               </button>
@@ -913,7 +913,7 @@ export function RegistrationPage({
                   setErrorMsg(null);
                   setMode('new_year');
                 }}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-semibold rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   mode === 'new_year'
                     ? 'bg-amber-400 text-zinc-950'
                     : isPreRegOpen
@@ -921,16 +921,16 @@ export function RegistrationPage({
                       : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   Ano Novo{' '}
                   {isPreRegOpen
-                    ? '(Vagas Abertas)'
+                    ? '(Aberta)'
                     : preRegSlots.isFull
                       ? '(Lotado)'
                       : preRegSlots.hasFutureSchedule
-                        ? '(Agendada)'
-                        : '(Em Breve)'}
+                        ? '(Breve)'
+                        : '(Breve)'}
                 </span>
               </button>
             </div>
@@ -1318,7 +1318,7 @@ export function RegistrationPage({
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="Ex: JP Edits"
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
                     />
                   </div>
 
@@ -1369,7 +1369,7 @@ export function RegistrationPage({
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="Ex: After Effects · AMV / Velocity / 3D Motion..."
-                      className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                      className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
                     />
                   </div>
 
@@ -1582,7 +1582,7 @@ export function RegistrationPage({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Ex: JP Edits"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                    className="w-full px-3.5 py-2.5 min-h-[44px] text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -1599,7 +1599,7 @@ export function RegistrationPage({
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Ex: After Effects · Velocity / AMV / Motion..."
-                    className="w-full px-3.5 py-2.5 text-sm bg-[#050506] border border-zinc-800 focus:border-zinc-500 rounded-sm text-white placeholder:text-zinc-600 focus:outline-none"
+                    className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
                   />
                 </div>
 

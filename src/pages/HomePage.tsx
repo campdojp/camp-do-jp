@@ -412,7 +412,7 @@ export function HomePage({
                   onClick={() =>
                     navigate(nextUnvotedOpenGroup ? `/grupos/${nextUnvotedOpenGroup.id}` : '/grupos')
                   }
-                  className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[48px] text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[50px] text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-[0_8px_24px_-10px_rgba(251,191,36,0.45)]"
                 >
                   <Vote className="w-4 h-4 shrink-0" />
                   <span>
@@ -428,7 +428,7 @@ export function HomePage({
                     <button
                       type="button"
                       onClick={() => navigate('/grupos')}
-                      className="col-span-2 sm:col-span-1 px-4 py-3 min-h-[46px] text-xs sm:text-sm font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                      className="col-span-2 sm:col-span-1 px-4 py-3 min-h-[46px] text-xs sm:text-sm font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-lg transition-colors whitespace-nowrap shrink-0"
                     >
                       Todos os Grupos ({openGroups.length})
                     </button>
@@ -436,7 +436,7 @@ export function HomePage({
                     <button
                       type="button"
                       onClick={() => navigate('/inscricao')}
-                      className="col-span-2 sm:col-span-1 px-4 py-3 min-h-[46px] text-xs sm:text-sm font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                      className="col-span-2 sm:col-span-1 px-4 py-3 min-h-[46px] text-xs sm:text-sm font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-lg transition-colors whitespace-nowrap shrink-0"
                     >
                       Inscrever Canal
                     </button>
@@ -445,7 +445,7 @@ export function HomePage({
                   <button
                     type="button"
                     onClick={() => navigate('/chaveamento')}
-                    className="px-4 py-3 min-h-[46px] text-xs sm:text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-500 hover:text-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                    className="px-4 py-3 min-h-[46px] text-xs sm:text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-500 hover:text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     {knockoutUnlocked ? 'Mata-Mata' : 'Chaveamento'}
                   </button>
@@ -453,7 +453,7 @@ export function HomePage({
                   <button
                     type="button"
                     onClick={() => navigate('/regulamento')}
-                    className="px-4 py-3 min-h-[46px] text-xs sm:text-sm font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-amber-400/50 hover:text-amber-300 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                    className="px-4 py-3 min-h-[46px] text-xs sm:text-sm font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-amber-400/50 hover:text-amber-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     Regulamento
                   </button>
@@ -464,7 +464,7 @@ export function HomePage({
             {/* Right Official Broadcast Clock & Compact Championship Counters */}
             <div className="lg:col-span-5">
               <div
-                className={`h-full rounded-md p-5 sm:p-6 flex flex-col justify-between gap-6 ${
+                className={`h-full rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5 ${
                   theme === 'dourado' ? 'studio-panel-accent' : 'studio-panel'
                 }`}
               >

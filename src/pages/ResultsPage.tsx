@@ -46,35 +46,40 @@ export function ResultsPage({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 space-y-12"
+      className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-16 space-y-12"
     >
-      <div className="space-y-2 border-b border-zinc-800/80 pb-6">
-        <p className="text-xs font-mono-tabular text-amber-400">Apuração Oficial · {config.edition}</p>
-        <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+      {/* Clean Header */}
+      <header className="space-y-2 border-b border-zinc-800/80 pb-6">
+        <p className="text-xs font-mono-tabular text-amber-400">
+          Apuração Oficial · {config.edition}
+        </p>
+        <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white [text-wrap:balance]">
           Resultados e Classificação
         </h1>
-        <p className="text-sm text-zinc-300 max-w-2xl leading-relaxed">
-          Contagem oficial apurada no servidor e liberada ao público apenas quando o organizador publica cada grupo ou confronto do mata-mata.
+        <p className="text-sm sm:text-base text-zinc-400 max-w-2xl leading-relaxed">
+          Os números oficiais são apurados no servidor e liberados aqui assim que a organização
+          publica cada grupo ou confronto.
         </p>
-      </div>
+      </header>
 
-      {/* Studio KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 studio-panel rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80">
-        <div className="p-5 sm:p-6">
-          <p className="text-xs text-zinc-400 mb-1">Grupos Liberados</p>
-          <p className="font-mono-tabular text-3xl font-bold text-white">
-            {publishedGroups.length} / {groups.length}
+      {/* Clean KPI Summary Bar */}
+      <div className="grid grid-cols-3 border border-zinc-800/90 bg-[#0b0b0f] rounded-xl divide-x divide-zinc-800/80 overflow-hidden">
+        <div className="p-4 sm:p-6">
+          <p className="text-[11px] sm:text-xs text-zinc-400">Grupos liberados</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-white mt-1">
+            {publishedGroups.length}
+            <span className="text-zinc-500 text-lg sm:text-xl font-semibold">/{groups.length}</span>
           </p>
         </div>
-        <div className="p-5 sm:p-6">
-          <p className="text-xs text-zinc-400 mb-1">Votos Publicados</p>
-          <p className="font-mono-tabular text-3xl font-bold text-amber-400">
-            {totalPublishedVotes}
+        <div className="p-4 sm:p-6">
+          <p className="text-[11px] sm:text-xs text-zinc-400">Votos publicados</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-amber-400 mt-1">
+            {totalPublishedVotes.toLocaleString('pt-BR')}
           </p>
         </div>
-        <div className="p-5 sm:p-6">
-          <p className="text-xs text-zinc-400 mb-1">Classificados Confirmados</p>
-          <p className="font-mono-tabular text-3xl font-bold text-white">
+        <div className="p-4 sm:p-6">
+          <p className="text-[11px] sm:text-xs text-zinc-400">Classificados</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-white mt-1">
             {totalQualified}
           </p>
         </div>
@@ -84,7 +89,8 @@ export function ResultsPage({
         <SkeletonGrid count={4} />
       ) : (
         <div className="space-y-12">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Group Cards */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {groups.map((group) => {
               const result = publishedResults.find((r) => r.groupId === group.id && r.published);
               const pubState = getGroupPublicState(group, false, nowMs);
@@ -93,23 +99,23 @@ export function ResultsPage({
               return (
                 <section
                   key={group.id}
-                  className="studio-panel rounded-sm overflow-hidden flex flex-col justify-between"
+                  className="rounded-xl border border-zinc-800/85 bg-[#0b0b0f] overflow-hidden flex flex-col justify-between"
                 >
-                  <div className="px-6 py-4 border-b border-zinc-800/80 flex items-center justify-between gap-4">
-                    <div>
-                      <h2 className="font-display text-lg font-bold text-white">
+                  <div className="px-5 py-4 border-b border-zinc-800/75 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <h2 className="font-display text-lg font-bold text-white truncate">
                         {group.name}
                       </h2>
-                      <p className="text-xs text-zinc-400">
+                      <p className="text-xs text-zinc-400 font-mono-tabular">
                         {isPublic
-                          ? `${result!.totalVotes} votos válidos apurados`
-                          : 'Resultados ocultos até publicação oficial'}
+                          ? `${result!.totalVotes.toLocaleString('pt-BR')} votos válidos`
+                          : 'Aguardando publicação oficial'}
                       </p>
                     </div>
                     <button
                       type="button"
                       onClick={() => navigate(`/grupos/${group.id}`)}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white transition-colors whitespace-nowrap"
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 rounded-lg border border-zinc-800 hover:border-amber-400/50 text-xs font-medium text-zinc-200 hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
                     >
                       <span>Ver chave</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -117,36 +123,54 @@ export function ResultsPage({
                   </div>
 
                   {isPublic && result ? (
-                    <div className="p-6 space-y-4">
+                    <div className="p-5 space-y-4">
                       {result.standings.map((row) => (
                         <div key={row.participantId} className="space-y-1.5">
                           <div className="flex items-center justify-between gap-3 text-sm">
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="font-mono-tabular text-xs text-zinc-500 w-5">
+                              <span
+                                className={`font-mono-tabular text-xs font-bold w-6 shrink-0 ${
+                                  row.rank === 1
+                                    ? 'text-amber-400'
+                                    : row.qualified
+                                      ? 'text-zinc-200'
+                                      : 'text-zinc-500'
+                                }`}
+                              >
                                 {row.rank}º
                               </span>
-                              <span className="font-medium text-zinc-100 truncate">
+                              <span
+                                className={`truncate ${
+                                  row.qualified
+                                    ? 'font-semibold text-white'
+                                    : 'font-medium text-zinc-300'
+                                }`}
+                              >
                                 {row.participantName}
                               </span>
                               {row.qualified && (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-400 shrink-0">
-                                  <Award className="w-3 h-3" />
-                                  <span>Classificado</span>
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 shrink-0">
+                                  <Award className="w-3.5 h-3.5" />
+                                  <span className="hidden sm:inline">Classificado</span>
                                 </span>
                               )}
                             </div>
-                            <span className="font-mono-tabular text-xs text-zinc-300 whitespace-nowrap shrink-0">
-                              {row.votes} ({row.percentage.toFixed(1)}%)
+                            <span className="font-mono-tabular text-xs text-zinc-200 whitespace-nowrap shrink-0">
+                              {row.votes.toLocaleString('pt-BR')} · {row.percentage.toFixed(1)}%
                             </span>
                           </div>
-                          <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                          <div className="h-2 w-full bg-zinc-900 rounded-full overflow-hidden">
                             <motion.div
                               initial={{ scaleX: 0 }}
                               animate={{ scaleX: Math.max(0.02, row.percentage / 100) }}
                               transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
                               style={{ transformOrigin: 'left' }}
                               className={`h-full w-full ${
-                                row.qualified ? 'bg-amber-400' : 'bg-zinc-600'
+                                row.rank === 1
+                                  ? 'bg-amber-400'
+                                  : row.qualified
+                                    ? 'bg-amber-400/75'
+                                    : 'bg-zinc-600'
                               }`}
                             />
                           </div>
@@ -154,12 +178,13 @@ export function ResultsPage({
                       ))}
                     </div>
                   ) : (
-                    <div className="p-10 text-center space-y-2">
-                      <Lock className="w-5 h-5 text-zinc-600 mx-auto" />
-                      <p className="text-sm text-zinc-300">Em sigilo</p>
-                      <p className="text-xs text-zinc-500 max-w-xs mx-auto">
-                        A contagem deste grupo será revelada somente quando a organização autorizar a
-                        publicação.
+                    <div className="py-10 px-6 text-center space-y-2">
+                      <span className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-800 inline-flex items-center justify-center mx-auto">
+                        <Lock className="w-4 h-4 text-zinc-500" />
+                      </span>
+                      <p className="text-sm font-medium text-zinc-200">Contagem em sigilo</p>
+                      <p className="text-xs text-zinc-500 max-w-xs mx-auto leading-relaxed">
+                        Será liberada aqui assim que a organização encerrar e publicar o grupo.
                       </p>
                     </div>
                   )}
@@ -168,61 +193,70 @@ export function ResultsPage({
             })}
           </div>
 
+          {/* Knockout Matchups */}
           {publishedMatchups.length > 0 && (
-            <div className="space-y-5 pt-4 border-t border-zinc-800/80">
-              <div className="flex items-center justify-between gap-4">
+            <div className="space-y-5 pt-6 border-t border-zinc-800/80">
+              <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
-                  <p className="text-xs text-zinc-500">Mata-Mata</p>
-                  <h2 className="font-display text-2xl font-semibold text-white">
-                    Confrontos Eliminatórios Publicados
+                  <p className="text-xs font-mono-tabular text-amber-400">Mata-Mata</p>
+                  <h2 className="font-display text-2xl font-bold text-white">
+                    Confrontos Publicados
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => navigate('/chaveamento')}
-                  className="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-white"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-400 hover:text-amber-300"
                 >
-                  <span>Abrir Chaveamento</span>
+                  <span>Abrir chaveamento</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {publishedMatchups.map((matchup) => {
-                  const res = publishedResults.find((r) => r.groupId === matchup.id && r.published);
+                  const res = publishedResults.find(
+                    (r) => r.groupId === matchup.id && r.published,
+                  );
                   if (!res) return null;
                   return (
                     <section
                       key={matchup.id}
-                      className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm p-6 space-y-4"
+                      className="rounded-xl border border-zinc-800/85 bg-[#0b0b0f] p-5 sm:p-6 space-y-4"
                     >
-                      <div className="flex items-center justify-between gap-3 border-b border-zinc-800/70 pb-3">
+                      <div className="flex items-center justify-between gap-3 border-b border-zinc-800/75 pb-3">
                         <div>
-                          <p className="text-[11px] font-mono-tabular text-zinc-500">
+                          <p className="text-[11px] font-mono-tabular text-amber-400">
                             {getKnockoutStageLabel(matchup.stage)}
                           </p>
-                          <h3 className="font-display text-base font-semibold text-white">
+                          <h3 className="font-display text-base font-bold text-white">
                             {matchup.label}
                           </h3>
                         </div>
                         <span className="font-mono-tabular text-xs text-zinc-400">
-                          {res.totalVotes} votos
+                          {res.totalVotes.toLocaleString('pt-BR')} votos
                         </span>
                       </div>
 
-                      <div className="space-y-3">
+                      <div className="space-y-3.5">
                         {res.standings.map((row) => (
                           <div key={row.participantId} className="space-y-1.5 text-xs">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-medium text-zinc-100 truncate">
+                              <span
+                                className={`truncate ${
+                                  row.qualified
+                                    ? 'font-semibold text-white'
+                                    : 'font-medium text-zinc-300'
+                                }`}
+                              >
                                 {row.participantName}
                                 {row.qualified ? ' · Avança' : ''}
                               </span>
-                              <span className="font-mono-tabular text-zinc-300 shrink-0">
-                                {row.votes} ({row.percentage.toFixed(1)}%)
+                              <span className="font-mono-tabular text-zinc-200 shrink-0">
+                                {row.votes.toLocaleString('pt-BR')} · {row.percentage.toFixed(1)}%
                               </span>
                             </div>
-                            <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                            <div className="h-2 w-full bg-zinc-900 rounded-full overflow-hidden">
                               <div
                                 style={{ width: `${Math.max(2, row.percentage)}%` }}
                                 className={`h-full ${row.qualified ? 'bg-amber-400' : 'bg-zinc-600'}`}
@@ -240,35 +274,26 @@ export function ResultsPage({
         </div>
       )}
 
-      {/* Stage History */}
-      <section className="space-y-5 pt-4 border-t border-zinc-800/80">
+      {/* Stage Timeline */}
+      <section className="space-y-5 pt-6 border-t border-zinc-800/80">
         <div>
-          <p className="text-xs text-zinc-500">Linha do tempo</p>
-          <h2 className="font-display text-2xl font-semibold text-white">
-            Histórico das Etapas
-          </h2>
+          <p className="text-xs font-mono-tabular text-zinc-400">Linha do tempo</p>
+          <h2 className="font-display text-2xl font-bold text-white">Histórico das Etapas</h2>
         </div>
 
-        <div
-          className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
-            config.stageHistory.length >= 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-3'
-          }`}
-        >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1 border-t border-zinc-800/75">
           {config.stageHistory.map((stage, idx) => (
-            <div
-              key={stage.id}
-              className="border border-zinc-800/80 bg-[#0b0b0e] p-5 rounded-sm space-y-2.5"
-            >
-              <div className="flex items-center justify-between text-xs">
+            <div key={stage.id} className="py-5 border-b border-zinc-800/75 space-y-1.5">
+              <div className="flex items-center justify-between text-xs gap-2">
                 <span className="font-mono-tabular text-zinc-500">
-                  0{idx + 1}. {stage.dateLabel}
+                  {String(idx + 1).padStart(2, '0')} · {stage.dateLabel}
                 </span>
                 <span
                   className={
                     stage.status === 'active'
-                      ? 'text-zinc-100 font-medium'
+                      ? 'text-amber-400 font-semibold'
                       : stage.status === 'completed'
-                        ? 'text-zinc-300'
+                        ? 'text-emerald-400 font-medium'
                         : 'text-zinc-500'
                   }
                 >
@@ -279,9 +304,7 @@ export function ResultsPage({
                       : 'Prevista'}
                 </span>
               </div>
-              <h3 className="font-display text-base font-semibold text-white">
-                {stage.name}
-              </h3>
+              <h3 className="font-display text-base font-bold text-white">{stage.name}</h3>
               <p className="text-xs text-zinc-400 leading-relaxed">{stage.summary}</p>
             </div>
           ))}

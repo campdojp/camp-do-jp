@@ -18,6 +18,8 @@ import { saveChampionshipConfig } from '../../services/championshipService';
 import {
   clearAllLiveChatMessages,
   deleteLiveChatMessage,
+  getSavedChatChannelProfile,
+  saveChatChannelProfile,
 } from '../../services/communityService';
 import type {
   ChampionshipConfig,
@@ -44,7 +46,9 @@ export function AdminChatTab({
   runAction,
   onInspectUser,
 }: AdminChatTabProps) {
-  const [adminChannelName, setAdminChannelName] = useState('JP Edits');
+  const [adminChannelName, setAdminChannelName] = useState(
+    () => getSavedChatChannelProfile().channelName.trim() || 'JP Edits (@JPEdits00)',
+  );
   const [adminMessageText, setAdminMessageText] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
@@ -106,7 +110,7 @@ export function AdminChatTab({
   return (
     <div className="space-y-6">
       {/* Header + 4 Core Chat Controls */}
-      <div className="studio-panel p-6 rounded-sm space-y-5">
+      <div className="studio-panel-accent p-5 sm:p-6 rounded-xl space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-medium text-amber-400">
@@ -241,16 +245,25 @@ export function AdminChatTab({
       </div>
 
       {/* Send Official Admin Message */}
-      <form onSubmit={handleSendAdminMessage} className="studio-panel p-5 rounded-sm space-y-3 text-xs">
-        <p className="text-sm font-semibold text-white">Enviar Mensagem Oficial no Chat</p>
+      <form onSubmit={handleSendAdminMessage} className="studio-panel p-5 rounded-xl space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-white">Enviar Mensagem Oficial no Chat</p>
+          <span className="text-[11px] text-amber-300/90">
+            Nome sincronizado com o chat público
+          </span>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           <input
             type="text"
             maxLength={48}
             value={adminChannelName}
-            onChange={(e) => setAdminChannelName(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setAdminChannelName(val);
+              saveChatChannelProfile({ channelName: val });
+            }}
             placeholder="Nome exibido (ex: JP Edits)"
-            className="sm:col-span-3 min-h-[42px] px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+            className="sm:col-span-3 min-h-[42px] px-3 py-2 bg-[#121216] border border-zinc-800 focus:border-amber-400 rounded-lg text-base sm:text-xs text-white focus:outline-none transition-colors"
           />
           <input
             type="text"
@@ -258,12 +271,12 @@ export function AdminChatTab({
             value={adminMessageText}
             onChange={(e) => setAdminMessageText(e.target.value)}
             placeholder="Escreva um recado oficial com selo de Organização..."
-            className="sm:col-span-7 min-h-[42px] px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+            className="sm:col-span-7 min-h-[42px] px-3 py-2 bg-[#121216] border border-zinc-800 focus:border-amber-400 rounded-lg text-base sm:text-xs text-white focus:outline-none transition-colors"
           />
           <button
             type="submit"
             disabled={Boolean(busyAction) || !adminMessageText.trim()}
-            className="sm:col-span-2 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-45"
+            className="sm:col-span-2 min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg disabled:opacity-45 shadow-[0_8px_22px_-10px_rgba(251,191,36,0.65)] transition-colors"
           >
             <Send className="w-3.5 h-3.5" />
             <span>Enviar</span>
@@ -272,7 +285,7 @@ export function AdminChatTab({
       </form>
 
       {/* Live Stream + Quick Moderation */}
-      <div className="studio-panel p-6 rounded-sm space-y-4 text-xs">
+      <div className="studio-panel p-5 sm:p-6 rounded-xl space-y-4 text-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
           <div className="flex flex-wrap items-center gap-3 flex-1">
             <input

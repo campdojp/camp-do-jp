@@ -20,12 +20,14 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Trophy,
   UploadCloud,
   Users,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from '../../context/RouterContext';
 import { resolveFocusScope } from '../../server/votingFocusRotation';
+import { getVotingStatusInfo } from '../../utils/votingRules';
 import type {
   AdminDbCounts,
   AdminSystemStatus,
@@ -115,6 +117,196 @@ export function AdminOverviewTab({
   const scheduledCuesCount = (config.scheduledStageCues || []).filter((c) => c.enabled).length;
   const isPreRegHidden = Boolean(config.preRegistrationHidden);
 
+  const phaseStats = useMemo(() => {
+    const nowMs = Date.now();
+    const participantById = new Map(participants.map((p) => [p.id, p]));
+    const votesByContestId = new Map<string, number>();
+    const votesByContestAndParticipant = new Map<string, Map<string, number>>();
+
+    for (const v of votes) {
+      const cid = String(v.groupId || '');
+      votesByContestId.set(cid, (votesByContestId.get(cid) || 0) + 1);
+      if (!votesByContestAndParticipant.has(cid)) {
+        votesByContestAndParticipant.set(cid, new Map());
+      }
+      const pMap = votesByContestAndParticipant.get(cid)!;
+      pMap.set(v.participantId, (pMap.get(v.participantId) || 0) + 1);
+    }
+
+    const findLeader = (contestIds: string[]): { label: string; votes: number } | null => {
+      const totals = new Map<string, number>();
+      for (const cid of contestIds) {
+        const pMap = votesByContestAndParticipant.get(cid);
+        if (!pMap) continue;
+        for (const [pid, count] of pMap.entries()) {
+          totals.set(pid, (totals.get(pid) || 0) + count);
+        }
+      }
+      let bestPid = '';
+      let bestVotes = 0;
+      for (const [pid, count] of totals.entries()) {
+        if (count > bestVotes) {
+          bestPid = pid;
+          bestVotes = count;
+        }
+      }
+      if (!bestPid || bestVotes <= 0) return null;
+      return {
+        label: participantById.get(bestPid)?.name || bestPid,
+        votes: bestVotes,
+      };
+    };
+
+    const groupIds = groups.map((g) => g.id);
+    const groupVotes = groupIds.reduce((sum, id) => sum + (votesByContestId.get(id) || 0), 0);
+    const groupStatuses = groups.map((g) => getVotingStatusInfo(g, nowMs).effectiveStatus);
+
+    const buildStageRow = (
+      key: 'groups' | 'round_of_32' | 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final',
+      label: string,
+      shortLabel: string,
+      contestsTotal: number,
+      votesCount: number,
+      openCount: number,
+      scheduledCount: number,
+      closedCount: number,
+      publishedCount: number,
+      filledCount: number,
+      leader: { label: string; votes: number } | null,
+      targetTab: 'voting' | 'bracket',
+      targetSub: string,
+    ) => ({
+      key,
+      label,
+      shortLabel,
+      contestsTotal,
+      votesCount,
+      openCount,
+      scheduledCount,
+      closedCount,
+      publishedCount,
+      filledCount,
+      avgVotes: contestsTotal > 0 ? votesCount / contestsTotal : 0,
+      leader,
+      targetTab,
+      targetSub,
+    });
+
+    const rows = [
+      buildStageRow(
+        'groups',
+        'Fase de Grupos',
+        'Grupos',
+        groups.length,
+        groupVotes,
+        groupStatuses.filter((s) => s === 'open').length,
+        groupStatuses.filter((s) => s === 'scheduled').length,
+        groupStatuses.filter((s) => s === 'closed').length,
+        groups.filter((g) => g.resultsPublished).length,
+        groups.filter((g) => participants.some((p) => p.groupId === g.id && !p.isDemo)).length,
+        findLeader(groupIds),
+        'voting',
+        'groups',
+      ),
+    ];
+
+    const stageDefs: Array<{
+      stage: 'round_of_32' | 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
+      label: string;
+      shortLabel: string;
+      targetTab: 'voting' | 'bracket';
+      targetSub: string;
+    }> = [
+      {
+        stage: 'round_of_32',
+        label: '16-avos de Final',
+        shortLabel: '16-avos',
+        targetTab: 'bracket',
+        targetSub: 'knockout',
+      },
+      {
+        stage: 'round_of_16',
+        label: 'Oitavas de Final',
+        shortLabel: 'Oitavas',
+        targetTab: 'voting',
+        targetSub: 'oitavas',
+      },
+      {
+        stage: 'quarterfinals',
+        label: 'Quartas de Final',
+        shortLabel: 'Quartas',
+        targetTab: 'bracket',
+        targetSub: 'knockout',
+      },
+      {
+        stage: 'semifinals',
+        label: 'Semifinais',
+        shortLabel: 'Semis',
+        targetTab: 'bracket',
+        targetSub: 'knockout',
+      },
+      {
+        stage: 'final',
+        label: 'Grande Final',
+        shortLabel: 'Final',
+        targetTab: 'bracket',
+        targetSub: 'knockout',
+      },
+    ];
+
+    for (const def of stageDefs) {
+      const stageMatchups = matchups.filter((m) => m.stage === def.stage);
+      if (def.stage === 'round_of_32' && config.tournamentFormat !== '64_8x8' && stageMatchups.length === 0) {
+        continue;
+      }
+      const ids = stageMatchups.map((m) => m.id);
+      const stageVotes = ids.reduce((sum, id) => sum + (votesByContestId.get(id) || 0), 0);
+      const statuses = stageMatchups.map((m) => getVotingStatusInfo(m, nowMs).effectiveStatus);
+      const filled = stageMatchups.filter((m) => Boolean(m.participantAId && m.participantBId)).length;
+
+      rows.push(
+        buildStageRow(
+          def.stage,
+          def.label,
+          def.shortLabel,
+          stageMatchups.length,
+          stageVotes,
+          statuses.filter((s) => s === 'open').length,
+          statuses.filter((s) => s === 'scheduled').length,
+          statuses.filter((s) => s === 'closed').length,
+          stageMatchups.filter((m) => m.resultsPublished).length,
+          filled,
+          findLeader(ids),
+          def.targetTab,
+          def.targetSub,
+        ),
+      );
+    }
+
+    const totalPhaseVotes = rows.reduce((sum, r) => sum + r.votesCount, 0);
+    const maxPhaseVotes = Math.max(1, ...rows.map((r) => r.votesCount));
+    const totalOpen = rows.reduce((sum, r) => sum + r.openCount, 0);
+    const totalPublished = rows.reduce((sum, r) => sum + r.publishedCount, 0);
+    const totalContests = rows.reduce((sum, r) => sum + r.contestsTotal, 0);
+    const peakStage = rows.reduce<(typeof rows)[number] | null>(
+      (best, cur) => (!best || cur.votesCount > best.votesCount ? cur : best),
+      null,
+    );
+
+    return {
+      rows: rows.map((r) => ({
+        ...r,
+        sharePct: totalPhaseVotes > 0 ? (r.votesCount / totalPhaseVotes) * 100 : 0,
+        barRatio: r.votesCount / maxPhaseVotes,
+      })),
+      totalPhaseVotes,
+      totalOpen,
+      totalPublished,
+      totalContests,
+      peakStage: peakStage && peakStage.votesCount > 0 ? peakStage : null,
+    };
+  }, [config.tournamentFormat, groups, matchups, participants, votes]);
+
   const [scanningFirestore, setScanningFirestore] = useState(false);
   const [migratingPg, setMigratingPg] = useState(false);
   const [exportingPg, setExportingPg] = useState(false);
@@ -199,7 +391,7 @@ export function AdminOverviewTab({
   return (
     <div className="space-y-5">
       {/* 1. Executive Header + Fast Live Actions */}
-      <section className="studio-panel-accent rounded-sm p-5 sm:p-6 space-y-4">
+      <section className="studio-panel-accent rounded-xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tabular text-amber-400">
@@ -235,7 +427,7 @@ export function AdminOverviewTab({
             <button
               type="button"
               onClick={() => onNavigateTab('participants', 'videos_oitavas')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap transition-colors"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg whitespace-nowrap transition-colors shadow-[0_8px_22px_-10px_rgba(251,191,36,0.65)]"
             >
               <Film className="w-3.5 h-3.5 shrink-0" />
               <span>Edits das Oitavas</span>
@@ -244,7 +436,7 @@ export function AdminOverviewTab({
             <button
               type="button"
               onClick={() => onNavigateTab('broadcast')}
-              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold rounded-sm border whitespace-nowrap transition-colors ${
+              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold rounded-lg border whitespace-nowrap transition-colors ${
                 stageCueLive
                   ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200 hover:bg-emerald-400/25'
                   : 'border-amber-400/50 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20'
@@ -259,7 +451,7 @@ export function AdminOverviewTab({
                 type="button"
                 disabled={Boolean(busyAction)}
                 onClick={onFocusOitavas}
-                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap disabled:opacity-45"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-lg whitespace-nowrap disabled:opacity-45 transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span>
@@ -273,7 +465,7 @@ export function AdminOverviewTab({
             <button
               type="button"
               onClick={() => onNavigateTab('voting', 'oitavas')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 bg-[#121216] rounded-sm whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 bg-[#121216] rounded-lg whitespace-nowrap transition-colors"
             >
               <GitBranch className="w-3.5 h-3.5 shrink-0" />
               <span>Gerenciar Oitavas</span>
@@ -286,7 +478,7 @@ export function AdminOverviewTab({
           <button
             type="button"
             onClick={() => onNavigateTab('participants', 'registrations')}
-            className="p-3 rounded-sm border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
+            className="p-3.5 rounded-lg border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
           >
             <div className="min-w-0">
               <p className="text-[11px] text-zinc-400">Inscrições Pendentes</p>
@@ -331,10 +523,10 @@ export function AdminOverviewTab({
 
       {/* 2. Prominent 1-Click Pre-Registration Visibility Guard (Preserves DB) */}
       <section
-        className={`rounded-sm border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+        className={`rounded-xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
           isPreRegHidden
             ? 'border-emerald-500/40 bg-emerald-500/[0.06]'
-            : 'border-amber-500/45 bg-amber-500/[0.08]'
+            : 'border-amber-500/45 bg-amber-500/[0.08] shadow-[0_0_26px_-16px_rgba(251,191,36,0.5)]'
         }`}
       >
         <div className="space-y-1 min-w-0">
@@ -389,9 +581,9 @@ export function AdminOverviewTab({
       </section>
 
       {/* 3. Primary KPI Table Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 studio-panel rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80">
+      <div className="grid grid-cols-2 lg:grid-cols-4 studio-panel rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 overflow-hidden">
         <div className="p-4 sm:p-5">
-          <p className="text-xs text-zinc-500">Votos Auditados</p>
+          <p className="text-xs text-zinc-400">Votos Auditados</p>
           <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
             {stats.totalVotes}
           </p>
@@ -400,7 +592,7 @@ export function AdminOverviewTab({
           </p>
         </div>
         <div className="p-4 sm:p-5">
-          <p className="text-xs text-zinc-500">Competidores Ativos</p>
+          <p className="text-xs text-zinc-400">Competidores Ativos</p>
           <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
             {realCount}
           </p>
@@ -409,7 +601,7 @@ export function AdminOverviewTab({
           </p>
         </div>
         <div className="p-4 sm:p-5">
-          <p className="text-xs text-zinc-500">Mais Votado</p>
+          <p className="text-xs text-zinc-400">Mais Votado</p>
           <p className="text-sm sm:text-base font-bold text-white mt-2 truncate">
             {stats.topParticipant && stats.topParticipant.votes > 0
               ? stats.topParticipant.participant.name
@@ -420,7 +612,7 @@ export function AdminOverviewTab({
           </p>
         </div>
         <div className="p-4 sm:p-5">
-          <p className="text-xs text-zinc-500">Fila Ano Novo / Secreta</p>
+          <p className="text-xs text-zinc-400">Fila Ano Novo / Secreta</p>
           <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
             {preRegistrationsCount}
           </p>
@@ -430,10 +622,135 @@ export function AdminOverviewTab({
         </div>
       </div>
 
+      {/* 3.5. Estatísticas Reais por Fase (100% ao vivo do PostgreSQL) */}
+      <section className="studio-panel rounded-xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-zinc-800/80 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-mono-tabular text-amber-400">
+              <Trophy className="w-4 h-4 shrink-0" />
+              <span>DESEMPENHO DO CAMPEONATO</span>
+            </div>
+            <h3 className="font-display text-lg sm:text-xl font-bold text-white">
+              Estatísticas por Fase
+            </h3>
+            <p className="text-xs text-zinc-400">
+              Totais de votos, médias por disputa, status ao vivo e destaque de cada etapa — direto do banco.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-tabular shrink-0">
+            <span className="text-zinc-300">
+              <strong className="text-amber-400">{phaseStats.totalOpen}</strong> abertas
+            </span>
+            <span className="text-zinc-600">·</span>
+            <span className="text-zinc-300">
+              <strong className="text-emerald-400">{phaseStats.totalPublished}</strong>/{phaseStats.totalContests} publicadas
+            </span>
+            {phaseStats.peakStage && (
+              <>
+                <span className="text-zinc-600">·</span>
+                <span className="text-amber-300">
+                  Pico: {phaseStats.peakStage.shortLabel} ({phaseStats.peakStage.votesCount})
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          {phaseStats.rows.map((row) => {
+            const isPeak = phaseStats.peakStage?.key === row.key;
+            return (
+              <div
+                key={row.key}
+                className={`rounded-lg border p-4 flex flex-col justify-between gap-3 transition-colors ${
+                  isPeak
+                    ? 'border-amber-400/50 bg-amber-400/[0.06] shadow-[0_0_24px_-14px_rgba(251,191,36,0.55)]'
+                    : row.openCount > 0
+                      ? 'border-emerald-500/35 bg-emerald-500/[0.04]'
+                      : 'border-zinc-800/85 bg-[#0b0b0e]/90'
+                }`}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-display text-sm font-bold text-white truncate">
+                        {row.label}
+                      </p>
+                      <p className="text-[11px] font-mono-tabular text-zinc-400 mt-0.5">
+                        {row.filledCount}/{row.contestsTotal} preenchida{row.contestsTotal === 1 ? '' : 's'} ·{' '}
+                        {row.openCount > 0 ? (
+                          <span className="text-emerald-400 font-semibold">{row.openCount} aberta{row.openCount === 1 ? '' : 's'}</span>
+                        ) : row.scheduledCount > 0 ? (
+                          <span className="text-amber-300">{row.scheduledCount} agendada{row.scheduledCount === 1 ? '' : 's'}</span>
+                        ) : (
+                          <span>{row.closedCount} encerrada{row.closedCount === 1 ? '' : 's'}</span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-mono-tabular text-xl font-extrabold text-white leading-none">
+                        {row.votesCount}
+                      </p>
+                      <p className="font-mono-tabular text-[10px] text-amber-400 mt-1">
+                        {row.votesCount > 0 ? `${row.sharePct.toFixed(0)}% do total` : 'sem votos'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Proportional Glowing Bar */}
+                  <div className="h-2 w-full bg-zinc-900 rounded-full overflow-hidden">
+                    <div
+                      style={{
+                        transform: `scaleX(${row.votesCount > 0 ? Math.max(0.03, row.barRatio) : 0})`,
+                        transformOrigin: 'left',
+                      }}
+                      className={`h-full w-full rounded-full transition-transform duration-500 ${
+                        isPeak
+                          ? 'bg-gradient-to-r from-amber-500 to-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.6)]'
+                          : 'bg-amber-400/85'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/70 text-[11px]">
+                  <div className="min-w-0">
+                    <p className="text-zinc-400 truncate">
+                      Média:{' '}
+                      <strong className="font-mono-tabular text-zinc-200">
+                        {row.avgVotes.toFixed(1)}
+                      </strong>{' '}
+                      votos/disputa
+                    </p>
+                    <p className="text-zinc-500 truncate">
+                      {row.leader ? (
+                        <>
+                          Líder: <span className="text-amber-300 font-semibold">{row.leader.label}</span> ({row.leader.votes})
+                        </>
+                      ) : (
+                        `${row.publishedCount}/${row.contestsTotal} publicada${row.contestsTotal === 1 ? '' : 's'}`
+                      )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab(row.targetTab, row.targetSub)}
+                    className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-700/80 hover:border-amber-400/60 bg-[#121216] text-zinc-200 hover:text-amber-300 font-medium shrink-0 transition-colors"
+                  >
+                    <span>Abrir</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* 4. Balanced 2-Column Executive Grid: Group Activity + Travel & Secret New Year Prep */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Participation by Group */}
-        <section className="lg:col-span-7 studio-panel rounded-sm p-5 sm:p-6 space-y-4">
+        <section className="lg:col-span-7 studio-panel rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
             <div>
               <h3 className="font-display text-base sm:text-lg font-bold text-white">
@@ -462,13 +779,13 @@ export function AdminOverviewTab({
                   <span className="col-span-3 sm:col-span-2 font-medium text-zinc-200 truncate">
                     {g.name}
                   </span>
-                  <div className="col-span-7 sm:col-span-8 h-2 bg-zinc-900 rounded-sm overflow-hidden">
+                  <div className="col-span-7 sm:col-span-8 h-2 bg-zinc-900 rounded-full overflow-hidden">
                     <div
                       style={{
-                        transform: `scaleX(${Math.max(0.015, ratio)})`,
+                        transform: `scaleX(${count > 0 ? Math.max(0.03, ratio) : 0})`,
                         transformOrigin: 'left',
                       }}
-                      className="h-full w-full bg-amber-400/90 transition-transform duration-300"
+                      className="h-full w-full rounded-full bg-gradient-to-r from-amber-500 to-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.45)] transition-transform duration-300"
                     />
                   </div>
                   <span className="col-span-2 text-right font-mono-tabular font-semibold text-zinc-200">
@@ -481,7 +798,7 @@ export function AdminOverviewTab({
         </section>
 
         {/* Right: Travel & Secret New Year Preparedness Checklist */}
-        <section className="lg:col-span-5 studio-panel rounded-sm p-5 sm:p-6 space-y-4 text-xs">
+        <section className="lg:col-span-5 studio-panel rounded-xl p-5 sm:p-6 space-y-4 text-xs">
           <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
             <div className="flex items-center gap-2 min-w-0">
               <CalendarClock className="w-4 h-4 text-amber-400 shrink-0" />
@@ -563,7 +880,7 @@ export function AdminOverviewTab({
       </div>
 
       {/* 5. Collapsible Recent Votes Audit Log */}
-      <details className="studio-panel rounded-sm group overflow-hidden text-xs">
+      <details className="studio-panel rounded-xl group overflow-hidden text-xs">
         <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-[#111116] transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">
             <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -622,7 +939,7 @@ export function AdminOverviewTab({
       {/* 6. Collapsible Technical Diagnostics, Backup & Migration Panel */}
       <details
         open={!dbConfigured}
-        className="studio-panel rounded-sm group overflow-hidden text-xs"
+        className="studio-panel rounded-xl group overflow-hidden text-xs"
       >
         <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-[#111116] transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">

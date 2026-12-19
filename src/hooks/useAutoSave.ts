@@ -9,7 +9,7 @@ interface UseAutoSaveOptions {
   draft: ChampionshipConfig;
   serverConfig: ChampionshipConfig;
   debounceMs?: number;
-  onSaved: (savedConfig: ChampionshipConfig) => void;
+  onSaved: (savedConfig: ChampionshipConfig, hasNewerLocalEdits: boolean) => void;
   onConflict?: (serverConfig: ChampionshipConfig) => void;
 }
 
@@ -19,7 +19,7 @@ export function useAutoSave({
   enabled,
   draft,
   serverConfig,
-  debounceMs = 650,
+  debounceMs = 5000,
   onSaved,
   onConflict,
 }: UseAutoSaveOptions) {
@@ -34,13 +34,28 @@ export function useAutoSave({
   const queuedDraftRef = useRef<ChampionshipConfig | null>(null);
   const lastConfirmedConfigRef = useRef<ChampionshipConfig>(serverConfig);
   const lastConfirmedJsonRef = useRef<string>(JSON.stringify(serverConfig));
+  const latestDraftRef = useRef<ChampionshipConfig>(draft);
+  const latestDraftJsonRef = useRef<string>(JSON.stringify(draft));
   const versionRef = useRef<number>(serverConfig.version ?? 1);
+
+  latestDraftRef.current = draft;
+  latestDraftJsonRef.current = JSON.stringify(draft);
 
   useEffect(() => {
     versionRef.current = serverConfig.version ?? 1;
-    lastConfirmedConfigRef.current = serverConfig;
-    lastConfirmedJsonRef.current = JSON.stringify(serverConfig);
+    // Only sync the baseline when there is no save in flight and no pending local edit
+    if (!inFlightRef.current && latestDraftJsonRef.current === lastConfirmedJsonRef.current) {
+      lastConfirmedConfigRef.current = serverConfig;
+      lastConfirmedJsonRef.current = JSON.stringify(serverConfig);
+    }
   }, [serverConfig]);
+
+  const clearDebounce = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
 
   const executeSave = useCallback(
     async (target: ChampionshipConfig, forceOverwrite = false) => {
@@ -50,6 +65,7 @@ export function useAutoSave({
         return;
       }
 
+      const targetJson = JSON.stringify(target);
       let configPayload: Partial<ChampionshipConfig> | ChampionshipConfig = target;
       if (!forceOverwrite) {
         const base = lastConfirmedConfigRef.current;
@@ -88,10 +104,13 @@ export function useAutoSave({
         lastConfirmedConfigRef.current = confirmed;
         lastConfirmedJsonRef.current = JSON.stringify(confirmed);
         retryCountRef.current = 0;
-        setStatus('saved');
+
+        // If the user kept typing while this request was in flight, never overwrite their draft
+        const hasNewerLocalEdits = latestDraftJsonRef.current !== targetJson;
+        setStatus(hasNewerLocalEdits ? 'idle' : 'saved');
         setLastSavedAt(new Date().toISOString());
         setErrorMessage(null);
-        onSaved(confirmed);
+        onSaved(confirmed, hasNewerLocalEdits);
       } catch (err) {
         if (err instanceof AdminApiError && err.status === 409) {
           const serverCfg = err.details?.['serverConfig'] as ChampionshipConfig | undefined;
@@ -110,11 +129,13 @@ export function useAutoSave({
         if (isNetworkOrTransient && retryCountRef.current < MAX_RETRIES) {
           retryCountRef.current += 1;
           setStatus('reconnecting');
-          setErrorMessage(`Reconectando para salvar (tentativa ${retryCountRef.current}/${MAX_RETRIES})...`);
-          const delay = 1000 * retryCountRef.current;
+          setErrorMessage(
+            `Reconectando para salvar (tentativa ${retryCountRef.current}/${MAX_RETRIES})...`,
+          );
+          const delay = 1500 * retryCountRef.current;
           if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
           retryTimerRef.current = window.setTimeout(() => {
-            void executeSave(queuedDraftRef.current || target, forceOverwrite);
+            void executeSave(queuedDraftRef.current || latestDraftRef.current, forceOverwrite);
           }, delay);
         } else {
           retryCountRef.current = 0;
@@ -130,62 +151,65 @@ export function useAutoSave({
         const pending = queuedDraftRef.current;
         if (pending) {
           queuedDraftRef.current = null;
-          if (JSON.stringify(pending) !== lastConfirmedJsonRef.current) {
-            void executeSave(pending, forceOverwrite);
+          const pendingJson = JSON.stringify(pending);
+          if (pendingJson !== lastConfirmedJsonRef.current) {
+            // Re-debounce gently instead of hammering the server mid-typing
+            clearDebounce();
+            timerRef.current = window.setTimeout(
+              () => {
+                void executeSave(latestDraftRef.current, forceOverwrite);
+              },
+              forceOverwrite ? 120 : debounceMs,
+            );
           }
         }
       }
     },
-    [enabled, onConflict, onSaved],
+    [debounceMs, enabled, onConflict, onSaved],
   );
 
   useEffect(() => {
     if (!enabled) return;
-    const serialized = JSON.stringify(draft);
+    const serialized = latestDraftJsonRef.current;
     if (serialized === lastConfirmedJsonRef.current) return;
 
-    if (timerRef.current) window.clearTimeout(timerRef.current);
+    clearDebounce();
     timerRef.current = window.setTimeout(() => {
-      void executeSave(draft);
+      void executeSave(latestDraftRef.current);
     }, debounceMs);
 
-    return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    };
+    return clearDebounce;
   }, [debounceMs, draft, enabled, executeSave]);
 
   useEffect(() => {
     const onOnline = () => {
       if (status === 'error' || status === 'reconnecting') {
         retryCountRef.current = 0;
-        void executeSave(draft);
+        void executeSave(latestDraftRef.current);
       }
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [draft, executeSave, status]);
+  }, [executeSave, status]);
 
   useEffect(() => {
     return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
+      clearDebounce();
       if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
     };
   }, []);
 
   const flushNow = useCallback(
     async (overrideConfig?: ChampionshipConfig, forceOverwrite = true) => {
-      if (timerRef.current) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      clearDebounce();
       if (retryTimerRef.current) {
         window.clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
       }
       retryCountRef.current = 0;
-      await executeSave(overrideConfig || draft, forceOverwrite);
+      await executeSave(overrideConfig || latestDraftRef.current, forceOverwrite);
     },
-    [draft, executeSave],
+    [executeSave],
   );
 
   return {
@@ -193,6 +217,6 @@ export function useAutoSave({
     lastSavedAt,
     errorMessage,
     flushNow,
-    hasUnsavedChanges: JSON.stringify(draft) !== lastConfirmedJsonRef.current,
+    hasUnsavedChanges: latestDraftJsonRef.current !== lastConfirmedJsonRef.current,
   };
 }

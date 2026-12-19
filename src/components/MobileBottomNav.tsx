@@ -38,7 +38,7 @@ export function MobileBottomNav() {
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 inset-x-3 h-[2px] bg-amber-400 rounded-b-sm"
+                  className="absolute top-0 inset-x-3 h-[2px] bg-amber-400 rounded-b-full shadow-[0_0_12px_rgba(251,191,36,0.75)]"
                 />
               )}
               <Icon className="w-4 h-4 shrink-0" />

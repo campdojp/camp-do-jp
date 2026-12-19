@@ -138,7 +138,7 @@ export function RegulationPage({ config }: RegulationPageProps) {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar regra, desempate, prazo..."
-                className="w-full pl-9 pr-9 py-2.5 text-xs bg-[#0b0b0e] border border-zinc-800 focus:border-amber-400/70 rounded-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none transition-colors"
+                className="w-full pl-9 pr-9 py-2.5 min-h-[44px] text-base sm:text-xs bg-[#0b0b0e] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-zinc-100 placeholder:text-zinc-500 focus:outline-none transition-colors"
               />
               {searchQuery && (
                 <button
@@ -155,29 +155,29 @@ export function RegulationPage({ config }: RegulationPageProps) {
         </div>
 
         {/* Operational Spec Strip */}
-        <dl className="grid grid-cols-2 sm:grid-cols-4 border border-zinc-800/90 bg-[#0b0b0e] divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 rounded-sm">
-          <div className="px-4 py-3.5 space-y-0.5">
-            <dt className="text-[11px] font-mono-tabular text-zinc-500">Fase de Grupos</dt>
-            <dd className="font-mono-tabular text-sm font-semibold text-white">
-              {config.totalGroups} Chaves (A–H)
+        <dl className="grid grid-cols-2 sm:grid-cols-4 border border-zinc-800/90 bg-[#0b0b0e] divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 rounded-xl overflow-hidden">
+          <div className="px-4 py-4 space-y-0.5">
+            <dt className="text-[11px] font-medium text-zinc-500">Fase de grupos</dt>
+            <dd className="font-mono-tabular text-sm font-bold text-white">
+              {config.totalGroups} chaves
             </dd>
           </div>
-          <div className="px-4 py-3.5 space-y-0.5">
-            <dt className="text-[11px] font-mono-tabular text-zinc-500">Vagas Oficiais</dt>
-            <dd className="font-mono-tabular text-sm font-semibold text-white">
-              {config.totalParticipants} Editores
+          <div className="px-4 py-4 space-y-0.5">
+            <dt className="text-[11px] font-medium text-zinc-500">Vagas oficiais</dt>
+            <dd className="font-mono-tabular text-sm font-bold text-white">
+              {config.totalParticipants} editores
             </dd>
           </div>
-          <div className="px-4 py-3.5 space-y-0.5">
-            <dt className="text-[11px] font-mono-tabular text-zinc-500">Formato Mata-Mata</dt>
-            <dd className="font-mono-tabular text-sm font-semibold text-amber-400">
-              Cruzamento 1º × 2º
+          <div className="px-4 py-4 space-y-0.5">
+            <dt className="text-[11px] font-medium text-zinc-500">Mata-mata</dt>
+            <dd className="font-mono-tabular text-sm font-bold text-amber-400">
+              {config.tournamentFormat === '64_8x8' ? 'Top 4 · 16-avos' : 'Cruzamento 1º × 2º'}
             </dd>
           </div>
-          <div className="px-4 py-3.5 space-y-0.5">
-            <dt className="text-[11px] font-mono-tabular text-zinc-500">Integridade</dt>
-            <dd className="font-mono-tabular text-sm font-semibold text-white">
-              1 Voto / Dispositivo
+          <div className="px-4 py-4 space-y-0.5">
+            <dt className="text-[11px] font-medium text-zinc-500">Integridade</dt>
+            <dd className="font-mono-tabular text-sm font-bold text-white">
+              1 voto / aparelho
             </dd>
           </div>
         </dl>
@@ -188,11 +188,11 @@ export function RegulationPage({ config }: RegulationPageProps) {
         <p className="text-[11px] font-mono-tabular uppercase tracking-wider text-zinc-400">
           Ir para capítulo
         </p>
-        <div className="flex flex-nowrap overflow-x-auto pb-1 gap-2">
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar snap-x pb-1 gap-2">
           <button
             type="button"
             onClick={() => setSelectedSection('all')}
-            className={`px-3.5 py-2 min-h-[44px] text-xs font-semibold border rounded-sm whitespace-nowrap shrink-0 transition-colors ${
+            className={`px-3.5 py-2 min-h-[42px] snap-start text-xs font-semibold border rounded-lg whitespace-nowrap shrink-0 transition-colors ${
               selectedSection === 'all'
                 ? 'bg-amber-400 border-amber-400 text-zinc-950'
                 : 'bg-[#0b0b0e] border-zinc-800 text-zinc-300'
@@ -207,7 +207,7 @@ export function RegulationPage({ config }: RegulationPageProps) {
                 key={sec.key}
                 type="button"
                 onClick={() => setSelectedSection(sec.key)}
-                className={`px-3.5 py-2 min-h-[44px] text-xs font-medium border rounded-sm whitespace-nowrap shrink-0 transition-colors ${
+                className={`px-3.5 py-2 min-h-[42px] snap-start text-xs font-medium border rounded-lg whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'bg-zinc-100 border-zinc-100 text-zinc-950 font-semibold'
                     : 'bg-[#0b0b0e] border-zinc-800 text-zinc-300'
@@ -226,7 +226,7 @@ export function RegulationPage({ config }: RegulationPageProps) {
         <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-6">
           <nav
             aria-label="Índice dos capítulos do regulamento"
-            className="hidden lg:block studio-panel rounded-sm overflow-hidden"
+            className="hidden lg:block studio-panel rounded-xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-zinc-800/80 flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-200">

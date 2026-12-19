@@ -47,10 +47,10 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
 
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#050506]/95 backdrop-blur-md">
-      {/* Subtle architectural gold/accent hairline along top edge */}
+      {/* Signature studio gold/accent hairline glow along top edge */}
       <div
         aria-hidden="true"
-        className="h-[1px] w-full bg-gradient-to-r from-transparent via-amber-400/55 to-transparent"
+        className="h-[1px] w-full bg-gradient-to-r from-transparent via-amber-400/75 to-transparent shadow-[0_0_16px_rgba(251,191,36,0.45)]"
       />
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-4 lg:gap-6">
         {/* Zone 1: Brand wordmark (5 rapid clicks unlocks @JPEdits00 Director's Cut) */}
@@ -116,7 +116,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
                     layoutId="nav-active-underline"
                     transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                     aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-[21px] h-[2px] bg-amber-400"
+                    className="absolute inset-x-0 -bottom-[21px] h-[2px] bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.75)] rounded-full"
                   />
                 )}
               </a>
@@ -133,9 +133,9 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
               handleNav('/configuracoes');
             }}
             title={`Configurações e Temas (${themeMeta.name})`}
-            className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+            className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
               isActive('/configuracoes')
-                ? 'border-amber-400/75 bg-amber-400/15 text-amber-300'
+                ? 'border-amber-400/75 bg-amber-400/15 text-amber-300 shadow-[0_0_16px_-6px_rgba(251,191,36,0.55)]'
                 : 'border-zinc-800/90 text-zinc-300 hover:border-amber-400/50 hover:text-white'
             }`}
           >
@@ -149,7 +149,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
               e.preventDefault();
               handleNav('/admin');
             }}
-            className={`hidden md:inline-flex items-center justify-center px-3 py-1.5 text-xs font-medium rounded-sm border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+            className={`hidden md:inline-flex items-center justify-center px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors duration-150 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
               isActive('/admin')
                 ? 'border-amber-400/70 bg-amber-400/10 text-amber-200'
                 : 'border-zinc-800/90 text-zinc-400 hover:border-zinc-600 hover:text-zinc-100'
@@ -163,7 +163,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
             aria-label={mobileOpen ? 'Fechar menu' : 'Abrir menu'}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="md:hidden inline-flex items-center justify-center w-11 h-11 text-zinc-200 hover:text-white border border-zinc-800/90 bg-[#0b0b0e] rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            className="md:hidden inline-flex items-center justify-center w-11 h-11 text-zinc-200 hover:text-white border border-zinc-800/90 bg-[#0b0b0e] rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
