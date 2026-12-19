@@ -14,10 +14,16 @@ export class ErrorBoundary extends React.Component<
     this.state = { hasError: false, message: '' };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let readable = error.message || 'Ocorreu um erro inesperado na aplicação.';
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    const rawMessage =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : '';
+    let readable = rawMessage || 'Ocorreu um erro inesperado na aplicação.';
     try {
-      const parsed = JSON.parse(error.message);
+      const parsed = JSON.parse(rawMessage);
       if (parsed && typeof parsed.error === 'string') {
         readable = `Erro de permissão ou consulta (${parsed.operationType || 'operação'}): ${parsed.error}`;
       }
@@ -25,6 +31,10 @@ export class ErrorBoundary extends React.Component<
       // keep original message
     }
     return { hasError: true, message: readable };
+  }
+
+  componentDidCatch(error: unknown, info: React.ErrorInfo) {
+    console.error('CAMP JP ErrorBoundary:', error, info.componentStack);
   }
 
   render() {

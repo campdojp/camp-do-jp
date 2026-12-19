@@ -107,7 +107,17 @@ export function GroupDetailPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [theaterParticipant]);
 
-  if (!group) {
+  const statusInfo = group ? getVotingStatusInfo(group, nowMs) : null;
+  const votingOpen = Boolean(statusInfo && statusInfo.effectiveStatus === 'open' && !isPreviewDemo);
+  const canVoteOrChange = Boolean(group && votingOpen && (!receipt || group.allowVoteChange));
+  const watchTimer = useVoteWatchTimer(
+    group ? `group:${group.id}` : 'group:pending',
+    config.minWatchSecondsBeforeVote,
+    Boolean(group) && canVoteOrChange && !loadingVoteState && !receipt,
+  );
+  const voteReady = canVoteOrChange && (Boolean(receipt) || watchTimer.unlocked);
+
+  if (!group || !statusInfo) {
     return (
       <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-14">
         <div className="border border-zinc-800 bg-[#0b0b0e] p-10 rounded-sm text-center space-y-4">
@@ -133,9 +143,7 @@ export function GroupDetailPage({
     .filter((p) => p.groupId === group.id)
     .sort((a, b) => a.slotOrder - b.slotOrder);
 
-  const statusInfo = getVotingStatusInfo(group, nowMs);
   const pubState = getGroupPublicState(group, isPreviewDemo, nowMs);
-  const votingOpen = statusInfo.effectiveStatus === 'open' && !isPreviewDemo;
   const rawPublishedResult = publishedResults.find((r) => r.groupId === group.id && r.published);
   const publishedResult = pubState.kind === 'published' ? rawPublishedResult : undefined;
   const currentGroupIndex = groups.findIndex((g) => g.id === group.id);
@@ -148,14 +156,6 @@ export function GroupDetailPage({
   const votedParticipant = receipt
     ? groupParticipants.find((p) => p.id === receipt.participantId)
     : null;
-
-  const canVoteOrChange = votingOpen && (!receipt || group.allowVoteChange);
-  const watchTimer = useVoteWatchTimer(
-    `group:${group.id}`,
-    config.minWatchSecondsBeforeVote,
-    canVoteOrChange && !loadingVoteState && !receipt,
-  );
-  const voteReady = canVoteOrChange && (Boolean(receipt) || watchTimer.unlocked);
 
   const openVoteModal = (participant: Participant) => {
     if (!voteReady) return;

@@ -101,6 +101,7 @@ function AppShell() {
 
   const [loadingData, setLoadingData] = useState(true);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [bootAuthTimedOut, setBootAuthTimedOut] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isPreviewDemo, setIsPreviewDemo] = useState(false);
   const [matchupsPersisted, setMatchupsPersisted] = useState(false);
@@ -205,7 +206,7 @@ function AppShell() {
 
   const refreshData = useCallback(
     async (options?: { silent?: boolean }) => {
-      if (!authSession.ready) return;
+      if (!authSession.ready && !bootAuthTimedOut) return;
       if (options?.silent && refreshInFlightRef.current) return;
       refreshInFlightRef.current = true;
       if (!options?.silent) {
@@ -308,7 +309,7 @@ function AppShell() {
         setHasLoadedOnce(true);
       }
     },
-    [authSession.ready, authSession.isAdmin],
+    [authSession.ready, authSession.isAdmin, bootAuthTimedOut],
   );
 
   useEffect(() => {
@@ -346,8 +347,12 @@ function AppShell() {
   }, [authSession.ready, cleanPath, refreshData]);
 
   useEffect(() => {
+    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 4500);
     const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 6000);
-    return () => window.clearTimeout(safetyTimer);
+    return () => {
+      window.clearTimeout(authSafetyTimer);
+      window.clearTimeout(safetyTimer);
+    };
   }, []);
 
   const lazyFallback = (
@@ -532,7 +537,7 @@ function AppShell() {
     );
   };
 
-  const isBootLoading = !authSession.ready || !hasLoadedOnce;
+  const isBootLoading = (!authSession.ready && !bootAuthTimedOut) || !hasLoadedOnce;
 
   return (
     <div className="min-h-screen flex flex-col studio-backdrop text-zinc-100">
