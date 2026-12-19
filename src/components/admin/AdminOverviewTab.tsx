@@ -9,6 +9,8 @@ import {
   Database,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Film,
   FlaskConical,
   GitBranch,
@@ -43,7 +45,7 @@ import type {
   Participant,
   VoteRecord,
 } from '../../types/championship';
-import { AdminStageCueControl } from './AdminStageCueControl';
+import { saveChampionshipConfig } from '../../services/championshipService';
 import {
   type AdminActionRunner,
   type AdminNavigateFn,
@@ -110,8 +112,9 @@ export function AdminOverviewTab({
   const secretLimit = Math.max(1, Number(config.secretNewYearRegLimit) || 64);
   const teaserOn = Boolean(config.newYearTeaser?.enabled && config.newYearTeaser.level !== 'off');
   const stageCueLive = Boolean(config.liveStageCue?.active);
+  const scheduledCuesCount = (config.scheduledStageCues || []).filter((c) => c.enabled).length;
+  const isPreRegHidden = Boolean(config.preRegistrationHidden);
 
-  const [showStageDrawer, setShowStageDrawer] = useState<boolean>(stageCueLive);
   const [scanningFirestore, setScanningFirestore] = useState(false);
   const [migratingPg, setMigratingPg] = useState(false);
   const [exportingPg, setExportingPg] = useState(false);
@@ -176,6 +179,23 @@ export function AdminOverviewTab({
     }
   };
 
+  const handleTogglePreRegistrationVisibility = async () => {
+    const nextHidden = !isPreRegHidden;
+    await runAction(
+      'toggle-pre-reg-hidden',
+      async () => {
+        const saved = await saveChampionshipConfig({
+          ...config,
+          preRegistrationHidden: nextHidden,
+        });
+        setConfigDraft(saved);
+      },
+      nextHidden
+        ? `Pré-Inscrição de Ano Novo OCULTADA do site público. Os ${preRegistrationsCount} registros continuam salvos no banco.`
+        : 'Pré-Inscrição de Ano Novo reexibida no site público.',
+    );
+  };
+
   return (
     <div className="space-y-5">
       {/* 1. Executive Header + Fast Live Actions */}
@@ -214,15 +234,24 @@ export function AdminOverviewTab({
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs shrink-0">
             <button
               type="button"
-              onClick={() => setShowStageDrawer((prev) => !prev)}
-              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-bold rounded-sm whitespace-nowrap transition-colors ${
-                showStageDrawer || stageCueLive
-                  ? 'bg-emerald-400 text-zinc-950 hover:bg-emerald-300'
-                  : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+              onClick={() => onNavigateTab('participants', 'videos_oitavas')}
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap transition-colors"
+            >
+              <Film className="w-3.5 h-3.5 shrink-0" />
+              <span>Edits das Oitavas</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('broadcast')}
+              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold rounded-sm border whitespace-nowrap transition-colors ${
+                stageCueLive
+                  ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200 hover:bg-emerald-400/25'
+                  : 'border-amber-400/50 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20'
               }`}
             >
               <Clapperboard className="w-3.5 h-3.5 shrink-0" />
-              <span>{showStageDrawer ? 'Ocultar Telão' : 'Telão Ao Vivo'}</span>
+              <span>Telão &amp; Anúncios ({scheduledCuesCount})</span>
             </button>
 
             {onFocusOitavas && (
@@ -230,7 +259,7 @@ export function AdminOverviewTab({
                 type="button"
                 disabled={Boolean(busyAction)}
                 onClick={onFocusOitavas}
-                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 rounded-sm whitespace-nowrap disabled:opacity-45"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap disabled:opacity-45"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span>
@@ -244,19 +273,10 @@ export function AdminOverviewTab({
             <button
               type="button"
               onClick={() => onNavigateTab('voting', 'oitavas')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 bg-[#121216] rounded-sm whitespace-nowrap"
             >
               <GitBranch className="w-3.5 h-3.5 shrink-0" />
-              <span>Abrir Oitavas</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateTab('voting', 'tools')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/60 bg-[#121216] rounded-sm whitespace-nowrap"
-            >
-              <FlaskConical className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>Simulador 5s</span>
+              <span>Gerenciar Oitavas</span>
             </button>
           </div>
         </div>
@@ -279,15 +299,15 @@ export function AdminOverviewTab({
 
           <button
             type="button"
-            onClick={() => onNavigateTab('participants', 'videos')}
+            onClick={() => onNavigateTab('participants', 'videos_oitavas')}
             className="p-3 rounded-sm border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
           >
             <div className="min-w-0">
-              <p className="text-[11px] text-zinc-400">Vídeos dos Editores</p>
+              <p className="text-[11px] text-zinc-400">Vídeos &amp; Edits das Oitavas</p>
               <p className="font-mono-tabular font-bold text-white mt-0.5">
                 {missingVideosCount === 0
-                  ? 'Todos os vídeos vinculados'
-                  : `${missingVideosCount} sem vídeo no YouTube`}
+                  ? 'Revisar trocar / manter'
+                  : `${missingVideosCount} sem vídeo base`}
               </p>
             </div>
             <Film className="w-4 h-4 text-amber-400 shrink-0" />
@@ -295,30 +315,78 @@ export function AdminOverviewTab({
 
           <button
             type="button"
-            onClick={() => navigate('/')}
+            onClick={() => onNavigateTab('voting', 'tools')}
             className="p-3 rounded-sm border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
           >
             <div className="min-w-0">
-              <p className="text-[11px] text-zinc-400">Site Público ao Vivo</p>
+              <p className="text-[11px] text-zinc-400">Simulador &amp; Testes</p>
               <p className="font-semibold text-amber-300 mt-0.5 truncate">
-                Abrir Página Inicial &amp; Conferir
+                Testar votação 5s &amp; conferir
               </p>
             </div>
-            <ExternalLink className="w-4 h-4 text-amber-400 shrink-0" />
+            <FlaskConical className="w-4 h-4 text-amber-400 shrink-0" />
           </button>
         </div>
       </section>
 
-      {/* 2. Collapsible Remote Broadcast Stage Control (Desktop & Mobile) */}
-      {showStageDrawer && (
-        <AdminStageCueControl
-          configDraft={config}
-          setConfigDraft={setConfigDraft}
-          busyAction={busyAction || null}
-          runAction={runAction}
-          compact
-        />
-      )}
+      {/* 2. Prominent 1-Click Pre-Registration Visibility Guard (Preserves DB) */}
+      <section
+        className={`rounded-sm border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+          isPreRegHidden
+            ? 'border-emerald-500/40 bg-emerald-500/[0.06]'
+            : 'border-amber-500/45 bg-amber-500/[0.08]'
+        }`}
+      >
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-2 font-semibold text-white">
+            {isPreRegHidden ? (
+              <EyeOff className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <Eye className="w-4 h-4 text-amber-400 shrink-0" />
+            )}
+            <span>
+              {isPreRegHidden
+                ? 'Pré-Inscrição de Ano Novo oculta do público'
+                : 'Pré-Inscrição de Ano Novo visível no site público'}
+            </span>
+          </div>
+          <p className="text-zinc-300 leading-relaxed">
+            <strong className="font-mono-tabular text-white">{preRegistrationsCount}</strong>{' '}
+            pessoa(s) pré-inscrita(s) seguem salvas com segurança no PostgreSQL — ocultar apenas remove os botões e abas públicas.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => void handleTogglePreRegistrationVisibility()}
+            className={`min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-sm font-bold whitespace-nowrap transition-colors disabled:opacity-45 ${
+              isPreRegHidden
+                ? 'border border-zinc-700 bg-[#121216] hover:border-amber-400/60 text-zinc-100'
+                : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+            }`}
+          >
+            {isPreRegHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            <span>
+              {busyAction === 'toggle-pre-reg-hidden'
+                ? 'Salvando...'
+                : isPreRegHidden
+                  ? 'Exibir no Site Público'
+                  : 'Ocultar do Site Público'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-sm border border-zinc-700 bg-[#0b0b0e] hover:border-zinc-500 text-zinc-200 whitespace-nowrap"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Ver Site</span>
+          </button>
+        </div>
+      </section>
 
       {/* 3. Primary KPI Table Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 studio-panel rounded-sm divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80">

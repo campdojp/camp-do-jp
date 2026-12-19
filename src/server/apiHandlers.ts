@@ -9,6 +9,7 @@ import {
   executeAdminAction,
   getAdminFullState,
   getBeatSyncLeaderboardInDb,
+  normalizeBeatSyncDifficultyFilter,
   getChatFastSnapshotInDb,
   getCommunityFeed,
   getEnvAdminEmails,
@@ -1076,8 +1077,9 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
       const query = getQueryParams(req);
       if (query.get('view') === 'sync-leaderboard') {
         const limitParam = Number(query.get('limit') || 15);
-        const leaderboard = await getBeatSyncLeaderboardInDb(limitParam);
-        sendJson(res, 200, { ok: true, leaderboard });
+        const difficultyParam = normalizeBeatSyncDifficultyFilter(query.get('difficulty'));
+        const leaderboard = await getBeatSyncLeaderboardInDb(limitParam, difficultyParam);
+        sendJson(res, 200, { ok: true, difficulty: difficultyParam, leaderboard });
         return;
       }
       if (query.get('view') === 'chat-fast') {

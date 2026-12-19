@@ -76,6 +76,7 @@ import type {
   PublishedResult,
   RegistrationRecord,
   SandboxTestVote,
+  ScheduledStageCue,
   StageCuePreset,
   StageCueTheme,
   StageVideoOverride,
@@ -249,6 +250,72 @@ export function mergeWithDefaultConfig(
         : 0,
   };
 
+  const normalizedScheduledCues: ScheduledStageCue[] = Array.isArray(input['scheduledStageCues'])
+    ? (input['scheduledStageCues'] as unknown[])
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .slice(0, 24)
+        .map((item, idx) => {
+          const preset = validPresets.has(item['preset'] as StageCuePreset)
+            ? (item['preset'] as StageCuePreset)
+            : 'oitavas_start';
+          const theme = validCueThemes.has(item['theme'] as StageCueTheme)
+            ? (item['theme'] as StageCueTheme)
+            : 'gold';
+          const rawIso = typeof item['scheduledAtIso'] === 'string' ? item['scheduledAtIso'].trim() : '';
+          const parsedIsoMs = rawIso ? Date.parse(rawIso) : NaN;
+          const rawMs =
+            typeof item['scheduledAtMs'] === 'number' && Number.isFinite(item['scheduledAtMs']) && item['scheduledAtMs'] > 0
+              ? Math.round(item['scheduledAtMs'])
+              : !Number.isNaN(parsedIsoMs) && parsedIsoMs > 0
+                ? Math.round(parsedIsoMs)
+                : 0;
+          const canonicalIso = rawMs > 0 ? new Date(rawMs).toISOString() : '';
+          return {
+            id:
+              typeof item['id'] === 'string' && item['id'].trim()
+                ? item['id'].trim().slice(0, 64)
+                : `sched_${idx + 1}`,
+            enabled: item['enabled'] !== false,
+            preset,
+            label:
+              typeof item['label'] === 'string' && item['label'].trim()
+                ? item['label'].trim().slice(0, 48)
+                : 'Anúncio Programado',
+            badge:
+              typeof item['badge'] === 'string' && item['badge'].trim()
+                ? item['badge'].trim().slice(0, 64)
+                : DEFAULT_LIVE_STAGE_CUE.badge,
+            title:
+              typeof item['title'] === 'string' && item['title'].trim()
+                ? item['title'].trim().slice(0, 96)
+                : DEFAULT_LIVE_STAGE_CUE.title,
+            subtitle:
+              typeof item['subtitle'] === 'string'
+                ? item['subtitle'].trim().slice(0, 220)
+                : '',
+            theme,
+            ctaLabel:
+              typeof item['ctaLabel'] === 'string'
+                ? item['ctaLabel'].trim().slice(0, 48)
+                : '',
+            ctaRoute: sanitizeSafeRouteOrUrl(item['ctaRoute'], '/chaveamento'),
+            scheduledAtIso: canonicalIso,
+            scheduledAtMs: rawMs,
+            durationSec:
+              typeof item['durationSec'] === 'number' && Number.isFinite(item['durationSec'])
+                ? Math.max(4, Math.min(60, Math.round(item['durationSec'])))
+                : 12,
+            pinned: Boolean(item['pinned']),
+            showCountdownBanner: item['showCountdownBanner'] !== false,
+            autoLaunchAtTime: item['autoLaunchAtTime'] !== false,
+            showPreAlertMinutes:
+              typeof item['showPreAlertMinutes'] === 'number' && Number.isFinite(item['showPreAlertMinutes'])
+                ? Math.max(0, Math.min(10080, Math.round(item['showPreAlertMinutes'])))
+                : 0,
+          };
+        })
+    : [];
+
   const teaserLevel =
     teaserRaw['level'] === 'off' ||
     teaserRaw['level'] === 'subtle' ||
@@ -326,11 +393,23 @@ export function mergeWithDefaultConfig(
         continue;
       }
       const ov = ovVal as Record<string, unknown>;
+      if (ov['mode'] === 'keep') {
+        perStage[stKey as KnockoutStage] = {
+          mode: 'keep',
+          youtubeUrl: '',
+          editTitle: '',
+          thumbnailUrl: '',
+          updatedAtIso:
+            typeof ov['updatedAtIso'] === 'string' ? ov['updatedAtIso'].trim().slice(0, 48) : '',
+        };
+        continue;
+      }
       const cleanUrl = sanitizeOptionalSafeUrl(
         typeof ov['youtubeUrl'] === 'string' ? ov['youtubeUrl'] : '',
       );
       if (!cleanUrl) continue;
       perStage[stKey as KnockoutStage] = {
+        mode: 'swap',
         youtubeUrl: cleanUrl,
         editTitle: typeof ov['editTitle'] === 'string' ? ov['editTitle'].trim().slice(0, 140) : '',
         thumbnailUrl: sanitizeOptionalSafeUrl(
@@ -470,6 +549,7 @@ export function mergeWithDefaultConfig(
         ? Math.min(300, Math.round(input['liveChatSlowModeSeconds']))
         : 10,
     liveStageCue: normalizedStageCue,
+    scheduledStageCues: normalizedScheduledCues,
     newYearTeaser: normalizedTeaser,
     hideHomeVideosShowcase:
       typeof input['hideHomeVideosShowcase'] === 'boolean'
@@ -481,6 +561,11 @@ export function mergeWithDefaultConfig(
         : true,
     stageVideoRules: normalizedStageVideoRules,
     participantStageVideos: normalizedParticipantStageVideos,
+    minWatchSecondsBeforeVote:
+      typeof input['minWatchSecondsBeforeVote'] === 'number' &&
+      Number.isFinite(input['minWatchSecondsBeforeVote'])
+        ? Math.max(0, Math.min(120, Math.round(input['minWatchSecondsBeforeVote'])))
+        : DEFAULT_CHAMPIONSHIP_CONFIG.minWatchSecondsBeforeVote,
   };
 
   return merged;
@@ -5229,18 +5314,45 @@ export function sanitizeBeatSyncPlayerName(raw: string): string {
   return cleaned;
 }
 
-export async function getBeatSyncLeaderboardInDb(limit = 15): Promise<BeatSyncLeaderboardEntry[]> {
+export type BeatSyncDifficultyFilter = 'normal' | 'pro' | 'insane' | 'all';
+
+export function normalizeBeatSyncDifficultyFilter(raw?: string | null): BeatSyncDifficultyFilter {
+  const value = String(raw || '').trim().toLowerCase();
+  if (value === 'normal' || value === 'pro' || value === 'insane') {
+    return value;
+  }
+  return 'all';
+}
+
+export async function getBeatSyncLeaderboardInDb(
+  limit = 15,
+  difficulty: BeatSyncDifficultyFilter = 'all',
+): Promise<BeatSyncLeaderboardEntry[]> {
   const safeLimit = Math.min(30, Math.max(1, Math.floor(limit || 15)));
+  const safeDiff = normalizeBeatSyncDifficultyFilter(difficulty);
   if (!isDatabaseConfigured()) {
     return [];
   }
   await ensureSchemaInitialized();
   const db = getDb();
-  const rows = await db
-    .select()
-    .from(beatSyncScoresTable)
-    .orderBy(desc(beatSyncScoresTable.score), desc(beatSyncScoresTable.maxCombo), asc(beatSyncScoresTable.createdAt))
-    .limit(safeLimit);
+  const baseQuery = db.select().from(beatSyncScoresTable);
+  const rows =
+    safeDiff === 'all'
+      ? await baseQuery
+          .orderBy(
+            desc(beatSyncScoresTable.score),
+            desc(beatSyncScoresTable.maxCombo),
+            asc(beatSyncScoresTable.createdAt),
+          )
+          .limit(safeLimit)
+      : await baseQuery
+          .where(eq(beatSyncScoresTable.difficulty, safeDiff))
+          .orderBy(
+            desc(beatSyncScoresTable.score),
+            desc(beatSyncScoresTable.maxCombo),
+            asc(beatSyncScoresTable.createdAt),
+          )
+          .limit(safeLimit);
 
   return rows.map((r) => ({
     id: r.id,
@@ -5304,7 +5416,7 @@ export async function submitBeatSyncScoreInDb(input: {
     difficulty: entry.difficulty,
   });
 
-  const leaderboard = await getBeatSyncLeaderboardInDb(15);
+  const leaderboard = await getBeatSyncLeaderboardInDb(15, difficulty);
   return { entry, leaderboard };
 }
 

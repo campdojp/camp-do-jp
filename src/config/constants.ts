@@ -7,6 +7,7 @@ import type {
   NewYearTeaserConfig,
   Participant,
   RegulationSections,
+  ScheduledStageCue,
   StageCuePreset,
   StageCueTheme,
   StageRecord,
@@ -393,6 +394,7 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
     updatedAtIso: '',
   },
   liveStageCue: DEFAULT_LIVE_STAGE_CUE,
+  scheduledStageCues: [] as ScheduledStageCue[],
   newYearTeaser: DEFAULT_NEW_YEAR_TEASER,
   hideHomeVideosShowcase: true,
   shuffleHomeVideosShowcase: true,
@@ -411,6 +413,7 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   maintenanceMode: false,
   maintenanceMessage: '',
   autoSortOpenGroupsFirst: false,
+  minWatchSecondsBeforeVote: 15,
 };
 
 export function buildInitialGroups(qualifiedCount = 2): Group[] {
@@ -671,6 +674,7 @@ export interface ResolvedStageVideo {
   activeStage: 'groups' | KnockoutStage;
   isStageSwap: boolean;
   isInherited: boolean;
+  decision: 'swap' | 'keep' | 'unset';
 }
 
 export function resolveParticipantVideoForStage(
@@ -693,10 +697,47 @@ export function resolveParticipantVideoForStage(
       activeStage: 'groups',
       isStageSwap: false,
       isInherited: false,
+      decision: 'unset',
     };
   }
 
   const exact = overrides[stage];
+  if (exact && exact.mode === 'keep') {
+    if (rules.inheritPreviousStageEdit !== false) {
+      const idx = KNOCKOUT_STAGE_SEQUENCE.indexOf(stage);
+      for (let i = idx - 1; i >= 0; i--) {
+        const prevStage = KNOCKOUT_STAGE_SEQUENCE[i];
+        const prev = overrides[prevStage];
+        if (prev && prev.mode !== 'keep' && prev.youtubeUrl?.trim()) {
+          const nextUrl = prev.youtubeUrl.trim();
+          const nextTitle = prev.editTitle?.trim() || baseTitle;
+          const nextThumb =
+            prev.thumbnailUrl?.trim() ||
+            getYouTubeThumbnailUrl(nextUrl) ||
+            baseThumb;
+          return {
+            youtubeUrl: nextUrl,
+            editTitle: nextTitle,
+            thumbnailUrl: nextThumb,
+            activeStage: prevStage,
+            isStageSwap: true,
+            isInherited: true,
+            decision: 'keep',
+          };
+        }
+      }
+    }
+    return {
+      youtubeUrl: baseYoutube,
+      editTitle: baseTitle,
+      thumbnailUrl: baseThumb,
+      activeStage: 'groups',
+      isStageSwap: false,
+      isInherited: false,
+      decision: 'keep',
+    };
+  }
+
   if (exact && exact.youtubeUrl?.trim()) {
     const nextUrl = exact.youtubeUrl.trim();
     const nextTitle = exact.editTitle?.trim() || baseTitle;
@@ -711,6 +752,7 @@ export function resolveParticipantVideoForStage(
       activeStage: stage,
       isStageSwap: true,
       isInherited: false,
+      decision: 'swap',
     };
   }
 
@@ -719,7 +761,7 @@ export function resolveParticipantVideoForStage(
     for (let i = idx - 1; i >= 0; i--) {
       const prevStage = KNOCKOUT_STAGE_SEQUENCE[i];
       const prev = overrides[prevStage];
-      if (prev && prev.youtubeUrl?.trim()) {
+      if (prev && prev.mode !== 'keep' && prev.youtubeUrl?.trim()) {
         const nextUrl = prev.youtubeUrl.trim();
         const nextTitle = prev.editTitle?.trim() || baseTitle;
         const nextThumb =
@@ -733,6 +775,7 @@ export function resolveParticipantVideoForStage(
           activeStage: prevStage,
           isStageSwap: true,
           isInherited: true,
+          decision: 'unset',
         };
       }
     }
@@ -745,6 +788,7 @@ export function resolveParticipantVideoForStage(
     activeStage: 'groups',
     isStageSwap: false,
     isInherited: false,
+    decision: 'unset',
   };
 }
 

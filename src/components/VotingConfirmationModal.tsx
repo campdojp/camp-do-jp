@@ -172,11 +172,7 @@ export function VotingConfirmationModal({
               type="button"
               disabled={submitting}
               onClick={() => void handleConfirm()}
-              className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-semibold rounded-sm transition-colors disabled:opacity-50 ${
-                testMode || onSandboxSubmit
-                  ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-                  : 'bg-zinc-100 hover:bg-white text-zinc-950'
-              }`}
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 text-xs font-bold rounded-sm transition-colors disabled:opacity-50 bg-amber-400 hover:bg-amber-300 text-zinc-950"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>

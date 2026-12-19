@@ -1266,6 +1266,70 @@ export function AdminRegistrationsTab({
       ) : regSubView === 'new_year' ? (
         /* NEW YEAR PRE-REGISTRATION & SECRET 64-SLOT INVITE VIEW */
         <div className="space-y-5">
+          {/* Quick Public Hide/Show Toggle (Database Preserved) */}
+          <div
+            className={`rounded-sm border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+              configDraft.preRegistrationHidden
+                ? 'border-emerald-500/40 bg-emerald-500/[0.06]'
+                : 'border-amber-500/45 bg-amber-500/[0.08]'
+            }`}
+          >
+            <div className="space-y-0.5 min-w-0">
+              <p className="font-semibold text-white flex items-center gap-2">
+                {configDraft.preRegistrationHidden ? (
+                  <EyeOff className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <Eye className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                <span>
+                  {configDraft.preRegistrationHidden
+                    ? 'Pré-inscrição oculta do site público'
+                    : 'Pré-inscrição visível no site público'}
+                </span>
+              </p>
+              <p className="text-zinc-300">
+                Os <strong className="font-mono-tabular text-white">{preRegistrations.length}</strong> pré-inscritos continuam intactos no banco abaixo.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => {
+                const nextHidden = !configDraft.preRegistrationHidden;
+                void runAction(
+                  'toggle-pre-reg-hidden-tab',
+                  async () => {
+                    if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                    const saved = await saveChampionshipConfig({
+                      ...configDraft,
+                      preRegistrationHidden: nextHidden,
+                    });
+                    setConfigDraft(saved);
+                  },
+                  nextHidden
+                    ? 'Pré-inscrição de Ano Novo ocultada do público. Todos os dados permanecem salvos.'
+                    : 'Pré-inscrição de Ano Novo reexibida no site público.',
+                );
+              }}
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-sm font-bold whitespace-nowrap disabled:opacity-45 ${
+                configDraft.preRegistrationHidden
+                  ? 'border border-zinc-700 bg-[#121216] hover:border-amber-400/60 text-zinc-100'
+                  : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+              }`}
+            >
+              {configDraft.preRegistrationHidden ? (
+                <Eye className="w-3.5 h-3.5" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {configDraft.preRegistrationHidden
+                  ? 'Reexibir no Site Público'
+                  : 'Ocultar do Site Público'}
+              </span>
+            </button>
+          </div>
+
           {/* 0. Secret General 64-Slot Registration Invite Card */}
           <div className="studio-panel-accent p-5 rounded-sm space-y-4 text-xs">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">

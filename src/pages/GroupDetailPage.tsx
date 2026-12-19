@@ -15,6 +15,7 @@ import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownT
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VideoThumbnail } from '../components/VideoThumbnail';
+import { VoteWatchGateBar, useVoteWatchTimer } from '../components/VoteWatchGate';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { isSafeHttpUrl } from '../config/constants';
@@ -149,8 +150,15 @@ export function GroupDetailPage({
     : null;
 
   const canVoteOrChange = votingOpen && (!receipt || group.allowVoteChange);
+  const watchTimer = useVoteWatchTimer(
+    `group:${group.id}`,
+    config.minWatchSecondsBeforeVote,
+    canVoteOrChange && !loadingVoteState && !receipt,
+  );
+  const voteReady = canVoteOrChange && (Boolean(receipt) || watchTimer.unlocked);
 
   const openVoteModal = (participant: Participant) => {
+    if (!voteReady) return;
     setSelectedParticipant(participant);
     setModalOpen(true);
   };
@@ -307,6 +315,13 @@ export function GroupDetailPage({
         </div>
       )}
 
+      {canVoteOrChange && !loadingVoteState && !receipt && (
+        <VoteWatchGateBar
+          timer={watchTimer}
+          label={`Assista às edits do ${group.name} antes de votar`}
+        />
+      )}
+
       {/* 4 Competitors 2x2 Grid */}
       {groupParticipants.length === 0 ? (
         <div className="border border-zinc-800 bg-[#0b0b0e] p-12 rounded-sm text-center text-sm text-zinc-400">
@@ -439,30 +454,32 @@ export function GroupDetailPage({
                   </div>
 
                   {isVotedFor ? (
-                    <span className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-zinc-100 border border-zinc-700 bg-[#121216] rounded-sm">
+                    <span className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-emerald-300 border border-emerald-500/40 bg-emerald-500/10 rounded-sm">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Voto confirmado</span>
                     </span>
                   ) : (
                     <button
                       type="button"
-                      disabled={!canVoteOrChange || loadingVoteState}
+                      disabled={!voteReady || loadingVoteState}
                       onClick={() => openVoteModal(participant)}
-                      className={`min-h-[44px] inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold rounded-sm transition-colors ${
-                        canVoteOrChange
-                          ? 'bg-zinc-100 hover:bg-white text-zinc-950'
-                          : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
+                      className={`min-h-[44px] inline-flex items-center gap-2 px-5 py-2 text-xs font-bold rounded-sm transition-colors whitespace-nowrap ${
+                        voteReady
+                          ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                          : 'bg-zinc-900 text-zinc-400 border border-zinc-800 cursor-not-allowed'
                       }`}
                     >
                       <Vote className="w-3.5 h-3.5" />
-                      <span>
+                      <span className={canVoteOrChange && !receipt && !watchTimer.unlocked ? 'font-mono-tabular' : ''}>
                         {!votingOpen
                           ? statusInfo.label
                           : receipt && !group.allowVoteChange
                             ? 'Voto já utilizado'
-                            : receipt && group.allowVoteChange
-                              ? 'Alterar voto'
-                              : 'Votar'}
+                            : !receipt && !watchTimer.unlocked
+                              ? `Aguarde ${watchTimer.remainingSec}s`
+                              : receipt && group.allowVoteChange
+                                ? 'Alterar voto'
+                                : 'Votar'}
                       </span>
                     </button>
                   )}
@@ -575,10 +592,10 @@ export function GroupDetailPage({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-8"
         >
-          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-sm overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-t-xl sm:rounded-sm overflow-hidden">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-zinc-800">
               <div className="min-w-0">
                 <p className="text-xs text-zinc-400">
                   {group.name} · {theaterParticipant.name}
@@ -592,12 +609,12 @@ export function GroupDetailPage({
                 type="button"
                 onClick={() => setTheaterParticipant(null)}
                 aria-label="Fechar reprodutor"
-                className="p-2 text-zinc-400 hover:text-white rounded-sm"
+                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-sm"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-4 sm:p-6">
+            <div className="p-3 sm:p-6">
               <YouTubePlayer
                 youtubeUrl={theaterParticipant.youtubeUrl}
                 title={theaterParticipant.editTitle}

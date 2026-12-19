@@ -1,4 +1,4 @@
-import { Clock, Heart, Sparkles } from 'lucide-react';
+import { Clock, Heart } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import type { ChampionshipConfig, Group, Matchup } from '../types/championship';
@@ -72,7 +72,6 @@ export function resolveActiveCountdown(
     }
   }
 
-  // 1) Check currently open contests first so active rounds show remaining closing time
   const isContestLiveOpen = (c: {
     votingStatus: string;
     votingOpensAt: string;
@@ -94,7 +93,6 @@ export function resolveActiveCountdown(
 
   const anyCurrentlyOpen = groups.some(isContestLiveOpen) || matchups.some(isContestLiveOpen);
 
-  // 2) If nothing is currently open, prioritize earliest upcoming scheduled opening
   const futureStarts: Array<{ ms: number; iso: string; label: string }> = [];
   for (const g of groups) {
     if (g.votingStatus !== 'closed' && g.votingOpensAt) {
@@ -123,7 +121,6 @@ export function resolveActiveCountdown(
     };
   }
 
-  // 3) Otherwise look for earliest closing deadline among open/active contests
   const futureEnds: Array<{ ms: number; iso: string; label: string }> = [];
   for (const m of matchups) {
     if (m.votingStatus !== 'closed' && m.votingClosesAt) {
@@ -222,177 +219,191 @@ export function CountdownTimer({
   const pad = (n: number) => String(n).padStart(2, '0');
   const isStartPhase = phase === 'until_start';
   const isFinalTen = !isDefaultCycle && !isStartPhase && !parts.expired && parts.diffMs <= 10_000;
+  const isUnderHour = !parts.expired && parts.diffMs <= 3_600_000;
+  const isUnder24h = !parts.expired && parts.diffMs <= 86_400_000;
   const justThankYou = !isDefaultCycle && !isStartPhase && parts.expired;
 
   if (variant === 'inline') {
     return (
       <div
-        className={`inline-flex flex-wrap items-center gap-3 border px-3.5 py-2 rounded-sm text-xs transition-colors ${
+        className={`inline-flex flex-wrap items-center gap-2.5 border px-3 py-2 rounded-sm text-xs ${
           isFinalTen
             ? 'border-amber-400/80 bg-amber-400/10'
-            : justThankYou
-              ? 'border-amber-500/40 bg-[#0b0b0e]'
-              : 'border-zinc-800/90 bg-[#0b0b0e]'
+            : 'border-zinc-800/90 bg-[#0b0b0e]'
         }`}
       >
-        <span className="inline-flex items-center gap-1.5 text-zinc-400">
-          <Clock
-            className={`w-3.5 h-3.5 shrink-0 ${
-              isStartPhase ? 'text-emerald-400' : 'text-amber-400/90'
-            }`}
-          />
-          <span>{label}</span>
-        </span>
+        <Clock
+          className={`w-3.5 h-3.5 shrink-0 ${
+            isStartPhase ? 'text-emerald-400' : 'text-amber-400'
+          }`}
+        />
+        <span className="text-zinc-400">{label}</span>
         <span aria-hidden="true" className="text-zinc-700">
-          |
+          ·
         </span>
         {parts.expired ? (
-          <span className="font-mono-tabular font-medium text-amber-300 inline-flex items-center gap-1.5">
-            {isStartPhase ? (
-              'Abertura iniciada'
-            ) : isDefaultCycle ? (
-              'Prazo encerrado'
-            ) : (
-              <>
-                <Heart className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />
-                <span>Encerrado · Obrigado por virem votar!</span>
-              </>
-            )}
+          <span className="font-mono-tabular font-semibold text-amber-300">
+            {isStartPhase ? 'Aberta agora' : 'Encerrado'}
           </span>
         ) : (
-          <span className="font-mono-tabular font-semibold text-white tracking-tight inline-flex items-center gap-2">
-            <span>
-              {isStartPhase ? 'Começa em ' : ''}
-              {parts.days > 0 ? `${pad(parts.days)}d ` : ''}
-              {pad(parts.hours)}:{pad(parts.minutes)}:
-              <span className={isStartPhase ? 'text-emerald-400' : 'text-amber-400'}>
-                {pad(parts.seconds)}
-              </span>
+          <span className="font-mono-tabular font-bold text-white">
+            {parts.days > 0 ? `${pad(parts.days)}d ` : ''}
+            {pad(parts.hours)}:{pad(parts.minutes)}:
+            <span className={isStartPhase ? 'text-emerald-400' : 'text-amber-400'}>
+              {pad(parts.seconds)}
             </span>
-            {isFinalTen && (
-              <span className="text-amber-300 font-sans font-semibold">
-                · Obrigado por virem votar!
-              </span>
-            )}
           </span>
         )}
       </div>
     );
   }
 
+  const progressRatio = parts.expired
+    ? 0
+    : isFinalTen
+      ? Math.max(0.05, Math.min(1, parts.diffMs / 10_000))
+      : isUnderHour
+        ? Math.max(0.06, Math.min(1, parts.diffMs / 3_600_000))
+        : isUnder24h
+          ? Math.max(0.08, Math.min(1, parts.diffMs / 86_400_000))
+          : 1;
+
+  const statusText = parts.expired
+    ? isStartPhase
+      ? 'Abertura iniciada'
+      : 'Janela encerrada'
+    : isFinalTen
+      ? 'Reta final'
+      : isStartPhase
+        ? 'Começa em'
+        : isUnder24h
+          ? 'Últimas horas'
+          : 'Restam';
+
+  const units = [
+    { val: pad(parts.days), label: 'Dias', accent: false },
+    { val: pad(parts.hours), label: 'Horas', accent: false },
+    { val: pad(parts.minutes), label: 'Min', accent: false },
+    { val: pad(parts.seconds), label: 'Seg', accent: true },
+  ];
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
+    <div className="space-y-5">
+      {/* Clean single-line event description */}
+      <div className="space-y-1">
+        <p className="text-xs font-medium text-zinc-400 flex items-center gap-1.5">
           <Clock
             className={`w-3.5 h-3.5 shrink-0 ${
               isStartPhase ? 'text-emerald-400' : 'text-amber-400'
             }`}
           />
-          <span>{label}</span>
-        </span>
-        <span className="font-mono-tabular text-[11px] text-zinc-500">
-          {parts.expired
-            ? isStartPhase
-              ? 'Aberta'
-              : 'Encerrado'
-            : isStartPhase
-              ? `Abre em ${formatDateTimeBR(targetIso)}`
-              : `Até ${formatDateTimeBR(targetIso)}`}
-        </span>
+          <span className={isFinalTen ? 'text-amber-300 font-semibold' : ''}>{statusText}</span>
+          <span aria-hidden="true" className="text-zinc-600">
+            ·
+          </span>
+          <span className="truncate font-mono-tabular text-zinc-300">
+            {parts.expired
+              ? isStartPhase
+                ? 'Aberta'
+                : 'Encerrado'
+              : formatDateTimeBR(targetIso)}
+          </span>
+        </p>
+        <p className="font-display text-sm sm:text-base font-bold text-white leading-snug">
+          {label}
+        </p>
       </div>
 
+      {/* Open-air broadcast clock — zero nested boxes */}
       {parts.expired ? (
-        <div
-          className={`border px-4 py-5 rounded-sm text-center space-y-1.5 ${
-            justThankYou
-              ? 'border-amber-400/55 bg-amber-400/[0.06]'
-              : 'border-zinc-800 bg-[#050506]'
-          }`}
-        >
-          <p className="font-mono-tabular text-lg font-semibold text-zinc-100">00 : 00 : 00 : 00</p>
+        <div className="py-5 text-center space-y-2 border-y border-zinc-800/80">
+          <p className="font-mono-tabular text-4xl sm:text-5xl font-bold tracking-[0.06em] text-white">
+            00:00:00
+          </p>
           {justThankYou ? (
             <p className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-amber-300">
               <Heart className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
-              <span>Muito obrigado por virem votar no CAMP JP!</span>
+              <span>Obrigado por virem votar no CAMP JP!</span>
             </p>
           ) : (
-            <p className="text-xs text-zinc-500">
-              {isStartPhase ? 'Votação iniciada' : 'Janela cronometrada concluída'}
+            <p className="text-xs text-zinc-400">
+              {isStartPhase ? 'Votação liberada!' : 'Cronômetro finalizado.'}
             </p>
           )}
         </div>
       ) : (
-        <div className="space-y-3">
-          <div className="grid grid-cols-4 gap-2.5">
-            {[
-              { value: pad(parts.days), unit: 'Dias', highlight: false },
-              { value: pad(parts.hours), unit: 'Horas', highlight: false },
-              { value: pad(parts.minutes), unit: 'Min', highlight: false },
-              { value: pad(parts.seconds), unit: 'Seg', highlight: true },
-            ].map((cell) => (
-              <div
-                key={cell.unit}
-                className={`border px-2.5 py-3.5 rounded-sm text-center transition-colors ${
-                  cell.highlight && isFinalTen
-                    ? 'border-amber-400 bg-amber-400/15'
-                    : 'border-zinc-800/90 bg-[#050506]'
-                }`}
-              >
-                {cell.highlight && isFinalTen && !shouldReduceMotion ? (
-                  <AnimatePresence mode="popLayout">
-                    <motion.p
-                      key={cell.value}
-                      initial={{ scale: 1.3, opacity: 0.5 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                      className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight leading-none text-amber-400"
-                    >
-                      {cell.value}
-                    </motion.p>
-                  </AnimatePresence>
-                ) : (
-                  <p
-                    className={`font-mono-tabular text-2xl sm:text-3xl font-semibold tracking-tight leading-none ${
-                      cell.highlight
-                        ? isStartPhase
-                          ? 'text-emerald-400'
-                          : 'text-amber-400'
-                        : 'text-white'
-                    }`}
-                  >
-                    {cell.value}
+        <div className="space-y-4">
+          <div className="py-2 flex items-baseline justify-between gap-1 sm:gap-2">
+            {units.map((u, i) => (
+              <div key={u.label} className="contents">
+                <div className="flex-1 min-w-0 text-center">
+                  <div className="min-h-[3.2rem] sm:min-h-[4rem] flex items-center justify-center overflow-hidden">
+                    {u.accent && isFinalTen && !shouldReduceMotion ? (
+                      <AnimatePresence mode="popLayout">
+                        <motion.span
+                          key={u.val}
+                          initial={{ y: 12, opacity: 0.3 }}
+                          animate={{ y: 0, opacity: 1 }}
+                          exit={{ y: -12, opacity: 0 }}
+                          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                          className="font-mono-tabular text-[2.25rem] sm:text-[3.25rem] font-extrabold leading-none tracking-[-0.04em] text-amber-400"
+                        >
+                          {u.val}
+                        </motion.span>
+                      </AnimatePresence>
+                    ) : (
+                      <span
+                        className={`font-mono-tabular text-[2.25rem] sm:text-[3.25rem] font-extrabold leading-none tracking-[-0.04em] ${
+                          u.accent
+                            ? isStartPhase
+                              ? 'text-emerald-400'
+                              : 'text-amber-400'
+                            : 'text-white'
+                        }`}
+                      >
+                        {u.val}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[10px] sm:text-[11px] font-medium text-zinc-400 mt-1.5 tracking-wide">
+                    {u.label}
                   </p>
+                </div>
+
+                {i < units.length - 1 && (
+                  <span
+                    aria-hidden="true"
+                    className="font-mono-tabular text-2xl sm:text-3xl font-light text-zinc-600 select-none self-start mt-1 sm:mt-2 shrink-0"
+                  >
+                    :
+                  </span>
                 )}
-                <p className="text-[11px] text-zinc-500 mt-1.5">{cell.unit}</p>
               </div>
             ))}
           </div>
 
-          {isFinalTen && (
-            <div className="border border-amber-400/55 bg-amber-400/10 px-3 py-2 rounded-sm space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-200">
-                <span className="inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>Reta final · Obrigado por virem votar!</span>
-                </span>
-                <span className="font-mono-tabular text-amber-300">{parts.seconds}s</span>
-              </div>
-              <div className="h-1 w-full bg-zinc-900 rounded-sm overflow-hidden">
-                <div
-                  style={{
-                    transform: `scaleX(${Math.max(0.05, Math.min(1, parts.diffMs / 10_000))})`,
-                    transformOrigin: 'left',
-                  }}
-                  className="h-full w-full bg-amber-400 transition-transform duration-150 ease-linear"
-                />
-              </div>
-            </div>
-          )}
+          {/* Hairline progress meter */}
+          <div className="h-[2px] w-full bg-zinc-800/90 overflow-hidden rounded-full">
+            <div
+              style={{
+                transform: `scaleX(${progressRatio})`,
+                transformOrigin: 'left center',
+              }}
+              className={`h-full w-full transition-transform duration-300 ease-linear ${
+                isFinalTen
+                  ? 'bg-amber-400'
+                  : isStartPhase
+                    ? 'bg-emerald-400'
+                    : isUnder24h
+                      ? 'bg-amber-400'
+                      : 'bg-zinc-500'
+              }`}
+            />
+          </div>
         </div>
       )}
 
-      {subtitle && <p className="text-[11px] text-zinc-500 leading-relaxed">{subtitle}</p>}
+      {subtitle && <p className="text-xs text-zinc-400 leading-relaxed">{subtitle}</p>}
     </div>
   );
 }

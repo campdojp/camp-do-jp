@@ -151,6 +151,8 @@ let visibilityBound = false;
 let lastMutationSeq = 0;
 let pendingOptimisticMessages: LiveChatMessage[] = [];
 const recentlyDeletedIds = new Set<string>();
+const pendingLikeOverrides = new Map<string, { liked: boolean; likesCount: number; expiresAt: number }>();
+const inFlightLikeIds = new Set<string>();
 let pollTickCounter = 0;
 let cachedTokenInfo: { uid: string; token: string; fetchedAt: number } | null = null;
 let broadcastChannel: BroadcastChannel | null = null;
@@ -400,14 +402,34 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
         );
       }
 
-      const allAnns = Array.isArray(raw.announcements) ? raw.announcements : [];
-      const activeAnns = allAnns.filter((a) => a.status !== 'closed');
-      const closedAnns = allAnns.filter((a) => a.status === 'closed');
+      const now = Date.now();
+      for (const [key, override] of pendingLikeOverrides.entries()) {
+        if (override.expiresAt <= now) {
+          pendingLikeOverrides.delete(key);
+        }
+      }
 
-      const likedIds = Array.isArray(raw.likedAnnouncementIds)
-        ? raw.likedAnnouncementIds
-        : latestSnapshot.likedAnnouncementIds;
-      saveCachedLikedSet(new Set(likedIds));
+      const allAnns = Array.isArray(raw.announcements) ? raw.announcements : [];
+      const rawActiveAnns = allAnns.filter((a) => a.status !== 'closed');
+      const rawClosedAnns = allAnns.filter((a) => a.status === 'closed');
+      const likedIdsSet = new Set(
+        Array.isArray(raw.likedAnnouncementIds)
+          ? raw.likedAnnouncementIds
+          : latestSnapshot.likedAnnouncementIds,
+      );
+
+      const applyOverride = (ann: LiveAnnouncement): LiveAnnouncement => {
+        const ov = pendingLikeOverrides.get(ann.id);
+        if (!ov) return ann;
+        if (ov.liked) likedIdsSet.add(ann.id);
+        else likedIdsSet.delete(ann.id);
+        return { ...ann, likesCount: ov.likesCount };
+      };
+
+      const activeAnns = rawActiveAnns.map(applyOverride);
+      const closedAnns = rawClosedAnns.map(applyOverride);
+      const likedIds = Array.from(likedIdsSet);
+      saveCachedLikedSet(likedIdsSet);
 
       const rawMessages = Array.isArray(raw.chatMessages) ? raw.chatMessages : [];
 
@@ -478,36 +500,98 @@ export async function verifyLikedAnnouncementIds(
   return new Set(snap.likedAnnouncementIds);
 }
 
+function patchAnnouncementLikeInSnapshot(
+  announcementId: string,
+  liked: boolean,
+  likesCount: number,
+) {
+  const likedSet = new Set(latestSnapshot.likedAnnouncementIds);
+  if (liked) likedSet.add(announcementId);
+  else likedSet.delete(announcementId);
+  saveCachedLikedSet(likedSet);
+
+  const safeCount = Math.max(0, Math.round(likesCount));
+  const mapAnn = (a: LiveAnnouncement) =>
+    a.id === announcementId ? { ...a, likesCount: safeCount } : a;
+
+  latestSnapshot = {
+    ...latestSnapshot,
+    announcements: latestSnapshot.announcements.map(mapAnn),
+    closedAnnouncements: latestSnapshot.closedAnnouncements.map(mapAnn),
+    likedAnnouncementIds: Array.from(likedSet),
+  };
+  emitFeedSnapshot();
+}
+
 export async function likeLiveAnnouncement(
   announcementId: string,
 ): Promise<{ liked: boolean; likesCount: number }> {
   const cleanId = announcementId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
   if (!cleanId) throw new Error('Anúncio inválido.');
 
-  const res = await fetch('/api/community', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...getVisitorIdentityHeaders(),
-    },
-    body: JSON.stringify({
-      action: 'toggle-like',
-      announcementId: cleanId,
-    }),
-  });
-  const data = await parseApiJson<{
-    ok?: boolean;
-    liked?: boolean;
-    likesCount?: number;
-    error?: string;
-  }>(res, 'Não foi possível registrar sua curtida.');
+  const currentAnn =
+    latestSnapshot.announcements.find((a) => a.id === cleanId) ||
+    latestSnapshot.closedAnnouncements.find((a) => a.id === cleanId);
+  const prevLiked = latestSnapshot.likedAnnouncementIds.includes(cleanId);
+  const prevCount = Number(currentAnn?.likesCount ?? 0);
 
-  void refreshCommunityFeedNow();
-  return {
-    liked: Boolean(data.liked),
-    likesCount: Number(data.likesCount ?? 0),
-  };
+  if (inFlightLikeIds.has(cleanId)) {
+    return { liked: prevLiked, likesCount: prevCount };
+  }
+
+  const optimisticLiked = !prevLiked;
+  const optimisticCount = Math.max(0, prevCount + (optimisticLiked ? 1 : -1));
+
+  // Instant visual feedback before any network round-trip
+  inFlightLikeIds.add(cleanId);
+  pendingLikeOverrides.set(cleanId, {
+    liked: optimisticLiked,
+    likesCount: optimisticCount,
+    expiresAt: Date.now() + 5000,
+  });
+  patchAnnouncementLikeInSnapshot(cleanId, optimisticLiked, optimisticCount);
+
+  try {
+    const res = await fetch('/api/community', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getVisitorIdentityHeaders(),
+      },
+      body: JSON.stringify({
+        action: 'toggle-like',
+        announcementId: cleanId,
+      }),
+    });
+    const data = await parseApiJson<{
+      ok?: boolean;
+      liked?: boolean;
+      likesCount?: number;
+      error?: string;
+    }>(res, 'Não foi possível registrar sua curtida.');
+
+    const confirmedLiked = Boolean(data.liked);
+    const confirmedCount = Number(data.likesCount ?? optimisticCount);
+    pendingLikeOverrides.set(cleanId, {
+      liked: confirmedLiked,
+      likesCount: confirmedCount,
+      expiresAt: Date.now() + 2500,
+    });
+    patchAnnouncementLikeInSnapshot(cleanId, confirmedLiked, confirmedCount);
+
+    return {
+      liked: confirmedLiked,
+      likesCount: confirmedCount,
+    };
+  } catch (err) {
+    // Roll back only if the server rejected the toggle
+    pendingLikeOverrides.delete(cleanId);
+    patchAnnouncementLikeInSnapshot(cleanId, prevLiked, prevCount);
+    throw err;
+  } finally {
+    inFlightLikeIds.delete(cleanId);
+  }
 }
 
 export async function sendLiveChatMessage(params: {
@@ -714,8 +798,16 @@ export async function clearAllLiveChatMessages(): Promise<number> {
   return res.count || 0;
 }
 
-export async function fetchSyncLeaderboard(limit = 15): Promise<BeatSyncLeaderboardEntry[]> {
-  const res = await fetch(`/api/community?view=sync-leaderboard&limit=${encodeURIComponent(limit)}`, {
+export async function fetchSyncLeaderboard(
+  limit = 15,
+  difficulty: 'normal' | 'pro' | 'insane' | 'all' = 'all',
+): Promise<BeatSyncLeaderboardEntry[]> {
+  const params = new URLSearchParams({
+    view: 'sync-leaderboard',
+    limit: String(limit),
+    difficulty,
+  });
+  const res = await fetch(`/api/community?${params.toString()}`, {
     method: 'GET',
     credentials: 'include',
     cache: 'no-store',

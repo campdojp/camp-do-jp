@@ -26,6 +26,7 @@ import type {
 import { getKnockoutStageLabel, getVotingStatusInfo } from '../utils/votingRules';
 import { ParticipantAvatar } from './ParticipantAvatar';
 import { VideoThumbnail } from './VideoThumbnail';
+import { VoteWatchGateBar, useVoteWatchTimer } from './VoteWatchGate';
 
 interface KnockoutMatchupCardProps {
   matchup: Matchup;
@@ -87,6 +88,20 @@ export function KnockoutMatchupCard({
       })
     : [];
 
+  const hasBothCompetitors = Boolean(matchup.participantAId && matchup.participantBId);
+  const watchActive =
+    !sandboxMode &&
+    votingOpen &&
+    matchupsPersisted &&
+    !isPreviewDemo &&
+    !receipt &&
+    hasBothCompetitors;
+  const watchTimer = useVoteWatchTimer(
+    `matchup:${matchup.id}`,
+    sandboxMode ? 0 : config?.minWatchSecondsBeforeVote,
+    watchActive,
+  );
+
   const renderCompetitorSide = (participantId: string, seedLabel: string) => {
     const rawParticipant = participantId
       ? participants.find((p) => p.id === participantId)
@@ -107,6 +122,7 @@ export function KnockoutMatchupCard({
         matchupsPersisted &&
         !isPreviewDemo &&
         (!receipt || matchup.allowVoteChange);
+    const voteReady = sandboxMode ? Boolean(participant) : canVote && (Boolean(receipt) || watchTimer.unlocked);
 
     if (!participant) {
       return (
@@ -222,23 +238,29 @@ export function KnockoutMatchupCard({
           </button>
 
           {!sandboxMode && isVotedFor ? (
-            <span className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-zinc-100 border border-zinc-700 bg-[#121216] rounded-sm">
+            <span className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-emerald-300 border border-emerald-500/40 bg-emerald-500/10 rounded-sm">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>Seu voto</span>
             </span>
           ) : (
             <button
               type="button"
-              disabled={!canVote || loadingReceipts}
+              disabled={!voteReady || loadingReceipts}
               onClick={() => onVote(matchup, participant)}
-              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap ${
-                canVote
-                  ? 'bg-zinc-100 hover:bg-white text-zinc-950'
-                  : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
+              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-sm transition-colors whitespace-nowrap ${
+                voteReady
+                  ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                  : 'bg-zinc-900 text-zinc-400 border border-zinc-800 cursor-not-allowed'
               }`}
             >
               <Vote className="w-3.5 h-3.5" />
-              <span>
+              <span
+                className={
+                  !sandboxMode && canVote && !receipt && !watchTimer.unlocked
+                    ? 'font-mono-tabular'
+                    : ''
+                }
+              >
                 {sandboxMode
                   ? 'Votar (Teste 5s)'
                   : !matchupsPersisted || isPreviewDemo
@@ -247,9 +269,11 @@ export function KnockoutMatchupCard({
                       ? info.label
                       : receipt && !matchup.allowVoteChange
                         ? 'Voto utilizado'
-                        : receipt && matchup.allowVoteChange
-                          ? 'Trocar voto'
-                          : 'Votar neste confronto'}
+                        : !receipt && !watchTimer.unlocked
+                          ? `Aguarde ${watchTimer.remainingSec}s`
+                          : receipt && matchup.allowVoteChange
+                            ? 'Trocar voto'
+                            : 'Votar neste confronto'}
               </span>
             </button>
           )}
@@ -312,6 +336,14 @@ export function KnockoutMatchupCard({
           )}
         </div>
       </div>
+
+      {watchActive && (
+        <VoteWatchGateBar
+          timer={watchTimer}
+          compact
+          label="Assista às duas edits deste duelo antes de votar"
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-11 gap-4 items-stretch">
         <div className="lg:col-span-5">

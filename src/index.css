@@ -662,6 +662,7 @@ html[data-theme="claro"] .camp-loading-ring {
   border-right-color: rgba(180, 83, 9, 0.45);
 }
 
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -850,8 +851,8 @@ input, select, textarea {
     max-width: 100%;
   }
 
-  main :where(p, span, a, h1, h2, h3, li, label, td, th) {
-    overflow-wrap: anywhere;
+  main :where(p, h1, h2, h3, li, td) {
+    overflow-wrap: break-word;
   }
 
   main :where(table) {

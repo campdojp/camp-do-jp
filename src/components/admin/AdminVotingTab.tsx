@@ -9,6 +9,7 @@ import {
   Layers,
   Lock,
   RefreshCw,
+  Save,
   Search,
   Sparkles,
   Trash2,
@@ -165,6 +166,48 @@ export function AdminVotingTab({
 
   const [confirmVoteResetScope, setConfirmVoteResetScope] = useState<string | null>(null);
   const [testFinalTenKey, setTestFinalTenKey] = useState<number>(0);
+  const [watchWaitDraft, setWatchWaitDraft] = useState<number>(() =>
+    typeof configDraft.minWatchSecondsBeforeVote === 'number'
+      ? configDraft.minWatchSecondsBeforeVote
+      : 15,
+  );
+
+  useEffect(() => {
+    setWatchWaitDraft(
+      typeof configDraft.minWatchSecondsBeforeVote === 'number'
+        ? configDraft.minWatchSecondsBeforeVote
+        : 15,
+    );
+  }, [configDraft.minWatchSecondsBeforeVote]);
+
+  const savedWatchWait =
+    typeof configDraft.minWatchSecondsBeforeVote === 'number'
+      ? configDraft.minWatchSecondsBeforeVote
+      : 15;
+  const watchWaitDirty = Math.max(0, Math.min(120, Math.round(watchWaitDraft || 0))) !== savedWatchWait;
+
+  const handleSaveWatchWait = async (overrideSeconds?: number) => {
+    const cleanSeconds = Math.max(
+      0,
+      Math.min(120, Math.round(overrideSeconds ?? watchWaitDraft ?? 0)),
+    );
+    setWatchWaitDraft(cleanSeconds);
+    await runAction(
+      'save-watch-wait',
+      async () => {
+        if (isPreviewDemo) await ensureChampionshipInitialized(false);
+        const saved = await saveChampionshipConfig({
+          ...configDraft,
+          minWatchSecondsBeforeVote: cleanSeconds,
+        });
+        setConfigDraft(saved);
+        onConfigConfirmed?.(saved);
+      },
+      cleanSeconds === 0
+        ? 'Espera antes do voto desativada (votação imediata).'
+        : `Timer antes de votar atualizado para ${cleanSeconds}s em todas as páginas de votação!`,
+    );
+  };
 
   const activeTimer = resolveActiveCountdown(configDraft, groups, matchups, nowMs);
   const totalServerVotes = Object.values(totalVotesByContest).reduce((acc, n) => acc + n, 0);
@@ -317,6 +360,72 @@ export function AdminVotingTab({
           </button>
         }
       />
+
+      {/* Watch-Before-Vote Editable Timer Card */}
+      <div className="studio-panel p-4 sm:p-5 rounded-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs">
+        <div className="space-y-1 min-w-0">
+          <div className="flex items-center gap-2 font-semibold text-amber-400">
+            <Clock className="w-4 h-4 shrink-0" />
+            <span>Tempo mínimo para assistir às edits antes de votar</span>
+          </div>
+          <p className="text-zinc-400 leading-relaxed max-w-2xl">
+            Ativo nos Grupos e no Mata-Mata (Oitavas, Quartas, Semis e Final). Use <strong className="text-zinc-200 font-mono-tabular">0s</strong> para liberar o voto imediatamente.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1">
+            {[0, 10, 15, 20, 30, 45].map((sec) => {
+              const active = watchWaitDraft === sec;
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setWatchWaitDraft(sec)}
+                  className={`min-h-[38px] px-2.5 py-1.5 rounded-sm border font-mono-tabular font-semibold transition-colors ${
+                    active
+                      ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                      : 'border-zinc-800 bg-[#0b0b0e] text-zinc-400 hover:text-white hover:border-zinc-600'
+                  }`}
+                >
+                  {sec === 0 ? '0s' : `${sec}s`}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="inline-flex items-center gap-1.5">
+            <input
+              type="number"
+              min={0}
+              max={120}
+              aria-label="Segundos de espera antes do voto"
+              value={watchWaitDraft}
+              onChange={(e) =>
+                setWatchWaitDraft(Math.max(0, Math.min(120, Number(e.target.value) || 0)))
+              }
+              className="w-20 min-h-[38px] px-2.5 py-1.5 bg-[#0b0b0e] border border-zinc-700 rounded-sm text-white font-mono-tabular text-center"
+            />
+            <span className="text-zinc-400 font-mono-tabular">seg</span>
+          </div>
+
+          <button
+            type="button"
+            disabled={Boolean(busyAction) || !watchWaitDirty}
+            onClick={() => void handleSaveWatchWait()}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-sm bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold whitespace-nowrap disabled:opacity-45"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>
+              {busyAction === 'save-watch-wait'
+                ? 'Salvando...'
+                : watchWaitDirty
+                  ? 'Salvar Timer*'
+                  : `Salvo (${savedWatchWait}s)`}
+            </span>
+          </button>
+        </div>
+      </div>
 
       {/* 4 Clean Sub-Tabs */}
       <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">

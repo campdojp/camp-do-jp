@@ -9,6 +9,7 @@ import type {
 
 export type AdminWorkspace =
   | 'overview'
+  | 'broadcast'
   | 'voting'
   | 'bracket'
   | 'participants'
@@ -42,6 +43,7 @@ export interface ResolvedAdminRoute {
   votingSub?: 'votes' | 'oitavas' | 'groups' | 'tools';
   bracketSub?: 'knockout' | 'groups' | 'draw';
   participantsSub?: 'roster' | 'videos' | 'registrations' | 'registry';
+  videosStage?: 'groups' | 'round_of_32' | 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
   communitySub?: 'chat' | 'announcements' | 'roles' | 'moderation';
   settingsSub?: AdminSettingsSection;
 }
@@ -80,6 +82,8 @@ export function resolveAdminNavigation(tab: AdminTab, subTab?: string): Resolved
   switch (tab) {
     case 'overview':
       return { workspace: 'overview' };
+    case 'broadcast':
+      return { workspace: 'broadcast' };
     case 'voting':
       return {
         workspace: 'voting',
@@ -102,13 +106,35 @@ export function resolveAdminNavigation(tab: AdminTab, subTab?: string): Resolved
         participantsSub:
           subTab === 'roster' ||
           subTab === 'videos' ||
+          subTab === 'videos_oitavas' ||
+          subTab === 'videos_final' ||
           subTab === 'registrations' ||
           subTab === 'registry'
-            ? subTab
+            ? subTab === 'videos_oitavas' || subTab === 'videos_final'
+              ? 'videos'
+              : subTab
             : undefined,
+        videosStage:
+          subTab === 'videos_oitavas'
+            ? 'round_of_16'
+            : subTab === 'videos_final'
+              ? 'final'
+              : undefined,
       };
     case 'videos':
-      return { workspace: 'participants', participantsSub: 'videos' };
+      return {
+        workspace: 'participants',
+        participantsSub: 'videos',
+        videosStage:
+          subTab === 'round_of_16' ||
+          subTab === 'quarterfinals' ||
+          subTab === 'semifinals' ||
+          subTab === 'final' ||
+          subTab === 'round_of_32' ||
+          subTab === 'groups'
+            ? subTab
+            : 'round_of_16',
+      };
     case 'community':
       return {
         workspace: 'community',

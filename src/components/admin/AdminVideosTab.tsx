@@ -46,6 +46,7 @@ interface AdminVideosTabProps {
   matchups?: Matchup[];
   configDraft: ChampionshipConfig;
   setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
+  requestedStage?: VideoStageScope | null;
   isPreviewDemo: boolean;
   busyAction: string | null;
   runAction: AdminActionRunner;
@@ -65,11 +66,17 @@ export function AdminVideosTab({
   matchups = [],
   configDraft,
   setConfigDraft,
+  requestedStage,
   isPreviewDemo,
   busyAction,
   runAction,
 }: AdminVideosTabProps) {
-  const [selectedStage, setSelectedStage] = useState<VideoStageScope>('groups');
+  const [selectedStage, setSelectedStage] = useState<VideoStageScope>(() =>
+    requestedStage ||
+    (configDraft.knockoutUnlocked || configDraft.votingFocusScope === 'round_of_16'
+      ? 'round_of_16'
+      : 'groups'),
+  );
   const [groupFilter, setGroupFilter] = useState<string>('all');
   const [onlyMissing, setOnlyMissing] = useState<boolean>(false);
   const [onlyStageCompetitors, setOnlyStageCompetitors] = useState<boolean>(true);
@@ -124,6 +131,12 @@ export function AdminVideosTab({
     return ids;
   }, [matchups, selectedStage]);
 
+  useEffect(() => {
+    if (requestedStage) {
+      setSelectedStage(requestedStage);
+    }
+  }, [requestedStage]);
+
   // If no competitors are populated yet for the selected knockout stage, show all editors by default
   useEffect(() => {
     if (selectedStage !== 'groups') {
@@ -142,10 +155,42 @@ export function AdminVideosTab({
   const countStageOverrides = (st: KnockoutStage): number => {
     let total = 0;
     for (const p of pool) {
-      if (stageVideoMap[p.id]?.[st]?.youtubeUrl?.trim()) total += 1;
+      const ov = stageVideoMap[p.id]?.[st];
+      if (ov?.mode !== 'keep' && ov?.youtubeUrl?.trim()) total += 1;
     }
     return total;
   };
+
+  const countStageKept = (st: KnockoutStage): number => {
+    let total = 0;
+    for (const p of pool) {
+      if (stageVideoMap[p.id]?.[st]?.mode === 'keep') total += 1;
+    }
+    return total;
+  };
+
+  const activeStagePool = useMemo(() => {
+    if (isGroupStage || !onlyStageCompetitors || stageCompetitorIds.size === 0) return pool;
+    return pool.filter((p) => stageCompetitorIds.has(p.id));
+  }, [isGroupStage, onlyStageCompetitors, stageCompetitorIds, pool]);
+
+  const stageSummary = useMemo(() => {
+    if (isGroupStage) {
+      const linked = pool.filter((p) => Boolean(p.youtubeUrl?.trim())).length;
+      return { swapped: linked, kept: 0, pending: pool.length - linked };
+    }
+    let swapped = 0;
+    let kept = 0;
+    for (const p of activeStagePool) {
+      const ov = stageVideoMap[p.id]?.[selectedStage];
+      if (ov?.mode === 'keep') {
+        kept += 1;
+      } else if (ov?.youtubeUrl?.trim()) {
+        swapped += 1;
+      }
+    }
+    return { swapped, kept, pending: Math.max(0, activeStagePool.length - swapped - kept) };
+  }, [isGroupStage, pool, activeStagePool, stageVideoMap, selectedStage]);
 
   const linkedCount = useMemo(() => {
     if (isGroupStage) {
@@ -172,7 +217,8 @@ export function AdminVideosTab({
         } else {
           const exactOverride = stageVideoMap[p.id]?.[selectedStage];
           const currentStageUrl = stageDrafts[selectedStage]?.[p.id]?.youtubeUrl ?? exactOverride?.youtubeUrl ?? '';
-          if (onlyMissing && currentStageUrl.trim()) return false;
+          const hasDecision = exactOverride?.mode === 'keep' || Boolean(currentStageUrl.trim());
+          if (onlyMissing && hasDecision) return false;
         }
 
         if (q) {
@@ -385,6 +431,7 @@ export function AdminVideosTab({
       delete existingForPlayer[selectedStage];
     } else {
       const override: StageVideoOverride = {
+        mode: 'swap',
         youtubeUrl: trimmedUrl,
         editTitle: d.editTitle.trim(),
         thumbnailUrl: (d.thumbnailUrl || '').trim() || getYouTubeThumbnailUrl(trimmedUrl) || '',
@@ -405,6 +452,27 @@ export function AdminVideosTab({
       trimmedUrl
         ? `Edit de ${getKnockoutStageLabel(selectedStage)} para "${p.name}" salva!`
         : `Troca de ${getKnockoutStageLabel(selectedStage)} removida — "${p.name}" voltou para a edit herdada.`,
+      [p.id],
+    );
+  };
+
+  const handleMarkKeepBase = async (p: Participant) => {
+    if (isGroupStage) return;
+    const nextMap = { ...stageVideoMap };
+    const existingForPlayer = { ...(nextMap[p.id] || {}) };
+    existingForPlayer[selectedStage] = {
+      mode: 'keep',
+      youtubeUrl: '',
+      editTitle: '',
+      thumbnailUrl: '',
+      updatedAtIso: new Date().toISOString(),
+    };
+    nextMap[p.id] = existingForPlayer;
+
+    await persistStageOverridesPatch(
+      nextMap,
+      `keep-stage-video-${selectedStage}-${p.id}`,
+      `"${p.name}" marcado para MANTER a edit base em ${getKnockoutStageLabel(selectedStage)}.`,
       [p.id],
     );
   };
@@ -463,6 +531,7 @@ export function AdminVideosTab({
         delete existingForPlayer[selectedStage];
       } else {
         existingForPlayer[selectedStage] = {
+          mode: 'swap',
           youtubeUrl: trimmedUrl,
           editTitle: d.editTitle.trim(),
           thumbnailUrl: (d.thumbnailUrl || '').trim() || getYouTubeThumbnailUrl(trimmedUrl) || '',
@@ -551,14 +620,23 @@ export function AdminVideosTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="px-3 py-2 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs font-mono-tabular">
-              <span className="text-emerald-300 font-semibold">{linkedCount}</span>
-              <span className="text-zinc-500">
-                {' '}
-                / {pool.length} {isGroupStage ? 'com vídeo' : 'com edit própria'}
-              </span>
-              {isGroupStage && missingCount > 0 && (
-                <span className="text-amber-300 ml-2">({missingCount} faltando)</span>
+            <div className="px-3 py-2 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs font-mono-tabular flex flex-wrap items-center gap-x-2 gap-y-1">
+              {isGroupStage ? (
+                <>
+                  <span className="text-emerald-300 font-semibold">{linkedCount}</span>
+                  <span className="text-zinc-400">/ {pool.length} com vídeo</span>
+                  {missingCount > 0 && (
+                    <span className="text-amber-300">· {missingCount} faltando</span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="text-emerald-300 font-semibold">{stageSummary.swapped} trocadas</span>
+                  <span className="text-zinc-600">·</span>
+                  <span className="text-sky-300 font-semibold">{stageSummary.kept} mantidas</span>
+                  <span className="text-zinc-600">·</span>
+                  <span className="text-amber-300 font-semibold">{stageSummary.pending} pendentes</span>
+                </>
               )}
             </div>
 
@@ -630,7 +708,9 @@ export function AdminVideosTab({
                       active ? 'bg-zinc-950/15 text-zinc-950' : 'bg-[#09090c] text-zinc-400'
                     }`}
                   >
-                    {st.id === 'groups' ? `${overrideCount}/${pool.length}` : `${overrideCount} trocas`}
+                    {st.id === 'groups'
+                      ? `${overrideCount}/${pool.length}`
+                      : `${overrideCount}T · ${countStageKept(st.id)}M`}
                   </span>
                   {needsNotice && (
                     <span
@@ -699,7 +779,7 @@ export function AdminVideosTab({
                 onChange={(e) => setOnlyMissing(e.target.checked)}
                 className="accent-amber-400 w-3.5 h-3.5"
               />
-              <span>{isGroupStage ? 'Só sem vídeo' : 'Só sem troca própria'}</span>
+              <span>{isGroupStage ? 'Só sem vídeo' : 'Só sem decisão'}</span>
             </label>
 
             <div className="relative">
@@ -753,8 +833,10 @@ export function AdminVideosTab({
                 resolvedStageVideo?.thumbnailUrl ||
                 '';
 
+              const isMarkedKeep = !isGroupStage && savedOverride?.mode === 'keep';
               const requiresNewEditHere =
                 !isGroupStage &&
+                !isMarkedKeep &&
                 ((selectedStage === 'round_of_16' && stageRules.requireNewEditInOitavas) ||
                   (selectedStage === 'final' && stageRules.requireNewEditInFinal)) &&
                 !savedOverride?.youtubeUrl?.trim() &&
@@ -764,11 +846,13 @@ export function AdminVideosTab({
                 ? d.youtubeUrl.trim()
                   ? 'Com vídeo'
                   : 'Pendente'
-                : savedOverride?.youtubeUrl?.trim()
-                  ? `Edit Própria · ${getKnockoutStageLabel(selectedStage)}`
-                  : resolvedStageVideo?.isStageSwap && resolvedStageVideo.activeStage !== 'groups'
-                    ? `Herdando de ${getKnockoutStageLabel(resolvedStageVideo.activeStage)}`
-                    : 'Usando Edit Base (Grupos)';
+                : isMarkedKeep
+                  ? 'Mantida (Base)'
+                  : savedOverride?.youtubeUrl?.trim()
+                    ? `Trocada · ${getKnockoutStageLabel(selectedStage)}`
+                    : resolvedStageVideo?.isStageSwap && resolvedStageVideo.activeStage !== 'groups'
+                      ? `Herdando de ${getKnockoutStageLabel(resolvedStageVideo.activeStage)}`
+                      : 'Pendente (usando Base)';
 
               return (
                 <div
@@ -831,11 +915,13 @@ export function AdminVideosTab({
                           <span className="text-zinc-600">·</span>
                           <span
                             className={
-                              savedOverride?.youtubeUrl?.trim() || (isGroupStage && d.youtubeUrl.trim())
-                                ? 'text-emerald-300'
-                                : requiresNewEditHere
-                                  ? 'text-amber-300'
-                                  : 'text-zinc-400'
+                              isMarkedKeep
+                                ? 'text-sky-300'
+                                : savedOverride?.youtubeUrl?.trim() || (isGroupStage && d.youtubeUrl.trim())
+                                  ? 'text-emerald-300'
+                                  : requiresNewEditHere
+                                    ? 'text-amber-300'
+                                    : 'text-zinc-400'
                             }
                           >
                             {stageStatusLabel}
@@ -951,16 +1037,29 @@ export function AdminVideosTab({
                         </button>
                       )}
 
-                      {!isGroupStage && savedOverride?.youtubeUrl?.trim() && (
+                      {!isGroupStage && !isMarkedKeep && !d.youtubeUrl.trim() && (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => void handleMarkKeepBase(p)}
+                          title="Confirmar que este editor vai manter a edit base nesta fase"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-sky-200 border border-sky-500/45 bg-sky-500/10 hover:bg-sky-500/20 rounded-sm whitespace-nowrap"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Manter Base</span>
+                        </button>
+                      )}
+
+                      {!isGroupStage && (savedOverride?.youtubeUrl?.trim() || isMarkedKeep) && (
                         <button
                           type="button"
                           disabled={Boolean(busyAction)}
                           onClick={() => void handleClearStageOverride(p)}
-                          title="Remover troca desta fase e voltar para a edit herdada"
+                          title="Limpar decisão desta fase"
                           className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-700 hover:border-red-400/60 hover:text-red-300 rounded-sm whitespace-nowrap"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Voltar p/ herdada</span>
+                          <span>Limpar</span>
                         </button>
                       )}
 

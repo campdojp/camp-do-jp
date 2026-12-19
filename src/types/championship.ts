@@ -155,7 +155,28 @@ export interface NewYearTeaserConfig {
   clueCode?: string;
 }
 
+export interface ScheduledStageCue {
+  id: string;
+  enabled: boolean;
+  preset: StageCuePreset;
+  label: string;
+  badge: string;
+  title: string;
+  subtitle: string;
+  theme: StageCueTheme;
+  ctaLabel?: string;
+  ctaRoute?: string;
+  scheduledAtIso: string;
+  scheduledAtMs: number;
+  durationSec: number;
+  pinned?: boolean;
+  showCountdownBanner: boolean;
+  autoLaunchAtTime: boolean;
+  showPreAlertMinutes?: number;
+}
+
 export interface StageVideoOverride {
+  mode?: 'swap' | 'keep';
   youtubeUrl: string;
   editTitle?: string;
   thumbnailUrl?: string;
@@ -218,6 +239,7 @@ export interface ChampionshipConfig {
   knockoutUnlocked?: boolean;
   announcement?: ChampionshipAnnouncement;
   liveStageCue?: LiveStageCue;
+  scheduledStageCues?: ScheduledStageCue[];
   newYearTeaser?: NewYearTeaserConfig;
   hideHomeVideosShowcase?: boolean;
   shuffleHomeVideosShowcase?: boolean;
@@ -236,6 +258,7 @@ export interface ChampionshipConfig {
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   autoSortOpenGroupsFirst?: boolean;
+  minWatchSecondsBeforeVote?: number;
   updatedAt?: unknown;
 }
 

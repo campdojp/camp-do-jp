@@ -5,6 +5,7 @@ import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownT
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { ParticipantCard } from '../components/ParticipantCard';
 import { SkeletonGrid } from '../components/SkeletonGrid';
+import { VoteWatchGateBar, useVoteWatchTimer } from '../components/VoteWatchGate';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { useRouter } from '../context/RouterContext';
@@ -113,7 +114,16 @@ export function GroupsPage({
       return bOpen - aOpen || a.order - b.order;
     });
 
+  const hasOpenUnvotedGroup = !isPreviewDemo && Boolean(nextUnvotedOpenGroup);
+  const watchTimer = useVoteWatchTimer(
+    'groups-overview',
+    config.minWatchSecondsBeforeVote,
+    hasOpenUnvotedGroup && !loadingReceipts,
+  );
+
   const openVoteModal = (group: Group, participant: Participant) => {
+    const existing = receiptsByGroup[group.id] || null;
+    if (!existing && !watchTimer.unlocked) return;
     setVotingGroup(group);
     setVotingParticipant(participant);
     setModalOpen(true);
@@ -369,6 +379,13 @@ export function GroupsPage({
         );
       })()}
 
+      {hasOpenUnvotedGroup && !loading && (
+        <VoteWatchGateBar
+          timer={watchTimer}
+          label="Assista às edits antes de registrar seu voto nos grupos"
+        />
+      )}
+
       {loading ? (
         <div className="space-y-12">
           <SkeletonGrid count={4} />
@@ -462,6 +479,7 @@ export function GroupsPage({
                       const isVotedFor = receipt?.participantId === participant.id;
                       const canVote =
                         votingOpen && (!receipt || group.allowVoteChange) && !loadingReceipts;
+                      const voteReady = canVote && (Boolean(receipt) || watchTimer.unlocked);
 
                       return (
                         <ParticipantCard
@@ -471,23 +489,29 @@ export function GroupsPage({
                           onWatch={(p) => setTheaterParticipant(p)}
                           footerSlot={
                             isVotedFor ? (
-                              <span className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-100 border border-zinc-600 bg-[#121216] rounded-sm whitespace-nowrap">
+                              <span className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-300 border border-emerald-500/40 bg-emerald-500/10 rounded-sm whitespace-nowrap">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
                                 <span>Seu voto</span>
                               </span>
                             ) : (
                               <button
                                 type="button"
-                                disabled={!canVote}
+                                disabled={!voteReady}
                                 onClick={() => openVoteModal(group, participant)}
-                                className={`min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap ${
-                                  canVote
-                                    ? 'bg-zinc-100 hover:bg-white text-zinc-950'
-                                    : 'bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed'
+                                className={`min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-sm transition-colors whitespace-nowrap ${
+                                  voteReady
+                                    ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                                    : 'bg-zinc-900 text-zinc-400 border border-zinc-800 cursor-not-allowed'
                                 }`}
                               >
                                 <Vote className="w-3.5 h-3.5" />
-                                <span>
+                                <span
+                                  className={
+                                    canVote && !receipt && !watchTimer.unlocked
+                                      ? 'font-mono-tabular'
+                                      : ''
+                                  }
+                                >
                                   {isPreviewDemo
                                     ? 'Ativar no Admin'
                                     : !votingOpen
@@ -496,9 +520,11 @@ export function GroupsPage({
                                         : 'Encerrado'
                                       : receipt && !group.allowVoteChange
                                         ? 'Já votou'
-                                        : receipt && group.allowVoteChange
-                                          ? 'Trocar voto'
-                                          : 'Votar'}
+                                        : !receipt && !watchTimer.unlocked
+                                          ? `Aguarde ${watchTimer.remainingSec}s`
+                                          : receipt && group.allowVoteChange
+                                            ? 'Trocar voto'
+                                            : 'Votar'}
                                 </span>
                               </button>
                             )

@@ -74,14 +74,16 @@ export function NewYearSpoilerBanner({ config }: NewYearSpoilerBannerProps) {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => navigate('/inscricao')}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap transition-colors"
-            >
-              <span>Ver Fila de Prioridade</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            {!config.preRegistrationHidden && (
+              <button
+                type="button"
+                onClick={() => navigate('/inscricao')}
+                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap transition-colors"
+              >
+                <span>Ver Fila de Prioridade</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 

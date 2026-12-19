@@ -46,6 +46,7 @@ import {
   getEnvAdminEmails,
   isEmailAuthorizedAdmin,
   mergeWithDefaultConfig,
+  normalizeBeatSyncDifficultyFilter,
   sanitizeBeatSyncPlayerName,
   sanitizeOptionalSafeUrl,
   sanitizePublicConfig,
@@ -720,4 +721,136 @@ test('Stage video swaps (Oitavas -> Quartas/Semis inheritance -> Final) & Home s
   });
   assert.equal(disabledRes.isStageSwap, false);
   assert.equal(disabledRes.youtubeUrl, baseParticipant.youtubeUrl);
+});
+
+test('Pre-Oitavas: mode keep decision and scheduledStageCues normalization & sanitization', () => {
+  const baseParticipant = {
+    id: 'p_keep_test',
+    name: 'Editor Keep',
+    channelName: '@keep',
+    channelUrl: 'https://youtube.com/@keep',
+    groupId: 'b',
+    slotOrder: 1,
+    avatarUrl: '',
+    bannerUrl: '',
+    youtubeUrl: 'https://www.youtube.com/watch?v=11111111111',
+    thumbnailUrl: 'https://i.ytimg.com/vi/11111111111/hqdefault.jpg',
+    editTitle: 'Edit Base',
+    description: '',
+    isDemo: false,
+    qualified: true,
+  };
+
+  const merged = mergeWithDefaultConfig({
+    preRegistrationHidden: true,
+    participantStageVideos: {
+      [baseParticipant.id]: {
+        round_of_16: {
+          mode: 'keep',
+          youtubeUrl: '',
+          editTitle: '',
+        },
+        final: {
+          mode: 'swap',
+          youtubeUrl: 'https://www.youtube.com/watch?v=22222222222',
+          editTitle: 'Edit Final',
+        },
+      },
+    },
+    scheduledStageCues: [
+      {
+        id: 'cue_oitavas_1',
+        enabled: true,
+        preset: 'oitavas_start',
+        label: 'Abertura das Oitavas',
+        badge: 'OITAVAS',
+        title: 'As Oitavas Vão Começar!',
+        subtitle: 'Preparem os votos.',
+        theme: 'gold',
+        ctaLabel: 'Ir para Oitavas',
+        ctaRoute: '/chaveamento',
+        scheduledAtIso: '2026-12-20T22:00:00.000Z',
+        scheduledAtMs: Date.parse('2026-12-20T22:00:00.000Z'),
+        durationSec: 120, // clamped to 60
+        pinned: false,
+        showCountdownBanner: true,
+        autoLaunchAtTime: true,
+        showPreAlertMinutes: -5, // clamped to 0
+      },
+      {
+        id: 'cue_unsafe',
+        enabled: true,
+        preset: 'custom',
+        label: 'Unsafe',
+        badge: 'TEST',
+        title: 'Bad Route',
+        subtitle: 'Check route sanitization',
+        theme: 'crimson',
+        ctaLabel: 'Bad',
+        ctaRoute: 'javascript:alert(1)',
+        scheduledAtIso: '2026-12-21T22:00:00.000Z',
+        scheduledAtMs: Date.parse('2026-12-21T22:00:00.000Z'),
+        durationSec: 2, // clamped to 4
+        pinned: true,
+        showCountdownBanner: false,
+        autoLaunchAtTime: false,
+      },
+    ],
+  });
+
+  // preRegistrationHidden preserved cleanly
+  assert.equal(merged.preRegistrationHidden, true);
+
+  // mode: 'keep' preserved in config normalization and resolves to base video with decision: 'keep'
+  assert.equal(merged.participantStageVideos?.[baseParticipant.id]?.round_of_16?.mode, 'keep');
+  const oitRes = resolveParticipantVideoForStage(baseParticipant, 'round_of_16', merged);
+  assert.equal(oitRes.decision, 'keep');
+  assert.equal(oitRes.isStageSwap, false);
+  assert.equal(oitRes.youtubeUrl, baseParticipant.youtubeUrl);
+
+  // Final resolves to swap
+  const finRes = resolveParticipantVideoForStage(baseParticipant, 'final', merged);
+  assert.equal(finRes.decision, 'swap');
+  assert.equal(finRes.isStageSwap, true);
+  assert.equal(finRes.youtubeUrl, 'https://www.youtube.com/watch?v=22222222222');
+
+  // scheduledStageCues bounds and unsafe route sanitization
+  assert.equal(merged.scheduledStageCues?.length, 2);
+  const firstCue = merged.scheduledStageCues?.[0];
+  assert.ok(firstCue);
+  assert.equal(firstCue.durationSec, 60);
+  assert.equal(firstCue.showPreAlertMinutes, 0);
+  assert.equal(firstCue.ctaRoute, '/chaveamento');
+
+  const secondCue = merged.scheduledStageCues?.[1];
+  assert.ok(secondCue);
+  assert.equal(secondCue.durationSec, 4);
+  assert.equal(secondCue.ctaRoute, '/chaveamento');
+
+  // Watch-before-vote timer defaults to 15s and clamps cleanly 0..120
+  assert.equal(merged.minWatchSecondsBeforeVote, 15);
+  assert.equal(
+    mergeWithDefaultConfig({ minWatchSecondsBeforeVote: -10 }).minWatchSecondsBeforeVote,
+    0,
+  );
+  assert.equal(
+    mergeWithDefaultConfig({ minWatchSecondsBeforeVote: 500 }).minWatchSecondsBeforeVote,
+    120,
+  );
+  assert.equal(
+    mergeWithDefaultConfig({ minWatchSecondsBeforeVote: 22 }).minWatchSecondsBeforeVote,
+    22,
+  );
+});
+
+test('Beat-Sync leaderboard difficulty filter normalizes strictly to normal, pro, insane, or all', () => {
+  assert.equal(normalizeBeatSyncDifficultyFilter('normal'), 'normal');
+  assert.equal(normalizeBeatSyncDifficultyFilter('NORMAL'), 'normal');
+  assert.equal(normalizeBeatSyncDifficultyFilter(' pro '), 'pro');
+  assert.equal(normalizeBeatSyncDifficultyFilter('insane'), 'insane');
+  assert.equal(normalizeBeatSyncDifficultyFilter('all'), 'all');
+  assert.equal(normalizeBeatSyncDifficultyFilter(''), 'all');
+  assert.equal(normalizeBeatSyncDifficultyFilter(null), 'all');
+  assert.equal(normalizeBeatSyncDifficultyFilter(undefined), 'all');
+  assert.equal(normalizeBeatSyncDifficultyFilter("insane' OR 1=1--"), 'all');
 });

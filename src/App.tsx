@@ -10,10 +10,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { FrameRushSecretGame } from './components/FrameRushSecretGame';
 import { JpEditsEasterEgg, type EasterEggTab } from './components/JpEditsEasterEgg';
+import { LiveAnnouncementToast } from './components/LiveAnnouncementToast';
 import { LiveBroadcastStageOverlay } from './components/LiveBroadcastStageOverlay';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
+import { ScheduledCueCountdownBanner } from './components/ScheduledCueCountdownBanner';
 import { ThemeSecretFeatures } from './components/ThemeSecretFeatures';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
@@ -570,16 +572,29 @@ function AppShell() {
         <AnnouncementBanner announcement={config.announcement} />
       )}
 
+      {cleanPath !== '/admin' && (
+        <ScheduledCueCountdownBanner
+          cues={config.scheduledStageCues}
+          nowMs={Date.now() + serverClockOffsetMs}
+          onAutoLaunchCue={(cue) => {
+            setLiveSyncedCue((prev) => (prev?.active && prev.triggeredAtMs >= cue.triggeredAtMs ? prev : cue));
+          }}
+        />
+      )}
+
       <main className="flex-1 pb-28 md:pb-14">
         <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
       </main>
 
-      {cleanPath !== '/admin' && (
-        <PartnerCornerWidget
-          partners={config.partnerYoutubers}
-          visible={config.showPartnersCorner !== false}
-        />
-      )}
+      {cleanPath !== '/admin' &&
+        cleanPath !== '/' &&
+        !cleanPath.startsWith('/grupos/') &&
+        !cleanPath.startsWith('/chaveamento') && (
+          <PartnerCornerWidget
+            partners={config.partnerYoutubers}
+            visible={config.showPartnersCorner !== false}
+          />
+        )}
 
       <Footer
         customFooterNote={config.customFooterNote}
@@ -607,6 +622,8 @@ function AppShell() {
         onOpenArcade={() => openEggModal('beatsync')}
         onOpenFrameRush={() => setFrameRushOpen(true)}
       />
+
+      {cleanPath !== '/admin' && <LiveAnnouncementToast />}
 
       {cleanPath !== '/admin' && (
         <LiveBroadcastStageOverlay cue={liveSyncedCue || config.liveStageCue} />

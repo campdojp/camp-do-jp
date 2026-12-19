@@ -8,7 +8,6 @@ import {
   Dices,
   ExternalLink,
   Film,
-  FlaskConical,
   GitBranch,
   Layers,
   Loader2,
@@ -16,6 +15,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  Radio,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -40,6 +40,7 @@ import { AdminParticipantsTab } from '../components/admin/AdminParticipantsTab';
 import { AdminRegistrationsTab } from '../components/admin/AdminRegistrationsTab';
 import { AdminRolesTab } from '../components/admin/AdminRolesTab';
 import { AdminSettingsTab } from '../components/admin/AdminSettingsTab';
+import { AdminStageCueControl } from '../components/admin/AdminStageCueControl';
 import { AdminVideosTab } from '../components/admin/AdminVideosTab';
 import { AdminVotingTab } from '../components/admin/AdminVotingTab';
 import {
@@ -157,6 +158,9 @@ export function AdminPage({
   const [participantsSubTab, setParticipantsSubTab] = useState<
     'roster' | 'videos' | 'registrations' | 'registry'
   >('roster');
+  const [videosStageRequest, setVideosStageRequest] = useState<
+    'groups' | 'round_of_32' | 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final' | null
+  >(null);
   const [bracketSubTab, setBracketSubTab] = useState<'knockout' | 'groups' | 'draw'>('knockout');
   const [communitySubTab, setCommunitySubTab] = useState<
     'chat' | 'announcements' | 'roles' | 'moderation'
@@ -386,6 +390,9 @@ export function AdminPage({
     }
     if (resolved.participantsSub) {
       setParticipantsSubTab(resolved.participantsSub);
+    }
+    if (resolved.videosStage) {
+      setVideosStageRequest(resolved.videosStage);
     }
     if (resolved.bracketSub) {
       setBracketSubTab(resolved.bracketSub);
@@ -1296,9 +1303,16 @@ export function AdminPage({
     }>;
   }> = [
     {
-      section: 'Comando & Apuração',
+      section: 'Comando & Ao Vivo',
       items: [
-        { id: 'overview', label: 'Visão Geral', hint: 'Painel & KPIs', icon: BarChart2, badge: 0 },
+        { id: 'overview', label: 'Visão Geral', hint: 'Pré-Oitavas & KPIs', icon: BarChart2, badge: 0 },
+        {
+          id: 'broadcast',
+          label: 'Telão & Anúncios',
+          hint: 'Programar · Contagem',
+          icon: Radio,
+          badge: (configDraft.scheduledStageCues || []).filter((c) => c.enabled).length,
+        },
         {
           id: 'voting',
           label: 'Votações & Ver Votos',
@@ -1356,7 +1370,10 @@ export function AdminPage({
     tab: AdminTab;
     sub?: string;
   }> = [
-    { label: 'Soltar Animação Ao Vivo (Telão)', area: 'Visão Geral', tab: 'overview' },
+    { label: 'Edits das Oitavas (Trocar ou Manter)', area: 'Elenco', tab: 'participants', sub: 'videos_oitavas' },
+    { label: 'Edits da Grande Final', area: 'Elenco', tab: 'participants', sub: 'videos_final' },
+    { label: 'Programar Anúncios com Contagem', area: 'Ao Vivo', tab: 'broadcast' },
+    { label: 'Ocultar Pré-Inscrição (Manter Banco)', area: 'Visão Geral', tab: 'overview' },
     { label: 'Spoilers Misteriosos & Viagem (Ano Novo)', area: 'Configurações', tab: 'settings', sub: 'inscricoes' },
     { label: 'Explorar & Ver Votos ao Vivo', area: 'Votações', tab: 'voting', sub: 'votes' },
     { label: 'Configurar & Agendar Oitavas', area: 'Votações', tab: 'voting', sub: 'oitavas' },
@@ -1401,9 +1418,6 @@ export function AdminPage({
         second: '2-digit',
       })
     : null;
-
-  const focusActive = Boolean(configDraft.votingFocusEnabled ?? configDraft.votingFocusMode);
-  const openGroupsCount = safeGroups.filter((g) => g.votingStatus === 'open').length;
 
   return (
     <motion.div
@@ -1566,45 +1580,6 @@ export function AdminPage({
             <span>Sair</span>
           </button>
         </div>
-      </div>
-
-      {/* Compact Single-Line Operational Status Bar */}
-      <div className="studio-panel px-4 py-2.5 rounded-sm flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-zinc-400">
-          <span>
-            Formato:{' '}
-            <strong className="text-zinc-200">
-              {configDraft.tournamentFormat === '64_8x8' ? '64 Vagas (8×8)' : '32 Vagas (8×4)'}
-            </strong>
-          </span>
-          <span>
-            Votação:{' '}
-            <strong className="text-zinc-200">
-              {focusActive
-                ? `Foco ${(configDraft.votingFocusGroupId || 'a').toUpperCase()}`
-                : `${openGroupsCount}/${safeGroups.length} abertos`}
-            </strong>
-          </span>
-          <span>
-            Chat:{' '}
-            <strong className="text-zinc-200">
-              {configDraft.liveChatEnabled === false
-                ? 'Oculto'
-                : configDraft.liveChatLocked || configDraft.liveChatOpen === false
-                  ? 'Somente leitura'
-                  : 'Aberto'}
-            </strong>
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => handleNavigate('voting', 'tools')}
-          className="inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 font-medium whitespace-nowrap"
-        >
-          <FlaskConical className="w-3.5 h-3.5" />
-          <span>Testes Gerais &amp; Simulador 5s</span>
-        </button>
       </div>
 
       {/* Server Verify Diagnostic Banner */}
@@ -1788,33 +1763,6 @@ export function AdminPage({
               })}
             </div>
           ))}
-
-          {/* Direct Settings Quick Shortcuts inside Sidebar */}
-          <div className="pt-3 border-t border-zinc-800/80 space-y-1">
-            <p className="px-3 pb-1 text-[10px] font-mono-tabular uppercase tracking-wider text-zinc-500">
-              Atalhos de Configuração
-            </p>
-            {(
-              [
-                { label: 'Identidade & Textos', sub: 'identidade' },
-                { label: 'Formato 32 / 64 Vagas', sub: 'estrutura' },
-                { label: 'Foco & Cronômetro', sub: 'votacao' },
-                { label: 'Spoilers & Viagem', sub: 'inscricoes' },
-                { label: 'Chat & Manutenção', sub: 'comunidade' },
-                { label: 'Regulamento (01–08)', sub: 'regulamento' },
-                { label: 'Easter Eggs & Sistema', sub: 'sistema' },
-              ] as const
-            ).map((shortcut) => (
-              <button
-                key={shortcut.sub}
-                type="button"
-                onClick={() => handleNavigate('settings', shortcut.sub)}
-                className="w-full px-3 py-1.5 text-left text-[11px] text-zinc-400 hover:text-amber-300 hover:bg-[#121216] rounded-sm transition-colors truncate"
-              >
-                → {shortcut.label}
-              </button>
-            ))}
-          </div>
         </aside>
 
         {/* Active Tab Workspace */}
@@ -1857,6 +1805,15 @@ export function AdminPage({
               onDataMigrated={async () => {
                 await Promise.allSettled([onRefreshData(), loadAdminRecords()]);
               }}
+            />
+          )}
+
+          {activeTab === 'broadcast' && (
+            <AdminStageCueControl
+              configDraft={configDraft}
+              setConfigDraft={setConfigDraft}
+              busyAction={busyAction}
+              runAction={runAction}
             />
           )}
 
@@ -1995,7 +1952,7 @@ export function AdminPage({
                     },
                     {
                       id: 'videos',
-                      label: `Vídeos (${missingVideosCount} pend.)`,
+                      label: `Edits das Oitavas & Vídeos (${missingVideosCount} pend.)`,
                       icon: Film,
                     },
                     {
@@ -2053,6 +2010,7 @@ export function AdminPage({
                   matchups={safeMatchups}
                   configDraft={configDraft}
                   setConfigDraft={setConfigDraft}
+                  requestedStage={videosStageRequest}
                   isPreviewDemo={isPreviewDemo}
                   busyAction={busyAction}
                   runAction={runAction}

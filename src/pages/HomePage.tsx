@@ -2,8 +2,6 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
-  Crown,
-  ExternalLink,
   Film,
   Lock,
   Play,
@@ -11,7 +9,6 @@ import {
   Trophy,
   Vote,
   X,
-  Youtube,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -20,13 +17,10 @@ import { FinalCountdownCelebration } from '../components/FinalCountdownCelebrati
 import { LiveCommunityDeck } from '../components/LiveCommunityDeck';
 import { NewYearSpoilerBanner } from '../components/NewYearSpoilerBanner';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
+import { PartnerCornerWidget } from '../components/PartnerCornerWidget';
 import { VideoThumbnail } from '../components/VideoThumbnail';
 import { YouTubePlayer } from '../components/YouTubePlayer';
-import {
-  applyParticipantStageVideo,
-  getMatchupSeedLabels,
-  isSafeHttpUrl,
-} from '../config/constants';
+import { applyParticipantStageVideo, getMatchupSeedLabels } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import { useTheme } from '../context/ThemeContext';
 import { resolveFocusCandidateIds, resolveFocusScope } from '../server/votingFocusRotation';
@@ -222,9 +216,6 @@ export function HomePage({
     ? participants.find((p) => p.id === finalMatchup.winnerId)
     : undefined;
 
-  const organizerPartners = (config.partnerYoutubers || []).filter((p) => Boolean(p.isOrganizer));
-  const regularPartners = (config.partnerYoutubers || []).filter((p) => !p.isOrganizer);
-
   const featuredVideoParticipants = useMemo(() => {
     const withVideos = participants
       .filter((p) => !p.isDemo && Boolean(p.youtubeUrl?.trim()))
@@ -382,7 +373,7 @@ export function HomePage({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 studio-grid-hairline opacity-30"
         />
-        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 space-y-6">
+        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-10 space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
             {/* Left Proposition + Clean Actions */}
             <div className="lg:col-span-7 flex flex-col justify-between space-y-5">
@@ -470,21 +461,21 @@ export function HomePage({
               </div>
             </div>
 
-            {/* Right Official Countdown & Essential Counters */}
+            {/* Right Official Broadcast Clock & Compact Championship Counters */}
             <div className="lg:col-span-5">
               <div
-                className={`h-full rounded-sm p-5 sm:p-6 flex flex-col justify-between gap-5 ${
+                className={`h-full rounded-md p-5 sm:p-6 flex flex-col justify-between gap-6 ${
                   theme === 'dourado' ? 'studio-panel-accent' : 'studio-panel'
                 }`}
               >
-                <div className="flex items-center justify-between text-[11px] font-mono-tabular text-zinc-400 border-b border-zinc-800/80 pb-3">
+                <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
                   <button
                     type="button"
                     onClick={handleChronoHeaderClick}
-                    className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-amber-300 transition-colors cursor-default"
+                    className="inline-flex items-center gap-2 text-zinc-200 font-semibold hover:text-amber-300 transition-colors cursor-default"
                   >
-                    <Film className="w-3.5 h-3.5 text-amber-400" />
-                    <span>CRONÔMETRO OFICIAL</span>
+                    <Film className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Cronômetro Oficial</span>
                   </button>
                   <button
                     type="button"
@@ -495,7 +486,7 @@ export function HomePage({
                         }),
                       )
                     }
-                    className="hover:text-amber-300 transition-colors cursor-default"
+                    className="font-mono-tabular text-[11px] text-zinc-400 hover:text-amber-300 transition-colors cursor-default shrink-0"
                   >
                     @JPEdits00
                   </button>
@@ -509,22 +500,22 @@ export function HomePage({
                   variant="hero"
                 />
 
-                <div className="grid grid-cols-3 border-t border-zinc-800/80 pt-3.5 text-xs gap-3">
+                <div className="grid grid-cols-3 border-t border-zinc-800/70 pt-4 text-xs gap-3">
                   <div>
-                    <p className="text-zinc-500">Abertos</p>
-                    <p className="font-mono-tabular text-base sm:text-lg font-bold text-white mt-0.5">
+                    <p className="text-zinc-500 text-[11px]">Grupos abertos</p>
+                    <p className="font-mono-tabular text-lg font-bold text-white mt-0.5">
                       {openGroups.length}/{groups.length}
                     </p>
                   </div>
                   <div>
-                    <p className="text-zinc-500">Seus votos</p>
-                    <p className="font-mono-tabular text-base sm:text-lg font-bold text-amber-400 mt-0.5">
+                    <p className="text-zinc-500 text-[11px]">Seus votos</p>
+                    <p className="font-mono-tabular text-lg font-bold text-amber-400 mt-0.5">
                       {votedCount}/{groups.length}
                     </p>
                   </div>
                   <div>
-                    <p className="text-zinc-500">Editores</p>
-                    <p className="font-mono-tabular text-base sm:text-lg font-bold text-white mt-0.5">
+                    <p className="text-zinc-500 text-[11px]">Editores</p>
+                    <p className="font-mono-tabular text-lg font-bold text-white mt-0.5">
                       {confirmedEditorsCount}/{activeParticipantCount}
                     </p>
                   </div>
@@ -1189,110 +1180,12 @@ export function HomePage({
       {/* 4.5 Mysterious Non-Spoiling Next-Season Teaser */}
       <NewYearSpoilerBanner config={config} />
 
-      {/* 5. Compact Organizer Spotlight & Partner Creators */}
-      {config.partnerYoutubers && config.partnerYoutubers.length > 0 && (
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
-            <h2 className="font-display text-lg sm:text-xl font-bold text-white">
-              {organizerPartners.length > 0
-                ? 'Organização & Criadores Parceiros'
-                : 'YouTubers Parceiros'}
-            </h2>
-            <span className="text-xs font-mono-tabular text-amber-400">CAMP JP</span>
-          </div>
-
-          {organizerPartners.map((org) => {
-            const safeUrl = isSafeHttpUrl(org.channelUrl) ? org.channelUrl : '';
-            return (
-              <div
-                key={org.id}
-                className="studio-panel-accent rounded-sm p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="ring-2 ring-amber-400/80 rounded-full shrink-0">
-                    <ParticipantAvatar
-                      name={org.name}
-                      channelName={org.name}
-                      avatarUrl={org.avatarUrl}
-                      channelUrl={org.channelUrl}
-                      sizeClass="w-14 h-14"
-                    />
-                  </div>
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="inline-flex items-center gap-1.5 text-[10px] font-mono-tabular uppercase tracking-wider text-amber-300 font-semibold">
-                      <Crown className="w-3 h-3 shrink-0" />
-                      <span>{org.role || 'Organizador Oficial · @JPEdits00'}</span>
-                    </p>
-                    <h3 className="font-display text-lg font-extrabold text-white truncate">
-                      {org.name}
-                    </h3>
-                    {org.highlightNote && (
-                      <p className="text-xs text-zinc-300 line-clamp-1">{org.highlightNote}</p>
-                    )}
-                  </div>
-                </div>
-
-                {safeUrl && (
-                  <a
-                    href={safeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] text-xs font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm shrink-0 transition-colors whitespace-nowrap"
-                  >
-                    <Youtube className="w-4 h-4" />
-                    <span>Canal Oficial</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-            );
-          })}
-
-          {regularPartners.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {regularPartners.map((partner) => {
-                const safeUrl = isSafeHttpUrl(partner.channelUrl) ? partner.channelUrl : '';
-                return (
-                  <div
-                    key={partner.id}
-                    className="studio-panel hover:border-amber-400/50 rounded-sm p-3.5 flex items-center justify-between gap-2.5 transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <ParticipantAvatar
-                        name={partner.name}
-                        channelName={partner.name}
-                        avatarUrl={partner.avatarUrl}
-                        channelUrl={partner.channelUrl}
-                        sizeClass="w-10 h-10"
-                      />
-                      <div className="min-w-0">
-                        <h3 className="font-display text-xs font-bold text-white truncate">
-                          {partner.name}
-                        </h3>
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          {partner.role || 'Parceiro Oficial'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {safeUrl && (
-                      <a
-                        href={safeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Abrir canal de ${partner.name}`}
-                        className="inline-flex items-center justify-center p-2 min-h-[40px] min-w-[40px] text-zinc-200 border border-zinc-800 bg-[#08080a] hover:border-zinc-500 rounded-sm shrink-0"
-                      >
-                        <Youtube className="w-4 h-4 text-red-400" />
-                      </a>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
+      {/* 5. Organizer Spotlight & Partner Creators */}
+      <PartnerCornerWidget
+        partners={config.partnerYoutubers}
+        visible={config.showPartnersCorner !== false}
+        embedded
+      />
 
       {/* Theater Video Player Modal */}
       {theaterParticipant && (
