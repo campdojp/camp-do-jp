@@ -186,14 +186,31 @@ export function getEmailProviderStatus(): {
     cleanEnvValue('GMAIL_USER') ||
     'campdojp@gmail.com';
 
-  if (cleanEnvValue('RESEND_API_KEY')) {
-    return { providerConfigured: true, provider: 'resend', fromAddress };
-  }
-  if (cleanEnvValue('BREVO_API_KEY')) {
+  const preferred = cleanEnvValue('EMAIL_PROVIDER').toLowerCase();
+  const hasBrevo = Boolean(cleanEnvValue('BREVO_API_KEY'));
+  const hasGmail = Boolean(cleanEnvValue('GMAIL_USER') && cleanEnvValue('GMAIL_APP_PASSWORD'));
+  const hasResend = Boolean(cleanEnvValue('RESEND_API_KEY'));
+
+  if (preferred === 'brevo' && hasBrevo) {
     return { providerConfigured: true, provider: 'brevo', fromAddress };
   }
-  if (cleanEnvValue('GMAIL_USER') && cleanEnvValue('GMAIL_APP_PASSWORD')) {
+  if (preferred === 'gmail' && hasGmail) {
     return { providerConfigured: true, provider: 'gmail', fromAddress };
+  }
+  if (preferred === 'resend' && hasResend) {
+    return { providerConfigured: true, provider: 'resend', fromAddress };
+  }
+
+  // Prefer Brevo and Gmail over Resend because both support @gmail.com senders
+  // (like campdojp@gmail.com) without requiring a custom owned domain.
+  if (hasBrevo) {
+    return { providerConfigured: true, provider: 'brevo', fromAddress };
+  }
+  if (hasGmail) {
+    return { providerConfigured: true, provider: 'gmail', fromAddress };
+  }
+  if (hasResend) {
+    return { providerConfigured: true, provider: 'resend', fromAddress };
   }
   return { providerConfigured: false, provider: null, fromAddress };
 }
@@ -361,7 +378,12 @@ export async function sendEmailViaConfiguredProvider(params: {
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      throw new Error(`Resend HTTP ${res.status}: ${detail.slice(0, 220)}`);
+      const lower = detail.toLowerCase();
+      const hint =
+        res.status === 403 && lower.includes('gmail.com')
+          ? ' (O Resend não aceita @gmail.com como remetente sem domínio próprio. Remova RESEND_API_KEY e use BREVO_API_KEY ou GMAIL_APP_PASSWORD na Vercel para enviar direto por campdojp@gmail.com!)'
+          : '';
+      throw new Error(`Resend HTTP ${res.status}: ${detail.slice(0, 220)}${hint}`);
     }
     return { provider: 'resend', sent: true };
   }
