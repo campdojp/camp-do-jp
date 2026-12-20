@@ -24,6 +24,7 @@ import {
   showLocalVoteReminderNotification,
   subscribeVoteReminder,
   unsubscribeVoteReminder,
+  updateVoteReminderPreferences,
   writeLocalReminderPrefs,
 } from '../services/reminderService';
 
@@ -110,6 +111,23 @@ export function VoteReminderModal({ open, onClose }: VoteReminderModalProps) {
     e.preventDefault();
     setError(null);
     const trimmed = email.trim();
+    if (!trimmed && status?.subscribed) {
+      setSubmitting(true);
+      try {
+        const saved = await updateVoteReminderPreferences({
+          phases,
+          followUpEnabled,
+          followUpHours,
+        });
+        setStatus(saved);
+        setStep('notifications');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Erro ao atualizar preferências.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
     if (!trimmed || !trimmed.includes('@')) {
       setError('Digite um e-mail válido para receber os avisos.');
       return;
@@ -292,12 +310,16 @@ export function VoteReminderModal({ open, onClose }: VoteReminderModalProps) {
                   <input
                     id="reminder-email-input"
                     type="email"
-                    required
+                    required={!status?.subscribed}
                     autoComplete="email"
                     inputMode="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="voce@exemplo.com"
+                    placeholder={
+                      status?.subscribed
+                        ? 'Opcional: deixe vazio para manter seu e-mail atual'
+                        : 'voce@exemplo.com'
+                    }
                     className="w-full min-h-[48px] pl-10 pr-4 rounded-xl border border-zinc-700/90 bg-zinc-950 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 transition-all"
                   />
                 </div>

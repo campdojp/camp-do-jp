@@ -215,6 +215,33 @@ export async function subscribeVoteReminder(payload: {
   return data;
 }
 
+export async function updateVoteReminderPreferences(payload: {
+  phases: ReminderPhaseKey[];
+  followUpEnabled: boolean;
+  followUpHours: number;
+}): Promise<ReminderClientStatus> {
+  const res = await fetch('/api/community', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'update-reminder-prefs',
+      ...payload,
+    }),
+  });
+  const data = await parseApiJson<ReminderClientStatus & { ok?: boolean }>(
+    res,
+    'Não foi possível atualizar suas preferências.',
+  );
+  writeLocalReminderPrefs({
+    ...readLocalReminderPrefs(),
+    phases: data.phases,
+    followUpEnabled: data.followUpEnabled,
+    followUpHours: data.followUpHours,
+  });
+  return data;
+}
+
 export async function unsubscribeVoteReminder(): Promise<void> {
   const res = await fetch('/api/community', {
     method: 'POST',

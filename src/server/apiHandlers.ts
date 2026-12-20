@@ -34,9 +34,11 @@ import {
   getReminderStatsForAdmin,
   getReminderStatusForDevice,
   maybeAutoDispatchDueReminders,
+  sendTestReminderEmail,
   subscribeVoteReminderInDb,
   unsubscribeByTokenInDb,
   unsubscribeDeviceInDb,
+  updateReminderPreferencesInDb,
 } from './reminderService.js';
 
 export interface ApiRequest extends IncomingMessage {
@@ -1349,6 +1351,23 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
+      if (action === 'update-reminder-prefs') {
+        try {
+          const result = await updateReminderPreferencesInDb({
+            userUuid: identity.userUuid,
+            phases: body['phases'],
+            followUpEnabled: body['followUpEnabled'] !== false,
+            followUpHours: body['followUpHours'] ?? 3,
+          });
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          sendJson(res, 400, {
+            error: err instanceof Error ? err.message : 'Não foi possível atualizar preferências.',
+          });
+        }
+        return;
+      }
+
       if (action === 'unsubscribe-reminder') {
         const result = await unsubscribeDeviceInDb(identity.userUuid);
         sendJson(res, 200, result);
@@ -1420,6 +1439,25 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
           dryRun: body['dryRun'] === true,
         });
         sendJson(res, 200, summary);
+        return;
+      }
+      if (action === 'send-test-reminder') {
+        const ip = getClientIp(req);
+        if (!checkRateLimit(ipRateMap, `testmail:${ip}`, 8, 60_000)) {
+          sendJson(res, 429, { error: 'Muitos testes em sequência. Aguarde um minuto.' });
+          return;
+        }
+        try {
+          const result = await sendTestReminderEmail({
+            to: String(body['to'] || admin.email),
+            appBaseUrl: resolveRequestAppOrigin(req),
+          });
+          sendJson(res, 200, result);
+        } catch (err) {
+          sendJson(res, 400, {
+            error: err instanceof Error ? err.message : 'Falha ao enviar e-mail de teste.',
+          });
+        }
         return;
       }
       const result = await executeAdminAction(admin.email, action, body, admin.role);

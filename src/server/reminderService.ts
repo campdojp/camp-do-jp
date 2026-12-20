@@ -23,21 +23,31 @@ const PHASE_LABELS: Record<ReminderPhase, string> = {
 const EPHEMERAL_REMINDER_SECRET = crypto.randomBytes(32).toString('hex');
 const EMAIL_REGEX = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
+function cleanEnvValue(name: string): string {
+  const raw = process.env[name];
+  if (typeof raw !== 'string') return '';
+  let val = raw.trim();
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 function resolveReminderSecret(secretOverride?: string): string {
   if (secretOverride && secretOverride.trim().length >= 8) {
     return secretOverride.trim();
   }
-  const dedicated = process.env['REMINDER_ENCRYPTION_KEY']?.trim();
+  const dedicated = cleanEnvValue('REMINDER_ENCRYPTION_KEY');
   if (dedicated && dedicated.length >= 16) return dedicated;
 
-  const hmacFallback = process.env['VOTING_HMAC_SECRET']?.trim();
+  const hmacFallback = cleanEnvValue('VOTING_HMAC_SECRET');
   if (hmacFallback && hmacFallback.length >= 16) return hmacFallback;
 
-  const vercelProject = process.env['VERCEL_PROJECT_ID']?.trim();
+  const vercelProject = cleanEnvValue('VERCEL_PROJECT_ID');
   if (vercelProject) {
     return crypto
       .createHmac('sha256', vercelProject)
-      .update(`campjp-reminder:${process.env['VERCEL_ORG_ID']?.trim() || vercelProject}`)
+      .update(`campjp-reminder:${cleanEnvValue('VERCEL_ORG_ID') || vercelProject}`)
       .digest('hex');
   }
   return EPHEMERAL_REMINDER_SECRET;
@@ -172,17 +182,17 @@ export function getEmailProviderStatus(): {
   fromAddress: string;
 } {
   const fromAddress =
-    process.env['EMAIL_FROM']?.trim() ||
-    process.env['GMAIL_USER']?.trim() ||
+    cleanEnvValue('EMAIL_FROM') ||
+    cleanEnvValue('GMAIL_USER') ||
     'campdojp@gmail.com';
 
-  if (process.env['RESEND_API_KEY']?.trim()) {
+  if (cleanEnvValue('RESEND_API_KEY')) {
     return { providerConfigured: true, provider: 'resend', fromAddress };
   }
-  if (process.env['BREVO_API_KEY']?.trim()) {
+  if (cleanEnvValue('BREVO_API_KEY')) {
     return { providerConfigured: true, provider: 'brevo', fromAddress };
   }
-  if (process.env['GMAIL_USER']?.trim() && process.env['GMAIL_APP_PASSWORD']?.trim()) {
+  if (cleanEnvValue('GMAIL_USER') && cleanEnvValue('GMAIL_APP_PASSWORD')) {
     return { providerConfigured: true, provider: 'gmail', fromAddress };
   }
   return { providerConfigured: false, provider: null, fromAddress };
@@ -223,10 +233,10 @@ export function buildVoteReminderEmailContent(params: {
 
   const subject = isFollowUp
     ? isFinal
-      ? `Ultima chamada: a Grande Final do CAMP JP ainda aguarda seu voto`
-      : `Lembrete: ainda da tempo de votar nas ${phaseLabel} do CAMP JP`
+      ? 'Última chamada: a Grande Final do CAMP JP ainda aguarda seu voto'
+      : `Lembrete: ainda dá tempo de votar nas ${phaseLabel} do CAMP JP`
     : isFinal
-      ? `A Grande Final do CAMP JP esta aberta para votacao`
+      ? 'A Grande Final do CAMP JP está aberta para votação'
       : `Hora de votar: ${phaseLabel} liberadas no CAMP JP`;
 
   const headline = isFollowUp
@@ -333,7 +343,7 @@ export async function sendEmailViaConfiguredProvider(params: {
   const fromHeader = `CAMP JP <${status.fromAddress}>`;
 
   if (status.provider === 'resend') {
-    const apiKey = process.env['RESEND_API_KEY']!.trim();
+    const apiKey = cleanEnvValue('RESEND_API_KEY');
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -351,18 +361,19 @@ export async function sendEmailViaConfiguredProvider(params: {
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
-      throw new Error(`Resend HTTP ${res.status}: ${detail.slice(0, 180)}`);
+      throw new Error(`Resend HTTP ${res.status}: ${detail.slice(0, 220)}`);
     }
     return { provider: 'resend', sent: true };
   }
 
   if (status.provider === 'brevo') {
-    const apiKey = process.env['BREVO_API_KEY']!.trim();
+    const apiKey = cleanEnvValue('BREVO_API_KEY');
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: {
         'api-key': apiKey,
         'Content-Type': 'application/json',
+        Accept: 'application/json',
       },
       body: JSON.stringify({
         sender: { name: 'CAMP JP', email: status.fromAddress },
@@ -374,15 +385,24 @@ export async function sendEmailViaConfiguredProvider(params: {
       }),
     });
     if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      throw new Error(`Brevo HTTP ${res.status}: ${detail.slice(0, 180)}`);
+      const raw = await res.text().catch(() => '');
+      let hint = '';
+      const lower = raw.toLowerCase();
+      if (res.status === 401 && lower.includes('ip')) {
+        hint = ' (No Brevo, desative a restrição de IPs autorizados em Settings > Security > Authorized IPs!)';
+      } else if (res.status === 401) {
+        hint = ' (Verifique se BREVO_API_KEY está correta e com permissão "E-mails transacionais -> Todos".)';
+      } else if (lower.includes('sender')) {
+        hint = ` (Confirme o remetente ${status.fromAddress} em app.brevo.com/settings/senders.)`;
+      }
+      throw new Error(`Brevo HTTP ${res.status}: ${raw.slice(0, 200)}${hint}`);
     }
     return { provider: 'brevo', sent: true };
   }
 
   // Gmail SMTP via App Password
-  const gmailUser = process.env['GMAIL_USER']!.trim();
-  const gmailPass = process.env['GMAIL_APP_PASSWORD']!.trim();
+  const gmailUser = cleanEnvValue('GMAIL_USER');
+  const gmailPass = cleanEnvValue('GMAIL_APP_PASSWORD').replace(/\s+/g, '');
   const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
@@ -399,6 +419,49 @@ export async function sendEmailViaConfiguredProvider(params: {
     html: params.html,
   });
   return { provider: 'gmail', sent: true };
+}
+
+export async function sendTestReminderEmail(params: {
+  to: string;
+  appBaseUrl: string;
+}): Promise<{
+  ok: true;
+  provider: EmailProviderName;
+  fromAddress: string;
+  to: string;
+}> {
+  const email = normalizeReminderEmail(params.to);
+  if (!email) {
+    throw new Error('Informe um e-mail de destino válido para o teste.');
+  }
+  const status = getEmailProviderStatus();
+  if (!status.providerConfigured || !status.provider) {
+    throw new Error(
+      'Nenhum provedor de e-mail configurado neste ambiente. Adicione BREVO_API_KEY (ou RESEND_API_KEY / GMAIL_APP_PASSWORD) na Vercel e faça Redeploy.',
+    );
+  }
+  const safeBaseUrl = isValidAppUrl(params.appBaseUrl);
+  const content = buildVoteReminderEmailContent({
+    phase: 'final',
+    contestLabel: 'E-mail de Teste · Painel Admin',
+    duelText: 'Tudo certo com o envio automático do CAMP JP!',
+    kind: 'initial',
+    voteUrl: `${safeBaseUrl}/chaveamento`,
+    unsubscribeUrl: `${safeBaseUrl}/`,
+    followUpHours: 3,
+  });
+  const delivery = await sendEmailViaConfiguredProvider({
+    to: email,
+    subject: '[TESTE] Lembrete oficial do CAMP JP funcionando!',
+    html: content.html,
+    text: content.text,
+  });
+  return {
+    ok: true,
+    provider: delivery.provider,
+    fromAddress: status.fromAddress,
+    to: email,
+  };
 }
 
 export interface ReminderStatusResponse {
@@ -518,6 +581,44 @@ export async function getReminderStatusForDevice(userUuid: string): Promise<Remi
   };
 }
 
+export async function updateReminderPreferencesInDb(params: {
+  userUuid: string;
+  phases: unknown;
+  followUpEnabled: boolean;
+  followUpHours: unknown;
+}): Promise<ReminderStatusResponse> {
+  const providerStatus = getEmailProviderStatus();
+  if (!isDatabaseConfigured() || !params.userUuid) {
+    throw new Error('Não foi possível identificar seu dispositivo.');
+  }
+  const phases = normalizeReminderPhases(params.phases);
+  const followUpHours = clampFollowUpHours(params.followUpHours);
+  const followUpEnabled = Boolean(params.followUpEnabled);
+  await ensureSchemaInitialized();
+  const pool = getPool();
+  const deviceToken = hashDeviceToken(params.userUuid);
+  const updated = await pool.query(
+    `UPDATE vote_reminders
+     SET phases = $2::jsonb,
+         follow_up_enabled = $3,
+         follow_up_hours = $4,
+         updated_at = NOW()
+     WHERE device_token = $1 AND active = TRUE`,
+    [deviceToken, JSON.stringify(phases), followUpEnabled, followUpHours],
+  );
+  if ((updated.rowCount ?? 0) === 0) {
+    throw new Error('Nenhum lembrete ativo encontrado neste aparelho. Digite seu e-mail para ativar.');
+  }
+  return {
+    subscribed: true,
+    phases,
+    followUpEnabled,
+    followUpHours,
+    providerConfigured: providerStatus.providerConfigured,
+    provider: providerStatus.provider,
+  };
+}
+
 export async function unsubscribeDeviceInDb(userUuid: string): Promise<{ ok: true }> {
   if (!isDatabaseConfigured() || !userUuid) return { ok: true };
   await ensureSchemaInitialized();
@@ -605,6 +706,7 @@ export interface DispatchRemindersSummary {
   followupSent: number;
   skippedAlreadyVoted: number;
   failed: number;
+  lastError?: string | null;
 }
 
 export async function dispatchDueVoteReminders(params: {
@@ -732,6 +834,7 @@ export async function dispatchDueVoteReminders(params: {
   let followupSent = 0;
   let skippedAlreadyVoted = 0;
   let failed = 0;
+  let lastError: string | null = null;
 
   for (const sub of subsRes.rows) {
     const phases = normalizeReminderPhases(sub.phases);
@@ -813,10 +916,9 @@ export async function dispatchDueVoteReminders(params: {
         }
       } catch (err) {
         failed += 1;
-        console.error(
-          'Falha ao enviar lembrete de votação:',
-          err instanceof Error ? err.message : String(err),
-        );
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!lastError) lastError = msg.slice(0, 260);
+        console.error('Falha ao enviar lembrete de votação:', msg);
       }
     }
   }
@@ -832,6 +934,7 @@ export async function dispatchDueVoteReminders(params: {
     followupSent,
     skippedAlreadyVoted,
     failed,
+    lastError,
   };
 }
 

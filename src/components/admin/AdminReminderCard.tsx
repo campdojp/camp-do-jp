@@ -1,4 +1,4 @@
-import { BellRing, Mail, RefreshCw, Send, ShieldCheck } from 'lucide-react';
+import { BellRing, CheckCircle2, Mail, RefreshCw, Send, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { adminAuthFetch } from '../../lib/firebase';
 import { parseApiJson } from '../../lib/apiResponse';
@@ -25,13 +25,25 @@ interface DispatchSummary {
   followupSent: number;
   skippedAlreadyVoted: number;
   failed: number;
+  lastError?: string | null;
+}
+
+interface TestEmailResponse {
+  ok: boolean;
+  provider: string | null;
+  fromAddress: string;
+  to: string;
 }
 
 export function AdminReminderCard() {
   const [stats, setStats] = useState<ReminderStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [dispatching, setDispatching] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testTo, setTestTo] = useState('');
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(
+    null,
+  );
 
   const loadStats = useCallback(async () => {
     setLoading(true);
@@ -64,19 +76,62 @@ export function AdminReminderCard() {
       });
       const summary = await parseApiJson<DispatchSummary>(res, 'Erro ao disparar lembretes.');
       if (!summary.providerConfigured) {
-        setFeedback(
-          `Há ${summary.pendingCount} lembrete(s) pendente(s), mas falta configurar o provedor de e-mail na Vercel (GMAIL_USER + GMAIL_APP_PASSWORD, RESEND_API_KEY ou BREVO_API_KEY).`,
-        );
+        setFeedback({
+          kind: 'warn',
+          text: `Há ${summary.pendingCount} lembrete(s) pendente(s), mas nenhum provedor de e-mail está configurado neste ambiente (configure BREVO_API_KEY + EMAIL_FROM na Vercel e faça Redeploy).`,
+        });
+      } else if (summary.failed > 0 && summary.lastError) {
+        setFeedback({
+          kind: 'err',
+          text: `Enviados: ${summary.sent} · Falhas: ${summary.failed}. Motivo: ${summary.lastError}`,
+        });
+      } else if (summary.openContests === 0) {
+        setFeedback({
+          kind: 'warn',
+          text: 'Não há confrontos abertos agora para disparar lembretes em massa. Use o campo "Enviar E-mail de Teste" abaixo para validar a chegada no seu e-mail!',
+        });
       } else {
-        setFeedback(
-          `Disparo concluído (${summary.provider}): ${summary.sent} enviados (${summary.followupSent} reenvios), ${summary.skippedAlreadyVoted} já votaram, ${summary.failed} falhas.`,
-        );
+        setFeedback({
+          kind: 'ok',
+          text: `Disparo concluído (${summary.provider}): ${summary.sent} enviados (${summary.followupSent} reenvios), ${summary.skippedAlreadyVoted} já votaram, ${summary.failed} falhas.`,
+        });
       }
       await loadStats();
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Falha ao disparar lembretes.');
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Falha ao disparar lembretes.',
+      });
     } finally {
       setDispatching(false);
+    }
+  };
+
+  const handleSendTestEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTestingEmail(true);
+    setFeedback(null);
+    try {
+      const res = await adminAuthFetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send-test-reminder',
+          to: testTo.trim(),
+        }),
+      });
+      const data = await parseApiJson<TestEmailResponse>(res, 'Falha ao enviar e-mail de teste.');
+      setFeedback({
+        kind: 'ok',
+        text: `E-mail de teste enviado via ${data.provider || 'provedor'} de ${data.fromAddress} para ${data.to}! Confira a caixa de entrada (e o spam/promoções).`,
+      });
+    } catch (err) {
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Não foi possível enviar o e-mail de teste.',
+      });
+    } finally {
+      setTestingEmail(false);
     }
   };
 
@@ -97,8 +152,8 @@ export function AdminReminderCard() {
             <BellRing className="w-4 h-4 text-amber-300" />
           </div>
           <div>
-            <h3 className="font-display text-sm sm:text-base font-bold text-white flex items-center gap-2">
-              <span>Lembretes por E-mail (Criptografados)</span>
+            <h3 className="font-display text-sm sm:text-base font-bold text-white">
+              Lembretes por E-mail (Criptografados)
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
               Endereços protegidos com AES-256 · Remetente:{' '}
@@ -109,7 +164,7 @@ export function AdminReminderCard() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={loading}
@@ -164,6 +219,33 @@ export function AdminReminderCard() {
         </div>
       </div>
 
+      {/* Real test email sender so organizer can immediately verify delivery */}
+      <form
+        onSubmit={handleSendTestEmail}
+        className="rounded-sm border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-2.5"
+      >
+        <p className="text-xs font-semibold text-zinc-200">
+          Testar chegada do e-mail agora
+        </p>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="email"
+            value={testTo}
+            onChange={(e) => setTestTo(e.target.value)}
+            placeholder="Deixe vazio para enviar ao seu e-mail admin"
+            className="flex-1 min-h-[42px] px-3 rounded-sm border border-zinc-700 bg-[#08080b] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
+          />
+          <button
+            type="submit"
+            disabled={testingEmail}
+            className="min-h-[42px] px-4 py-2 rounded-sm border border-amber-400/50 bg-amber-400/12 hover:bg-amber-400/22 text-amber-200 font-semibold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            <span>{testingEmail ? 'Enviando teste...' : 'Enviar E-mail de Teste'}</span>
+          </button>
+        </div>
+      </form>
+
       <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
         <span>
@@ -174,8 +256,25 @@ export function AdminReminderCard() {
       </div>
 
       {feedback && (
-        <div className="rounded-sm border border-amber-400/40 bg-amber-950/20 px-3 py-2.5 text-xs text-amber-100 leading-relaxed">
-          {feedback}
+        <div
+          className={`rounded-sm border px-3 py-2.5 text-xs leading-relaxed flex items-start gap-2 ${
+            feedback.kind === 'ok'
+              ? 'border-emerald-700/60 bg-emerald-950/25 text-emerald-100'
+              : feedback.kind === 'err'
+                ? 'border-red-800/70 bg-red-950/30 text-red-100'
+                : 'border-amber-400/40 bg-amber-950/20 text-amber-100'
+          }`}
+        >
+          {feedback.kind === 'ok' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          ) : (
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                feedback.kind === 'err' ? 'text-red-400' : 'text-amber-300'
+              }`}
+            />
+          )}
+          <span className="break-words">{feedback.text}</span>
         </div>
       )}
     </div>
