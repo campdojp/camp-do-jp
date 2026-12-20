@@ -140,9 +140,9 @@ export function ThemeSecretFeatures({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[72] min-h-[100dvh] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
         >
-          <div className="w-full max-w-3xl border border-amber-400/40 bg-[#0b0b0e] rounded-t-xl sm:rounded-sm overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
+          <div className="w-full max-w-3xl border border-amber-400/40 bg-[#0b0b0e] rounded-2xl overflow-hidden shadow-2xl max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
             <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5">
                 <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />

@@ -54,6 +54,7 @@ import {
   type AdminStatsSummary,
   formatTimestamp,
 } from './adminUtils';
+import { AdminReminderCard } from './AdminReminderCard';
 
 interface AdminOverviewTabProps {
   dbConfigured: boolean;
@@ -1013,10 +1014,12 @@ export function AdminOverviewTab({
                     : 'Chave efêmera (defina na Vercel)',
                 },
                 {
-                  label: 'Domínio & YouTube',
-                  ok: systemStatus.appUrlConfigured,
+                  label: 'Domínio & E-mail',
+                  ok: systemStatus.appUrlConfigured && Boolean(systemStatus.emailProviderConfigured),
                   detail: `${systemStatus.appUrlConfigured ? 'APP_URL OK' : 'APP_URL pendente'} · ${
-                    systemStatus.youtubeApiConfigured ? 'YT API OK' : 'Fallback público'
+                    systemStatus.emailProviderConfigured
+                      ? `E-mail: ${systemStatus.emailProvider}`
+                      : 'E-mail pendente'
                   }`,
                 },
               ].map((item) => (
@@ -1144,6 +1147,8 @@ export function AdminOverviewTab({
           </div>
         </div>
       </details>
+
+      <AdminReminderCard />
     </div>
   );
 }

@@ -285,3 +285,42 @@ export const sandboxTestVotesTable = pgTable('sandbox_test_votes', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
 
+export const voteRemindersTable = pgTable('vote_reminders', {
+  id: text('id').primaryKey(),
+  emailHash: text('email_hash').notNull(),
+  emailEncrypted: text('email_encrypted').notNull(),
+  voterId: text('voter_id').notNull().default(''),
+  deviceToken: text('device_token').notNull().default(''),
+  phases: jsonb('phases').$type<string[]>().notNull().default([
+    'round_of_16',
+    'quarterfinals',
+    'semifinals',
+    'final',
+  ]),
+  followUpEnabled: boolean('follow_up_enabled').notNull().default(true),
+  followUpHours: integer('follow_up_hours').notNull().default(3),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const reminderDeliveriesTable = pgTable(
+  'reminder_deliveries',
+  {
+    id: text('id').primaryKey(),
+    reminderId: text('reminder_id').notNull(),
+    contestId: text('contest_id').notNull(),
+    kind: text('kind').notNull(),
+    provider: text('provider').notNull().default(''),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('reminder_deliveries_unique_idx').on(
+      table.reminderId,
+      table.contestId,
+      table.kind,
+    ),
+  ],
+);
+
+

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTheme } from '../context/ThemeContext';
 import { fetchSyncLeaderboard, submitSyncScore } from '../services/communityService';
 import type { BeatSyncLeaderboardEntry } from '../types/championship';
@@ -465,7 +466,7 @@ export function JpEditsEasterEgg({
   const list = boards[rankingDiff] || [];
   const top1 = list[0];
 
-  return (
+  const modalTree = (
     <AnimatePresence>
       {open && (
         <motion.div
@@ -476,14 +477,14 @@ export function JpEditsEasterEgg({
           role="dialog"
           aria-modal="true"
           aria-label="Beat-Sync @JPEdits00"
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
+          className="fixed inset-0 z-[72] min-h-[100dvh] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
         >
           <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.98 }}
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 16, scale: 0.98 }}
+            exit={{ opacity: 0, y: 12, scale: 0.97 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-lg rounded-t-2xl sm:rounded-lg border border-zinc-800 bg-[#0b0b0f] shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
+            className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[#0b0b0f] shadow-2xl max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden my-auto"
             data-preserve-dark="true"
           >
             {/* Minimal Header */}
@@ -938,4 +939,6 @@ export function JpEditsEasterEgg({
       )}
     </AnimatePresence>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalTree, document.body) : modalTree;
 }

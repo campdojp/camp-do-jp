@@ -1,5 +1,6 @@
 import {
   ArrowRight,
+  BellRing,
   CheckCircle2,
   Clock,
   Film,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { LiveCommunityDeck } from '../components/LiveCommunityDeck';
@@ -499,6 +501,15 @@ export function HomePage({
                   isDefaultCycle={countdown.isDefaultCycle}
                   variant="hero"
                 />
+
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('campjp:open-reminder'))}
+                  className="w-full min-h-[44px] px-3 py-2 text-center inline-flex items-center justify-center gap-2 rounded-sm border border-amber-400/45 bg-amber-400/10 hover:bg-amber-400/18 text-amber-200 text-xs font-semibold transition-colors"
+                >
+                  <BellRing className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>Me lembre na hora de votar (E-mail + Celular)</span>
+                </button>
 
                 <div className="grid grid-cols-3 border-t border-zinc-800/70 pt-4 text-xs gap-3">
                   <div>
@@ -1188,42 +1199,44 @@ export function HomePage({
       />
 
       {/* Theater Video Player Modal */}
-      {theaterParticipant && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
-        >
-          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-sm overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
-              <div className="min-w-0">
-                <p className="text-xs text-zinc-400">
-                  {theaterParticipant.name}
-                  {theaterParticipant.channelName ? ` · ${theaterParticipant.channelName}` : ''}
-                </p>
-                <h3 className="font-display text-base font-semibold text-white truncate">
-                  {theaterParticipant.editTitle}
-                </h3>
+      {theaterParticipant &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[70] min-h-[100dvh] bg-black/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-8 overflow-y-auto overscroll-contain"
+          >
+            <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-2xl overflow-hidden shadow-2xl my-auto">
+              <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-zinc-800">
+                <div className="min-w-0">
+                  <p className="text-xs text-zinc-400">
+                    {theaterParticipant.name}
+                    {theaterParticipant.channelName ? ` · ${theaterParticipant.channelName}` : ''}
+                  </p>
+                  <h3 className="font-display text-base font-semibold text-white truncate">
+                    {theaterParticipant.editTitle}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTheaterParticipant(null)}
+                  aria-label="Fechar reprodutor"
+                  className="p-2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-sm"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setTheaterParticipant(null)}
-                aria-label="Fechar reprodutor"
-                className="p-2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-sm"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="p-3 sm:p-6">
+                <YouTubePlayer
+                  youtubeUrl={theaterParticipant.youtubeUrl}
+                  title={theaterParticipant.editTitle}
+                  participantName={theaterParticipant.name}
+                />
+              </div>
             </div>
-            <div className="p-4 sm:p-6">
-              <YouTubePlayer
-                youtubeUrl={theaterParticipant.youtubeUrl}
-                title={theaterParticipant.editTitle}
-                participantName={theaterParticipant.name}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
       <FinalCountdownCelebration
         targetIso={countdown.targetIso}

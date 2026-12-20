@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from '../context/RouterContext';
 import { playStudioTone, useTheme } from '../context/ThemeContext';
 import type { ChampionshipConfig } from '../types/championship';
@@ -126,7 +127,7 @@ export function EasterEggSecretModals({
     }
   };
 
-  return (
+  const modalTree = (
     <AnimatePresence>
       {activeModal && (
         <motion.div
@@ -136,13 +137,13 @@ export function EasterEggSecretModals({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           data-preserve-dark="true"
-          className="fixed inset-0 z-[72] bg-black/88 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
+          className="fixed inset-0 z-[72] min-h-[100dvh] bg-black/88 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96 }}
-            className="w-full max-w-lg border border-amber-400/55 bg-[#09090c] rounded-sm shadow-2xl overflow-hidden text-zinc-100"
+            className="w-full max-w-lg border border-amber-400/55 bg-[#09090c] rounded-2xl shadow-2xl overflow-hidden text-zinc-100 max-h-[calc(100dvh-2rem)] flex flex-col my-auto"
           >
             {/* Modal 1: Konami -> Soundboard FX + Retro CRT Mode */}
             {activeModal === 'konami_soundboard' && (
@@ -422,4 +423,6 @@ export function EasterEggSecretModals({
       )}
     </AnimatePresence>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalTree, document.body) : modalTree;
 }

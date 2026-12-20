@@ -27,6 +27,17 @@ import {
   toggleAnnouncementLikeInDb,
   validateSecretNewYearInviteInDb,
 } from './dbService.js';
+import {
+  dispatchDueVoteReminders,
+  escapeHtml,
+  getEmailProviderStatus,
+  getReminderStatsForAdmin,
+  getReminderStatusForDevice,
+  maybeAutoDispatchDueReminders,
+  subscribeVoteReminderInDb,
+  unsubscribeByTokenInDb,
+  unsubscribeDeviceInDb,
+} from './reminderService.js';
 
 export interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -993,6 +1004,12 @@ export async function handlePublicState(req: ApiRequest, res: ApiResponse) {
   try {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     const state = await getPublicChampionshipState(false);
+    // No-cron auto-dispatcher (runs at most once every 3 minutes when email provider is configured)
+    await maybeAutoDispatchDueReminders({
+      appBaseUrl: resolveRequestAppOrigin(req),
+      force: false,
+      timeoutMs: 3500,
+    });
     sendJson(res, 200, {
       ...state,
       config: sanitizePublicConfig(state.config),
@@ -1068,14 +1085,137 @@ export async function handleRegistrations(req: ApiRequest, res: ApiResponse) {
   }
 }
 
+export function verifyCronSecretHeader(req: ApiRequest): boolean {
+  const configured = process.env['CRON_SECRET']?.trim();
+  if (!configured || configured.length < 12) return false;
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+  const xCron = typeof req.headers['x-cron-secret'] === 'string' ? req.headers['x-cron-secret'].trim() : '';
+  const provided = bearer || xCron;
+  if (!provided) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(configured);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function resolveRequestAppOrigin(req: ApiRequest): string {
+  const envUrl = process.env['APP_URL']?.trim();
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  const protoHeader = typeof req.headers['x-forwarded-proto'] === 'string'
+    ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+    : 'https';
+  const hostHeader = typeof req.headers['x-forwarded-host'] === 'string'
+    ? req.headers['x-forwarded-host'].split(',')[0].trim()
+    : typeof req.headers.host === 'string'
+      ? req.headers.host.trim()
+      : 'camp-jp.vercel.app';
+  const safeProto = protoHeader === 'http' ? 'http' : 'https';
+  return `${safeProto}://${hostHeader}`;
+}
+
+function sendHtmlPage(res: ApiResponse, statusCode: number, title: string, message: string, origin: string) {
+  if (res.writableEnded) return;
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
+  const safeOrigin = escapeHtml(origin);
+  if (!res.headersSent) {
+    res.statusCode = statusCode;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+  }
+  res.end(`<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${safeTitle} · CAMP JP</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070709;color:#e4e4e7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:20px;">
+  <div style="max-width:440px;width:100%;background:#0f0f13;border:1px solid #27272a;border-radius:16px;padding:28px;text-align:center;">
+    <h1 style="margin:0 0 10px 0;font-size:20px;color:#fff;">${safeTitle}</h1>
+    <p style="margin:0 0 22px 0;font-size:14px;line-height:1.6;color:#a1a1aa;">${safeMessage}</p>
+    <a href="${safeOrigin}/" style="display:inline-block;padding:12px 22px;background:#fbbf24;color:#09090b;font-weight:700;font-size:13px;border-radius:10px;text-decoration:none;">Voltar ao CAMP JP</a>
+  </div>
+</body>
+</html>`);
+}
+
 export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
   try {
+    const query = getQueryParams(req);
+    const viewParam = query.get('view') || '';
+
+    // Public signed unsubscribe link (no session cookie required)
+    if (req.method === 'GET' && viewParam === 'reminder-unsubscribe') {
+      const token = query.get('token') || '';
+      const ok = await unsubscribeByTokenInDb(token);
+      const origin = resolveRequestAppOrigin(req);
+      if (ok) {
+        sendHtmlPage(
+          res,
+          200,
+          'Lembretes cancelados',
+          'Pronto! Você não receberá mais e-mails de lembrete do CAMP JP. Você pode ativar novamente quando quiser direto no site.',
+          origin,
+        );
+      } else {
+        sendHtmlPage(
+          res,
+          400,
+          'Link inválido ou expirado',
+          'Não foi possível confirmar o cancelamento deste lembrete. Se preferir, abra o site e gerencie suas preferências no botão Me lembre.',
+          origin,
+        );
+      }
+      return;
+    }
+
+    // Protected cron trigger for automated reminder dispatch
+    if (viewParam === 'reminder-cron' && (req.method === 'GET' || req.method === 'POST')) {
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      let authorized = verifyCronSecretHeader(req);
+      if (!authorized) {
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith('Bearer ')) {
+          try {
+            const decoded = await verifyFirebaseIdToken(authHeader.slice('Bearer '.length).trim());
+            if (
+              decoded.firebase?.sign_in_provider !== 'anonymous' &&
+              decoded.email_verified === true &&
+              decoded.email
+            ) {
+              const info = await isEmailAuthorizedAdmin(decoded.email);
+              authorized = info.authorized;
+            }
+          } catch {
+            authorized = false;
+          }
+        }
+      }
+      if (!authorized) {
+        sendJson(res, 401, { error: 'Não autorizado para disparar lembretes automáticos.' });
+        return;
+      }
+      const dryRun = query.get('dryRun') === '1';
+      const summary = await dispatchDueVoteReminders({
+        appBaseUrl: resolveRequestAppOrigin(req),
+        dryRun,
+      });
+      sendJson(res, 200, summary);
+      return;
+    }
+
     const identity = await resolveOrCreateVisitorIdentity(req, res);
 
     if (req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store, max-age=0');
-      const query = getQueryParams(req);
-      if (query.get('view') === 'sync-leaderboard') {
+      if (viewParam === 'reminder-status') {
+        const status = await getReminderStatusForDevice(identity.userUuid);
+        sendJson(res, 200, status);
+        return;
+      }
+      if (viewParam === 'sync-leaderboard') {
         const limitParam = Number(query.get('limit') || 15);
         const difficultyParam = normalizeBeatSyncDifficultyFilter(query.get('difficulty'));
         const leaderboard = await getBeatSyncLeaderboardInDb(limitParam, difficultyParam);
@@ -1179,6 +1319,42 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
+      if (action === 'subscribe-reminder') {
+        const ip = getClientIp(req);
+        if (!checkRateLimit(ipRateMap, `reminder:${ip}`, 15, 60_000)) {
+          sendJson(res, 429, { error: 'Muitas tentativas em sequência. Aguarde um minuto.' });
+          return;
+        }
+        try {
+          const result = await subscribeVoteReminderInDb({
+            email: String(body['email'] || ''),
+            voterId: identity.legacyVoterId || identity.voterId,
+            userUuid: identity.userUuid,
+            phases: body['phases'],
+            followUpEnabled: body['followUpEnabled'] !== false,
+            followUpHours: body['followUpHours'] ?? 3,
+          });
+          // Send immediately if a selected phase is already open (no cron needed)
+          await maybeAutoDispatchDueReminders({
+            appBaseUrl: resolveRequestAppOrigin(req),
+            force: true,
+            timeoutMs: 4500,
+          });
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          sendJson(res, 400, {
+            error: err instanceof Error ? err.message : 'Não foi possível salvar seu lembrete.',
+          });
+        }
+        return;
+      }
+
+      if (action === 'unsubscribe-reminder') {
+        const result = await unsubscribeDeviceInDb(identity.userUuid);
+        sendJson(res, 200, result);
+        return;
+      }
+
       sendJson(res, 400, { error: 'Ação de comunidade inválida.' });
       return;
     }
@@ -1197,6 +1373,11 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
     if (req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store, max-age=0');
       const query = getQueryParams(req);
+      if (query.get('view') === 'reminder-stats') {
+        const stats = await getReminderStatsForAdmin();
+        sendJson(res, 200, stats);
+        return;
+      }
       const inspectUuid = query.get('userUuid');
       if (inspectUuid) {
         const history = await getUserHistoryForAdmin(inspectUuid);
@@ -1205,6 +1386,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
       }
       const data = await getAdminFullState();
       const fbStatus = getFirebaseAdminStatus();
+      const emailStatus = getEmailProviderStatus();
       const systemStatus = {
         dbConfigured: isDatabaseConfigured(),
         firebaseProjectId: fbStatus.projectId,
@@ -1215,6 +1397,8 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         envAdminEmails: admin.role === 'super_admin' ? getEnvAdminEmails() : [],
         appUrlConfigured: Boolean(process.env['APP_URL']?.trim()),
         youtubeApiConfigured: Boolean(process.env['YOUTUBE_API_KEY']?.trim()),
+        emailProviderConfigured: emailStatus.providerConfigured,
+        emailProvider: emailStatus.provider,
         environment: process.env['VERCEL_ENV'] || 'local',
         vercelRegion: process.env['VERCEL_REGION'] || 'local',
       };
@@ -1230,7 +1414,30 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         sendJson(res, 400, { error: 'Ação administrativa não informada.' });
         return;
       }
+      if (action === 'dispatch-reminders') {
+        const summary = await dispatchDueVoteReminders({
+          appBaseUrl: resolveRequestAppOrigin(req),
+          dryRun: body['dryRun'] === true,
+        });
+        sendJson(res, 200, summary);
+        return;
+      }
       const result = await executeAdminAction(admin.email, action, body, admin.role);
+      // Automatically send reminders immediately when organizer updates matchups/groups/config
+      if (
+        action.includes('matchup') ||
+        action.includes('group') ||
+        action.includes('config') ||
+        action.includes('voting') ||
+        action.includes('bracket') ||
+        action.includes('phase')
+      ) {
+        await maybeAutoDispatchDueReminders({
+          appBaseUrl: resolveRequestAppOrigin(req),
+          force: true,
+          timeoutMs: 5000,
+        });
+      }
       sendJson(res, 200, result);
       return;
     }

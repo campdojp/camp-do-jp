@@ -499,9 +499,9 @@ export function AdminTestSuitePanel({
           role="dialog"
           aria-modal="true"
           aria-label={`Assistir edição de ${watchingParticipant.name}`}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/90 backdrop-blur-sm p-0 sm:p-4"
+          className="fixed inset-0 z-[70] min-h-[100dvh] flex items-center justify-center bg-black/90 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto"
         >
-          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-t-xl sm:rounded-sm overflow-hidden shadow-2xl">
+          <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-2xl overflow-hidden shadow-2xl my-auto">
             <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
               <div className="min-w-0 pr-4">
                 <p className="text-xs text-zinc-400">

@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, Vote, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { submitDirectVote, type VoterSession } from '../services/votingService';
 import type { ContestTarget, Participant, VoterReceipt } from '../types/championship';
 import { ParticipantAvatar } from './ParticipantAvatar';
@@ -84,15 +85,15 @@ export function VotingConfirmationModal({
     }
   };
 
-  return (
+  const modalNode = (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="vote-modal-title"
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/85 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[70] min-h-[100dvh] flex items-center justify-center bg-black/85 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto overscroll-contain"
     >
-      <div className="w-full max-w-md border border-zinc-800 bg-[#0b0b0e] rounded-t-xl sm:rounded-sm shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-800">
+      <div className="w-full max-w-md border border-zinc-800 bg-[#0b0b0e] rounded-2xl shadow-2xl overflow-hidden max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-zinc-800 shrink-0">
           <div className="flex items-center gap-2 text-xs text-zinc-400">
             <Vote className={`w-4 h-4 ${testMode || onSandboxSubmit ? 'text-amber-400' : 'text-zinc-300'}`} />
             <span>
@@ -110,7 +111,7 @@ export function VotingConfirmationModal({
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5">
+        <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
           {(testMode || onSandboxSubmit) && (
             <div className="border border-amber-500/50 bg-amber-500/10 px-3.5 py-2.5 rounded-sm text-xs text-amber-200 leading-relaxed">
               <strong className="text-amber-300">Voto Efêmero de Teste (5s):</strong>{' '}
@@ -188,4 +189,6 @@ export function VotingConfirmationModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
 }

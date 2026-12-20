@@ -1,6 +1,7 @@
 import { ArrowRight, Clock, Heart, Sparkles, Trophy, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from '../context/RouterContext';
 import type { CountdownPhase } from './CountdownTimer';
 
@@ -135,7 +136,7 @@ export function FinalCountdownCelebration({
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - progressFraction);
 
-  return (
+  const modalTree = (
     <AnimatePresence>
       {mode !== 'hidden' && (
         <motion.div
@@ -151,14 +152,14 @@ export function FinalCountdownCelebration({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[74] min-h-[100dvh] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
         >
           <motion.div
             initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: 8 }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="relative w-full max-w-lg border border-amber-400/60 bg-[#09090c] rounded-sm shadow-[0_0_70px_-15px_rgba(245,158,11,0.45)] overflow-hidden"
+            className="relative w-full max-w-lg my-auto border border-amber-400/60 bg-[#09090c] rounded-2xl shadow-[0_0_70px_-15px_rgba(245,158,11,0.45)] overflow-hidden"
           >
             {/* Subtle radial broadcast glow */}
             <div
@@ -327,4 +328,6 @@ export function FinalCountdownCelebration({
       )}
     </AnimatePresence>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalTree, document.body) : modalTree;
 }

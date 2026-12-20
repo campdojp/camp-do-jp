@@ -32,6 +32,53 @@ export interface LoadedChampionshipBundle {
   publishedResults: PublishedResult[];
 }
 
+const PUBLIC_BOOT_CACHE_KEY = 'campjp_public_boot_cache_v1';
+
+export function readCachedChampionshipBundle(): LoadedChampionshipBundle | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_BOOT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LoadedChampionshipBundle>;
+    if (!parsed || typeof parsed !== 'object' || !parsed.config) return null;
+    return {
+      isPreviewDemo: Boolean(parsed.isPreviewDemo),
+      matchupsPersisted: Boolean(parsed.matchupsPersisted),
+      dbConfigured: parsed.dbConfigured !== false,
+      serverTimeMs: typeof parsed.serverTimeMs === 'number' ? parsed.serverTimeMs : Date.now(),
+      config: { ...DEFAULT_CHAMPIONSHIP_CONFIG, ...parsed.config },
+      groups: Array.isArray(parsed.groups) ? parsed.groups : [],
+      matchups: Array.isArray(parsed.matchups) ? parsed.matchups : [],
+      participants: Array.isArray(parsed.participants) ? parsed.participants : [],
+      publishedResults: Array.isArray(parsed.publishedResults) ? parsed.publishedResults : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedChampionshipBundle(bundle: LoadedChampionshipBundle): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      PUBLIC_BOOT_CACHE_KEY,
+      JSON.stringify({
+        isPreviewDemo: bundle.isPreviewDemo,
+        matchupsPersisted: bundle.matchupsPersisted,
+        dbConfigured: bundle.dbConfigured,
+        serverTimeMs: bundle.serverTimeMs,
+        config: bundle.config,
+        groups: bundle.groups,
+        matchups: bundle.matchups,
+        participants: bundle.participants,
+        publishedResults: bundle.publishedResults,
+      }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedChampionshipBundle> {
   const res = await fetch(`/api/state${isAdmin ? '?admin=1' : ''}`, {
     method: 'GET',
@@ -43,7 +90,7 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
     res,
     'Falha ao carregar o estado atual do campeonato.',
   );
-  return {
+  const bundle: LoadedChampionshipBundle = {
     isPreviewDemo: Boolean(data.isPreviewDemo),
     matchupsPersisted: Boolean(data.matchupsPersisted),
     dbConfigured: data.dbConfigured !== false,
@@ -57,6 +104,10 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
     participants: Array.isArray(data.participants) ? data.participants : buildDemoParticipants(),
     publishedResults: Array.isArray(data.publishedResults) ? data.publishedResults : [],
   };
+  if (!isAdmin) {
+    writeCachedChampionshipBundle(bundle);
+  }
+  return bundle;
 }
 
 export function buildChampionshipConfigPayload(config: ChampionshipConfig): ChampionshipConfig {

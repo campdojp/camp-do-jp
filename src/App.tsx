@@ -17,6 +17,7 @@ import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { ScheduledCueCountdownBanner } from './components/ScheduledCueCountdownBanner';
 import { ThemeSecretFeatures } from './components/ThemeSecretFeatures';
+import { VoteReminderModal } from './components/VoteReminderModal';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
@@ -77,7 +78,17 @@ const SettingsPage = lazyWithRetry(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
 import { subscribeAuthSession } from './services/authService';
-import { fetchChampionshipBundle } from './services/championshipService';
+import {
+  fetchChampionshipBundle,
+  readCachedChampionshipBundle,
+} from './services/championshipService';
+import {
+  getBrowserNotificationSupport,
+  readLocalReminderPrefs,
+  showLocalVoteReminderNotification,
+  writeLocalReminderPrefs,
+  type ReminderPhaseKey,
+} from './services/reminderService';
 import { resolveMissingChannelAvatarsBatch } from './services/youtubeLookupService';
 import type {
   AuthSessionState,
@@ -99,31 +110,48 @@ function AppShell() {
     isBootstrappedAdmin: false,
   });
 
-  const [loadingData, setLoadingData] = useState(true);
-  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [cachedBoot] = useState(() => readCachedChampionshipBundle());
+  const [loadingData, setLoadingData] = useState(() => !cachedBoot);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(() => Boolean(cachedBoot));
   const [bootAuthTimedOut, setBootAuthTimedOut] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [isPreviewDemo, setIsPreviewDemo] = useState(false);
-  const [matchupsPersisted, setMatchupsPersisted] = useState(false);
-  const [dbConfigured, setDbConfigured] = useState(true);
-  const [config, setConfig] = useState<ChampionshipConfig>(DEFAULT_CHAMPIONSHIP_CONFIG);
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [matchups, setMatchups] = useState<Matchup[]>([]);
-  const [participants, setParticipants] = useState<Participant[]>([]);
-  const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
-  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
+  const [isPreviewDemo, setIsPreviewDemo] = useState(() => Boolean(cachedBoot?.isPreviewDemo));
+  const [matchupsPersisted, setMatchupsPersisted] = useState(() =>
+    Boolean(cachedBoot?.matchupsPersisted),
+  );
+  const [dbConfigured, setDbConfigured] = useState(() => cachedBoot?.dbConfigured !== false);
+  const [config, setConfig] = useState<ChampionshipConfig>(
+    () => cachedBoot?.config || DEFAULT_CHAMPIONSHIP_CONFIG,
+  );
+  const [groups, setGroups] = useState<Group[]>(() => cachedBoot?.groups || []);
+  const [matchups, setMatchups] = useState<Matchup[]>(() => cachedBoot?.matchups || []);
+  const [participants, setParticipants] = useState<Participant[]>(
+    () => cachedBoot?.participants || [],
+  );
+  const [publishedResults, setPublishedResults] = useState<PublishedResult[]>(
+    () => cachedBoot?.publishedResults || [],
+  );
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(() =>
+    cachedBoot && cachedBoot.serverTimeMs > 0 ? cachedBoot.serverTimeMs - Date.now() : 0,
+  );
 
   // Separated Easter Egg & Unlocked Arcade states (every trigger goes somewhere distinct!)
   const [easterEggOpen, setEasterEggOpen] = useState(false);
   const [easterEggTab, setEasterEggTab] = useState<EasterEggTab>('beatsync');
   const [frameRushOpen, setFrameRushOpen] = useState(false);
   const [uniqueSecretModal, setUniqueSecretModal] = useState<UniqueSecretModalKind>(null);
-  const [liveSyncedCue, setLiveSyncedCue] = useState<ChampionshipConfig['liveStageCue']>();
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [liveSyncedCue, setLiveSyncedCue] = useState<ChampionshipConfig['liveStageCue']>(
+    () => cachedBoot?.config.liveStageCue,
+  );
 
   useEffect(() => {
     const onOpenArcade = () => {
       setEasterEggTab('beatsync');
       setEasterEggOpen(true);
+    };
+    const onOpenReminder = () => {
+      setReminderOpen(true);
     };
     const onStageCueSync = (ev: Event) => {
       const detail = (ev as CustomEvent<ChampionshipConfig['liveStageCue']>).detail;
@@ -132,9 +160,11 @@ function AppShell() {
       }
     };
     window.addEventListener('campjp:open-arcade', onOpenArcade);
+    window.addEventListener('campjp:open-reminder', onOpenReminder);
     window.addEventListener('campjp:stage-cue-sync', onStageCueSync);
     return () => {
       window.removeEventListener('campjp:open-arcade', onOpenArcade);
+      window.removeEventListener('campjp:open-reminder', onOpenReminder);
       window.removeEventListener('campjp:stage-cue-sync', onStageCueSync);
     };
   }, []);
@@ -205,11 +235,11 @@ function AppShell() {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
 
   const refreshData = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (!authSession.ready && !bootAuthTimedOut) return;
+    async (options?: { silent?: boolean; forcePublic?: boolean }) => {
+      if (!options?.forcePublic && !authSession.ready && !bootAuthTimedOut) return;
       if (options?.silent && refreshInFlightRef.current) return;
       refreshInFlightRef.current = true;
-      if (!options?.silent) {
+      if (!options?.silent && !hasLoadedOnce) {
         setLoadingData(true);
         setLoadError(null);
       }
@@ -309,12 +339,57 @@ function AppShell() {
         setHasLoadedOnce(true);
       }
     },
-    [authSession.ready, authSession.isAdmin, bootAuthTimedOut],
+    [authSession.ready, authSession.isAdmin, bootAuthTimedOut, hasLoadedOnce],
   );
 
+  // Instant public boot fetch so countdown updates without waiting for Firebase Auth
   useEffect(() => {
-    void refreshData();
-  }, [refreshData]);
+    void refreshData({ forcePublic: true, silent: Boolean(cachedBoot) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    void refreshData({ silent: hasLoadedOnce });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authSession.ready, authSession.isAdmin, bootAuthTimedOut]);
+
+  // Local browser notification watcher when user opted in to mobile alerts
+  useEffect(() => {
+    if (cleanPath === '/admin' || matchups.length === 0) return;
+    const support = getBrowserNotificationSupport();
+    if (!support.supported || support.permission !== 'granted') return;
+
+    const prefs = readLocalReminderPrefs();
+    const phaseSet = new Set<ReminderPhaseKey>(prefs.phases);
+    const notified = new Set<string>(prefs.browserNotifiedIds);
+    const nowMs = Date.now() + serverClockOffsetMs;
+
+    const openTargets = matchups.filter((m) => {
+      if (!phaseSet.has(m.stage as ReminderPhaseKey)) return false;
+      if (!m.participantAId || !m.participantBId) return false;
+      if (notified.has(m.id)) return false;
+      const opensMs = m.votingOpensAt ? Date.parse(m.votingOpensAt) : 0;
+      const closesMs = m.votingClosesAt ? Date.parse(m.votingClosesAt) : 0;
+      if (m.votingStatus === 'closed') return false;
+      if (closesMs > 0 && nowMs >= closesMs) return false;
+      return m.votingStatus === 'open' || (m.votingStatus === 'scheduled' && opensMs > 0 && nowMs >= opensMs);
+    });
+
+    if (openTargets.length === 0) return;
+    const first = openTargets[0];
+    const nextNotified = [...prefs.browserNotifiedIds, ...openTargets.map((m) => m.id)];
+    writeLocalReminderPrefs({
+      ...prefs,
+      browserNotifiedIds: nextNotified,
+    });
+    const isFinal = first.stage === 'final';
+    void showLocalVoteReminderNotification({
+      title: isFinal ? 'A Grande Final do CAMP JP abriu!' : 'Votação aberta no CAMP JP!',
+      body: `${first.label || 'Novo confronto'} já está liberado para você assistir e votar.`,
+      url: `/chaveamento?stage=${encodeURIComponent(first.stage)}`,
+      tag: `campjp-open-${first.stage}`,
+    });
+  }, [cleanPath, matchups, serverClockOffsetMs]);
 
   useEffect(() => {
     if (!authSession.ready || cleanPath === '/admin') return;
@@ -626,6 +701,11 @@ function AppShell() {
         onClose={() => setUniqueSecretModal(null)}
         onOpenArcade={() => openEggModal('beatsync')}
         onOpenFrameRush={() => setFrameRushOpen(true)}
+      />
+
+      <VoteReminderModal
+        open={reminderOpen}
+        onClose={() => setReminderOpen(false)}
       />
 
       {cleanPath !== '/admin' && <LiveAnnouncementToast />}

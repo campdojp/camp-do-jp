@@ -54,6 +54,8 @@ export interface AdminSystemStatus {
   envAdminEmails?: string[];
   appUrlConfigured: boolean;
   youtubeApiConfigured: boolean;
+  emailProviderConfigured?: boolean;
+  emailProvider?: 'resend' | 'brevo' | 'gmail' | null;
   environment: string;
   vercelRegion: string;
 }

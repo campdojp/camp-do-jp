@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTheme } from '../context/ThemeContext';
 
 interface FrameRushSecretGameProps {
@@ -330,7 +331,7 @@ export function FrameRushSecretGame({ open, onClose }: FrameRushSecretGameProps)
 
   const overdriveActive = combo >= 8;
 
-  return (
+  const modalTree = (
     <AnimatePresence>
       {open && (
         <motion.div
@@ -341,13 +342,13 @@ export function FrameRushSecretGame({ open, onClose }: FrameRushSecretGameProps)
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           data-preserve-dark="true"
-          className="fixed inset-0 z-[72] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          className="fixed inset-0 z-[72] min-h-[100dvh] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96 }}
-            className="w-full max-w-lg border border-amber-400/55 bg-[#09090c] rounded-sm shadow-2xl overflow-hidden text-zinc-100"
+            className="w-full max-w-lg border border-amber-400/55 bg-[#09090c] rounded-2xl shadow-2xl overflow-hidden text-zinc-100 max-h-[calc(100dvh-2rem)] flex flex-col my-auto"
           >
             {/* Header */}
             <div className="px-4 py-3 border-b border-zinc-800 bg-[#0d0d12] flex items-center justify-between gap-2">
@@ -562,4 +563,6 @@ export function FrameRushSecretGame({ open, onClose }: FrameRushSecretGameProps)
       )}
     </AnimatePresence>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalTree, document.body) : modalTree;
 }

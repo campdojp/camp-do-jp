@@ -39,7 +39,20 @@ import {
   verifySignedToken,
   verifyStatelessChallenge,
   verifySubmittedChallengeProof,
+  verifyCronSecretHeader,
 } from '../src/server/apiHandlers.js';
+import {
+  buildVoteReminderEmailContent,
+  clampFollowUpHours,
+  createUnsubscribeToken,
+  decryptEmail,
+  encryptEmail,
+  escapeHtml,
+  hashEmail,
+  normalizeReminderEmail,
+  normalizeReminderPhases,
+  verifyUnsubscribeToken,
+} from '../src/server/reminderService.js';
 import {
   castSandboxVoteInDb,
   deleteSandboxVoteInDb,
@@ -854,3 +867,81 @@ test('Beat-Sync leaderboard difficulty filter normalizes strictly to normal, pro
   assert.equal(normalizeBeatSyncDifficultyFilter(undefined), 'all');
   assert.equal(normalizeBeatSyncDifficultyFilter("insane' OR 1=1--"), 'all');
 });
+
+test('Vote reminder encryption, HMAC dedup, unsubscribe tokens, HTML escaping, and CRON auth', () => {
+  const testSecret = 'campjp_reminder_unit_test_secret_987654321';
+  const email = 'fa@exemplo.com';
+
+  // AES-256-GCM encryption roundtrip & uniqueness (random IV)
+  const enc1 = encryptEmail(email, testSecret);
+  const enc2 = encryptEmail(email, testSecret);
+  assert.notEqual(enc1, enc2);
+  assert.ok(!enc1.includes(email));
+  assert.ok(!enc1.includes('exemplo.com'));
+  assert.equal(decryptEmail(enc1, testSecret), email);
+  assert.equal(decryptEmail(enc2, testSecret), email);
+  assert.throws(() => decryptEmail(enc1, 'wrong_secret_key_value_123'));
+
+  // Deterministic HMAC email hash for deduplication
+  assert.equal(hashEmail('FA@Exemplo.com ', testSecret), hashEmail(email, testSecret));
+  assert.notEqual(hashEmail('outro@exemplo.com', testSecret), hashEmail(email, testSecret));
+
+  // Unsubscribe HMAC token verification & tamper rejection
+  const remId = 'rem_abc123XYZ789';
+  const unsubToken = createUnsubscribeToken(remId, testSecret);
+  assert.equal(verifyUnsubscribeToken(unsubToken, testSecret), remId);
+  assert.equal(verifyUnsubscribeToken(`${unsubToken}tamper`, testSecret), null);
+  assert.equal(verifyUnsubscribeToken(unsubToken, 'wrong_secret_key_value_123'), null);
+
+  // Email validation & phase/hours normalization
+  assert.equal(normalizeReminderEmail('  Teste@Gmail.COM  '), 'teste@gmail.com');
+  assert.equal(normalizeReminderEmail('invalido'), null);
+  assert.equal(normalizeReminderEmail('a@b'), null);
+  assert.deepEqual(normalizeReminderPhases(['final', 'invalid_stage', 'quarterfinals']), [
+    'final',
+    'quarterfinals',
+  ]);
+  assert.equal(clampFollowUpHours(0), 1);
+  assert.equal(clampFollowUpHours(99), 24);
+  assert.equal(clampFollowUpHours(3), 3);
+
+  // HTML escaping prevents XSS inside interactive email templates
+  const xssPayload = '<script>alert("xss")</script>';
+  assert.ok(!escapeHtml(xssPayload).includes('<script>'));
+  const content = buildVoteReminderEmailContent({
+    phase: 'final',
+    contestLabel: xssPayload,
+    duelText: 'Editor <A> × "B"',
+    kind: 'followup',
+    voteUrl: 'https://camp-jp.vercel.app/chaveamento?stage=final',
+    unsubscribeUrl: 'https://camp-jp.vercel.app/api/community?view=reminder-unsubscribe&token=abc',
+    followUpHours: 3,
+  });
+  assert.ok(!content.html.includes('<script>'));
+  assert.ok(content.html.includes('&lt;script&gt;'));
+  assert.ok(content.html.includes('campdojp@gmail.com'));
+  assert.ok(content.html.includes('Ainda dá tempo de decidir o campeão'));
+
+  // CRON_SECRET verification
+  const prevCron = process.env['CRON_SECRET'];
+  try {
+    process.env['CRON_SECRET'] = 'super_secret_cron_token_2026';
+    assert.equal(
+      verifyCronSecretHeader({ headers: { authorization: 'Bearer super_secret_cron_token_2026' } } as unknown as ApiRequest),
+      true,
+    );
+    assert.equal(
+      verifyCronSecretHeader({ headers: { 'x-cron-secret': 'super_secret_cron_token_2026' } } as unknown as ApiRequest),
+      true,
+    );
+    assert.equal(
+      verifyCronSecretHeader({ headers: { authorization: 'Bearer wrong' } } as unknown as ApiRequest),
+      false,
+    );
+    assert.equal(verifyCronSecretHeader({ headers: {} } as unknown as ApiRequest), false);
+  } finally {
+    if (prevCron === undefined) delete process.env['CRON_SECRET'];
+    else process.env['CRON_SECRET'] = prevCron;
+  }
+});
+

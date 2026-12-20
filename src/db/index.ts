@@ -345,6 +345,33 @@ CREATE TABLE IF NOT EXISTS sandbox_test_votes (
   expires_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sandbox_test_votes_exp_idx ON sandbox_test_votes (contest_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS vote_reminders (
+  id TEXT PRIMARY KEY,
+  email_hash TEXT NOT NULL UNIQUE,
+  email_encrypted TEXT NOT NULL,
+  voter_id TEXT NOT NULL DEFAULT '',
+  device_token TEXT NOT NULL DEFAULT '',
+  phases JSONB NOT NULL DEFAULT '["round_of_16","quarterfinals","semifinals","final"]'::jsonb,
+  follow_up_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  follow_up_hours INTEGER NOT NULL DEFAULT 3,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS vote_reminders_device_idx ON vote_reminders (device_token);
+CREATE INDEX IF NOT EXISTS vote_reminders_active_idx ON vote_reminders (active);
+
+CREATE TABLE IF NOT EXISTS reminder_deliveries (
+  id TEXT PRIMARY KEY,
+  reminder_id TEXT NOT NULL,
+  contest_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT '',
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reminder_deliveries_unique_idx ON reminder_deliveries (reminder_id, contest_id, kind);
+CREATE INDEX IF NOT EXISTS reminder_deliveries_reminder_idx ON reminder_deliveries (reminder_id, sent_at DESC);
 `;
 
 const REQUIRED_TABLES = [
@@ -370,6 +397,8 @@ const REQUIRED_TABLES = [
   'admin_audit_logs',
   'beat_sync_scores',
   'sandbox_test_votes',
+  'vote_reminders',
+  'reminder_deliveries',
 ];
 
 export async function ensureSchemaInitialized(): Promise<void> {

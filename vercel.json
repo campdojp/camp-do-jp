@@ -21,11 +21,24 @@
       ]
     },
     {
-      "source": "/index.html",
+      "source": "/sw.js",
       "headers": [
         {
           "key": "Cache-Control",
           "value": "public, max-age=0, must-revalidate"
+        },
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/"
+        }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, no-cache, must-revalidate"
         }
       ]
     },
@@ -34,7 +47,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "public, max-age=0, must-revalidate"
+          "value": "public, max-age=0, no-cache, must-revalidate"
         }
       ]
     },
@@ -71,7 +84,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|assets/|sw\\.js|robots\\.txt|favicon\\.|manifest\\.).*)",
       "destination": "/index.html"
     }
   ]

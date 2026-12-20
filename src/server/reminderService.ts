@@ -1,0 +1,889 @@
+import crypto from 'node:crypto';
+import nodemailer from 'nodemailer';
+import { ensureSchemaInitialized, getPool, isDatabaseConfigured } from '../db/index.js';
+
+export const ALLOWED_REMINDER_PHASES = [
+  'round_of_16',
+  'quarterfinals',
+  'semifinals',
+  'final',
+] as const;
+
+export type ReminderPhase = (typeof ALLOWED_REMINDER_PHASES)[number];
+export type ReminderDeliveryKind = 'initial' | 'followup';
+export type EmailProviderName = 'resend' | 'brevo' | 'gmail' | null;
+
+const PHASE_LABELS: Record<ReminderPhase, string> = {
+  round_of_16: 'Oitavas de Final',
+  quarterfinals: 'Quartas de Final',
+  semifinals: 'Semifinais',
+  final: 'Grande Final',
+};
+
+const EPHEMERAL_REMINDER_SECRET = crypto.randomBytes(32).toString('hex');
+const EMAIL_REGEX = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+
+function resolveReminderSecret(secretOverride?: string): string {
+  if (secretOverride && secretOverride.trim().length >= 8) {
+    return secretOverride.trim();
+  }
+  const dedicated = process.env['REMINDER_ENCRYPTION_KEY']?.trim();
+  if (dedicated && dedicated.length >= 16) return dedicated;
+
+  const hmacFallback = process.env['VOTING_HMAC_SECRET']?.trim();
+  if (hmacFallback && hmacFallback.length >= 16) return hmacFallback;
+
+  const vercelProject = process.env['VERCEL_PROJECT_ID']?.trim();
+  if (vercelProject) {
+    return crypto
+      .createHmac('sha256', vercelProject)
+      .update(`campjp-reminder:${process.env['VERCEL_ORG_ID']?.trim() || vercelProject}`)
+      .digest('hex');
+  }
+  return EPHEMERAL_REMINDER_SECRET;
+}
+
+function deriveAesKey(secretOverride?: string): Buffer {
+  return crypto
+    .createHash('sha256')
+    .update(`campjp-email-aes:${resolveReminderSecret(secretOverride)}`)
+    .digest();
+}
+
+export function normalizeReminderEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized || normalized.length > 254) return null;
+  if (!EMAIL_REGEX.test(normalized)) return null;
+  return normalized;
+}
+
+export function normalizeReminderPhases(raw: unknown): ReminderPhase[] {
+  if (!Array.isArray(raw)) {
+    return [...ALLOWED_REMINDER_PHASES];
+  }
+  const allowed = new Set<string>(ALLOWED_REMINDER_PHASES);
+  const filtered = Array.from(
+    new Set(
+      raw
+        .map((v) => String(v || '').trim())
+        .filter((v): v is ReminderPhase => allowed.has(v)),
+    ),
+  );
+  return filtered.length > 0 ? filtered : [...ALLOWED_REMINDER_PHASES];
+}
+
+export function clampFollowUpHours(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 3;
+  return Math.max(1, Math.min(24, Math.round(num)));
+}
+
+export function encryptEmail(email: string, secretOverride?: string): string {
+  const key = deriveAesKey(secretOverride);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(email, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}:${authTag.toString('base64url')}:${encrypted.toString('base64url')}`;
+}
+
+export function decryptEmail(payload: string, secretOverride?: string): string {
+  const parts = String(payload || '').split(':');
+  if (parts.length !== 3) {
+    throw new Error('Payload de e-mail criptografado inválido.');
+  }
+  const [ivB64, tagB64, dataB64] = parts;
+  const iv = Buffer.from(ivB64, 'base64url');
+  const authTag = Buffer.from(tagB64, 'base64url');
+  const ciphertext = Buffer.from(dataB64, 'base64url');
+  if (iv.length !== 12 || authTag.length !== 16) {
+    throw new Error('Estrutura de criptografia AES-256-GCM inválida.');
+  }
+  const key = deriveAesKey(secretOverride);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(authTag);
+  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  return decrypted.toString('utf8');
+}
+
+export function hashEmail(email: string, secretOverride?: string): string {
+  const normalized = email.trim().toLowerCase();
+  return crypto
+    .createHmac('sha256', resolveReminderSecret(secretOverride))
+    .update(`campjp-email-hash:${normalized}`)
+    .digest('hex');
+}
+
+export function hashDeviceToken(userUuid: string, secretOverride?: string): string {
+  const clean = String(userUuid || '').trim();
+  if (!clean) return '';
+  return crypto
+    .createHmac('sha256', resolveReminderSecret(secretOverride))
+    .update(`campjp-device:${clean}`)
+    .digest('hex');
+}
+
+export function createUnsubscribeToken(reminderId: string, secretOverride?: string): string {
+  const idClean = String(reminderId || '').trim();
+  const payload = Buffer.from(idClean, 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', resolveReminderSecret(secretOverride))
+    .update(`campjp-unsub:${payload}`)
+    .digest('hex');
+  return `${payload}.${sig}`;
+}
+
+export function verifyUnsubscribeToken(token: string, secretOverride?: string): string | null {
+  if (typeof token !== 'string') return null;
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+  const expected = crypto
+    .createHmac('sha256', resolveReminderSecret(secretOverride))
+    .update(`campjp-unsub:${payload}`)
+    .digest('hex');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    const decoded = Buffer.from(payload, 'base64url').toString('utf8');
+    if (!/^rem_[a-zA-Z0-9_-]{6,64}$/.test(decoded)) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function getEmailProviderStatus(): {
+  providerConfigured: boolean;
+  provider: EmailProviderName;
+  fromAddress: string;
+} {
+  const fromAddress =
+    process.env['EMAIL_FROM']?.trim() ||
+    process.env['GMAIL_USER']?.trim() ||
+    'campdojp@gmail.com';
+
+  if (process.env['RESEND_API_KEY']?.trim()) {
+    return { providerConfigured: true, provider: 'resend', fromAddress };
+  }
+  if (process.env['BREVO_API_KEY']?.trim()) {
+    return { providerConfigured: true, provider: 'brevo', fromAddress };
+  }
+  if (process.env['GMAIL_USER']?.trim() && process.env['GMAIL_APP_PASSWORD']?.trim()) {
+    return { providerConfigured: true, provider: 'gmail', fromAddress };
+  }
+  return { providerConfigured: false, provider: null, fromAddress };
+}
+
+export function isValidAppUrl(raw: string): string {
+  const fallback = 'https://camp-jp.vercel.app';
+  const cleaned = String(raw || '').trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.origin;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function buildVoteReminderEmailContent(params: {
+  phase: ReminderPhase;
+  contestLabel: string;
+  duelText: string;
+  kind: ReminderDeliveryKind;
+  voteUrl: string;
+  unsubscribeUrl: string;
+  followUpHours: number;
+}): { subject: string; text: string; html: string } {
+  const phaseLabel = PHASE_LABELS[params.phase] || 'Mata-Mata';
+  const isFinal = params.phase === 'final';
+  const isFollowUp = params.kind === 'followup';
+
+  const safePhase = escapeHtml(phaseLabel);
+  const safeLabel = escapeHtml(params.contestLabel);
+  const safeDuel = escapeHtml(params.duelText);
+  const safeVoteUrl = escapeHtml(params.voteUrl);
+  const safeUnsubUrl = escapeHtml(params.unsubscribeUrl);
+
+  const subject = isFollowUp
+    ? isFinal
+      ? `Ultima chamada: a Grande Final do CAMP JP ainda aguarda seu voto`
+      : `Lembrete: ainda da tempo de votar nas ${phaseLabel} do CAMP JP`
+    : isFinal
+      ? `A Grande Final do CAMP JP esta aberta para votacao`
+      : `Hora de votar: ${phaseLabel} liberadas no CAMP JP`;
+
+  const headline = isFollowUp
+    ? isFinal
+      ? 'Ainda dá tempo de decidir o campeão!'
+      : 'Você ainda não registrou seu voto!'
+    : isFinal
+      ? 'A Grande Final começou agora!'
+      : `Votação aberta: ${safePhase}`;
+
+  const intro = isFollowUp
+    ? `Já se passaram ${params.followUpHours}h desde a abertura e ainda não identificamos seu voto neste confronto. Assista às edits e faça sua escolha antes que o prazo encerre.`
+    : isFinal
+      ? 'Chegou o momento mais esperado do campeonato! Assista às duas edits finalistas com calma e vote em quem merece levantar o troféu.'
+      : 'Um novo confronto acabou de abrir no chaveamento oficial. Entre agora, assista às edits com som e garanta o seu voto.';
+
+  const badgeBg = isFinal ? '#f59e0b' : '#27272a';
+  const badgeColor = isFinal ? '#09090b' : '#fbbf24';
+
+  const html = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#070709;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e4e4e7;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#070709;padding:28px 14px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#0f0f13;border:1px solid #27272a;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="padding:22px 26px;background-color:#131318;border-bottom:1px solid #27272a;">
+              <span style="display:inline-block;padding:5px 10px;border-radius:6px;background-color:${badgeBg};color:${badgeColor};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">
+                ${safePhase}
+              </span>
+              <span style="float:right;font-size:12px;color:#a1a1aa;line-height:22px;">CAMP JP · @JPEdits00</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:30px 26px 24px 26px;">
+              <h1 style="margin:0 0 12px 0;font-size:24px;line-height:1.25;font-weight:800;color:#ffffff;">
+                ${headline}
+              </h1>
+              <p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#a1a1aa;">
+                ${escapeHtml(intro)}
+              </p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#17171d;border:1px solid #2e2e36;border-radius:12px;margin-bottom:24px;">
+                <tr>
+                  <td style="padding:16px 18px;">
+                    <p style="margin:0 0 4px 0;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#fbbf24;font-weight:700;">
+                      ${safeLabel}
+                    </p>
+                    <p style="margin:0;font-size:17px;font-weight:700;color:#fafafa;">
+                      ${safeDuel}
+                    </p>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" cellspacing="0" cellpadding="0" style="margin-bottom:18px;">
+                <tr>
+                  <td align="center" style="border-radius:10px;background-color:#fbbf24;">
+                    <a href="${safeVoteUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;font-size:14px;font-weight:800;color:#09090b;text-decoration:none;border-radius:10px;">
+                      Assistir e votar agora &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#71717a;">
+                Se o botão não abrir, copie este link no navegador:<br />
+                <a href="${safeVoteUrl}" style="color:#fbbf24;word-break:break-all;">${safeVoteUrl}</a>
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 26px;background-color:#0b0b0e;border-top:1px solid #27272a;font-size:11px;line-height:1.6;color:#71717a;">
+              Você pediu para receber lembretes do CAMP JP (enviado por campdojp@gmail.com). Seu endereço fica criptografado com AES-256.<br />
+              <a href="${safeUnsubUrl}" style="color:#a1a1aa;text-decoration:underline;">Cancelar estes lembretes</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  const text = `${headline}\n\n${params.contestLabel}: ${params.duelText}\n\n${intro}\n\nVote agora: ${params.voteUrl}\n\nCancelar lembretes: ${params.unsubscribeUrl}`;
+
+  return { subject, text, html };
+}
+
+export async function sendEmailViaConfiguredProvider(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+}): Promise<{ provider: EmailProviderName; sent: boolean }> {
+  const status = getEmailProviderStatus();
+  if (!status.providerConfigured || !status.provider) {
+    return { provider: null, sent: false };
+  }
+
+  const fromHeader = `CAMP JP <${status.fromAddress}>`;
+
+  if (status.provider === 'resend') {
+    const apiKey = process.env['RESEND_API_KEY']!.trim();
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromHeader,
+        to: [params.to],
+        reply_to: 'campdojp@gmail.com',
+        subject: params.subject,
+        html: params.html,
+        text: params.text,
+      }),
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`Resend HTTP ${res.status}: ${detail.slice(0, 180)}`);
+    }
+    return { provider: 'resend', sent: true };
+  }
+
+  if (status.provider === 'brevo') {
+    const apiKey = process.env['BREVO_API_KEY']!.trim();
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { name: 'CAMP JP', email: status.fromAddress },
+        replyTo: { name: 'CAMP JP', email: 'campdojp@gmail.com' },
+        to: [{ email: params.to }],
+        subject: params.subject,
+        htmlContent: params.html,
+        textContent: params.text,
+      }),
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`Brevo HTTP ${res.status}: ${detail.slice(0, 180)}`);
+    }
+    return { provider: 'brevo', sent: true };
+  }
+
+  // Gmail SMTP via App Password
+  const gmailUser = process.env['GMAIL_USER']!.trim();
+  const gmailPass = process.env['GMAIL_APP_PASSWORD']!.trim();
+  const transporter = nodemailer.createTransport({
+    service: 'gmail',
+    auth: {
+      user: gmailUser,
+      pass: gmailPass,
+    },
+  });
+  await transporter.sendMail({
+    from: `CAMP JP <${gmailUser}>`,
+    to: params.to,
+    replyTo: 'campdojp@gmail.com',
+    subject: params.subject,
+    text: params.text,
+    html: params.html,
+  });
+  return { provider: 'gmail', sent: true };
+}
+
+export interface ReminderStatusResponse {
+  subscribed: boolean;
+  phases: ReminderPhase[];
+  followUpEnabled: boolean;
+  followUpHours: number;
+  providerConfigured: boolean;
+  provider: EmailProviderName;
+}
+
+export async function subscribeVoteReminderInDb(params: {
+  email: string;
+  voterId: string;
+  userUuid: string;
+  phases: unknown;
+  followUpEnabled: boolean;
+  followUpHours: unknown;
+}): Promise<ReminderStatusResponse> {
+  const email = normalizeReminderEmail(params.email);
+  if (!email) {
+    throw new Error('Informe um e-mail válido.');
+  }
+  const phases = normalizeReminderPhases(params.phases);
+  const followUpHours = clampFollowUpHours(params.followUpHours);
+  const followUpEnabled = Boolean(params.followUpEnabled);
+  const providerStatus = getEmailProviderStatus();
+
+  await ensureSchemaInitialized();
+  const pool = getPool();
+  const emailHash = hashEmail(email);
+  const emailEncrypted = encryptEmail(email);
+  const deviceToken = hashDeviceToken(params.userUuid);
+  const id = `rem_${crypto.randomBytes(12).toString('base64url')}`;
+
+  await pool.query(
+    `INSERT INTO vote_reminders (
+      id, email_hash, email_encrypted, voter_id, device_token, phases, follow_up_enabled, follow_up_hours, active, created_at, updated_at
+    ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, TRUE, NOW(), NOW())
+    ON CONFLICT (email_hash) DO UPDATE SET
+      email_encrypted = EXCLUDED.email_encrypted,
+      voter_id = CASE WHEN EXCLUDED.voter_id <> '' THEN EXCLUDED.voter_id ELSE vote_reminders.voter_id END,
+      device_token = CASE WHEN EXCLUDED.device_token <> '' THEN EXCLUDED.device_token ELSE vote_reminders.device_token END,
+      phases = EXCLUDED.phases,
+      follow_up_enabled = EXCLUDED.follow_up_enabled,
+      follow_up_hours = EXCLUDED.follow_up_hours,
+      active = TRUE,
+      updated_at = NOW()`,
+    [
+      id,
+      emailHash,
+      emailEncrypted,
+      String(params.voterId || ''),
+      deviceToken,
+      JSON.stringify(phases),
+      followUpEnabled,
+      followUpHours,
+    ],
+  );
+
+  return {
+    subscribed: true,
+    phases,
+    followUpEnabled,
+    followUpHours,
+    providerConfigured: providerStatus.providerConfigured,
+    provider: providerStatus.provider,
+  };
+}
+
+export async function getReminderStatusForDevice(userUuid: string): Promise<ReminderStatusResponse> {
+  const providerStatus = getEmailProviderStatus();
+  if (!isDatabaseConfigured() || !userUuid) {
+    return {
+      subscribed: false,
+      phases: [...ALLOWED_REMINDER_PHASES],
+      followUpEnabled: true,
+      followUpHours: 3,
+      providerConfigured: providerStatus.providerConfigured,
+      provider: providerStatus.provider,
+    };
+  }
+  await ensureSchemaInitialized();
+  const pool = getPool();
+  const deviceToken = hashDeviceToken(userUuid);
+  const res = await pool.query<{
+    phases: string[];
+    follow_up_enabled: boolean;
+    follow_up_hours: number;
+    active: boolean;
+  }>(
+    `SELECT phases, follow_up_enabled, follow_up_hours, active
+     FROM vote_reminders
+     WHERE device_token = $1 AND active = TRUE
+     ORDER BY updated_at DESC
+     LIMIT 1`,
+    [deviceToken],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    return {
+      subscribed: false,
+      phases: [...ALLOWED_REMINDER_PHASES],
+      followUpEnabled: true,
+      followUpHours: 3,
+      providerConfigured: providerStatus.providerConfigured,
+      provider: providerStatus.provider,
+    };
+  }
+  return {
+    subscribed: true,
+    phases: normalizeReminderPhases(row.phases),
+    followUpEnabled: Boolean(row.follow_up_enabled),
+    followUpHours: clampFollowUpHours(row.follow_up_hours),
+    providerConfigured: providerStatus.providerConfigured,
+    provider: providerStatus.provider,
+  };
+}
+
+export async function unsubscribeDeviceInDb(userUuid: string): Promise<{ ok: true }> {
+  if (!isDatabaseConfigured() || !userUuid) return { ok: true };
+  await ensureSchemaInitialized();
+  const pool = getPool();
+  const deviceToken = hashDeviceToken(userUuid);
+  await pool.query(
+    `UPDATE vote_reminders SET active = FALSE, updated_at = NOW() WHERE device_token = $1`,
+    [deviceToken],
+  );
+  return { ok: true };
+}
+
+export async function unsubscribeByTokenInDb(token: string): Promise<boolean> {
+  const reminderId = verifyUnsubscribeToken(token);
+  if (!reminderId) return false;
+  if (!isDatabaseConfigured()) return false;
+  await ensureSchemaInitialized();
+  const pool = getPool();
+  const res = await pool.query(
+    `UPDATE vote_reminders SET active = FALSE, updated_at = NOW() WHERE id = $1`,
+    [reminderId],
+  );
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function getReminderStatsForAdmin(): Promise<{
+  activeSubscribers: number;
+  totalDeliveries: number;
+  initialDeliveries: number;
+  followupDeliveries: number;
+  lastSentAt: string | null;
+  providerConfigured: boolean;
+  provider: EmailProviderName;
+  fromAddress: string;
+}> {
+  const providerStatus = getEmailProviderStatus();
+  if (!isDatabaseConfigured()) {
+    return {
+      activeSubscribers: 0,
+      totalDeliveries: 0,
+      initialDeliveries: 0,
+      followupDeliveries: 0,
+      lastSentAt: null,
+      ...providerStatus,
+    };
+  }
+  await ensureSchemaInitialized();
+  const pool = getPool();
+  const [subRes, delRes] = await Promise.all([
+    pool.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM vote_reminders WHERE active = TRUE`,
+    ),
+    pool.query<{
+      total: number;
+      initial: number;
+      followup: number;
+      last_sent_at: string | null;
+    }>(
+      `SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE kind = 'initial')::int AS initial,
+        COUNT(*) FILTER (WHERE kind = 'followup')::int AS followup,
+        MAX(sent_at)::text AS last_sent_at
+       FROM reminder_deliveries`,
+    ),
+  ]);
+  return {
+    activeSubscribers: subRes.rows[0]?.count ?? 0,
+    totalDeliveries: delRes.rows[0]?.total ?? 0,
+    initialDeliveries: delRes.rows[0]?.initial ?? 0,
+    followupDeliveries: delRes.rows[0]?.followup ?? 0,
+    lastSentAt: delRes.rows[0]?.last_sent_at ?? null,
+    ...providerStatus,
+  };
+}
+
+export interface DispatchRemindersSummary {
+  ok: true;
+  providerConfigured: boolean;
+  provider: EmailProviderName;
+  openContests: number;
+  activeSubscribers: number;
+  pendingCount: number;
+  sent: number;
+  followupSent: number;
+  skippedAlreadyVoted: number;
+  failed: number;
+}
+
+export async function dispatchDueVoteReminders(params: {
+  appBaseUrl: string;
+  dryRun?: boolean;
+}): Promise<DispatchRemindersSummary> {
+  const providerStatus = getEmailProviderStatus();
+  if (!isDatabaseConfigured()) {
+    return {
+      ok: true,
+      providerConfigured: providerStatus.providerConfigured,
+      provider: providerStatus.provider,
+      openContests: 0,
+      activeSubscribers: 0,
+      pendingCount: 0,
+      sent: 0,
+      followupSent: 0,
+      skippedAlreadyVoted: 0,
+      failed: 0,
+    };
+  }
+
+  await ensureSchemaInitialized();
+  const pool = getPool();
+  const nowMs = Date.now();
+  const safeBaseUrl = isValidAppUrl(params.appBaseUrl);
+
+  const [matchupsRes, participantsRes, subsRes] = await Promise.all([
+    pool.query<{
+      id: string;
+      stage: string;
+      label: string;
+      participant_a_id: string;
+      participant_b_id: string;
+      voting_status: string;
+      voting_opens_at_ms: number;
+      voting_closes_at_ms: number;
+    }>(
+      `SELECT id, stage, label, participant_a_id, participant_b_id, voting_status, voting_opens_at_ms, voting_closes_at_ms
+       FROM matchups
+       WHERE stage = ANY($1::text[])
+         AND participant_a_id <> ''
+         AND participant_b_id <> ''`,
+      [ALLOWED_REMINDER_PHASES],
+    ),
+    pool.query<{ id: string; name: string }>(`SELECT id, name FROM participants`),
+    pool.query<{
+      id: string;
+      email_encrypted: string;
+      voter_id: string;
+      phases: string[];
+      follow_up_enabled: boolean;
+      follow_up_hours: number;
+    }>(
+      `SELECT id, email_encrypted, voter_id, phases, follow_up_enabled, follow_up_hours
+       FROM vote_reminders
+       WHERE active = TRUE`,
+    ),
+  ]);
+
+  const participantNameMap = new Map<string, string>();
+  for (const p of participantsRes.rows) {
+    participantNameMap.set(p.id, p.name);
+  }
+
+  const openMatchups = matchupsRes.rows.filter((m) => {
+    const status = String(m.voting_status || '');
+    const opensMs = Number(m.voting_opens_at_ms || 0);
+    const closesMs = Number(m.voting_closes_at_ms || 0);
+    if (status === 'closed') return false;
+    if (closesMs > 0 && nowMs >= closesMs) return false;
+    if (status === 'open') return true;
+    if (status === 'scheduled' && opensMs > 0 && nowMs >= opensMs) return true;
+    return false;
+  });
+
+  if (openMatchups.length === 0 || subsRes.rows.length === 0) {
+    return {
+      ok: true,
+      providerConfigured: providerStatus.providerConfigured,
+      provider: providerStatus.provider,
+      openContests: openMatchups.length,
+      activeSubscribers: subsRes.rows.length,
+      pendingCount: 0,
+      sent: 0,
+      followupSent: 0,
+      skippedAlreadyVoted: 0,
+      failed: 0,
+    };
+  }
+
+  const openIds = openMatchups.map((m) => m.id);
+  const [deliveriesRes, receiptsRes] = await Promise.all([
+    pool.query<{
+      reminder_id: string;
+      contest_id: string;
+      kind: string;
+      sent_at: string;
+    }>(
+      `SELECT reminder_id, contest_id, kind, sent_at::text
+       FROM reminder_deliveries
+       WHERE contest_id = ANY($1::text[])`,
+      [openIds],
+    ),
+    pool.query<{ group_id: string; voter_id: string }>(
+      `SELECT group_id, voter_id
+       FROM voter_receipts
+       WHERE group_id = ANY($1::text[])`,
+      [openIds],
+    ),
+  ]);
+
+  const deliveryMap = new Map<string, Date>();
+  for (const d of deliveriesRes.rows) {
+    deliveryMap.set(`${d.reminder_id}|${d.contest_id}|${d.kind}`, new Date(d.sent_at));
+  }
+
+  const votedSet = new Set<string>();
+  for (const r of receiptsRes.rows) {
+    votedSet.add(`${r.group_id}|${r.voter_id}`);
+  }
+
+  let pendingCount = 0;
+  let sent = 0;
+  let followupSent = 0;
+  let skippedAlreadyVoted = 0;
+  let failed = 0;
+
+  for (const sub of subsRes.rows) {
+    const phases = normalizeReminderPhases(sub.phases);
+    const phaseSet = new Set<ReminderPhase>(phases);
+    const followUpHours = clampFollowUpHours(sub.follow_up_hours);
+    const followUpDelayMs = followUpHours * 3600_000;
+
+    let decryptedEmail: string | null = null;
+
+    for (const m of openMatchups) {
+      const stage = m.stage as ReminderPhase;
+      if (!phaseSet.has(stage)) continue;
+
+      const initialKey = `${sub.id}|${m.id}|initial`;
+      const followupKey = `${sub.id}|${m.id}|followup`;
+      const initialSentAt = deliveryMap.get(initialKey);
+      const followupSentAt = deliveryMap.get(followupKey);
+
+      let kind: ReminderDeliveryKind | null = null;
+      if (!initialSentAt) {
+        kind = 'initial';
+      } else if (
+        sub.follow_up_enabled &&
+        !followupSentAt &&
+        nowMs - initialSentAt.getTime() >= followUpDelayMs
+      ) {
+        if (sub.voter_id && votedSet.has(`${m.id}|${sub.voter_id}`)) {
+          skippedAlreadyVoted += 1;
+          continue;
+        }
+        kind = 'followup';
+      }
+
+      if (!kind) continue;
+      pendingCount += 1;
+
+      if (params.dryRun || !providerStatus.providerConfigured) {
+        continue;
+      }
+
+      try {
+        if (decryptedEmail === null) {
+          decryptedEmail = decryptEmail(sub.email_encrypted);
+        }
+        const nameA = participantNameMap.get(m.participant_a_id) || 'Edit A';
+        const nameB = participantNameMap.get(m.participant_b_id) || 'Edit B';
+        const unsubToken = createUnsubscribeToken(sub.id);
+        const voteUrl = `${safeBaseUrl}/chaveamento?stage=${encodeURIComponent(stage)}`;
+        const unsubscribeUrl = `${safeBaseUrl}/api/community?view=reminder-unsubscribe&token=${encodeURIComponent(unsubToken)}`;
+
+        const content = buildVoteReminderEmailContent({
+          phase: stage,
+          contestLabel: m.label || PHASE_LABELS[stage],
+          duelText: `${nameA} × ${nameB}`,
+          kind,
+          voteUrl,
+          unsubscribeUrl,
+          followUpHours,
+        });
+
+        const delivery = await sendEmailViaConfiguredProvider({
+          to: decryptedEmail,
+          subject: content.subject,
+          html: content.html,
+          text: content.text,
+        });
+
+        if (delivery.sent) {
+          const deliveryId = `del_${crypto.randomBytes(10).toString('base64url')}`;
+          await pool.query(
+            `INSERT INTO reminder_deliveries (id, reminder_id, contest_id, kind, provider, sent_at)
+             VALUES ($1, $2, $3, $4, $5, NOW())
+             ON CONFLICT (reminder_id, contest_id, kind) DO NOTHING`,
+            [deliveryId, sub.id, m.id, kind, delivery.provider || 'unknown'],
+          );
+          deliveryMap.set(`${sub.id}|${m.id}|${kind}`, new Date());
+          sent += 1;
+          if (kind === 'followup') followupSent += 1;
+        }
+      } catch (err) {
+        failed += 1;
+        console.error(
+          'Falha ao enviar lembrete de votação:',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    providerConfigured: providerStatus.providerConfigured,
+    provider: providerStatus.provider,
+    openContests: openMatchups.length,
+    activeSubscribers: subsRes.rows.length,
+    pendingCount,
+    sent,
+    followupSent,
+    skippedAlreadyVoted,
+    failed,
+  };
+}
+
+const AUTO_DISPATCH_COOLDOWN_MS = 3 * 60_000;
+let lastAutoDispatchAtMs = 0;
+let autoDispatchInFlight: Promise<DispatchRemindersSummary | null> | null = null;
+
+export async function maybeAutoDispatchDueReminders(params: {
+  appBaseUrl: string;
+  force?: boolean;
+  timeoutMs?: number;
+}): Promise<void> {
+  const providerStatus = getEmailProviderStatus();
+  if (!providerStatus.providerConfigured || !isDatabaseConfigured()) {
+    return;
+  }
+  const nowMs = Date.now();
+  if (!params.force && nowMs - lastAutoDispatchAtMs < AUTO_DISPATCH_COOLDOWN_MS) {
+    return;
+  }
+  if (autoDispatchInFlight) {
+    return;
+  }
+  lastAutoDispatchAtMs = nowMs;
+  const timeoutMs = Math.max(1000, Math.min(8000, params.timeoutMs ?? 4500));
+
+  const task = dispatchDueVoteReminders({
+    appBaseUrl: params.appBaseUrl,
+    dryRun: false,
+  })
+    .catch((err) => {
+      console.error(
+        'Falha no disparo automático de lembretes:',
+        err instanceof Error ? err.message : String(err),
+      );
+      return null;
+    })
+    .finally(() => {
+      autoDispatchInFlight = null;
+    });
+
+  autoDispatchInFlight = task;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      task,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
