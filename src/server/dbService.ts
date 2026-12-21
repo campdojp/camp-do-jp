@@ -6853,7 +6853,7 @@ export async function resolveChatModerationItemInDb(params: {
 }
 
 let aiContextCache: { value: string; expiresAt: number } | null = null;
-const AI_CONTEXT_CACHE_TTL_MS = 12_000;
+const AI_CONTEXT_CACHE_TTL_MS = 45_000;
 
 export function invalidateAiContextCache(): void {
   aiContextCache = null;

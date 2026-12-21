@@ -11,8 +11,6 @@ export const GEMINI_MODEL = 'gemini-helium';
 export const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite';
 
 const MODERATION_TIMEOUT_MS = 6500;
-const ASSISTANT_FAST_TIMEOUT_MS = 19000;
-const ASSISTANT_DEEP_TIMEOUT_MS = 24000;
 
 export class GeminiTimeoutError extends Error {
   constructor(message: string) {
@@ -395,58 +393,28 @@ Torcida saudável, elogios, críticas construtivas e gírias leves ("brabo", "am
   };
 }
 
-export async function runAdminAiAssistant(params: {
-  prompt: string;
-  contextSummary: string;
-  history?: AiConversationTurn[];
-  mode?: 'fast' | 'deep';
-}): Promise<AiAssistResponse> {
-  const mode: 'fast' | 'deep' = params.mode === 'deep' ? 'deep' : 'fast';
-  const timeoutMs = mode === 'deep' ? ASSISTANT_DEEP_TIMEOUT_MS : ASSISTANT_FAST_TIMEOUT_MS;
-  const startedAt = Date.now();
-  const ai = createGeminiClient(timeoutMs);
+const ASSISTANT_FAST_TIMEOUT_MS = 14000;
+const ASSISTANT_DEEP_PRIMARY_TIMEOUT_MS = 14500;
+const ASSISTANT_FALLBACK_TIMEOUT_MS = 11000;
 
-  const historyBlock =
-    params.history && params.history.length > 0
-      ? `\n\nMemória recente da conversa:\n${params.history
-          .map((t) => `${t.role === 'user' ? 'JP' : 'Kroma'}: ${t.text}`)
-          .join('\n')}`
-      : '';
-
-  const modelInput = `Snapshot ao vivo do CAMP JP:\n${params.contextSummary.slice(0, 14000)}${historyBlock}\n\nPedido atual de JP:\n${params.prompt.slice(0, 1800)}`;
-
-  const systemInstruction = `Você é **Kroma**, a diretora estratégica e inteligência artificial oficial do painel admin do CAMP JP (@JPEdits00).
-Você enxerga o campeonato inteiro em tempo real: grupos com votos e %, confrontos do mata-mata, duelos acirrados, participantes sem vídeo, inscrições pendentes, pré-inscrições, avisos ativos, chat recente, punições, fila de retenção e feedbacks.
-
-Capacidades superpoderosas:
-- Responda como uma produtora sênior de campeonatos de edits: clara, esperta, estratégica, zero enrolação.
-- Entregue sempre **análise prática**: quem lidera com quantos %, quais duelos estão acirrados, o que precisa da atenção de JP agora, ideias de pauta/gancho para live e comunidade.
-- Quando JP pedir texto para YouTube/comunidade/live/anúncio, entregue pronto para copiar e publicar com energia natural do @JPEdits00.
-- Lembre-se sempre de que no site público **exibimos apenas porcentagem (%)** para proteger o ânimo dos participantes — aqui no painel admin você pode mostrar tanto % quanto números exatos para auditoria de JP.
-
-Formatação obrigatória:
-- Português do Brasil natural.
-- Use "### " para títulos curtos de seção.
-- Use "• " para listas, placares e planos de ação.
-- Use **negrito** em nomes, %, diferenças e alertas críticos.
-- Deixe uma linha em branco entre blocos.
-
-Campos JSON:
-- "reply": resposta principal super bem organizada.
-- "suggestedTitle": título curto e inteligente para esta conversa (3 a 5 palavras, ex.: "Placar das Oitavas ao Vivo", "Auditoria de Vídeos Faltando", "Aviso de Abertura da Final").
-- "suggestedConfigPatch": preencha só quando houver ajuste de config útil ou pedido.
-- "suggestedAnnouncement": preencha quando pedirem aviso/comunicado ao vivo.
-- "recommendedTab": overview, ai, voting, groups, knockout, participants, registrations, community, settings, system ou feedback.
-- "followUps": 2 ou 3 perguntas inteligentes de continuação (máx. 58 chars cada).
-- Nunca invente dados e nunca peça chave de API.`;
-
+async function invokeAssistantModel(params: {
+  model: string;
+  thinkingLevel: 'minimal' | 'low';
+  systemInstruction: string;
+  modelInput: string;
+  timeoutMs: number;
+}): Promise<{
+  parsed: Record<string, unknown>;
+  hasReply: boolean;
+}> {
+  const ai = createGeminiClient(params.timeoutMs);
   const callPromise = ai.interactions.create({
-    model: GEMINI_MODEL,
+    model: params.model,
     store: false,
-    system_instruction: systemInstruction,
-    input: modelInput,
+    system_instruction: params.systemInstruction,
+    input: params.modelInput,
     generation_config: {
-      thinking_level: mode === 'deep' ? 'low' : 'minimal',
+      thinking_level: params.thinkingLevel,
     },
     response_format: {
       type: 'text',
@@ -497,26 +465,155 @@ Campos JSON:
 
   const interaction = await withDeadline(
     callPromise,
-    timeoutMs,
-    'A Kroma demorou mais que o limite do servidor. Tente no modo Rápida ou reformule a pergunta.',
+    params.timeoutMs,
+    'A Kroma demorou mais que o esperado neste modelo.',
   );
 
-  const raw = safeParseJsonObject(interaction.output_text);
-  const recommendedRaw =
-    typeof raw['recommendedTab'] === 'string' ? raw['recommendedTab'].trim() : '';
-  const titleRaw =
-    typeof raw['suggestedTitle'] === 'string' ? raw['suggestedTitle'].trim().slice(0, 56) : '';
+  const outputText = (interaction.output_text || '').trim();
+  const parsed = safeParseJsonObject(outputText);
+  const replyText = typeof parsed['reply'] === 'string' ? parsed['reply'].trim() : '';
+
+  // If the model returned plain readable text instead of JSON, recover it gracefully
+  if (!replyText && outputText.length >= 20 && !outputText.startsWith('{')) {
+    return {
+      parsed: { reply: outputText },
+      hasReply: true,
+    };
+  }
 
   return {
-    reply:
-      typeof raw['reply'] === 'string' && raw['reply'].trim()
-        ? raw['reply'].trim()
-        : 'Pronto! Veja os detalhes abaixo.',
+    parsed,
+    hasReply: replyText.length > 0,
+  };
+}
+
+export async function runAdminAiAssistant(params: {
+  prompt: string;
+  contextSummary: string;
+  history?: AiConversationTurn[];
+  mode?: 'fast' | 'deep';
+}): Promise<AiAssistResponse> {
+  const mode: 'fast' | 'deep' = params.mode === 'deep' ? 'deep' : 'fast';
+  const startedAt = Date.now();
+
+  const historyBlock =
+    params.history && params.history.length > 0
+      ? `\n\nMemória recente da conversa:\n${params.history
+          .slice(-6)
+          .map((t) => `${t.role === 'user' ? 'JP' : 'Kroma'}: ${t.text}`)
+          .join('\n')}`
+      : '';
+
+  const contextLimit = mode === 'deep' ? 14000 : 10000;
+  const modelInput = `Snapshot ao vivo do CAMP JP:\n${params.contextSummary.slice(0, contextLimit)}${historyBlock}\n\nPedido atual de JP:\n${params.prompt.slice(0, 1800)}`;
+
+  const systemInstruction = `Você é **Kroma**, a diretora estratégica e inteligência artificial oficial do painel admin do CAMP JP (@JPEdits00).
+Você enxerga o campeonato inteiro em tempo real: grupos com votos e %, confrontos do mata-mata, duelos acirrados, participantes sem vídeo, inscrições pendentes, pré-inscrições, avisos ativos, chat recente, punições, fila de retenção e feedbacks.
+
+Capacidades superpoderosas:
+- Responda como uma produtora sênior de campeonatos de edits: clara, esperta, estratégica, zero enrolação.
+- Entregue sempre **análise prática**: quem lidera com quantos %, quais duelos estão acirrados, o que precisa da atenção de JP agora, ideias de pauta/gancho para live e comunidade.
+- Quando JP pedir texto para YouTube/comunidade/live/anúncio, entregue pronto para copiar e publicar com energia natural do @JPEdits00.
+- Lembre-se sempre de que no site público **exibimos apenas porcentagem (%)** para proteger o ânimo dos participantes — aqui no painel admin você pode mostrar tanto % quanto números exatos para auditoria de JP.
+
+Formatação obrigatória:
+- Português do Brasil natural.
+- Use "### " para títulos curtos de seção.
+- Use "• " para listas, placares e planos de ação.
+- Use **negrito** em nomes, %, diferenças e alertas críticos.
+- Deixe uma linha em branco entre blocos.
+
+Campos JSON:
+- "reply": resposta principal super bem organizada (nunca deixe vazio).
+- "suggestedTitle": título curto e inteligente para esta conversa (3 a 5 palavras, ex.: "Placar das Oitavas ao Vivo", "Auditoria de Vídeos Faltando", "Aviso de Abertura da Final").
+- "suggestedConfigPatch": preencha só quando houver ajuste de config útil ou pedido.
+- "suggestedAnnouncement": preencha quando pedirem aviso/comunicado ao vivo.
+- "recommendedTab": overview, ai, voting, groups, knockout, participants, registrations, community, settings, system ou feedback.
+- "followUps": 2 ou 3 perguntas inteligentes de continuação (máx. 58 chars cada).
+- Nunca invente dados e nunca peça chave de API.`;
+
+  // Fast mode uses gemini-3.5-flash-lite directly (1-3s, rock solid).
+  // Deep mode uses gemini-helium first and falls back automatically to flash-lite if slow or empty.
+  const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> =
+    mode === 'deep'
+      ? [
+          {
+            model: GEMINI_MODEL,
+            thinkingLevel: 'low',
+            timeoutMs: ASSISTANT_DEEP_PRIMARY_TIMEOUT_MS,
+          },
+          {
+            model: GEMINI_FAST_MODEL,
+            thinkingLevel: 'minimal',
+            timeoutMs: ASSISTANT_FALLBACK_TIMEOUT_MS,
+          },
+        ]
+      : [
+          {
+            model: GEMINI_FAST_MODEL,
+            thinkingLevel: 'minimal',
+            timeoutMs: ASSISTANT_FAST_TIMEOUT_MS,
+          },
+          {
+            model: GEMINI_FAST_MODEL,
+            thinkingLevel: 'minimal',
+            timeoutMs: ASSISTANT_FALLBACK_TIMEOUT_MS,
+          },
+        ];
+
+  let lastError: unknown = null;
+  let parsed: Record<string, unknown> | null = null;
+
+  for (let idx = 0; idx < attempts.length; idx++) {
+    const attempt = attempts[idx];
+    try {
+      const result = await invokeAssistantModel({
+        model: attempt.model,
+        thinkingLevel: attempt.thinkingLevel,
+        systemInstruction,
+        modelInput,
+        timeoutMs: attempt.timeoutMs,
+      });
+      if (result.hasReply) {
+        parsed = result.parsed;
+        break;
+      }
+      console.warn(`[kroma-ai] resposta vazia de ${attempt.model} (tentativa ${idx + 1}), tentando novamente.`);
+    } catch (err) {
+      lastError = err;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn(`[kroma-ai] falha em ${attempt.model} (tentativa ${idx + 1}): ${errMsg}`);
+      // Don't retry on missing API key or auth errors
+      if (/GEMINI_API_KEY|API_KEY_INVALID|permission/i.test(errMsg)) {
+        throw err;
+      }
+    }
+  }
+
+  if (!parsed) {
+    if (lastError instanceof GeminiTimeoutError) {
+      throw new GeminiTimeoutError(
+        'Os servidores da IA oscilaram agora. Tente enviar sua pergunta novamente em alguns segundos.',
+      );
+    }
+    throw (
+      lastError ||
+      new Error('Não consegui obter uma resposta completa agora. Tente novamente.')
+    );
+  }
+
+  const recommendedRaw =
+    typeof parsed['recommendedTab'] === 'string' ? parsed['recommendedTab'].trim() : '';
+  const titleRaw =
+    typeof parsed['suggestedTitle'] === 'string' ? parsed['suggestedTitle'].trim().slice(0, 56) : '';
+
+  return {
+    reply: String(parsed['reply']).trim(),
     suggestedTitle: titleRaw.length >= 3 ? titleRaw : undefined,
     recommendedTab: VALID_ADMIN_TABS.has(recommendedRaw) ? recommendedRaw : undefined,
-    suggestedConfigPatch: sanitizeAiConfigPatch(raw['suggestedConfigPatch']),
-    suggestedAnnouncement: sanitizeAiAnnouncement(raw['suggestedAnnouncement']),
-    followUps: sanitizeAiFollowUps(raw['followUps']),
+    suggestedConfigPatch: sanitizeAiConfigPatch(parsed['suggestedConfigPatch']),
+    suggestedAnnouncement: sanitizeAiAnnouncement(parsed['suggestedAnnouncement']),
+    followUps: sanitizeAiFollowUps(parsed['followUps']),
     elapsedMs: Date.now() - startedAt,
     mode,
   };
