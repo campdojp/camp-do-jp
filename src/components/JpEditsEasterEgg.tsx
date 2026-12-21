@@ -477,14 +477,14 @@ export function JpEditsEasterEgg({
           role="dialog"
           aria-modal="true"
           aria-label="Beat-Sync @JPEdits00"
-          className="fixed inset-0 z-[72] min-h-[100dvh] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
+          className="fixed inset-0 z-[78] bg-black/85 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
         >
           <motion.div
             initial={{ opacity: 0, y: 12, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.97 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[#0b0b0f] shadow-2xl max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden my-auto"
+            className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[#0b0b0f] shadow-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col overflow-hidden"
             data-preserve-dark="true"
           >
             {/* Minimal Header */}

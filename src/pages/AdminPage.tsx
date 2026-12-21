@@ -31,7 +31,7 @@ import {
   DramaticDrawStage,
   type DramaticDrawQueueItem,
 } from '../components/DramaticDrawStage';
-import { AdminAiAssistantTab } from '../components/admin/AdminAiAssistantTab';
+import { AdminAiAssistantTab, KromaMark } from '../components/admin/AdminAiAssistantTab';
 import { AdminAnnouncementsTab } from '../components/admin/AdminAnnouncementsPartnersTabs';
 import { AdminChatTab } from '../components/admin/AdminChatTab';
 import { AdminDrawTab, AdminGroupsTab } from '../components/admin/AdminDrawGroupsTabs';
@@ -63,6 +63,7 @@ import { useAutoSave } from '../hooks/useAutoSave';
 import {
   AdminApiError,
   type AdminDashboardResponse,
+  askAdminAiAssistant,
   fetchAdminAiStatus,
   fetchAdminDashboard,
   fetchAdminFeedback,
@@ -98,6 +99,7 @@ import {
   resolveMissingChannelAvatarsBatch,
 } from '../services/youtubeLookupService';
 import type {
+  AiAssistResponse,
   AuthSessionState,
   ChampionshipConfig,
   Group,
@@ -157,7 +159,7 @@ export function AdminPage({
   dbConfigured = true,
   onRefreshData,
 }: AdminPageProps) {
-  const { navigate } = useRouter();
+  const { navigate, search } = useRouter();
   const [activeTab, setActiveTab] = useState<AdminWorkspace>('overview');
   const [votingSubRequest, setVotingSubRequest] = useState<
     'votes' | 'oitavas' | 'groups' | 'tools' | null
@@ -177,7 +179,11 @@ export function AdminPage({
   const [settingsSubRequest, setSettingsSubRequest] = useState<string | null>(null);
   const [commandJumpQuery, setCommandJumpQuery] = useState('');
   const [commandJumpOpen, setCommandJumpOpen] = useState(false);
+  const [smartAiLoading, setSmartAiLoading] = useState(false);
+  const [smartAiResult, setSmartAiResult] = useState<AiAssistResponse | null>(null);
+  const [smartAiError, setSmartAiError] = useState<string | null>(null);
   const smartSearchRef = useRef<HTMLInputElement | null>(null);
+  const smartSearchBoxRef = useRef<HTMLDivElement | null>(null);
   const [inspectedUserUuid, setInspectedUserUuid] = useState<string>('');
   const [registrySearch, setRegistrySearch] = useState('');
 
@@ -430,11 +436,77 @@ export function AdminPage({
         e.preventDefault();
         smartSearchRef.current?.focus();
         setCommandJumpOpen(true);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setCommandJumpOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (!commandJumpOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const box = smartSearchBoxRef.current;
+      if (box && !box.contains(e.target as Node)) {
+        setCommandJumpOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [commandJumpOpen]);
+
+  useEffect(() => {
+    if (!search) return;
+    const params = new URLSearchParams(search);
+    const tabParam = (params.get('tab') || '').trim().toLowerCase();
+    const subParam = (params.get('sub') || '').trim().toLowerCase() || undefined;
+    const validTabs: AdminTab[] = [
+      'overview',
+      'ai',
+      'broadcast',
+      'voting',
+      'bracket',
+      'participants',
+      'community',
+      'settings',
+      'videos',
+      'chat',
+      'roles',
+      'moderation',
+      'announcements',
+      'audit',
+    ];
+    if (validTabs.includes(tabParam as AdminTab)) {
+      const resolved = resolveAdminNavigation(tabParam as AdminTab, subParam);
+      setActiveTab(resolved.workspace);
+      if (resolved.votingSub) setVotingSubRequest(resolved.votingSub);
+      if (resolved.participantsSub) setParticipantsSubTab(resolved.participantsSub);
+      if (resolved.videosStage) setVideosStageRequest(resolved.videosStage);
+      if (resolved.bracketSub) setBracketSubTab(resolved.bracketSub);
+      if (resolved.communitySub) setCommunitySubTab(resolved.communitySub);
+      if (resolved.settingsSub) setSettingsSubRequest(resolved.settingsSub);
+    }
+  }, [search]);
+
+  const handleSmartSearchAskAi = async () => {
+    const prompt = commandJumpQuery.trim();
+    if (prompt.length < 2 || smartAiLoading) return;
+    setCommandJumpOpen(true);
+    setSmartAiLoading(true);
+    setSmartAiError(null);
+    setSmartAiResult(null);
+    try {
+      const res = await askAdminAiAssistant(prompt);
+      setSmartAiResult(res);
+    } catch (err) {
+      setSmartAiError(formatAdminError(err));
+    } finally {
+      setSmartAiLoading(false);
+    }
+  };
 
   const handleNavigate = (tab: AdminTab, subTab?: string) => {
     const resolved = resolveAdminNavigation(tab, subTab);
@@ -1362,8 +1434,8 @@ export function AdminPage({
         { id: 'overview', label: 'Visão Geral', hint: 'Pré-Oitavas & KPIs', icon: BarChart2, badge: 0 },
         {
           id: 'ai',
-          label: 'IA & Moderação',
-          hint: 'Assistente · Fila IA',
+          label: 'Kroma IA',
+          hint: 'Chat ao vivo · Retenções',
           icon: Sparkles,
           badge: aiPendingCount,
         },
@@ -1453,7 +1525,7 @@ export function AdminPage({
     { label: 'Guia Privado: Todos os Easter Eggs & Segredos', area: 'Sistema', tab: 'settings', sub: 'sistema' },
     { label: 'Sorteio ao Vivo dos Grupos', area: 'Chaveamento', tab: 'bracket', sub: 'draw' },
     { label: 'Vídeos & Participantes Pendentes', area: 'Elenco', tab: 'participants', sub: 'videos' },
-    { label: 'Assistente IA & Fila de Retenção do Chat', area: 'IA', tab: 'ai' },
+    { label: 'Kroma IA & Fila de Retenção do Chat', area: 'Kroma', tab: 'ai' },
     { label: 'Caixa de Feedback da Galera', area: 'Comunidade', tab: 'community', sub: 'feedback' },
     { label: 'Anúncios Oficiais no Site', area: 'Comunidade', tab: 'community', sub: 'announcements' },
   ];
@@ -1581,8 +1653,8 @@ export function AdminPage({
             </div>
             <div className="min-w-0 space-y-0.5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
-                <span className="font-mono-tabular text-amber-400 font-bold tracking-wide">
-                  CAMP JP STUDIO
+                <span className="font-mono-tabular text-amber-400 font-semibold tracking-[0.12em] uppercase text-[10px]">
+                  Painel do organizador
                 </span>
                 <span className="text-zinc-600">·</span>
                 <span className="truncate">{configDraft?.edition || 'Edição Oficial'}</span>
@@ -1640,7 +1712,7 @@ export function AdminPage({
 
         {/* Row 2: Smart Global Search (Ctrl+K) + Auto-Save Status + Quick Shortcuts */}
         <div className="pt-3 border-t border-zinc-800/70 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-          <div className="relative flex-1 max-w-lg">
+          <div ref={smartSearchBoxRef} className="relative flex-1 max-w-lg">
             <div className="relative flex items-center">
               <Search className="w-3.5 h-3.5 text-amber-400/80 absolute left-3.5 pointer-events-none" />
               <input
@@ -1648,15 +1720,22 @@ export function AdminPage({
                 type="search"
                 value={commandJumpQuery}
                 onFocus={() => setCommandJumpOpen(true)}
-                onBlur={() => {
-                  window.setTimeout(() => setCommandJumpOpen(false), 180);
-                }}
                 onChange={(e) => {
                   setCommandJumpQuery(e.target.value);
                   setCommandJumpOpen(true);
+                  if (smartAiResult || smartAiError) {
+                    setSmartAiResult(null);
+                    setSmartAiError(null);
+                  }
                 }}
-                placeholder="Pesquisa inteligente: editores, duelos, grupos, IA, config..."
-                className="w-full min-h-[42px] pl-9 pr-14 py-2 text-xs bg-[#0b0b0e] border border-zinc-800 focus:border-amber-400/70 focus:outline-none rounded-xl text-white placeholder:text-zinc-500"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && commandJumpQuery.trim().length >= 2) {
+                    e.preventDefault();
+                    void handleSmartSearchAskAi();
+                  }
+                }}
+                placeholder="Buscar no painel ou perguntar à Kroma..."
+                className="w-full min-h-[42px] pl-9 pr-16 py-2 text-xs bg-[#0b0b0e] border border-zinc-800 focus:border-amber-400/70 focus:outline-none rounded-xl text-white placeholder:text-zinc-500"
               />
               <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-400 bg-zinc-900 border border-zinc-700 rounded absolute right-2.5 pointer-events-none">
                 Ctrl K
@@ -1664,18 +1743,113 @@ export function AdminPage({
             </div>
 
             {commandJumpOpen && (
-              <div className="absolute right-0 left-0 top-[48px] z-40 border border-zinc-700 bg-[#0b0b0e] rounded-xl shadow-2xl max-h-80 overflow-y-auto divide-y divide-zinc-800/70">
+              <div
+                data-preserve-dark="true"
+                className="absolute right-0 left-0 top-[48px] z-40 border border-zinc-700/90 bg-[#0b0b0f] rounded-2xl shadow-2xl max-h-[min(28rem,70dvh)] overflow-y-auto overscroll-contain divide-y divide-zinc-800/70"
+              >
+                {commandJumpQuery.trim().length >= 2 && (
+                  <div className="p-2.5 bg-amber-400/[0.06] space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={smartAiLoading}
+                      onClick={() => void handleSmartSearchAskAi()}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-amber-400/45 bg-amber-400/12 hover:bg-amber-400/20 text-left flex items-center justify-between gap-2 text-xs transition-colors disabled:opacity-70"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        {smartAiLoading ? (
+                          <KromaMark size={18} spinning />
+                        ) : (
+                          <KromaMark size={18} />
+                        )}
+                        <span className="truncate font-semibold text-amber-100">
+                          {smartAiLoading
+                            ? 'Kroma consultando o campeonato...'
+                            : `Perguntar à Kroma: "${commandJumpQuery.trim()}"`}
+                        </span>
+                      </span>
+                      <span className="text-[10px] font-mono-tabular px-2 py-0.5 rounded-md bg-amber-400/20 text-amber-200 shrink-0">
+                        Enter
+                      </span>
+                    </button>
+
+                    {smartAiError && (
+                      <p className="px-2.5 py-2 rounded-xl border border-red-500/40 bg-red-950/40 text-[11px] text-red-200">
+                        {smartAiError}
+                      </p>
+                    )}
+
+                    {smartAiResult && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="p-3 rounded-xl border border-amber-400/35 bg-[#101018] space-y-2.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[10px] font-mono-tabular uppercase tracking-wide text-amber-300">
+                            <KromaMark size={14} />
+                            Kroma · IA
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCommandJumpOpen(false);
+                              handleNavigate('ai');
+                            }}
+                            className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                          >
+                            Abrir chat completo
+                          </button>
+                        </div>
+                        <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap">
+                          {smartAiResult.reply}
+                        </p>
+                        <div className="flex flex-wrap gap-2 pt-0.5">
+                          {smartAiResult.suggestedConfigPatch &&
+                            Object.keys(smartAiResult.suggestedConfigPatch).length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const patch = smartAiResult.suggestedConfigPatch!;
+                                  setConfigDraft((prev) => ({ ...prev, ...patch }));
+                                  setFeedback({
+                                    type: 'success',
+                                    text: 'Ajuste sugerido pela Kroma aplicado no rascunho!',
+                                  });
+                                  setCommandJumpOpen(false);
+                                }}
+                                className="min-h-[34px] px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-[11px] transition-colors"
+                              >
+                                Aplicar ajuste sugerido
+                              </button>
+                            )}
+                          {smartAiResult.recommendedTab && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleNavigate(smartAiResult.recommendedTab as AdminTab);
+                                setCommandJumpOpen(false);
+                              }}
+                              className="min-h-[34px] px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:border-amber-400/50 text-zinc-100 font-semibold text-[11px] transition-colors"
+                            >
+                              Ir para aba recomendada
+                            </button>
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </div>
+                )}
+
                 {smartSearchResults.length === 0 ? (
                   <p className="px-3.5 py-4 text-xs text-zinc-500 text-center">
-                    Nada encontrado para &ldquo;{commandJumpQuery}&rdquo;.
+                    Nenhum atalho exato para &ldquo;{commandJumpQuery}&rdquo;. Use a IA acima.
                   </p>
                 ) : (
                   smartSearchResults.map((item) => (
                     <button
                       key={item.id}
                       type="button"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
+                      onClick={() => {
                         item.onSelect();
                         setCommandJumpOpen(false);
                         setCommandJumpQuery('');

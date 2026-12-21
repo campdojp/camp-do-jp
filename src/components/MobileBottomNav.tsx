@@ -20,7 +20,7 @@ export function MobileBottomNav() {
   return (
     <nav
       aria-label="Navegação rápida mobile"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800/90 bg-[#070709]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800/90 bg-[#070709]/98 pb-[env(safe-area-inset-bottom)]"
     >
       <div className="grid grid-cols-5 h-[56px]">
         {MOBILE_TABS.map((item) => {

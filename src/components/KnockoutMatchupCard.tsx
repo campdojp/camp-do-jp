@@ -332,20 +332,56 @@ export function KnockoutMatchupCard({
   const participantA = participants.find((p) => p.id === matchup.participantAId);
   const participantB = participants.find((p) => p.id === matchup.participantBId);
 
+  const copyWithFallback = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fall through to execCommand fallback
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
   const handleShareMatchup = async () => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://camp-do-jp.vercel.app';
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://camp-do-jp.vercel.app';
     const shareUrl = `${origin}/chaveamento?duelo=${encodeURIComponent(matchup.id)}`;
     const stageName = getKnockoutStageLabel(matchup.stage);
     const duelNames =
       participantA && participantB
         ? `${participantA.name} × ${participantB.name}`
         : matchup.label;
-    const shareText = `🔥 ${duelNames} (${stageName}) no CAMP JP! Assista às edits e registre seu voto secreto:`;
+    const shareBody = [
+      `🏆 *CAMP JP · ${stageName}*`,
+      `🔥 Duelo: ${duelNames}`,
+      '',
+      'Assista às duas edits com som e vote na melhor! Seu voto é rápido, gratuito e 100% secreto.',
+      `👉 Entre no site e vote agora: ${shareUrl}`,
+    ].join('\n');
+
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
         await navigator.share({
           title: `CAMP JP · ${duelNames}`,
-          text: shareText,
+          text: shareBody,
           url: shareUrl,
         });
         return;
@@ -353,12 +389,11 @@ export function KnockoutMatchupCard({
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
     }
-    try {
-      await navigator.clipboard?.writeText(`${shareText} ${shareUrl}`);
+
+    const copied = await copyWithFallback(shareBody);
+    if (copied) {
       setShareCopied(true);
-      window.setTimeout(() => setShareCopied(false), 2200);
-    } catch {
-      setShareCopied(false);
+      window.setTimeout(() => setShareCopied(false), 2600);
     }
   };
 
@@ -418,7 +453,7 @@ export function KnockoutMatchupCard({
               {shareCopied ? (
                 <>
                   <Check className="w-3.5 h-3.5" />
-                  <span>Link copiado!</span>
+                  <span>Convite copiado!</span>
                 </>
               ) : (
                 <>

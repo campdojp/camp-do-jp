@@ -173,14 +173,14 @@ export function InlineModeratorModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[80] min-h-[100dvh] bg-black/82 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-[82] bg-black/84 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
     >
       <motion.div
         data-preserve-dark="true"
-        initial={{ opacity: 0, y: 16, scale: 0.96 }}
+        initial={{ opacity: 0, y: 14, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-        className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] my-auto flex flex-col rounded-2xl border border-amber-400/35 bg-[#0c0c11] text-zinc-100 shadow-2xl overflow-hidden"
+        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+        className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col rounded-2xl border border-zinc-800 bg-[#0c0c11] text-zinc-100 shadow-2xl overflow-hidden"
       >
         <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3.5 border-b border-zinc-800/80 bg-[#111118]">
           <div className="flex items-center gap-2.5 min-w-0">

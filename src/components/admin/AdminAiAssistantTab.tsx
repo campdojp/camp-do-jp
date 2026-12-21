@@ -1,19 +1,24 @@
 import {
   AlertTriangle,
-  Bot,
+  ArrowUp,
+  ArrowUpRight,
   Check,
   CheckCircle2,
-  Loader2,
+  Copy,
+  History,
   Megaphone,
+  MessageSquare,
+  PanelLeft,
+  Plus,
   RefreshCw,
-  Send,
   ShieldAlert,
-  Sparkles,
+  Sliders,
   Trash2,
   VolumeX,
-  Wrench,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   askAdminAiAssistant,
   fetchAdminAiQueue,
@@ -47,13 +52,40 @@ interface ChatEntry {
   appliedPatch?: boolean;
   publishedAnn?: boolean;
   isError?: boolean;
+  timestamp: string;
 }
 
-const STARTER_PROMPTS = [
-  'Coloque o chat em modo lento de 10 segundos para evitar spam.',
-  'Crie um aviso animado dizendo que as votações do Mata-Mata abriram!',
-  'Aumente o tempo mínimo para assistir antes de votar para 20 segundos.',
-  'Me dê um resumo rápido do que preciso ajustar agora no painel.',
+interface KromaThread {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: ChatEntry[];
+}
+
+const THREADS_STORAGE_KEY = 'campjp_kroma_threads_v2';
+const MAX_SAVED_THREADS = 18;
+
+const STARTER_CARDS = [
+  {
+    title: 'Resumo dos grupos',
+    subtitle: 'Líderes, votos totais e disputas mais acirradas agora',
+    prompt: 'Mostre um resumo organizado de todos os grupos, votos e quem lidera cada um.',
+  },
+  {
+    title: 'Placar do mata-mata',
+    subtitle: 'Confrontos abertos, vencedores e situação das chaves',
+    prompt: 'Quais duelos do mata-mata estão abertos e qual o placar real agora?',
+  },
+  {
+    title: 'Auditoria de pendências',
+    subtitle: 'Inscrições, vídeos faltando, feedbacks e moderação',
+    prompt: 'Liste inscrições pendentes, vídeos faltando, feedbacks não lidos e fila de moderação.',
+  },
+  {
+    title: 'Escrever aviso ao vivo',
+    subtitle: 'Gere um comunicado oficial pronto para publicar',
+    prompt: 'Escreva um anúncio oficial avisando que a votação do Mata-Mata está aberta!',
+  },
 ];
 
 const PATCH_LABELS: Record<keyof AiConfigPatch, string> = {
@@ -76,6 +108,202 @@ function formatPatchValue(val: unknown): string {
   return String(val);
 }
 
+function nowTimeLabel(): string {
+  return new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function makeThreadTitle(text: string): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'Nova conversa';
+  return clean.length > 42 ? `${clean.slice(0, 42).trim()}…` : clean;
+}
+
+function loadSavedThreads(): KromaThread[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(THREADS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (t): t is KromaThread =>
+          Boolean(t) &&
+          typeof t === 'object' &&
+          typeof (t as KromaThread).id === 'string' &&
+          typeof (t as KromaThread).title === 'string' &&
+          Array.isArray((t as KromaThread).messages),
+      )
+      .slice(0, MAX_SAVED_THREADS);
+  } catch {
+    return [];
+  }
+}
+
+function persistThreads(threads: KromaThread[]) {
+  try {
+    window.localStorage.setItem(
+      THREADS_STORAGE_KEY,
+      JSON.stringify(threads.slice(0, MAX_SAVED_THREADS)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * Brand-new Kroma signature emblem: sculpted 4-point aperture star
+ * inspired by precision editing lenses and warm golden spectrum light.
+ */
+export function KromaMark({
+  size = 28,
+  spinning = false,
+  className = '',
+}: {
+  size?: number;
+  spinning?: boolean;
+  className?: string;
+}) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const gradId = `kroma-grad-${uid}`;
+  const coreId = `kroma-core-${uid}`;
+
+  return (
+    <span
+      style={{ width: size, height: size }}
+      className={`relative inline-flex items-center justify-center shrink-0 select-none ${className}`}
+      aria-hidden="true"
+    >
+      <svg
+        viewBox="0 0 40 40"
+        className={`w-full h-full ${spinning ? 'animate-[spin_5s_linear_infinite]' : ''}`}
+        fill="none"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#fef08a" />
+            <stop offset="48%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#ea580c" />
+          </linearGradient>
+          <radialGradient id={coreId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
+            <stop offset="55%" stopColor="#fef08a" stopOpacity="0.35" />
+            <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        {/* Outer precision diamond halo */}
+        <path
+          d="M20 2C20 12.2 27.8 20 38 20C27.8 20 20 27.8 20 38C20 27.8 12.2 20 2 20C12.2 20 20 12.2 20 2Z"
+          fill={`url(#${gradId})`}
+        />
+        {/* Secondary subtle offset blade for dimensional depth */}
+        <path
+          d="M20 9.5C21.2 15.6 24.4 18.8 30.5 20C24.4 21.2 21.2 24.4 20 30.5C18.8 24.4 15.6 21.2 9.5 20C15.6 18.8 18.8 15.6 20 9.5Z"
+          fill={`url(#${coreId})`}
+        />
+        <circle cx="20" cy="20" r="2.2" fill="#09090d" opacity="0.22" />
+        <circle cx="20" cy="20" r="1.4" fill="#fffbeb" />
+      </svg>
+    </span>
+  );
+}
+
+function renderInlineFormatting(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((chunk, idx) => {
+    if (chunk.startsWith('**') && chunk.endsWith('**')) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {chunk.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (chunk.startsWith('`') && chunk.endsWith('`')) {
+      return (
+        <code
+          key={idx}
+          className="px-1.5 py-0.5 rounded-md bg-zinc-800/90 border border-zinc-700/70 font-mono-tabular text-[12px] text-amber-200"
+        >
+          {chunk.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{chunk}</span>;
+  });
+}
+
+function KromaFormattedText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let listItems: Array<{ marker: string; content: string }> = [];
+
+  const flushList = (keyPrefix: string) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={`${keyPrefix}-ul`} className="space-y-2 pl-1">
+        {listItems.map((item, i) => (
+          <li key={i} className="flex items-start gap-2.5 text-[14px] leading-[1.65] text-zinc-200">
+            {item.marker ? (
+              <span className="font-mono-tabular text-xs font-semibold text-amber-400 mt-1 shrink-0 min-w-[1.2rem]">
+                {item.marker}
+              </span>
+            ) : (
+              <span className="mt-2.5 w-1.5 h-1.5 rounded-full bg-amber-400/80 shrink-0" />
+            )}
+            <span className="min-w-0 flex-1">{renderInlineFormatting(item.content)}</span>
+          </li>
+        ))}
+      </ul>,
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(`gap-${idx}`);
+      return;
+    }
+    if (/^-{3,}$/.test(line)) {
+      flushList(`hr-${idx}`);
+      blocks.push(<hr key={`hr-${idx}`} className="border-zinc-800/80 my-3" />);
+      return;
+    }
+    if (line.startsWith('### ') || line.startsWith('## ') || line.startsWith('# ')) {
+      flushList(`hdr-${idx}`);
+      const title = line.replace(/^#{1,3}\s+/, '');
+      blocks.push(
+        <h4
+          key={`h-${idx}`}
+          className="font-display text-[15px] font-bold text-white pt-2 first:pt-0 tracking-[-0.01em]"
+        >
+          {renderInlineFormatting(title)}
+        </h4>,
+      );
+      return;
+    }
+    const bulletMatch = line.match(/^[•\-*]\s+(.*)$/);
+    if (bulletMatch) {
+      listItems.push({ marker: '', content: bulletMatch[1] });
+      return;
+    }
+    const numberedMatch = line.match(/^(\d+\.)\s+(.*)$/);
+    if (numberedMatch) {
+      listItems.push({ marker: numberedMatch[1], content: numberedMatch[2] });
+      return;
+    }
+    flushList(`p-${idx}`);
+    blocks.push(
+      <p key={`p-${idx}`} className="text-[14px] leading-[1.7] text-zinc-200">
+        {renderInlineFormatting(line)}
+      </p>,
+    );
+  });
+
+  flushList('end');
+  return <div className="space-y-3">{blocks}</div>;
+}
+
 export function AdminAiAssistantTab({
   setConfigDraft,
   busyAction,
@@ -84,28 +312,47 @@ export function AdminAiAssistantTab({
   onPendingCountChange,
 }: AdminAiAssistantTabProps) {
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
-  const [aiModel, setAiModel] = useState('gemini-helium');
   const [queueItems, setQueueItems] = useState<ChatModerationQueueItem[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
+  const [panelView, setPanelView] = useState<'chat' | 'queue'>('chat');
   const [queueFilter, setQueueFilter] = useState<'pending' | 'all'>('pending');
   const [loadingQueue, setLoadingQueue] = useState(false);
 
+  const [threads, setThreads] = useState<KromaThread[]>(() => loadSavedThreads());
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+
   const [promptInput, setPromptInput] = useState('');
   const [asking, setAsking] = useState(false);
-  const [messages, setMessages] = useState<ChatEntry[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text: 'Sou o assistente IA do CAMP JP. Posso sugerir ajustes de configuração com aplicação em 1 clique, escrever avisos ao vivo e te ajudar a moderar o chat.',
-    },
-  ]);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const activeThread = activeThreadId ? threads.find((t) => t.id === activeThreadId) || null : null;
+  const messages = activeThread ? activeThread.messages : [];
+
+  useEffect(() => {
+    persistThreads(threads);
+  }, [threads]);
+
+  useEffect(() => {
+    if (messages.length === 0 && !asking) return;
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, asking]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 152)}px`;
+  }, [promptInput]);
 
   const loadAiData = useCallback(async () => {
     setLoadingQueue(true);
     try {
       const [status, queue] = await Promise.all([fetchAdminAiStatus(), fetchAdminAiQueue()]);
       setAiConfigured(status.configured);
-      setAiModel(status.model);
       setQueueItems(queue.items);
       setPendingCount(queue.pendingCount);
       onPendingCountChange?.(queue.pendingCount);
@@ -120,40 +367,115 @@ export function AdminAiAssistantTab({
     void loadAiData();
   }, [loadAiData]);
 
+  const handleNewChat = () => {
+    setActiveThreadId(null);
+    setPanelView('chat');
+    setMobileHistoryOpen(false);
+    window.setTimeout(() => textareaRef.current?.focus(), 60);
+  };
+
+  const handleDeleteThread = (threadId: string) => {
+    setThreads((prev) => prev.filter((t) => t.id !== threadId));
+    if (activeThreadId === threadId) {
+      setActiveThreadId(null);
+    }
+  };
+
+  const handleCopyReply = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const updateMessageInThread = (
+    threadId: string,
+    entryId: string,
+    updater: (m: ChatEntry) => ChatEntry,
+  ) => {
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === threadId
+          ? { ...t, messages: t.messages.map((m) => (m.id === entryId ? updater(m) : m)) }
+          : t,
+      ),
+    );
+  };
+
   const handleAsk = async (rawText?: string) => {
     const prompt = (rawText ?? promptInput).trim();
     if (!prompt || asking) return;
+
+    setPanelView('chat');
+    setMobileHistoryOpen(false);
     setPromptInput('');
-    const userMsg: ChatEntry = { id: `u_${Date.now()}`, role: 'user', text: prompt };
-    setMessages((prev) => [...prev, userMsg]);
+
+    const userMsg: ChatEntry = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      text: prompt,
+      timestamp: nowTimeLabel(),
+    };
+
+    let targetThreadId = activeThreadId;
+    if (!targetThreadId || !threads.some((t) => t.id === targetThreadId)) {
+      targetThreadId = `kr_${Date.now()}`;
+      const newThread: KromaThread = {
+        id: targetThreadId,
+        title: makeThreadTitle(prompt),
+        updatedAt: Date.now(),
+        messages: [userMsg],
+      };
+      setThreads((prev) => [newThread, ...prev].slice(0, MAX_SAVED_THREADS));
+      setActiveThreadId(targetThreadId);
+    } else {
+      const tid = targetThreadId;
+      setThreads((prev) => {
+        const updated = prev.map((t) =>
+          t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, userMsg] } : t,
+        );
+        return updated.sort((a, b) => b.updatedAt - a.updatedAt);
+      });
+    }
+
     setAsking(true);
+    const tid = targetThreadId;
     try {
       const res = await askAdminAiAssistant(prompt);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          text: res.reply,
-          response: res,
-        },
-      ]);
+      const replyEntry: ChatEntry = {
+        id: `a_${Date.now()}`,
+        role: 'assistant',
+        text: res.reply,
+        response: res,
+        timestamp: nowTimeLabel(),
+      };
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, replyEntry] } : t,
+        ),
+      );
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e_${Date.now()}`,
-          role: 'assistant',
-          text: err instanceof Error ? err.message : 'Não foi possível consultar a IA agora.',
-          isError: true,
-        },
-      ]);
+      const errEntry: ChatEntry = {
+        id: `e_${Date.now()}`,
+        role: 'assistant',
+        text: err instanceof Error ? err.message : 'Não consegui consultar a Kroma agora.',
+        isError: true,
+        timestamp: nowTimeLabel(),
+      };
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, errEntry] } : t,
+        ),
+      );
     } finally {
       setAsking(false);
     }
   };
 
-  const handleApplyPatch = async (entryId: string, patch: AiConfigPatch) => {
+  const handleApplyPatch = async (threadId: string, entryId: string, patch: AiConfigPatch) => {
     await runAction(
       `ai-patch-${entryId}`,
       async () => {
@@ -163,12 +485,16 @@ export function AdminAiAssistantTab({
           updatedAt: new Date().toISOString(),
         }));
       },
-      'Ajuste sugerido pela IA aplicado ao rascunho (salvamento automático ativo)!',
+      'Ajuste sugerido pela Kroma aplicado ao rascunho!',
     );
-    setMessages((prev) => prev.map((m) => (m.id === entryId ? { ...m, appliedPatch: true } : m)));
+    updateMessageInThread(threadId, entryId, (m) => ({ ...m, appliedPatch: true }));
   };
 
-  const handlePublishAnnouncement = async (entryId: string, ann: AiSuggestedAnnouncement) => {
+  const handlePublishAnnouncement = async (
+    threadId: string,
+    entryId: string,
+    ann: AiSuggestedAnnouncement,
+  ) => {
     const ok = await runAction(
       `ai-ann-${entryId}`,
       async () => {
@@ -182,10 +508,10 @@ export function AdminAiAssistantTab({
           authorName: 'JP Edits (@JPEdits00)',
         });
       },
-      'Aviso criado pela IA publicado ao vivo!',
+      'Aviso criado pela Kroma publicado ao vivo!',
     );
     if (ok) {
-      setMessages((prev) => prev.map((m) => (m.id === entryId ? { ...m, publishedAnn: true } : m)));
+      updateMessageInThread(threadId, entryId, (m) => ({ ...m, publishedAnn: true }));
     }
   };
 
@@ -196,7 +522,7 @@ export function AdminAiAssistantTab({
   ) => {
     const label =
       decision === 'approve'
-        ? `Mensagem de ${item.channelName} aprovada e publicada no chat!`
+        ? `Mensagem de ${item.channelName} liberada no chat!`
         : decision === 'mute'
           ? `${item.channelName} mutado (${durationMinutes ? `${durationMinutes}m` : 'permanente'}).`
           : `Mensagem de ${item.channelName} descartada.`;
@@ -221,355 +547,656 @@ export function AdminAiAssistantTab({
   const visibleQueue =
     queueFilter === 'pending' ? queueItems.filter((i) => i.status === 'pending') : queueItems;
 
-  return (
-    <div className="space-y-6">
-      {/* Top Status Card */}
-      <div className="studio-panel-accent p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl bg-amber-400/15 border border-amber-400/45 flex items-center justify-center shrink-0">
-            <Sparkles className="w-5 h-5 text-amber-300" />
+  const renderSidebarContent = (compactMobile = false) => (
+    <div className="flex flex-col h-full">
+      <div className="p-3 space-y-2 border-b border-zinc-800/70">
+        {compactMobile && (
+          <div className="flex items-center justify-between px-1 pb-1">
+            <div className="flex items-center gap-2">
+              <KromaMark size={22} />
+              <span className="font-display text-sm font-bold text-white">Kroma</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileHistoryOpen(false)}
+              aria-label="Fechar conversas"
+              className="w-8 h-8 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white inline-flex items-center justify-center"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-display text-lg font-extrabold text-white">
-                Central IA &amp; Moderação
-              </h2>
-              <span
-                className={`text-[10px] font-mono-tabular font-bold px-2 py-0.5 rounded-full border ${
-                  aiConfigured
-                    ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-300'
-                    : 'border-amber-500/45 bg-amber-500/12 text-amber-200'
+        )}
+
+        <button
+          type="button"
+          onClick={handleNewChat}
+          className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-700/80 bg-[#14141b] hover:bg-[#1a1a24] hover:border-amber-400/50 text-xs font-semibold text-white inline-flex items-center justify-between transition-colors"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Plus className="w-3.5 h-3.5 text-amber-400" />
+            <span>Nova conversa</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setPanelView('queue');
+            setMobileHistoryOpen(false);
+          }}
+          className={`w-full min-h-[38px] px-3 rounded-xl text-xs font-medium inline-flex items-center justify-between transition-colors ${
+            panelView === 'queue'
+              ? 'bg-amber-400/15 text-amber-200 border border-amber-400/40'
+              : 'text-zinc-300 hover:bg-zinc-900 border border-transparent'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+            <span>Fila de retenção</span>
+          </span>
+          <span
+            className={`font-mono-tabular text-[11px] font-semibold ${
+              pendingCount > 0 ? 'text-amber-300' : 'text-zinc-500'
+            }`}
+          >
+            {pendingCount}
+          </span>
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto overscroll-contain p-2.5 space-y-1">
+        <p className="px-2 pt-1 pb-1.5 text-[11px] font-medium text-zinc-500">Recentes</p>
+        {threads.length === 0 ? (
+          <p className="px-2 py-4 text-xs text-zinc-600 leading-relaxed">
+            Suas conversas com a Kroma ficam salvas aqui para revisar ou mostrar em live.
+          </p>
+        ) : (
+          threads.map((t) => {
+            const active = panelView === 'chat' && activeThreadId === t.id;
+            return (
+              <div
+                key={t.id}
+                className={`group flex items-center gap-1 rounded-xl px-2.5 py-2 transition-colors ${
+                  active ? 'bg-zinc-800/80 text-white' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100'
                 }`}
               >
-                {aiConfigured === null
-                  ? 'Verificando...'
-                  : aiConfigured
-                    ? `Online · ${aiModel}`
-                    : 'Aguardando GEMINI_API_KEY no servidor'}
-              </span>
-            </div>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Mensagens suspeitas do chat são retidas automaticamente para você aprovar, descartar
-              ou mutar. Use o assistente abaixo para configurar o site com linguagem natural.
-            </p>
-          </div>
-        </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveThreadId(t.id);
+                    setPanelView('chat');
+                    setMobileHistoryOpen(false);
+                  }}
+                  className="flex-1 min-w-0 flex items-center gap-2 text-left text-xs"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                  <span className="truncate">{t.title}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteThread(t.id);
+                  }}
+                  aria-label={`Remover conversa ${t.title}`}
+                  className="opacity-60 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded hover:bg-zinc-700/70 hover:text-red-300 transition-opacity shrink-0"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
 
+      <div className="p-3 border-t border-zinc-800/70 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+        <span className="truncate">
+          {aiConfigured === null
+            ? 'Conectando…'
+            : aiConfigured
+              ? 'Leitura ao vivo'
+              : 'Chave pendente'}
+        </span>
         <button
           type="button"
           disabled={loadingQueue}
           onClick={() => void loadAiData()}
-          className="min-h-[42px] px-3.5 rounded-xl border border-zinc-800 bg-[#0b0b0e] hover:border-amber-400/50 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-2 shrink-0 transition-colors"
+          title="Sincronizar dados do torneio"
+          aria-label="Sincronizar dados"
+          className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white transition-colors"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loadingQueue ? 'animate-spin' : ''}`} />
-          <span>Atualizar fila</span>
         </button>
       </div>
+    </div>
+  );
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Held Chat Moderation Queue */}
-        <section className="xl:col-span-6 studio-panel rounded-2xl overflow-hidden flex flex-col">
-          <div className="px-4 py-3.5 border-b border-zinc-800/80 bg-[#0d0d12] flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-white">
-              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>Fila de Retenção IA</span>
-              {pendingCount > 0 && (
-                <span className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded-full bg-amber-400 text-zinc-950 font-extrabold">
-                  {pendingCount}
-                </span>
+  return (
+    <div className="rounded-2xl border border-zinc-800/90 bg-[#09090d] overflow-hidden flex h-[calc(100dvh-13rem)] min-h-[580px] max-h-[820px] relative shadow-[0_24px_60px_-28px_rgba(0,0,0,0.9)]">
+      {/* Desktop Left Sidebar (Gemini/ChatGPT Workspace Rail) */}
+      {sidebarOpen && (
+        <aside className="hidden lg:flex w-[248px] shrink-0 flex-col bg-[#0c0c11] border-r border-zinc-800/75">
+          {renderSidebarContent(false)}
+        </aside>
+      )}
+
+      {/* Mobile Slide-Over Conversations Drawer */}
+      <AnimatePresence>
+        {mobileHistoryOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setMobileHistoryOpen(false);
+            }}
+            className="lg:hidden absolute inset-0 z-30 bg-black/75 flex"
+          >
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', stiffness: 420, damping: 36 }}
+              className="w-[264px] max-w-[82%] h-full bg-[#0c0c11] border-r border-zinc-800 shadow-2xl"
+            >
+              {renderSidebarContent(true)}
+            </motion.aside>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Conversational Stage */}
+      <div className="flex-1 min-w-0 flex flex-col bg-[#09090d]">
+        {/* Minimal Workspace Top Bar */}
+        <header className="h-[54px] shrink-0 px-3 sm:px-5 border-b border-zinc-800/60 flex items-center justify-between gap-2 bg-[#09090d]">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label="Alternar barra lateral"
+              className="hidden lg:inline-flex w-9 h-9 rounded-lg hover:bg-zinc-900 text-zinc-400 hover:text-white items-center justify-center transition-colors shrink-0"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileHistoryOpen(true)}
+              aria-label="Abrir conversas recentes"
+              className="lg:hidden inline-flex w-9 h-9 rounded-lg hover:bg-zinc-900 text-zinc-300 items-center justify-center transition-colors shrink-0"
+            >
+              <History className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-2 min-w-0">
+              <KromaMark size={24} />
+              <span className="font-display text-sm font-bold text-white tracking-tight whitespace-nowrap">
+                Kroma
+              </span>
+              <span className="hidden sm:inline text-xs text-zinc-500 truncate">
+                {panelView === 'queue'
+                  ? '· Retenções do chat'
+                  : activeThread
+                    ? `· ${activeThread.title}`
+                    : '· IA do CAMP JP'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPanelView(panelView === 'queue' ? 'chat' : 'queue')}
+              className={`min-h-[34px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                panelView === 'queue'
+                  ? 'bg-amber-400 text-zinc-950 font-semibold'
+                  : 'text-zinc-300 hover:bg-zinc-900 border border-zinc-800'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Retenções</span>
+              <span className="font-mono-tabular">{pendingCount}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNewChat}
+              title="Nova conversa"
+              aria-label="Nova conversa"
+              className="lg:hidden w-9 h-9 rounded-lg border border-zinc-800 hover:border-zinc-600 text-zinc-200 inline-flex items-center justify-center transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {panelView === 'queue' ? (
+          /* Clean Moderation Queue Canvas */
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-8 py-6">
+            <div className="max-w-[780px] mx-auto space-y-5">
+              <div className="flex flex-wrap items-end justify-between gap-3 border-b border-zinc-800/80 pb-4">
+                <div>
+                  <h3 className="font-display text-lg font-bold text-white">
+                    Mensagens retidas pela Kroma
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Avalie mensagens suspeitas antes que apareçam no chat público.
+                  </p>
+                </div>
+                <div className="inline-flex items-center p-1 rounded-xl border border-zinc-800 bg-[#0d0d13] text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setQueueFilter('pending')}
+                    className={`min-h-[32px] px-3 rounded-lg font-semibold transition-colors ${
+                      queueFilter === 'pending'
+                        ? 'bg-amber-400 text-zinc-950'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Pendentes ({pendingCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQueueFilter('all')}
+                    className={`min-h-[32px] px-3 rounded-lg font-semibold transition-colors ${
+                      queueFilter === 'all'
+                        ? 'bg-zinc-100 text-zinc-950'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    Histórico ({queueItems.length})
+                  </button>
+                </div>
+              </div>
+
+              {visibleQueue.length === 0 ? (
+                <div className="py-16 text-center space-y-2.5">
+                  <CheckCircle2 className="w-9 h-9 text-emerald-400/80 mx-auto" />
+                  <p className="text-sm font-semibold text-white">
+                    {queueFilter === 'pending' ? 'Tudo limpo por aqui!' : 'Nenhum registro ainda.'}
+                  </p>
+                  <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
+                    Quando a Kroma segurar alguma mensagem suspeita do chat ao vivo, ela aparece
+                    aqui para você liberar, descartar ou silenciar.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {visibleQueue.map((item) => {
+                    const riskText =
+                      item.aiRisk === 'high'
+                        ? 'Risco alto'
+                        : item.aiRisk === 'low'
+                          ? 'Risco baixo'
+                          : 'Risco médio';
+                    const riskColor =
+                      item.aiRisk === 'high'
+                        ? 'text-red-400'
+                        : item.aiRisk === 'medium'
+                          ? 'text-amber-400'
+                          : 'text-zinc-400';
+                    const statusLabel =
+                      item.status === 'approved'
+                        ? 'Aprovada'
+                        : item.status === 'muted'
+                          ? 'Mutado'
+                          : item.status === 'rejected'
+                            ? 'Descartada'
+                            : 'Pendente';
+
+                    return (
+                      <article
+                        key={item.id}
+                        className="rounded-2xl border border-zinc-800/90 bg-[#0e0e14] p-4 sm:p-5 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-bold text-white truncate">{item.channelName}</span>
+                            <span className="text-zinc-600">·</span>
+                            <span className="text-zinc-400">{item.aiCategory}</span>
+                          </div>
+                          <span className={`font-mono-tabular font-semibold ${riskColor}`}>
+                            {riskText}
+                          </span>
+                        </div>
+
+                        <p className="text-sm text-zinc-100 bg-[#09090d] border border-zinc-800/80 rounded-xl px-4 py-3 leading-relaxed break-words">
+                          &ldquo;{item.message}&rdquo;
+                        </p>
+
+                        <p className="text-xs text-amber-200/90 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                          <span>{item.aiReason}</span>
+                        </p>
+
+                        {item.status === 'pending' ? (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void handleResolveQueue(item, 'approve')}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Aprovar</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void handleResolveQueue(item, 'reject')}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Descartar</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void handleResolveQueue(item, 'mute', 60)}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/40 text-red-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <VolumeX className="w-3.5 h-3.5" />
+                              <span>Mutar 1h</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => void handleResolveQueue(item, 'mute')}
+                              className="min-h-[38px] px-3.5 rounded-xl bg-red-950/60 hover:bg-red-900/50 border border-red-800 text-red-200 text-xs font-semibold transition-colors"
+                            >
+                              Banir chat
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-xs font-mono-tabular text-zinc-500">
+                            {statusLabel} por {item.reviewedBy || 'admin'}
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
               )}
             </div>
-            <div className="inline-flex items-center p-0.5 rounded-lg border border-zinc-800 bg-[#08080a] text-[11px]">
-              <button
-                type="button"
-                onClick={() => setQueueFilter('pending')}
-                className={`min-h-[28px] px-2.5 rounded-md font-semibold transition-colors ${
-                  queueFilter === 'pending'
-                    ? 'bg-amber-400 text-zinc-950'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Pendentes ({pendingCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setQueueFilter('all')}
-                className={`min-h-[28px] px-2.5 rounded-md font-semibold transition-colors ${
-                  queueFilter === 'all'
-                    ? 'bg-zinc-100 text-zinc-950'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Histórico ({queueItems.length})
-              </button>
-            </div>
           </div>
-
-          <div className="divide-y divide-zinc-800/75 max-h-[520px] overflow-y-auto">
-            {visibleQueue.length === 0 ? (
-              <div className="p-8 text-center space-y-2">
-                <CheckCircle2 className="w-7 h-7 text-emerald-400/70 mx-auto" />
-                <p className="text-sm font-semibold text-zinc-200">
-                  {queueFilter === 'pending'
-                    ? 'Nenhuma mensagem retida agora!'
-                    : 'Histórico de retenção vazio.'}
-                </p>
-                <p className="text-xs text-zinc-500">
-                  Quando a IA detectar ofensa, golpe ou spam no chat, ela aparece aqui antes de ir
-                  ao ar.
-                </p>
-              </div>
-            ) : (
-              visibleQueue.map((item) => {
-                const riskClass =
-                  item.aiRisk === 'high'
-                    ? 'border-red-500/50 bg-red-500/12 text-red-200'
-                    : item.aiRisk === 'medium'
-                      ? 'border-amber-400/50 bg-amber-400/12 text-amber-200'
-                      : 'border-zinc-700 bg-zinc-900 text-zinc-300';
-                const statusLabel =
-                  item.status === 'approved'
-                    ? 'Aprovada'
-                    : item.status === 'muted'
-                      ? 'Mutado'
-                      : item.status === 'rejected'
-                        ? 'Descartada'
-                        : 'Pendente';
-                return (
-                  <article key={item.id} className="p-4 space-y-3 bg-[#0a0a0f]">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="min-w-0">
-                        <span className="font-bold text-white">{item.channelName}</span>
-                        <span className="text-zinc-500 mx-1.5">·</span>
-                        <span className="font-mono-tabular text-[11px] text-zinc-400">
-                          {item.aiCategory}
-                        </span>
-                      </div>
-                      <span
-                        className={`text-[10px] font-mono-tabular font-bold px-2 py-0.5 rounded-full border uppercase ${riskClass}`}
-                      >
-                        Risco {item.aiRisk === 'high' ? 'alto' : item.aiRisk === 'low' ? 'baixo' : 'médio'}
-                      </span>
-                    </div>
-
-                    <p className="text-sm text-zinc-100 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 leading-relaxed break-words">
-                      &ldquo;{item.message}&rdquo;
-                    </p>
-
-                    <p className="text-[11px] text-amber-200/90 flex items-start gap-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                      <span>IA: {item.aiReason}</span>
-                    </p>
-
-                    {item.status === 'pending' ? (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={() => void handleResolveQueue(item, 'approve')}
-                          className="min-h-[38px] px-3 rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-500/45 text-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Aprovar</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={() => void handleResolveQueue(item, 'reject')}
-                          className="min-h-[38px] px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Descartar</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={() => void handleResolveQueue(item, 'mute', 60)}
-                          className="min-h-[38px] px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/45 text-red-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-                        >
-                          <VolumeX className="w-3.5 h-3.5" />
-                          <span>Mutar 1h</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={Boolean(busyAction)}
-                          onClick={() => void handleResolveQueue(item, 'mute')}
-                          className="min-h-[38px] px-3 rounded-xl bg-red-950/60 hover:bg-red-900/50 border border-red-800 text-red-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                        >
-                          <span>Perm.</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <p className="text-[11px] font-mono-tabular text-zinc-500">
-                        {statusLabel} por {item.reviewedBy || 'admin'}
-                      </p>
-                    )}
-                  </article>
-                );
-              })
-            )}
-          </div>
-        </section>
-
-        {/* Admin Configuration Assistant */}
-        <section className="xl:col-span-6 studio-panel rounded-2xl overflow-hidden flex flex-col max-h-[600px]">
-          <div className="px-4 py-3.5 border-b border-zinc-800/80 bg-[#0d0d12] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-white">
-              <Bot className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>Assistente de Configuração IA</span>
-            </div>
-            <span className="text-[10px] font-mono-tabular text-zinc-400">
-              Aplica só quando você confirmar
-            </span>
-          </div>
-
-          <div className="flex-1 min-h-[260px] overflow-y-auto p-4 space-y-3 bg-[#09090d]">
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                <div
-                  className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed space-y-2.5 ${
-                    msg.role === 'user'
-                      ? 'bg-amber-400 text-zinc-950 font-semibold'
-                      : msg.isError
-                        ? 'bg-red-950/50 border border-red-800/60 text-red-100'
-                        : 'bg-zinc-900/95 border border-zinc-800 text-zinc-100'
-                  }`}
-                >
-                  <p className="whitespace-pre-line">{msg.text}</p>
-
-                  {msg.response?.suggestedConfigPatch && (
-                    <div className="rounded-xl border border-amber-400/40 bg-zinc-950/90 p-3 space-y-2">
-                      <p className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
-                        <Wrench className="w-3.5 h-3.5" />
-                        <span>Ajuste sugerido</span>
-                      </p>
-                      <div className="space-y-1 text-[11px]">
-                        {Object.entries(msg.response.suggestedConfigPatch).map(([k, v]) => (
-                          <div key={k} className="flex items-center justify-between gap-2">
-                            <span className="text-zinc-400">
-                              {PATCH_LABELS[k as keyof AiConfigPatch] || k}
-                            </span>
-                            <span className="font-mono-tabular text-white font-semibold">
-                              {formatPatchValue(v)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={Boolean(msg.appliedPatch) || Boolean(busyAction)}
-                        onClick={() =>
-                          void handleApplyPatch(msg.id, msg.response!.suggestedConfigPatch!)
-                        }
-                        className="w-full min-h-[36px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-600/30 disabled:text-emerald-200 text-zinc-950 text-xs font-extrabold transition-colors"
-                      >
-                        {msg.appliedPatch ? 'Ajuste aplicado!' : 'Aplicar configuração'}
-                      </button>
-                    </div>
-                  )}
-
-                  {msg.response?.suggestedAnnouncement && (
-                    <div className="rounded-xl border border-amber-400/40 bg-zinc-950/90 p-3 space-y-2">
-                      <p className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
-                        <Megaphone className="w-3.5 h-3.5" />
-                        <span>Rascunho de aviso ao vivo</span>
-                      </p>
-                      <div className="space-y-1 text-[11px]">
-                        <p className="font-bold text-white">
-                          [{msg.response.suggestedAnnouncement.badge}]{' '}
-                          {msg.response.suggestedAnnouncement.title}
-                        </p>
-                        <p className="text-zinc-300">{msg.response.suggestedAnnouncement.message}</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={Boolean(msg.publishedAnn) || Boolean(busyAction)}
-                        onClick={() =>
-                          void handlePublishAnnouncement(
-                            msg.id,
-                            msg.response!.suggestedAnnouncement!,
-                          )
-                        }
-                        className="w-full min-h-[36px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-600/30 disabled:text-emerald-200 text-zinc-950 text-xs font-extrabold transition-colors"
-                      >
-                        {msg.publishedAnn ? 'Publicado ao vivo!' : 'Publicar aviso agora'}
-                      </button>
-                    </div>
-                  )}
-
-                  {msg.response?.recommendedTab && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate(
-                          msg.response!.recommendedTab === 'knockout'
-                            ? 'bracket'
-                            : msg.response!.recommendedTab === 'feedback'
-                              ? 'community'
-                              : (msg.response!.recommendedTab as Parameters<AdminNavigateFn>[0]),
-                          msg.response!.recommendedTab === 'feedback' ? 'feedback' : undefined,
-                        )
-                      }
-                      className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2"
+        ) : (
+          /* Flagship Gemini / ChatGPT Style Conversational Canvas */
+          <>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-8">
+              <div className="max-w-[740px] mx-auto py-6 sm:py-10 min-h-full flex flex-col">
+                {messages.length === 0 && !asking ? (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center space-y-8 my-auto">
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.92 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                      className="space-y-4 max-w-lg"
                     >
-                      Abrir aba recomendada →
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-            {asking && (
-              <div className="flex justify-start">
-                <div className="rounded-2xl bg-zinc-900 border border-zinc-800 px-3.5 py-2.5 text-xs text-zinc-300 inline-flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 text-amber-400 animate-spin" />
-                  <span>Pensando...</span>
-                </div>
-              </div>
-            )}
-          </div>
+                      <div className="relative inline-flex items-center justify-center">
+                        <span
+                          aria-hidden="true"
+                          className="hidden sm:block absolute inset-0 scale-[2.2] rounded-full bg-amber-400/12 blur-2xl pointer-events-none"
+                        />
+                        <KromaMark size={52} />
+                      </div>
+                      <h2 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-white text-balance">
+                        Olá, JP. O que vamos analisar hoje?
+                      </h2>
+                      <p className="text-sm text-zinc-400 leading-relaxed">
+                        {aiConfigured === false
+                          ? 'Configure GEMINI_API_KEY no servidor para ativar as respostas ao vivo da Kroma.'
+                          : 'Acesso completo aos grupos, votos, mata-mata, chat ao vivo, inscrições e feedbacks.'}
+                      </p>
+                    </motion.div>
 
-          {/* Starter quick chips */}
-          <div className="px-3 py-2 border-t border-zinc-800/80 bg-[#0b0b10] flex gap-1.5 overflow-x-auto">
-            {STARTER_PROMPTS.map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                disabled={asking}
-                onClick={() => void handleAsk(chip)}
-                className="shrink-0 min-h-[30px] px-2.5 rounded-full border border-zinc-800 bg-zinc-950 hover:border-amber-400/50 text-[11px] text-zinc-300 hover:text-white transition-colors whitespace-nowrap"
-              >
-                {chip.length > 34 ? `${chip.slice(0, 34)}…` : chip}
-              </button>
-            ))}
-          </div>
+                    <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left">
+                      {STARTER_CARDS.map((card) => (
+                        <button
+                          key={card.title}
+                          type="button"
+                          onClick={() => void handleAsk(card.prompt)}
+                          className="group rounded-2xl border border-zinc-800/90 bg-[#0e0e14] hover:bg-[#14141d] hover:border-amber-400/45 p-4 space-y-1 transition-colors text-left"
+                        >
+                          <p className="text-sm font-semibold text-zinc-100 group-hover:text-white flex items-center justify-between gap-2">
+                            <span>{card.title}</span>
+                            <ArrowUpRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-amber-400 transition-colors shrink-0" />
+                          </p>
+                          <p className="text-xs text-zinc-400 leading-relaxed">{card.subtitle}</p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-7 pb-6">
+                    {messages.map((msg) => {
+                      const isUser = msg.role === 'user';
+                      if (isUser) {
+                        return (
+                          <motion.div
+                            key={msg.id}
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            className="flex justify-end"
+                          >
+                            <div className="max-w-[85%] sm:max-w-[75%] rounded-3xl bg-[#1e1e27] border border-zinc-700/50 px-5 py-3 text-[14px] leading-relaxed text-zinc-100 whitespace-pre-wrap">
+                              {msg.text}
+                            </div>
+                          </motion.div>
+                        );
+                      }
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleAsk();
-            }}
-            className="p-3 border-t border-zinc-800/80 bg-[#0d0d12] flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={promptInput}
-              onChange={(e) => setPromptInput(e.target.value)}
-              placeholder="Ex: ativa modo lento 10s e faz um aviso da semifinal..."
-              className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-zinc-800 bg-zinc-950 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
-            />
-            <button
-              type="submit"
-              disabled={asking || !promptInput.trim()}
-              aria-label="Enviar pedido para IA"
-              className="min-w-[44px] min-h-[44px] rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-45 text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
+                      return (
+                        <motion.div
+                          key={msg.id}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                          className="flex items-start gap-3.5 sm:gap-4"
+                        >
+                          <div className="pt-1 shrink-0">
+                            <KromaMark size={26} />
+                          </div>
+
+                          <div className="flex-1 min-w-0 space-y-3.5">
+                            {msg.isError ? (
+                              <p className="text-sm text-red-200 bg-red-950/35 border border-red-800/60 rounded-2xl px-4 py-3 leading-relaxed">
+                                {msg.text}
+                              </p>
+                            ) : (
+                              <KromaFormattedText text={msg.text} />
+                            )}
+
+                            {/* 1-Click Config Patch Card */}
+                            {msg.response?.suggestedConfigPatch && activeThreadId && (
+                              <div className="rounded-2xl border border-amber-400/35 bg-[#100f15] p-4 space-y-3 max-w-md">
+                                <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                                  <Sliders className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Ajuste pronto para aplicar</span>
+                                </div>
+                                <div className="divide-y divide-zinc-800/70 text-xs">
+                                  {Object.entries(msg.response.suggestedConfigPatch).map(([k, v]) => (
+                                    <div key={k} className="flex items-center justify-between gap-3 py-1.5">
+                                      <span className="text-zinc-400">
+                                        {PATCH_LABELS[k as keyof AiConfigPatch] || k}
+                                      </span>
+                                      <span className="font-mono-tabular font-semibold text-white">
+                                        {formatPatchValue(v)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(msg.appliedPatch) || Boolean(busyAction)}
+                                  onClick={() =>
+                                    void handleApplyPatch(
+                                      activeThreadId,
+                                      msg.id,
+                                      msg.response!.suggestedConfigPatch!,
+                                    )
+                                  }
+                                  className="w-full min-h-[40px] rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/20 disabled:border disabled:border-emerald-500/40 disabled:text-emerald-200 text-zinc-950 text-xs font-bold transition-colors"
+                                >
+                                  {msg.appliedPatch ? 'Aplicado no rascunho' : 'Aplicar configuração'}
+                                </button>
+                              </div>
+                            )}
+
+                            {/* 1-Click Announcement Card */}
+                            {msg.response?.suggestedAnnouncement && activeThreadId && (
+                              <div className="rounded-2xl border border-amber-400/35 bg-[#100f15] p-4 space-y-3 max-w-md">
+                                <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                                  <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Aviso pronto para publicar</span>
+                                </div>
+                                <div className="space-y-1 text-xs">
+                                  <p className="text-zinc-400">
+                                    {msg.response.suggestedAnnouncement.badge}
+                                  </p>
+                                  <p className="font-display text-sm font-bold text-white">
+                                    {msg.response.suggestedAnnouncement.title}
+                                  </p>
+                                  <p className="text-zinc-300 leading-relaxed">
+                                    {msg.response.suggestedAnnouncement.message}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(msg.publishedAnn) || Boolean(busyAction)}
+                                  onClick={() =>
+                                    void handlePublishAnnouncement(
+                                      activeThreadId,
+                                      msg.id,
+                                      msg.response!.suggestedAnnouncement!,
+                                    )
+                                  }
+                                  className="w-full min-h-[40px] rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/20 disabled:border disabled:border-emerald-500/40 disabled:text-emerald-200 text-zinc-950 text-xs font-bold transition-colors"
+                                >
+                                  {msg.publishedAnn ? 'Publicado ao vivo' : 'Publicar aviso agora'}
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Subtle Utility Row */}
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500 pt-0.5">
+                              {!msg.isError && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyReply(msg.id, msg.text)}
+                                  className="inline-flex items-center gap-1 hover:text-zinc-200 transition-colors"
+                                >
+                                  {copiedId === msg.id ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                      <span className="text-emerald-400">Copiado</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3.5 h-3.5" />
+                                      <span>Copiar</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              {msg.response?.recommendedTab && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onNavigate(
+                                      msg.response!.recommendedTab === 'knockout'
+                                        ? 'bracket'
+                                        : msg.response!.recommendedTab === 'feedback'
+                                          ? 'community'
+                                          : (msg.response!.recommendedTab as Parameters<AdminNavigateFn>[0]),
+                                      msg.response!.recommendedTab === 'feedback' ? 'feedback' : undefined,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 font-medium transition-colors"
+                                >
+                                  <span>Abrir aba sugerida</span>
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <span className="font-mono-tabular">{msg.timestamp}</span>
+                            </div>
+                          </div>
+                        </motion.div>
+                      );
+                    })}
+
+                    {asking && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="flex items-center gap-3.5 sm:gap-4"
+                      >
+                        <KromaMark size={26} spinning />
+                        <div className="flex items-center gap-1.5 py-2 text-xs text-zinc-400">
+                          <span>Kroma está pensando</span>
+                          <span className="inline-flex gap-1 pl-0.5" aria-hidden="true">
+                            {[0, 1, 2].map((dot) => (
+                              <motion.span
+                                key={dot}
+                                animate={{ opacity: [0.25, 1, 0.25] }}
+                                transition={{
+                                  duration: 1.1,
+                                  repeat: Infinity,
+                                  delay: dot * 0.18,
+                                }}
+                                className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                              />
+                            ))}
+                          </span>
+                        </div>
+                      </motion.div>
+                    )}
+
+                    <div ref={chatEndRef} />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Signature Floating Pill Composer (Gemini / ChatGPT feel) */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAsk();
+              }}
+              className="shrink-0 px-3 sm:px-8 pt-2 pb-3.5 bg-[#09090d]"
             >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
-        </section>
+              <div className="max-w-[740px] mx-auto space-y-2">
+                <div className="flex items-end gap-2 rounded-[26px] border border-zinc-700/80 bg-[#121218] px-3.5 py-2 focus-within:border-amber-400/70 transition-colors shadow-[0_12px_32px_-16px_rgba(0,0,0,0.85)]">
+                  <textarea
+                    ref={textareaRef}
+                    rows={1}
+                    value={promptInput}
+                    onChange={(e) => setPromptInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleAsk();
+                      }
+                    }}
+                    placeholder="Pergunte qualquer coisa à Kroma..."
+                    className="flex-1 bg-transparent px-1.5 py-2 text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none max-h-[152px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={asking || !promptInput.trim()}
+                    aria-label="Enviar mensagem para Kroma"
+                    className="w-10 h-10 rounded-full bg-amber-400 hover:bg-amber-300 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
+                  >
+                    <ArrowUp className="w-4.5 h-4.5 stroke-[2.5]" />
+                  </button>
+                </div>
+                <p className="text-center text-[11px] text-zinc-500">
+                  Kroma consulta os dados ao vivo do CAMP JP · Alterações exigem sua confirmação
+                </p>
+              </div>
+            </form>
+          </>
+        )}
       </div>
     </div>
   );

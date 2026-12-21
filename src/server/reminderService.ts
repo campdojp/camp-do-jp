@@ -242,71 +242,133 @@ export function buildVoteReminderEmailContent(params: {
   const isFinal = params.phase === 'final';
   const isFollowUp = params.kind === 'followup';
 
+  const phaseTheme: Record<
+    ReminderPhase,
+    { accent: string; accentSoft: string; border: string; ctaText: string; tagline: string; stepHint: string }
+  > = {
+    round_of_16: {
+      accent: '#facc15',
+      accentSoft: '#221e0e',
+      border: '#3a3319',
+      ctaText: 'Abrir Oitavas e votar',
+      tagline: 'O mata-mata começou oficialmente.',
+      stepHint: 'Os 8 confrontos das Oitavas acontecem juntos no chaveamento.',
+    },
+    quarterfinals: {
+      accent: '#38bdf8',
+      accentSoft: '#0d1f2d',
+      border: '#1c3b52',
+      ctaText: 'Abrir Quartas e votar',
+      tagline: 'Os 8 melhores editores seguem na disputa.',
+      stepHint: 'Cada voto pesa ainda mais rumo às Semifinais.',
+    },
+    semifinals: {
+      accent: '#c084fc',
+      accentSoft: '#1f1330',
+      border: '#3e265e',
+      ctaText: 'Abrir Semifinais e votar',
+      tagline: 'Um passo da Grande Final do CAMP JP.',
+      stepHint: 'Dois confrontos decisivos definem os finalistas da edição.',
+    },
+    final: {
+      accent: '#facc15',
+      accentSoft: '#29200a',
+      border: '#6b5314',
+      ctaText: 'Votar na Grande Final',
+      tagline: 'O momento máximo do torneio chegou.',
+      stepHint: 'Assista às edits finalistas e decida quem levanta o troféu.',
+    },
+  };
+
+  const theme = phaseTheme[params.phase] || phaseTheme.round_of_16;
   const safePhase = escapeHtml(phaseLabel);
   const safeLabel = escapeHtml(params.contestLabel);
-  const safeDuel = escapeHtml(params.duelText);
   const safeVoteUrl = escapeHtml(params.voteUrl);
   const safeUnsubUrl = escapeHtml(params.unsubscribeUrl);
 
+  const duelParts = params.duelText.split(/\s+(?:vs\.?|x|×)\s+/i).map((s) => s.trim()).filter(Boolean);
+  const hasVsSplit = duelParts.length === 2;
+  const safeDuel = escapeHtml(params.duelText);
+
   const subject = isFollowUp
     ? isFinal
-      ? 'Última chamada: a Grande Final do CAMP JP ainda aguarda seu voto'
-      : `Lembrete: ainda dá tempo de votar nas ${phaseLabel} do CAMP JP`
+      ? 'Última chamada · A Grande Final do CAMP JP aguarda seu voto'
+      : `Lembrete · Ainda dá tempo de votar (${phaseLabel}) no CAMP JP`
     : isFinal
-      ? 'A Grande Final do CAMP JP está aberta para votação'
-      : `Hora de votar: ${phaseLabel} liberadas no CAMP JP`;
+      ? 'A Grande Final do CAMP JP está aberta agora'
+      : `Votação aberta · ${phaseLabel} liberadas no CAMP JP`;
+
+  const eyebrow = isFollowUp ? `Segundo aviso · ${safePhase}` : `Votação oficial · ${safePhase}`;
 
   const headline = isFollowUp
     ? isFinal
-      ? 'Ainda dá tempo de decidir o campeão!'
-      : 'Você ainda não registrou seu voto!'
+      ? 'Sua decisão ainda pode mudar o campeão'
+      : `Ainda dá tempo de votar nas ${safePhase}`
     : isFinal
-      ? 'A Grande Final começou agora!'
-      : `Votação aberta: ${safePhase}`;
+      ? 'A Grande Final do CAMP JP está no ar'
+      : `${safePhase} abertas para votação`;
 
   const intro = isFollowUp
-    ? `Já se passaram ${params.followUpHours}h desde a abertura e ainda não identificamos seu voto neste confronto. Assista às edits e faça sua escolha antes que o prazo encerre.`
+    ? `Já se passaram ${params.followUpHours}h desde a abertura e ainda não registramos o seu voto neste confronto. Assista às edits com som e garanta sua escolha antes do encerramento.`
     : isFinal
-      ? 'Chegou o momento mais esperado do campeonato! Assista às duas edits finalistas com calma e vote em quem merece levantar o troféu.'
-      : 'Um novo confronto acabou de abrir no chaveamento oficial. Entre agora, assista às edits com som e garanta o seu voto.';
+      ? 'Chegou a decisão da temporada. Veja as duas edits finalistas com atenção e vote em quem merece erguer o troféu oficial.'
+      : `${theme.tagline} Entre no site oficial, assista às edits com fone ou som alto e vote na melhor edição.`;
 
-  const badgeBg = isFinal ? '#facc15' : '#27272a';
-  const badgeColor = isFinal ? '#09090b' : '#fde047';
+  const duelBlockHtml = hasVsSplit
+    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+        <tr>
+          <td width="43%" align="center" valign="middle" style="padding:12px 10px;background-color:#0e0e14;border:1px solid #2a2a35;border-radius:12px;">
+            <span style="display:block;font-size:15px;font-weight:800;color:#fafafa;line-height:1.3;">${escapeHtml(duelParts[0])}</span>
+          </td>
+          <td width="14%" align="center" valign="middle">
+            <span style="display:inline-block;padding:5px 8px;border-radius:8px;background-color:${theme.accentSoft};border:1px solid ${theme.border};font-size:11px;font-weight:900;color:${theme.accent};letter-spacing:0.06em;">VS</span>
+          </td>
+          <td width="43%" align="center" valign="middle" style="padding:12px 10px;background-color:#0e0e14;border:1px solid #2a2a35;border-radius:12px;">
+            <span style="display:block;font-size:15px;font-weight:800;color:#fafafa;line-height:1.3;">${escapeHtml(duelParts[1])}</span>
+          </td>
+        </tr>
+      </table>`
+    : `<p style="margin:0;font-size:19px;font-weight:800;color:#fafafa;line-height:1.35;">${safeDuel}</p>`;
 
   const html = `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="supported-color-schemes" content="dark" />
   <title>${escapeHtml(subject)}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#070709;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e4e4e7;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#070709;padding:28px 12px;">
+<body style="margin:0;padding:0;background-color:#050507;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e4e4e7;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">
+    ${escapeHtml(intro)}
+  </div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#050507;padding:28px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#0e0e13;border:1px solid #2b261b;border-radius:18px;overflow:hidden;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;background-color:#0c0c11;border:1px solid ${theme.border};border-radius:20px;overflow:hidden;">
           <tr>
-            <td style="height:4px;background:linear-gradient(90deg,#b45309 0%,#fde047 50%,#d97706 100%);font-size:0;line-height:0;">&nbsp;</td>
+            <td style="height:4px;background-color:${theme.accent};font-size:0;line-height:0;">&nbsp;</td>
           </tr>
           <tr>
-            <td style="padding:20px 24px;background-color:#131218;border-bottom:1px solid #25252e;">
+            <td style="padding:22px 26px;background-color:#111117;border-bottom:1px solid #22222c;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td align="left" valign="middle">
                     <table role="presentation" cellspacing="0" cellpadding="0">
                       <tr>
-                        <td style="width:34px;height:34px;background-color:#1b1710;border:1.5px solid #f59e0b;border-radius:9px;text-align:center;vertical-align:middle;font-size:17px;line-height:32px;">
+                        <td width="38" height="38" align="center" valign="middle" style="background-color:${theme.accentSoft};border:1px solid ${theme.border};border-radius:11px;font-size:18px;line-height:38px;">
                           &#127942;
                         </td>
-                        <td style="padding-left:10px;vertical-align:middle;">
-                          <span style="display:block;font-size:15px;font-weight:900;letter-spacing:-0.02em;color:#ffffff;line-height:1.1;">CAMP <span style="color:#facc15;">JP</span></span>
-                          <span style="display:block;font-size:10px;color:#a1a1aa;letter-spacing:0.04em;">@JPEdits00</span>
+                        <td style="padding-left:12px;vertical-align:middle;">
+                          <span style="display:block;font-size:16px;font-weight:900;letter-spacing:-0.02em;color:#ffffff;line-height:1.15;">CAMP <span style="color:${theme.accent};">JP</span></span>
+                          <span style="display:block;font-size:11px;color:#a1a1aa;letter-spacing:0.02em;">Torneio Oficial · @JPEdits00</span>
                         </td>
                       </tr>
                     </table>
                   </td>
                   <td align="right" valign="middle">
-                    <span style="display:inline-block;padding:5px 10px;border-radius:999px;background-color:${badgeBg};color:${badgeColor};font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;">
+                    <span style="display:inline-block;padding:5px 11px;border-radius:999px;background-color:${theme.accentSoft};border:1px solid ${theme.border};color:${theme.accent};font-size:11px;font-weight:700;">
                       ${safePhase}
                     </span>
                   </td>
@@ -315,44 +377,67 @@ export function buildVoteReminderEmailContent(params: {
             </td>
           </tr>
           <tr>
-            <td style="padding:28px 24px 24px 24px;">
-              <h1 style="margin:0 0 12px 0;font-size:23px;line-height:1.25;font-weight:800;color:#ffffff;letter-spacing:-0.02em;">
+            <td style="padding:30px 26px 26px 26px;">
+              <p style="margin:0 0 10px 0;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${theme.accent};">
+                ${eyebrow}
+              </p>
+              <h1 style="margin:0 0 12px 0;font-size:26px;line-height:1.2;font-weight:900;color:#ffffff;letter-spacing:-0.025em;">
                 ${headline}
               </h1>
-              <p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#b4b4bd;">
+              <p style="margin:0 0 24px 0;font-size:14px;line-height:1.68;color:#b8b8c2;">
                 ${escapeHtml(intro)}
               </p>
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#16161d;border:1px solid #302b1f;border-radius:14px;margin-bottom:24px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#13131b;border:1px solid ${theme.border};border-radius:16px;margin-bottom:24px;">
                 <tr>
-                  <td style="padding:18px 20px;">
-                    <p style="margin:0 0 6px 0;font-size:10px;letter-spacing:0.09em;text-transform:uppercase;color:#facc15;font-weight:800;">
+                  <td style="padding:20px;">
+                    <p style="margin:0 0 12px 0;font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:${theme.accent};">
                       ${safeLabel}
                     </p>
-                    <p style="margin:0;font-size:18px;font-weight:800;color:#fafafa;line-height:1.3;">
-                      ${safeDuel}
+                    ${duelBlockHtml}
+                    <p style="margin:12px 0 0 0;font-size:12px;color:#9ca3af;line-height:1.5;">
+                      ${escapeHtml(theme.stepHint)}
                     </p>
                   </td>
                 </tr>
               </table>
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:20px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:24px;">
                 <tr>
-                  <td align="center" style="border-radius:12px;background-color:#facc15;">
-                    <a href="${safeVoteUrl}" target="_blank" rel="noopener noreferrer" style="display:block;padding:15px 24px;font-size:14px;font-weight:800;color:#09090b;text-decoration:none;border-radius:12px;text-align:center;">
-                      Assistir e votar no Mata-Mata &rarr;
+                  <td align="center" style="border-radius:14px;background-color:${theme.accent};">
+                    <a href="${safeVoteUrl}" target="_blank" rel="noopener noreferrer" style="display:block;padding:16px 26px;font-size:15px;font-weight:900;color:#09090b;text-decoration:none;border-radius:14px;text-align:center;">
+                      ${escapeHtml(theme.ctaText)} &rarr;
                     </a>
                   </td>
                 </tr>
               </table>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-top:1px solid #22222c;padding-top:18px;margin-bottom:18px;">
+                <tr>
+                  <td width="33%" valign="top" style="padding:14px 8px 0 0;">
+                    <span style="display:block;font-size:11px;font-weight:800;color:${theme.accent};">01</span>
+                    <span style="display:block;font-size:12px;color:#e4e4e7;font-weight:600;margin-top:2px;">Assista</span>
+                    <span style="display:block;font-size:11px;color:#8e8e98;margin-top:2px;">Com som ligado</span>
+                  </td>
+                  <td width="33%" valign="top" style="padding:14px 8px 0 4px;">
+                    <span style="display:block;font-size:11px;font-weight:800;color:${theme.accent};">02</span>
+                    <span style="display:block;font-size:12px;color:#e4e4e7;font-weight:600;margin-top:2px;">Compare</span>
+                    <span style="display:block;font-size:11px;color:#8e8e98;margin-top:2px;">Ritmo e corte</span>
+                  </td>
+                  <td width="34%" valign="top" style="padding:14px 0 0 8px;">
+                    <span style="display:block;font-size:11px;font-weight:800;color:${theme.accent};">03</span>
+                    <span style="display:block;font-size:12px;color:#e4e4e7;font-weight:600;margin-top:2px;">Vote</span>
+                    <span style="display:block;font-size:11px;color:#8e8e98;margin-top:2px;">100% secreto</span>
+                  </td>
+                </tr>
+              </table>
               <p style="margin:0;font-size:11px;line-height:1.6;color:#71717a;">
-                Link direto caso o botão não abra:<br />
-                <a href="${safeVoteUrl}" style="color:#facc15;word-break:break-all;text-decoration:none;">${safeVoteUrl}</a>
+                Link direto caso o botão não funcione:<br />
+                <a href="${safeVoteUrl}" style="color:${theme.accent};word-break:break-all;text-decoration:none;">${safeVoteUrl}</a>
               </p>
             </td>
           </tr>
           <tr>
-            <td style="padding:16px 24px;background-color:#0a0a0e;border-top:1px solid #22222a;font-size:11px;line-height:1.6;color:#71717a;">
-              Aviso oficial enviado por <span style="color:#d4d4d8;">campdojp@gmail.com</span>. Seu e-mail fica protegido com criptografia AES-256.<br />
-              <a href="${safeUnsubUrl}" style="color:#a1a1aa;text-decoration:underline;">Cancelar estes lembretes</a>
+            <td style="padding:18px 26px;background-color:#09090d;border-top:1px solid #1e1e27;font-size:11px;line-height:1.6;color:#71717a;">
+              Enviado oficialmente por <span style="color:#d4d4d8;">campdojp@gmail.com</span> · E-mail protegido com AES-256.<br />
+              <a href="${safeUnsubUrl}" style="color:#a1a1aa;text-decoration:underline;">Cancelar lembretes por e-mail</a>
             </td>
           </tr>
         </table>
@@ -362,7 +447,7 @@ export function buildVoteReminderEmailContent(params: {
 </body>
 </html>`;
 
-  const text = `${headline}\n\n${params.contestLabel}: ${params.duelText}\n\n${intro}\n\nVote agora: ${params.voteUrl}\n\nCancelar lembretes: ${params.unsubscribeUrl}`;
+  const text = `${headline}\n\n${params.contestLabel}: ${params.duelText}\n\n${intro}\n\n${theme.ctaText}: ${params.voteUrl}\n\nCancelar lembretes: ${params.unsubscribeUrl}`;
 
   return { subject, text, html };
 }
@@ -467,11 +552,15 @@ export async function sendEmailViaConfiguredProvider(params: {
 export async function sendTestReminderEmail(params: {
   to: string;
   appBaseUrl: string;
+  phase?: ReminderPhase;
+  kind?: ReminderDeliveryKind;
 }): Promise<{
   ok: true;
   provider: EmailProviderName;
   fromAddress: string;
   to: string;
+  phase: ReminderPhase;
+  kind: ReminderDeliveryKind;
 }> {
   const email = normalizeReminderEmail(params.to);
   if (!email) {
@@ -483,19 +572,29 @@ export async function sendTestReminderEmail(params: {
       'Nenhum provedor de e-mail configurado neste ambiente. Adicione BREVO_API_KEY (ou RESEND_API_KEY / GMAIL_APP_PASSWORD) na Vercel e faça Redeploy.',
     );
   }
+  const safePhase: ReminderPhase =
+    params.phase && ALLOWED_REMINDER_PHASES.includes(params.phase) ? params.phase : 'final';
+  const safeKind: ReminderDeliveryKind = params.kind === 'followup' ? 'followup' : 'initial';
+  const sampleDuels: Record<ReminderPhase, { label: string; duel: string }> = {
+    round_of_16: { label: 'Teste · Oitavas de Final (Confronto 1)', duel: 'Editor Alfa vs Editor Beta' },
+    quarterfinals: { label: 'Teste · Quartas de Final (Confronto 1)', duel: 'Editor Gama vs Editor Delta' },
+    semifinals: { label: 'Teste · Semifinal 1', duel: 'Finalista Lado A vs Finalista Lado B' },
+    final: { label: 'Teste · Grande Final Oficial', duel: 'Campeão Lado A vs Campeão Lado B' },
+  };
+  const sample = sampleDuels[safePhase];
   const safeBaseUrl = isValidAppUrl(params.appBaseUrl);
   const content = buildVoteReminderEmailContent({
-    phase: 'final',
-    contestLabel: 'E-mail de Teste · Painel Admin',
-    duelText: 'Tudo certo com o envio automático do CAMP JP!',
-    kind: 'initial',
-    voteUrl: `${safeBaseUrl}/chaveamento`,
+    phase: safePhase,
+    contestLabel: sample.label,
+    duelText: sample.duel,
+    kind: safeKind,
+    voteUrl: `${safeBaseUrl}/chaveamento?stage=${encodeURIComponent(safePhase)}`,
     unsubscribeUrl: `${safeBaseUrl}/`,
     followUpHours: 3,
   });
   const delivery = await sendEmailViaConfiguredProvider({
     to: email,
-    subject: '[TESTE] Lembrete oficial do CAMP JP funcionando!',
+    subject: `[TESTE · ${PHASE_LABELS[safePhase]}${safeKind === 'followup' ? ' · Reenvio' : ''}] ${content.subject}`,
     html: content.html,
     text: content.text,
   });
@@ -504,6 +603,8 @@ export async function sendTestReminderEmail(params: {
     provider: delivery.provider,
     fromAddress: status.fromAddress,
     to: email,
+    phase: safePhase,
+    kind: safeKind,
   };
 }
 

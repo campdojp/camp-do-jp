@@ -6802,35 +6802,201 @@ export async function resolveChatModerationItemInDb(params: {
 export async function buildAdminAiContextSummary(): Promise<string> {
   const full = await getAdminFullState();
   const cfg = full.state.config;
-  const openGroups = full.state.groups.filter((g) => g.votingStatus === 'open').length;
-  const openMatchups = full.state.matchups.filter((m) => m.votingStatus === 'open').length;
+  const participantById = new Map(full.state.participants.map((p) => [p.id, p]));
   const totalVotes = full.dbCounts.votes ?? 0;
-  const qRows = await listChatModerationQueueForAdmin().catch(() => ({ pendingCount: 0 }));
-  const fbRows = await listFeedbackForAdmin().catch(() => ({ unreadCount: 0 }));
+
+  const [qRows, fbRows] = await Promise.all([
+    listChatModerationQueueForAdmin().catch(() => ({
+      items: [] as ChatModerationQueueItem[],
+      pendingCount: 0,
+    })),
+    listFeedbackForAdmin().catch(() => ({
+      items: [] as SiteFeedbackRecord[],
+      unreadCount: 0,
+    })),
+  ]);
+
+  const groupsSummary = full.state.groups.map((g) => {
+    const members = full.state.participants.filter((p) => p.groupId === g.id);
+    const breakdown = full.votesByContest[g.id] || {};
+    const groupTotal = full.totalVotesByContest[g.id] ?? 0;
+    const ranking = members
+      .map((p) => ({
+        name: p.name,
+        votes: breakdown[p.id] ?? 0,
+        hasVideo: Boolean(p.youtubeUrl?.trim()),
+      }))
+      .sort((a, b) => b.votes - a.votes);
+    return {
+      id: g.id,
+      name: g.name,
+      votingStatus: g.votingStatus,
+      resultsPublished: Boolean(g.resultsPublished),
+      votingOpensAt: g.votingOpensAt || '',
+      votingClosesAt: g.votingClosesAt || '',
+      totalVotes: groupTotal,
+      ranking,
+    };
+  });
+
+  const matchupsSummary = full.state.matchups.map((m) => {
+    const partA = m.participantAId ? participantById.get(m.participantAId) : undefined;
+    const partB = m.participantBId ? participantById.get(m.participantBId) : undefined;
+    const a = partA?.name || (m.participantAId ? m.participantAId : 'A definir');
+    const b = partB?.name || (m.participantBId ? m.participantBId : 'A definir');
+    const winner = m.winnerId ? participantById.get(m.winnerId)?.name || m.winnerId : '';
+    const breakdown = full.votesByContest[m.id] || {};
+    const votesA = m.participantAId ? breakdown[m.participantAId] ?? 0 : 0;
+    const votesB = m.participantBId ? breakdown[m.participantBId] ?? 0 : 0;
+    const matchTotal = full.totalVotesByContest[m.id] ?? votesA + votesB;
+    const leader =
+      votesA === votesB
+        ? matchTotal > 0
+          ? 'Empate'
+          : ''
+        : votesA > votesB
+          ? `${a} (+${votesA - votesB})`
+          : `${b} (+${votesB - votesA})`;
+    return {
+      id: m.id,
+      label: m.label,
+      stage: m.stage,
+      duel: `${a} vs ${b}`,
+      votingStatus: m.votingStatus,
+      resultsPublished: Boolean(m.resultsPublished),
+      votingOpensAt: m.votingOpensAt || '',
+      votingClosesAt: m.votingClosesAt || '',
+      totalVotes: matchTotal,
+      score: `${a}: ${votesA} · ${b}: ${votesB}`,
+      leader,
+      winner,
+    };
+  });
+
+  const participantsSummary = full.state.participants.slice(0, 120).map((p) => ({
+    name: p.name,
+    channel: p.channelName || '',
+    groupId: p.groupId,
+    editTitle: (p.editTitle || '').slice(0, 60),
+    hasVideo: Boolean(p.youtubeUrl?.trim()),
+    isDemo: Boolean(p.isDemo),
+  }));
+
+  const registrationsSummary = full.registrations.slice(0, 35).map((r) => ({
+    name: r.name,
+    handle: r.channelHandle,
+    status: r.status,
+    notes: (r.notes || '').slice(0, 80),
+  }));
+
+  const preRegistrationsRecent = full.preRegistrations.slice(0, 20).map((r) => ({
+    name: r.name,
+    handle: r.channelHandle,
+    status: r.status,
+  }));
+
+  const now = Date.now();
+  const activeAnnouncements = full.announcements
+    .filter((a) => !a.expiresAt || Date.parse(a.expiresAt) > now)
+    .slice(0, 12)
+    .map((a) => ({
+      badge: a.badge,
+      title: a.title,
+      message: (a.message || '').slice(0, 140),
+      pinned: Boolean(a.pinned),
+      likes: a.likesCount ?? 0,
+    }));
+
+  const recentChatMessages = full.chatMessages.slice(-20).map((msg) => ({
+    author: msg.channelName,
+    text: (msg.message || '').slice(0, 120),
+    createdAt: msg.createdAt,
+  }));
+
+  const chatUserByUuid = new Map(full.chatUsers.map((u) => [u.userUuid, u.currentName]));
+  const activePunishments = full.chatPunishments
+    .filter((p) => !p.revokedAt && (!p.expiresAt || Date.parse(p.expiresAt) > now))
+    .slice(0, 15)
+    .map((p) => ({
+      user: chatUserByUuid.get(p.userUuid) || p.userUuid.slice(0, 8),
+      type: p.type,
+      reason: (p.reason || '').slice(0, 80),
+      expiresAt: p.expiresAt || 'permanente',
+    }));
+
   return JSON.stringify(
     {
-      title: cfg.title,
-      edition: cfg.edition,
-      tournamentFormat: cfg.tournamentFormat,
-      minWatchSecondsBeforeVote: cfg.minWatchSecondsBeforeVote ?? 15,
-      liveChatOpen: cfg.liveChatOpen !== false,
-      liveChatLocked: Boolean(cfg.liveChatLocked),
-      liveChatSlowModeSeconds: cfg.liveChatSlowModeSeconds ?? 0,
-      maintenanceMode: Boolean(cfg.maintenanceMode),
-      registrationOpen: Boolean(cfg.registrationOpen),
-      countdownLabel: cfg.countdownLabel || '',
-      countdownEndsAt: cfg.countdownEndsAt || '',
-      groupsTotal: full.state.groups.length,
-      openGroups,
-      matchupsTotal: full.state.matchups.length,
-      openMatchups,
-      participantsTotal: full.state.participants.length,
-      totalVotes,
-      aiQueuePending: qRows.pendingCount,
-      unreadFeedback: fbRows.unreadCount,
+      assistantName: 'Kroma',
+      generatedAt: new Date().toISOString(),
+      config: {
+        title: cfg.title,
+        edition: cfg.edition,
+        tournamentFormat: cfg.tournamentFormat,
+        status: cfg.status,
+        knockoutUnlocked: Boolean(cfg.knockoutUnlocked),
+        qualifiedPerGroup: cfg.qualifiedPerGroup ?? 2,
+        minWatchSecondsBeforeVote: cfg.minWatchSecondsBeforeVote ?? 15,
+        votingFocusEnabled: Boolean(cfg.votingFocusEnabled || cfg.votingFocusMode),
+        votingFocusScope: cfg.votingFocusScope || 'groups',
+        votingFocusGroupId: cfg.votingFocusGroupId || '',
+        liveChatOpen: cfg.liveChatOpen !== false,
+        liveChatLocked: Boolean(cfg.liveChatLocked),
+        liveChatSlowModeSeconds: cfg.liveChatSlowModeSeconds ?? 0,
+        maintenanceMode: Boolean(cfg.maintenanceMode),
+        maintenanceMessage: cfg.maintenanceMessage || '',
+        registrationOpen: Boolean(cfg.registrationOpen),
+        preRegistrationOpen: Boolean(cfg.preRegistrationOpen),
+        preRegistrationHidden: Boolean(cfg.preRegistrationHidden),
+        showPartnersCorner: cfg.showPartnersCorner !== false,
+        countdownLabel: cfg.countdownLabel || '',
+        countdownEndsAt: cfg.countdownEndsAt || '',
+      },
+      totals: {
+        groups: full.state.groups.length,
+        openGroups: groupsSummary.filter((g) => g.votingStatus === 'open').length,
+        publishedGroups: groupsSummary.filter((g) => g.resultsPublished).length,
+        matchups: full.state.matchups.length,
+        openMatchups: matchupsSummary.filter((m) => m.votingStatus === 'open').length,
+        publishedMatchups: matchupsSummary.filter((m) => m.resultsPublished).length,
+        participants: full.state.participants.length,
+        realParticipants: full.state.participants.filter((p) => !p.isDemo).length,
+        missingVideos: full.state.participants.filter((p) => !p.isDemo && !p.youtubeUrl?.trim()).length,
+        totalVotes,
+        registrationsTotal: full.registrations.length,
+        registrationsPending: full.registrations.filter((r) => r.status === 'pending').length,
+        preRegistrationsTotal: full.preRegistrations.length,
+        chatMessagesTotal: full.chatMessages.length,
+        chatRolesTotal: full.chatRoles.length,
+        activePunishments: activePunishments.length,
+        aiQueuePending: qRows.pendingCount,
+        unreadFeedback: fbRows.unreadCount,
+      },
+      groups: groupsSummary,
+      matchups: matchupsSummary,
+      participants: participantsSummary,
+      registrations: registrationsSummary,
+      preRegistrationsRecent,
+      activeAnnouncements,
+      recentChatMessages,
+      chatRoles: full.chatRoles.map((r) => r.name),
+      activePunishments,
+      moderationQueue: qRows.items.slice(0, 15).map((i) => ({
+        status: i.status,
+        author: i.channelName,
+        risk: i.aiRisk,
+        category: i.aiCategory,
+        reason: i.aiReason,
+        message: i.message.slice(0, 120),
+      })),
+      recentFeedback: fbRows.items.slice(0, 15).map((f) => ({
+        author: f.authorName,
+        category: f.category,
+        read: Boolean(f.isRead),
+        message: f.message.slice(0, 160),
+      })),
     },
     null,
-    2,
+    0,
   );
 }
 

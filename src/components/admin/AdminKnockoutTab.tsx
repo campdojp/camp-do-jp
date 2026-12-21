@@ -5,6 +5,7 @@ import {
   getMatchupSeedLabels,
 } from '../../config/constants';
 import { useRouter } from '../../context/RouterContext';
+import { useTheme } from '../../context/ThemeContext';
 import {
   advanceWinnerToNextMatchup,
   applyTournamentFormat,
@@ -66,6 +67,7 @@ export function AdminKnockoutTab({
   runAction,
 }: AdminKnockoutTabProps) {
   const { navigate } = useRouter();
+  const { theme } = useTheme();
   const stages = getKnockoutStagesForFormat(configDraft.tournamentFormat, matchups);
   const hasRoundOf32 = stages.some((s) => s.id === 'round_of_32');
   const is64Format = configDraft.tournamentFormat === '64_8x8';
@@ -288,7 +290,7 @@ export function AdminKnockoutTab({
               disabled={exportingBracketId === 'full'}
               onClick={() => {
                 setExportingBracketId('full');
-                void exportFullBracketPng({ config, matchups, participants }).finally(() =>
+                void exportFullBracketPng({ config, matchups, participants, themeId: theme }).finally(() =>
                   setExportingBracketId(null),
                 );
               }}
@@ -425,6 +427,7 @@ export function AdminKnockoutTab({
                           participantB: partB,
                           seedA: seeds.seedA,
                           seedB: seeds.seedB,
+                          themeId: theme,
                         }).finally(() => setExportingBracketId(null));
                       }}
                       className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm border border-zinc-700 bg-[#121216] text-amber-300 hover:border-amber-400/60"

@@ -1,10 +1,292 @@
 import { getMatchupSeedLabels } from '../config/constants';
+import { SITE_THEMES, type SiteThemeId } from '../context/ThemeContext';
 import type {
   ChampionshipConfig,
   Matchup,
   Participant,
   PublishedResult,
 } from '../types/championship';
+
+interface ExportThemePalette {
+  id: SiteThemeId;
+  label: string;
+  bg: string;
+  surface: string;
+  surfaceAlt: string;
+  headerStrip: string;
+  headerStripFinal: string;
+  border: string;
+  borderStrong: string;
+  text: string;
+  textMuted: string;
+  textDim: string;
+  accent: string;
+  accentText: string;
+  accentSoft: string;
+  accentGlow: string;
+  gridStroke: string;
+  avatarBg: string;
+  avatarAccentBg: string;
+  isLight: boolean;
+  isMono: boolean;
+}
+
+const EXPORT_PALETTES: Record<SiteThemeId, ExportThemePalette> = {
+  dourado: {
+    id: 'dourado',
+    label: 'Ouro de Oscar',
+    bg: '#060608',
+    surface: '#0d0d12',
+    surfaceAlt: '#14141b',
+    headerStrip: '#14141a',
+    headerStripFinal: '#231b0b',
+    border: '#27272e',
+    borderStrong: '#52525b',
+    text: '#ffffff',
+    textMuted: '#b4b4bd',
+    textDim: '#767681',
+    accent: '#facc15',
+    accentText: '#fde68a',
+    accentSoft: 'rgba(250, 204, 21, 0.14)',
+    accentGlow: 'rgba(250, 204, 21, 0.16)',
+    gridStroke: 'rgba(255, 255, 255, 0.03)',
+    avatarBg: '#191920',
+    avatarAccentBg: '#27200d',
+    isLight: false,
+    isMono: false,
+  },
+  pb: {
+    id: 'pb',
+    label: 'Noir 35mm',
+    bg: '#040404',
+    surface: '#0e0e0e',
+    surfaceAlt: '#161616',
+    headerStrip: '#171717',
+    headerStripFinal: '#242424',
+    border: '#2b2b2b',
+    borderStrong: '#737373',
+    text: '#fafafa',
+    textMuted: '#c4c4c4',
+    textDim: '#7f7f7f',
+    accent: '#f4f4f5',
+    accentText: '#ffffff',
+    accentSoft: 'rgba(244, 244, 245, 0.14)',
+    accentGlow: 'rgba(255, 255, 255, 0.1)',
+    gridStroke: 'rgba(255, 255, 255, 0.035)',
+    avatarBg: '#1a1a1a',
+    avatarAccentBg: '#2a2a2a',
+    isLight: false,
+    isMono: true,
+  },
+  claro: {
+    id: 'claro',
+    label: 'Papel Editorial',
+    bg: '#f7f4ec',
+    surface: '#ffffff',
+    surfaceAlt: '#f1ece0',
+    headerStrip: '#efe9dc',
+    headerStripFinal: '#fef3c7',
+    border: '#d6cfc0',
+    borderStrong: '#9f9684',
+    text: '#1c1917',
+    textMuted: '#57534e',
+    textDim: '#78716c',
+    accent: '#b45309',
+    accentText: '#92400e',
+    accentSoft: 'rgba(180, 83, 9, 0.12)',
+    accentGlow: 'rgba(180, 83, 9, 0.12)',
+    gridStroke: 'rgba(28, 25, 23, 0.045)',
+    avatarBg: '#ece6d8',
+    avatarAccentBg: '#fef3c7',
+    isLight: true,
+    isMono: false,
+  },
+  escuro: {
+    id: 'escuro',
+    label: 'Ilha de Corte',
+    bg: '#060b14',
+    surface: '#0e1624',
+    surfaceAlt: '#152033',
+    headerStrip: '#141f31',
+    headerStripFinal: '#1e2c44',
+    border: '#253249',
+    borderStrong: '#526582',
+    text: '#f8fafc',
+    textMuted: '#94a3b8',
+    textDim: '#64748b',
+    accent: '#cbd5e1',
+    accentText: '#e2e8f0',
+    accentSoft: 'rgba(203, 213, 225, 0.14)',
+    accentGlow: 'rgba(148, 163, 184, 0.14)',
+    gridStroke: 'rgba(203, 213, 225, 0.035)',
+    avatarBg: '#172235',
+    avatarAccentBg: '#24344e',
+    isLight: false,
+    isMono: false,
+  },
+  esmeralda: {
+    id: 'esmeralda',
+    label: 'Horizonte Ciano',
+    bg: '#040b10',
+    surface: '#0a1720',
+    surfaceAlt: '#10222f',
+    headerStrip: '#0f202c',
+    headerStripFinal: '#0c2c38',
+    border: '#1c3a4b',
+    borderStrong: '#2f657e',
+    text: '#f0f9ff',
+    textMuted: '#93b4c5',
+    textDim: '#5c8194',
+    accent: '#22d3ee',
+    accentText: '#67e8f9',
+    accentSoft: 'rgba(34, 211, 238, 0.14)',
+    accentGlow: 'rgba(34, 211, 238, 0.16)',
+    gridStroke: 'rgba(34, 211, 238, 0.04)',
+    avatarBg: '#122735',
+    avatarAccentBg: '#0b3544',
+    isLight: false,
+    isMono: false,
+  },
+  carmesim: {
+    id: 'carmesim',
+    label: 'Tapete Rubi',
+    bg: '#0a060f',
+    surface: '#140c1d',
+    surfaceAlt: '#1d1229',
+    headerStrip: '#1b1126',
+    headerStripFinal: '#331227',
+    border: '#322042',
+    borderStrong: '#69345a',
+    text: '#fff1f2',
+    textMuted: '#c2a7bc',
+    textDim: '#886a82',
+    accent: '#fb7185',
+    accentText: '#fda4af',
+    accentSoft: 'rgba(251, 113, 133, 0.15)',
+    accentGlow: 'rgba(251, 113, 133, 0.16)',
+    gridStroke: 'rgba(251, 113, 133, 0.035)',
+    avatarBg: '#231630',
+    avatarAccentBg: '#3c152b',
+    isLight: false,
+    isMono: false,
+  },
+  brasa: {
+    id: 'brasa',
+    label: 'Âmbar Solar',
+    bg: '#0b0604',
+    surface: '#160d09',
+    surfaceAlt: '#21140d',
+    headerStrip: '#1e120c',
+    headerStripFinal: '#341b0b',
+    border: '#382217',
+    borderStrong: '#754223',
+    text: '#fff7ed',
+    textMuted: '#c8a995',
+    textDim: '#8f6d59',
+    accent: '#fb923c',
+    accentText: '#fdba74',
+    accentSoft: 'rgba(251, 146, 60, 0.15)',
+    accentGlow: 'rgba(251, 146, 60, 0.17)',
+    gridStroke: 'rgba(251, 146, 60, 0.035)',
+    avatarBg: '#261710',
+    avatarAccentBg: '#3e200d',
+    isLight: false,
+    isMono: false,
+  },
+  ametista: {
+    id: 'ametista',
+    label: 'Prisma Violeta',
+    bg: '#07050f',
+    surface: '#120e21',
+    surfaceAlt: '#1b1430',
+    headerStrip: '#19132d',
+    headerStripFinal: '#2a1a47',
+    border: '#2f244e',
+    borderStrong: '#5b4294',
+    text: '#faf5ff',
+    textMuted: '#b7a9d4',
+    textDim: '#7f6ea1',
+    accent: '#c084fc',
+    accentText: '#d8b4fe',
+    accentSoft: 'rgba(192, 132, 252, 0.15)',
+    accentGlow: 'rgba(192, 132, 252, 0.16)',
+    gridStroke: 'rgba(192, 132, 252, 0.04)',
+    avatarBg: '#211938',
+    avatarAccentBg: '#321e56',
+    isLight: false,
+    isMono: false,
+  },
+  menta: {
+    id: 'menta',
+    label: 'Jade Digital',
+    bg: '#040b09',
+    surface: '#0a1814',
+    surfaceAlt: '#10241e',
+    headerStrip: '#0f221c',
+    headerStripFinal: '#0c3025',
+    border: '#1b3e33',
+    borderStrong: '#2e705c',
+    text: '#ecfdf5',
+    textMuted: '#91bfb0',
+    textDim: '#5b8a7b',
+    accent: '#34d399',
+    accentText: '#6ee7b7',
+    accentSoft: 'rgba(52, 211, 153, 0.14)',
+    accentGlow: 'rgba(52, 211, 153, 0.16)',
+    gridStroke: 'rgba(52, 211, 153, 0.038)',
+    avatarBg: '#122922',
+    avatarAccentBg: '#0c3829',
+    isLight: false,
+    isMono: false,
+  },
+};
+
+function readActiveThemeFromDom(): SiteThemeId {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr && SITE_THEMES.some((t) => t.id === attr)) {
+      return attr as SiteThemeId;
+    }
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem('campjp_theme_v2');
+      if (saved && SITE_THEMES.some((t) => t.id === saved)) {
+        return saved as SiteThemeId;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return 'dourado';
+}
+
+function getExportPalette(themeId?: SiteThemeId): ExportThemePalette {
+  const resolved = themeId && EXPORT_PALETTES[themeId] ? themeId : readActiveThemeFromDom();
+  return EXPORT_PALETTES[resolved] || EXPORT_PALETTES.dourado;
+}
+
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
 
 function loadSafeCorsImage(url: string): Promise<HTMLImageElement | null> {
   if (!url) return Promise.resolve(null);
@@ -48,31 +330,37 @@ function drawCircularAvatar(
   cy: number,
   radius: number,
   highlight: boolean,
+  palette: ExportThemePalette,
 ) {
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.closePath();
-  ctx.fillStyle = highlight ? '#27200f' : '#18181b';
+  ctx.fillStyle = highlight ? palette.avatarAccentBg : palette.avatarBg;
   ctx.fill();
-  ctx.lineWidth = highlight ? 2 : 1;
-  ctx.strokeStyle = highlight ? '#fbbf24' : '#3f3f46';
+  ctx.lineWidth = highlight ? 2.5 : 1.25;
+  ctx.strokeStyle = highlight ? palette.accent : palette.borderStrong;
   ctx.stroke();
 
   if (img) {
     try {
       ctx.clip();
+      if (palette.isMono && 'filter' in ctx) {
+        ctx.filter = 'grayscale(100%) contrast(1.08)';
+      }
       ctx.drawImage(img, cx - radius, cy - radius, radius * 2, radius * 2);
+      if ('filter' in ctx) {
+        ctx.filter = 'none';
+      }
     } catch {
-      // Fall back to monogram if tainted
-      ctx.fillStyle = highlight ? '#fbbf24' : '#e4e4e7';
+      ctx.fillStyle = highlight ? palette.accent : palette.text;
       ctx.font = `700 ${Math.max(10, Math.floor(radius * 0.85))}px "Plus Jakarta Sans", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(getInitials(label), cx, cy + 1);
     }
   } else {
-    ctx.fillStyle = highlight ? '#fbbf24' : '#e4e4e7';
+    ctx.fillStyle = highlight ? palette.accent : palette.text;
     ctx.font = `700 ${Math.max(10, Math.floor(radius * 0.85))}px "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -104,8 +392,10 @@ export async function exportFullBracketPng(params: {
   matchups: Matchup[];
   participants: Participant[];
   publishedResults?: PublishedResult[];
+  themeId?: SiteThemeId;
 }): Promise<void> {
-  const { config, matchups, participants, publishedResults = [] } = params;
+  const { config, matchups, participants, publishedResults = [], themeId } = params;
+  const palette = getExportPalette(themeId);
   const hasRoundOf32 = matchups.some((m) => m.stage === 'round_of_32');
   const width = hasRoundOf32 ? 2480 : 1920;
   const height = hasRoundOf32 ? 1280 : 1080;
@@ -132,19 +422,19 @@ export async function exportFullBracketPng(params: {
     }),
   );
 
-  // Darkroom Studio Backdrop
-  ctx.fillStyle = '#050506';
+  // Theme backdrop
+  ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle top spotlight glow
-  const topGlow = ctx.createRadialGradient(width / 2, 0, 40, width / 2, 0, 820);
-  topGlow.addColorStop(0, 'rgba(251, 191, 36, 0.14)');
-  topGlow.addColorStop(1, 'rgba(5, 5, 6, 0)');
+  // Subtle top spotlight glow matching active theme
+  const topGlow = ctx.createRadialGradient(width / 2, 0, 40, width / 2, 0, 900);
+  topGlow.addColorStop(0, palette.accentGlow);
+  topGlow.addColorStop(1, palette.isLight ? 'rgba(247, 244, 236, 0)' : 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = topGlow;
   ctx.fillRect(0, 0, width, height);
 
   // Studio hairline grid
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
+  ctx.strokeStyle = palette.gridStroke;
   ctx.lineWidth = 1;
   for (let gx = 0; gx < width; gx += 48) {
     ctx.beginPath();
@@ -160,52 +450,60 @@ export async function exportFullBracketPng(params: {
   }
 
   // Outer broadcast frame
-  ctx.strokeStyle = '#27272a';
+  traceRoundedRect(ctx, 28, 28, width - 56, height - 56, 20);
+  ctx.strokeStyle = palette.border;
   ctx.lineWidth = 2;
-  ctx.strokeRect(28, 28, width - 56, height - 56);
+  ctx.stroke();
+
+  // Top accent bar inside frame
+  ctx.fillStyle = palette.accent;
+  ctx.fillRect(64, 28, 120, 4);
 
   // Header
-  ctx.fillStyle = '#fbbf24';
+  ctx.fillStyle = palette.accent;
   ctx.font = '700 18px "JetBrains Mono", monospace';
   ctx.textAlign = 'left';
-  ctx.fillText(`${config.organizer.toUpperCase()}  ·  CHAVEAMENTO OFICIAL`, 64, 78);
+  ctx.fillText(`${config.organizer.toUpperCase()}  ·  CHAVEAMENTO OFICIAL`, 64, 80);
 
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = palette.text;
   ctx.font = '800 42px "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText(
     `${config.title} — ${hasRoundOf32 ? '16-avos até a Grande Final' : 'Oitavas até a Grande Final'}`,
     64,
-    128,
+    130,
   );
 
-  ctx.fillStyle = '#a1a1aa';
+  ctx.fillStyle = palette.textMuted;
   ctx.font = '500 18px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText(
     hasRoundOf32
       ? `${config.edition}  ·  64 Vagas (8 Grupos × 8 · 4 Classificados por Chave)`
       : `${config.edition}  ·  Cruzamento 1º vs 2º dos Grupos A–H`,
     64,
-    160,
+    162,
   );
 
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#e4e4e7';
-  ctx.font = '600 18px "JetBrains Mono", monospace';
+  ctx.fillStyle = palette.text;
+  ctx.font = '700 18px "JetBrains Mono", monospace';
   ctx.fillText('@JPEdits00', width - 64, 82);
-  ctx.fillStyle = '#71717a';
+  ctx.fillStyle = palette.textDim;
   ctx.font = '500 15px "JetBrains Mono", monospace';
   ctx.fillText(
     `Atualizado em ${new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date())}`,
     width - 64,
     112,
   );
+  ctx.fillStyle = palette.accentText;
+  ctx.font = '600 13px "JetBrains Mono", monospace';
+  ctx.fillText(`Tema · ${palette.label}`, width - 64, 140);
 
   // Header divider
-  ctx.strokeStyle = '#27272a';
+  ctx.strokeStyle = palette.border;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(64, 184);
-  ctx.lineTo(width - 64, 184);
+  ctx.moveTo(64, 186);
+  ctx.lineTo(width - 64, 186);
   ctx.stroke();
 
   const boxW = hasRoundOf32 ? 210 : 224;
@@ -257,15 +555,15 @@ export async function exportFullBracketPng(params: {
     nodes.f1 = { id: 'f1', x: colX.final, y: finalY, w: finalW, h: finalH };
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#71717a';
+    ctx.fillStyle = palette.textDim;
     ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.fillText('16-AVOS (LADO A)', colX.r32L + boxW / 2, 220);
     ctx.fillText('OITAVAS', colX.r16L + boxW / 2, 220);
     ctx.fillText('QUARTAS', colX.qfL + boxW / 2, 220);
     ctx.fillText('SEMIFINAL 01', colX.sfL + boxW / 2, 220);
-    ctx.fillStyle = '#fbbf24';
+    ctx.fillStyle = palette.accent;
     ctx.fillText('GRANDE FINAL', colX.final + finalW / 2, 220);
-    ctx.fillStyle = '#71717a';
+    ctx.fillStyle = palette.textDim;
     ctx.fillText('SEMIFINAL 02', colX.sfR + boxW / 2, 220);
     ctx.fillText('QUARTAS', colX.qfR + boxW / 2, 220);
     ctx.fillText('OITAVAS', colX.r16R + boxW / 2, 220);
@@ -319,14 +617,14 @@ export async function exportFullBracketPng(params: {
     });
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#71717a';
+    ctx.fillStyle = palette.textDim;
     ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.fillText('OITAVAS (LADO A)', colX.r16L + boxW / 2, 224);
     ctx.fillText('QUARTAS', colX.qfL + boxW / 2, 224);
     ctx.fillText('SEMIFINAL 01', colX.sfL + boxW / 2, 224);
-    ctx.fillStyle = '#fbbf24';
+    ctx.fillStyle = palette.accent;
     ctx.fillText('GRANDE FINAL', colX.final + finalW / 2, 224);
-    ctx.fillStyle = '#71717a';
+    ctx.fillStyle = palette.textDim;
     ctx.fillText('SEMIFINAL 02', colX.sfR + boxW / 2, 224);
     ctx.fillText('QUARTAS', colX.qfR + boxW / 2, 224);
     ctx.fillText('OITAVAS (LADO B)', colX.r16R + boxW / 2, 224);
@@ -357,14 +655,13 @@ export async function exportFullBracketPng(params: {
     ctx.lineTo(midX, startY);
     ctx.lineTo(midX, endY);
     ctx.lineTo(endX, endY);
-    ctx.strokeStyle = hasWinner ? '#fbbf24' : '#3f3f46';
+    ctx.strokeStyle = hasWinner ? palette.accent : palette.borderStrong;
     ctx.lineWidth = hasWinner ? 2.5 : 1.5;
     ctx.stroke();
 
-    // Small junction node dot
     ctx.beginPath();
     ctx.arc(endX, endY, 3, 0, Math.PI * 2);
-    ctx.fillStyle = hasWinner ? '#fbbf24' : '#52525b';
+    ctx.fillStyle = hasWinner ? palette.accent : palette.borderStrong;
     ctx.fill();
   }
 
@@ -379,19 +676,19 @@ export async function exportFullBracketPng(params: {
     const { seedA, seedB } = getMatchupSeedLabels(m.id, hasRoundOf32);
     const published = publishedResults.find((r) => r.groupId === m.id && r.published);
 
-    // Card background
-    ctx.fillStyle = isFinal ? '#111116' : '#0b0b0e';
-    ctx.fillRect(box.x, box.y, box.w, box.h);
-    ctx.strokeStyle = isFinal ? '#fbbf24' : m.winnerId ? '#52525b' : '#27272a';
-    ctx.lineWidth = isFinal ? 2 : 1.25;
-    ctx.strokeRect(box.x, box.y, box.w, box.h);
+    ctx.save();
+    traceRoundedRect(ctx, box.x, box.y, box.w, box.h, 10);
+    ctx.fillStyle = isFinal ? palette.surfaceAlt : palette.surface;
+    ctx.fill();
+    ctx.clip();
 
     // Card top label bar
     const headerH = isFinal ? 30 : 24;
-    ctx.fillStyle = isFinal ? '#1f190c' : '#111115';
+    ctx.fillStyle = isFinal ? palette.headerStripFinal : palette.headerStrip;
     ctx.fillRect(box.x, box.y, box.w, headerH);
     ctx.textAlign = 'left';
-    ctx.fillStyle = isFinal ? '#fbbf24' : '#a1a1aa';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = isFinal ? palette.accent : palette.textMuted;
     ctx.font = `700 ${isFinal ? 12 : 10}px "JetBrains Mono", monospace`;
     ctx.fillText(truncateText(ctx, m.label.toUpperCase(), box.w - 16), box.x + 10, box.y + (isFinal ? 19 : 16));
 
@@ -405,11 +702,11 @@ export async function exportFullBracketPng(params: {
     rows.forEach((row, idx) => {
       const won = Boolean(m.winnerId && row.part && m.winnerId === row.part.id);
       if (won) {
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.14)';
-        ctx.fillRect(box.x + 1, row.y + 1, box.w - 2, rowH - 2);
+        ctx.fillStyle = palette.accentSoft;
+        ctx.fillRect(box.x, row.y, box.w, rowH);
       }
       if (idx === 1) {
-        ctx.strokeStyle = '#27272a';
+        ctx.strokeStyle = palette.border;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(box.x, row.y);
@@ -428,82 +725,89 @@ export async function exportFullBracketPng(params: {
         centerY,
         avatarR,
         won,
+        palette,
       );
 
-      // Name / seed
       const voteEntry =
         published && row.part
           ? published.standings.find((s) => s.participantId === row.part!.id)
           : undefined;
-      const rightReserve = won ? 36 : voteEntry ? 44 : 12;
+      const rightReserve = won ? 40 : voteEntry ? 44 : 12;
       const textMaxW = box.w - 42 - rightReserve;
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = row.part ? (won ? '#fde68a' : '#f4f4f5') : '#71717a';
+      ctx.fillStyle = row.part ? (won ? palette.accentText : palette.text) : palette.textDim;
       ctx.font = `${won ? '700' : '600'} ${isFinal ? 15 : 12.5}px "Plus Jakarta Sans", system-ui, sans-serif`;
       const labelText = row.part ? row.part.name : row.seed;
       ctx.fillText(truncateText(ctx, labelText, textMaxW), box.x + 36, centerY);
 
       if (won) {
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#fbbf24';
+        ctx.fillStyle = palette.accent;
         ctx.font = '700 11px "JetBrains Mono", monospace';
-        ctx.fillText('VENC', box.x + box.w - 8, centerY);
+        ctx.fillText('VENC', box.x + box.w - 10, centerY);
       } else if (voteEntry) {
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#a1a1aa';
+        ctx.fillStyle = palette.textMuted;
         ctx.font = '600 11px "JetBrains Mono", monospace';
-        ctx.fillText(`${voteEntry.votes}v`, box.x + box.w - 8, centerY);
+        ctx.fillText(`${voteEntry.votes}v`, box.x + box.w - 10, centerY);
       }
     });
+    ctx.restore();
+
+    traceRoundedRect(ctx, box.x, box.y, box.w, box.h, 10);
+    ctx.strokeStyle = isFinal ? palette.accent : m.winnerId ? palette.borderStrong : palette.border;
+    ctx.lineWidth = isFinal ? 2.25 : 1.25;
+    ctx.stroke();
   }
 
-  // Champion Spotlight Box above or below Final
+  // Champion Spotlight Box
   const finalM = matchups.find((m) => m.id === 'f1');
   const champion = finalM?.winnerId
     ? participants.find((p) => p.id === finalM.winnerId)
     : undefined;
 
-  const champBoxW = 360;
-  const champBoxH = 96;
+  const champBoxW = 380;
+  const champBoxH = 98;
   const champBoxX = (width - champBoxW) / 2;
   const champBoxY = finalY + finalH + 46;
 
-  ctx.fillStyle = champion ? '#161106' : '#0b0b0e';
-  ctx.fillRect(champBoxX, champBoxY, champBoxW, champBoxH);
-  ctx.strokeStyle = champion ? '#fbbf24' : '#27272a';
-  ctx.lineWidth = champion ? 2 : 1;
-  ctx.strokeRect(champBoxX, champBoxY, champBoxW, champBoxH);
+  traceRoundedRect(ctx, champBoxX, champBoxY, champBoxW, champBoxH, 14);
+  ctx.fillStyle = champion ? palette.headerStripFinal : palette.surface;
+  ctx.fill();
+  ctx.strokeStyle = champion ? palette.accent : palette.border;
+  ctx.lineWidth = champion ? 2 : 1.25;
+  ctx.stroke();
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#fbbf24';
+  ctx.fillStyle = palette.accent;
   ctx.font = '700 12px "JetBrains Mono", monospace';
   ctx.fillText(
     champion ? 'CAMPEÃO OFICIAL DO CAMP JP' : 'TROFÉU CAMP JP · CAMPEÃO',
     champBoxX + champBoxW / 2,
-    champBoxY + 30,
+    champBoxY + 32,
   );
-  ctx.fillStyle = champion ? '#ffffff' : '#71717a';
+  ctx.fillStyle = champion ? palette.text : palette.textDim;
   ctx.font = '800 24px "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText(
     champion ? truncateText(ctx, champion.name, champBoxW - 36) : 'A definir na Grande Final',
     champBoxX + champBoxW / 2,
-    champBoxY + 68,
+    champBoxY + 70,
   );
 
   // Footer Bar
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#52525b';
+  ctx.fillStyle = palette.textDim;
   ctx.font = '500 13px "JetBrains Mono", monospace';
   ctx.fillText(
-    'CAMP JP · Organização @JPEdits00 · Cruzamento oficial 1º vs 2º',
+    `CAMP JP · Organização @JPEdits00 · Cruzamento oficial 1º vs 2º · Tema: ${palette.label}`,
     width / 2,
     height - 46,
   );
 
-  triggerCanvasDownload(canvas, 'camp-jp-chaveamento-oficial.png');
+  triggerCanvasDownload(canvas, `camp-jp-chaveamento-${palette.id}.png`);
 }
 
 export async function exportMatchupCardPng(params: {
@@ -513,8 +817,10 @@ export async function exportMatchupCardPng(params: {
   participantB?: Participant;
   seedA: string;
   seedB: string;
+  themeId?: SiteThemeId;
 }): Promise<void> {
-  const { config, matchup, participantA, participantB, seedA, seedB } = params;
+  const { config, matchup, participantA, participantB, seedA, seedB, themeId } = params;
+  const palette = getExportPalette(themeId);
   const width = 1280;
   const height = 720;
 
@@ -529,35 +835,59 @@ export async function exportMatchupCardPng(params: {
     participantB?.avatarUrl ? loadSafeCorsImage(participantB.avatarUrl) : Promise.resolve(null),
   ]);
 
-  ctx.fillStyle = '#050506';
+  // Background matching active theme
+  ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, width, height);
 
-  const glow = ctx.createRadialGradient(width / 2, height / 2, 30, width / 2, height / 2, 540);
-  glow.addColorStop(0, 'rgba(251, 191, 36, 0.14)');
-  glow.addColorStop(1, 'rgba(5, 5, 6, 0)');
+  // Subtle ambient glow
+  const glow = ctx.createRadialGradient(width / 2, height / 2, 30, width / 2, height / 2, 580);
+  glow.addColorStop(0, palette.accentGlow);
+  glow.addColorStop(1, palette.isLight ? 'rgba(247, 244, 236, 0)' : 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, width, height);
 
-  ctx.strokeStyle = '#27272a';
+  // Subtle grid lines
+  ctx.strokeStyle = palette.gridStroke;
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx < width; gx += 48) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, height);
+    ctx.stroke();
+  }
+  for (let gy = 0; gy < height; gy += 48) {
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(width, gy);
+    ctx.stroke();
+  }
+
+  // Outer frame
+  traceRoundedRect(ctx, 24, 24, width - 48, height - 48, 22);
+  ctx.strokeStyle = palette.border;
   ctx.lineWidth = 2;
-  ctx.strokeRect(24, 24, width - 48, height - 48);
+  ctx.stroke();
+
+  // Top centered accent bar
+  ctx.fillStyle = palette.accent;
+  ctx.fillRect(width / 2 - 56, 24, 112, 4);
 
   // Header
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = '700 16px "JetBrains Mono", monospace';
-  ctx.fillText(`${config.title.toUpperCase()}  ·  CONFRONTO OFICIAL  ·  @JPEdits00`, width / 2, 76);
+  ctx.fillStyle = palette.accent;
+  ctx.font = '700 15px "JetBrains Mono", monospace';
+  ctx.fillText(`${config.title.toUpperCase()}  ·  CONFRONTO OFICIAL  ·  @JPEdits00`, width / 2, 78);
 
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = palette.text;
   ctx.font = '800 38px "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText(matchup.label, width / 2, 128);
 
   // Cards A & B
-  const cardW = 470;
+  const cardW = 472;
   const cardH = 420;
-  const cardY = 185;
-  const leftX = 78;
-  const rightX = width - 78 - cardW;
+  const cardY = 182;
+  const leftX = 76;
+  const rightX = width - 76 - cardW;
 
   const sides = [
     { x: leftX, part: participantA, img: imgA, seed: seedA },
@@ -566,11 +896,12 @@ export async function exportMatchupCardPng(params: {
 
   for (const side of sides) {
     const isWinner = Boolean(matchup.winnerId && side.part && matchup.winnerId === side.part.id);
-    ctx.fillStyle = '#0b0b0e';
-    ctx.fillRect(side.x, cardY, cardW, cardH);
-    ctx.strokeStyle = isWinner ? '#fbbf24' : '#27272a';
+    traceRoundedRect(ctx, side.x, cardY, cardW, cardH, 18);
+    ctx.fillStyle = isWinner ? palette.surfaceAlt : palette.surface;
+    ctx.fill();
+    ctx.strokeStyle = isWinner ? palette.accent : palette.border;
     ctx.lineWidth = isWinner ? 2.5 : 1.5;
-    ctx.strokeRect(side.x, cardY, cardW, cardH);
+    ctx.stroke();
 
     const cx = side.x + cardW / 2;
     drawCircularAvatar(
@@ -579,59 +910,65 @@ export async function exportMatchupCardPng(params: {
       side.part?.name || side.seed,
       cx,
       cardY + 135,
-      78,
+      80,
       isWinner,
+      palette,
     );
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#fbbf24';
+    ctx.fillStyle = palette.accent;
     ctx.font = '700 14px "JetBrains Mono", monospace';
     ctx.fillText(side.seed.toUpperCase(), cx, cardY + 258);
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = palette.text;
     ctx.font = '800 30px "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillText(
-      truncateText(ctx, side.part?.name || 'A definir', cardW - 48),
+      truncateText(ctx, side.part?.name || 'A definir', cardW - 52),
       cx,
       cardY + 306,
     );
 
-    ctx.fillStyle = '#a1a1aa';
+    ctx.fillStyle = palette.textMuted;
     ctx.font = '500 16px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillText(
       truncateText(
         ctx,
         side.part?.channelName || side.part?.editTitle || 'Aguardando definição',
-        cardW - 48,
+        cardW - 52,
       ),
       cx,
       cardY + 344,
     );
 
     if (isWinner) {
-      ctx.fillStyle = '#fbbf24';
+      ctx.fillStyle = palette.accent;
       ctx.font = '700 14px "JetBrains Mono", monospace';
-      ctx.fillText('VENCEDOR OFICIAL', cx, cardY + 390);
+      ctx.fillText('VENCEDOR OFICIAL', cx, cardY + 388);
     }
   }
 
   // Center VS badge
-  ctx.fillStyle = '#18181b';
-  ctx.fillRect(width / 2 - 44, cardY + cardH / 2 - 34, 88, 68);
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(width / 2 - 44, cardY + cardH / 2 - 34, 88, 68);
+  traceRoundedRect(ctx, width / 2 - 46, cardY + cardH / 2 - 36, 92, 72, 16);
+  ctx.fillStyle = palette.surfaceAlt;
+  ctx.fill();
+  ctx.strokeStyle = palette.accent;
+  ctx.lineWidth = 2.25;
+  ctx.stroke();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fbbf24';
+  ctx.fillStyle = palette.accent;
   ctx.font = '800 28px "JetBrains Mono", monospace';
   ctx.fillText('VS', width / 2, cardY + cardH / 2 + 2);
 
   ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#71717a';
-  ctx.font = '500 14px "JetBrains Mono", monospace';
-  ctx.fillText(`${config.edition} · Vote ao vivo no site oficial`, width / 2, height - 48);
+  ctx.fillStyle = palette.textDim;
+  ctx.font = '500 13px "JetBrains Mono", monospace';
+  ctx.fillText(
+    `${config.edition}  ·  Vote ao vivo no site oficial  ·  Tema: ${palette.label}`,
+    width / 2,
+    height - 46,
+  );
 
-  triggerCanvasDownload(canvas, `camp-jp-confronto-${matchup.id}.png`);
+  triggerCanvasDownload(canvas, `camp-jp-confronto-${matchup.id}-${palette.id}.png`);
 }

@@ -218,7 +218,7 @@ export function DramaticDrawStage({
       role="dialog"
       aria-modal="true"
       aria-label="Palco de Sorteio ao Vivo CAMP JP"
-      className="fixed inset-0 z-50 bg-[#050506]/95 backdrop-blur-md overflow-y-auto p-4 sm:p-6"
+      className="fixed inset-0 z-50 bg-[#050506]/95 sm:backdrop-blur-sm overflow-y-auto p-4 sm:p-6"
     >
       <div className="max-w-7xl mx-auto space-y-6 pb-8">
         {/* Broadcast Header */}

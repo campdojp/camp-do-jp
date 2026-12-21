@@ -127,6 +127,66 @@
     --camp-grid-line: rgba(251, 113, 133, 0.034);
   }
 
+  html[data-theme="brasa"] {
+    --camp-bg: #0b0604;
+    --camp-surface: #150c08;
+    --camp-surface-alt: #21120c;
+    --camp-panel-top: rgba(26, 15, 10, 0.97);
+    --camp-panel-bottom: rgba(12, 7, 4, 0.99);
+    --camp-accent-bg-1: rgba(251, 146, 60, 0.14);
+    --camp-accent-bg-2: rgba(24, 13, 8, 0.98);
+    --camp-border: rgba(249, 115, 22, 0.25);
+    --camp-border-strong: rgba(251, 146, 60, 0.56);
+    --camp-text: #fff7ed;
+    --camp-text-muted: #c8b09e;
+    --camp-accent: #fb923c;
+    --camp-accent-hover: #fdba74;
+    --camp-accent-contrast: #1c0802;
+    --camp-glow-1: rgba(249, 115, 22, 0.17);
+    --camp-glow-2: rgba(234, 88, 12, 0.1);
+    --camp-grid-line: rgba(251, 146, 60, 0.032);
+  }
+
+  html[data-theme="ametista"] {
+    --camp-bg: #07050f;
+    --camp-surface: #100c1e;
+    --camp-surface-alt: #18122d;
+    --camp-panel-top: rgba(20, 15, 36, 0.97);
+    --camp-panel-bottom: rgba(9, 7, 18, 0.99);
+    --camp-accent-bg-1: rgba(192, 132, 252, 0.15);
+    --camp-accent-bg-2: rgba(16, 11, 31, 0.98);
+    --camp-border: rgba(168, 85, 247, 0.26);
+    --camp-border-strong: rgba(192, 132, 252, 0.58);
+    --camp-text: #f5f3ff;
+    --camp-text-muted: #b8aed4;
+    --camp-accent: #c084fc;
+    --camp-accent-hover: #d8b4fe;
+    --camp-accent-contrast: #120424;
+    --camp-glow-1: rgba(168, 85, 247, 0.17);
+    --camp-glow-2: rgba(99, 102, 241, 0.12);
+    --camp-grid-line: rgba(192, 132, 252, 0.034);
+  }
+
+  html[data-theme="menta"] {
+    --camp-bg: #040b09;
+    --camp-surface: #091612;
+    --camp-surface-alt: #0f221c;
+    --camp-panel-top: rgba(11, 29, 24, 0.97);
+    --camp-panel-bottom: rgba(5, 13, 11, 0.99);
+    --camp-accent-bg-1: rgba(52, 211, 153, 0.14);
+    --camp-accent-bg-2: rgba(8, 22, 18, 0.98);
+    --camp-border: rgba(16, 185, 129, 0.24);
+    --camp-border-strong: rgba(52, 211, 153, 0.55);
+    --camp-text: #ecfdf5;
+    --camp-text-muted: #9ac2b4;
+    --camp-accent: #34d399;
+    --camp-accent-hover: #6ee7b7;
+    --camp-accent-contrast: #022016;
+    --camp-glow-1: rgba(16, 185, 129, 0.15);
+    --camp-glow-2: rgba(20, 184, 166, 0.1);
+    --camp-grid-line: rgba(52, 211, 153, 0.032);
+  }
+
   html {
     font-family: var(--font-sans);
     background-color: var(--camp-bg);
@@ -310,6 +370,204 @@ html[data-theme="carmesim"] .border-zinc-800\/90,
 html[data-theme="carmesim"] .border-zinc-800\/80,
 html[data-theme="carmesim"] .border-zinc-800\/70 {
   border-color: rgba(244, 63, 94, 0.24);
+}
+
+/* =========================================================
+   THEME #7: FOGO & BRASA (id: brasa) — MOBILE & PC
+   ========================================================= */
+html[data-theme="brasa"] .bg-amber-400,
+html[data-theme="brasa"] .bg-amber-400\/85 {
+  background-color: #fb923c;
+  color: #1c0802;
+}
+html[data-theme="brasa"] .bg-amber-400.text-zinc-950 {
+  color: #1c0802;
+}
+html[data-theme="brasa"] .hover\:bg-amber-300:hover {
+  background-color: #fdba74;
+  color: #1c0802;
+}
+html[data-theme="brasa"] .bg-amber-400\/10,
+html[data-theme="brasa"] .bg-amber-400\/12,
+html[data-theme="brasa"] .bg-amber-400\/15,
+html[data-theme="brasa"] .bg-amber-400\/20,
+html[data-theme="brasa"] .bg-amber-500\/10 {
+  background-color: rgba(251, 146, 60, 0.14);
+}
+html[data-theme="brasa"] .text-amber-400,
+html[data-theme="brasa"] .text-amber-300,
+html[data-theme="brasa"] .text-amber-200 {
+  color: #fdba74;
+}
+html[data-theme="brasa"] .border-amber-400,
+html[data-theme="brasa"] .border-amber-400\/80,
+html[data-theme="brasa"] .border-amber-400\/75,
+html[data-theme="brasa"] .border-amber-400\/70,
+html[data-theme="brasa"] .border-amber-400\/60,
+html[data-theme="brasa"] .border-amber-400\/55,
+html[data-theme="brasa"] .border-amber-400\/50,
+html[data-theme="brasa"] .border-amber-400\/45,
+html[data-theme="brasa"] .border-amber-400\/40,
+html[data-theme="brasa"] .border-amber-500\/40,
+html[data-theme="brasa"] .border-amber-500\/50 {
+  border-color: rgba(251, 146, 60, 0.5);
+}
+html[data-theme="brasa"] .hover\:border-amber-400\/50:hover,
+html[data-theme="brasa"] .hover\:border-amber-400\/60:hover {
+  border-color: rgba(253, 186, 116, 0.72);
+}
+html[data-theme="brasa"] .bg-\[\#050506\],
+html[data-theme="brasa"] .bg-\[\#050506\]\/95,
+html[data-theme="brasa"] .bg-\[\#070709\]\/95 {
+  background-color: rgba(11, 6, 4, 0.96);
+}
+html[data-theme="brasa"] .bg-\[\#08080a\],
+html[data-theme="brasa"] .bg-\[\#0b0b0e\],
+html[data-theme="brasa"] .bg-\[\#0d0d11\],
+html[data-theme="brasa"] .bg-\[\#0e0e13\],
+html[data-theme="brasa"] .bg-\[\#101014\],
+html[data-theme="brasa"] .bg-\[\#121216\],
+html[data-theme="brasa"] .bg-\[\#14141b\],
+html[data-theme="brasa"] .bg-\[\#16161d\] {
+  background-color: #190e09;
+}
+html[data-theme="brasa"] .border-zinc-800,
+html[data-theme="brasa"] .border-zinc-800\/90,
+html[data-theme="brasa"] .border-zinc-800\/80,
+html[data-theme="brasa"] .border-zinc-800\/70 {
+  border-color: rgba(249, 115, 22, 0.24);
+}
+
+/* =========================================================
+   THEME #8: AMETISTA NEON (id: ametista) — MOBILE & PC
+   ========================================================= */
+html[data-theme="ametista"] .bg-amber-400,
+html[data-theme="ametista"] .bg-amber-400\/85 {
+  background-color: #c084fc;
+  color: #120424;
+}
+html[data-theme="ametista"] .bg-amber-400.text-zinc-950 {
+  color: #120424;
+}
+html[data-theme="ametista"] .hover\:bg-amber-300:hover {
+  background-color: #d8b4fe;
+  color: #120424;
+}
+html[data-theme="ametista"] .bg-amber-400\/10,
+html[data-theme="ametista"] .bg-amber-400\/12,
+html[data-theme="ametista"] .bg-amber-400\/15,
+html[data-theme="ametista"] .bg-amber-400\/20,
+html[data-theme="ametista"] .bg-amber-500\/10 {
+  background-color: rgba(192, 132, 252, 0.15);
+}
+html[data-theme="ametista"] .text-amber-400,
+html[data-theme="ametista"] .text-amber-300,
+html[data-theme="ametista"] .text-amber-200 {
+  color: #d8b4fe;
+}
+html[data-theme="ametista"] .border-amber-400,
+html[data-theme="ametista"] .border-amber-400\/80,
+html[data-theme="ametista"] .border-amber-400\/75,
+html[data-theme="ametista"] .border-amber-400\/70,
+html[data-theme="ametista"] .border-amber-400\/60,
+html[data-theme="ametista"] .border-amber-400\/55,
+html[data-theme="ametista"] .border-amber-400\/50,
+html[data-theme="ametista"] .border-amber-400\/45,
+html[data-theme="ametista"] .border-amber-400\/40,
+html[data-theme="ametista"] .border-amber-500\/40,
+html[data-theme="ametista"] .border-amber-500\/50 {
+  border-color: rgba(192, 132, 252, 0.5);
+}
+html[data-theme="ametista"] .hover\:border-amber-400\/50:hover,
+html[data-theme="ametista"] .hover\:border-amber-400\/60:hover {
+  border-color: rgba(216, 180, 254, 0.72);
+}
+html[data-theme="ametista"] .bg-\[\#050506\],
+html[data-theme="ametista"] .bg-\[\#050506\]\/95,
+html[data-theme="ametista"] .bg-\[\#070709\]\/95 {
+  background-color: rgba(7, 5, 15, 0.96);
+}
+html[data-theme="ametista"] .bg-\[\#08080a\],
+html[data-theme="ametista"] .bg-\[\#0b0b0e\],
+html[data-theme="ametista"] .bg-\[\#0d0d11\],
+html[data-theme="ametista"] .bg-\[\#0e0e13\],
+html[data-theme="ametista"] .bg-\[\#101014\],
+html[data-theme="ametista"] .bg-\[\#121216\],
+html[data-theme="ametista"] .bg-\[\#14141b\],
+html[data-theme="ametista"] .bg-\[\#16161d\] {
+  background-color: #130e24;
+}
+html[data-theme="ametista"] .border-zinc-800,
+html[data-theme="ametista"] .border-zinc-800\/90,
+html[data-theme="ametista"] .border-zinc-800\/80,
+html[data-theme="ametista"] .border-zinc-800\/70 {
+  border-color: rgba(168, 85, 247, 0.24);
+}
+
+/* =========================================================
+   THEME #9: MENTA NOTURNA (id: menta) — MOBILE & PC
+   ========================================================= */
+html[data-theme="menta"] .bg-amber-400,
+html[data-theme="menta"] .bg-amber-400\/85 {
+  background-color: #34d399;
+  color: #022016;
+}
+html[data-theme="menta"] .bg-amber-400.text-zinc-950 {
+  color: #022016;
+}
+html[data-theme="menta"] .hover\:bg-amber-300:hover {
+  background-color: #6ee7b7;
+  color: #022016;
+}
+html[data-theme="menta"] .bg-amber-400\/10,
+html[data-theme="menta"] .bg-amber-400\/12,
+html[data-theme="menta"] .bg-amber-400\/15,
+html[data-theme="menta"] .bg-amber-400\/20,
+html[data-theme="menta"] .bg-amber-500\/10 {
+  background-color: rgba(52, 211, 153, 0.14);
+}
+html[data-theme="menta"] .text-amber-400,
+html[data-theme="menta"] .text-amber-300,
+html[data-theme="menta"] .text-amber-200 {
+  color: #6ee7b7;
+}
+html[data-theme="menta"] .border-amber-400,
+html[data-theme="menta"] .border-amber-400\/80,
+html[data-theme="menta"] .border-amber-400\/75,
+html[data-theme="menta"] .border-amber-400\/70,
+html[data-theme="menta"] .border-amber-400\/60,
+html[data-theme="menta"] .border-amber-400\/55,
+html[data-theme="menta"] .border-amber-400\/50,
+html[data-theme="menta"] .border-amber-400\/45,
+html[data-theme="menta"] .border-amber-400\/40,
+html[data-theme="menta"] .border-amber-500\/40,
+html[data-theme="menta"] .border-amber-500\/50 {
+  border-color: rgba(52, 211, 153, 0.5);
+}
+html[data-theme="menta"] .hover\:border-amber-400\/50:hover,
+html[data-theme="menta"] .hover\:border-amber-400\/60:hover {
+  border-color: rgba(110, 231, 183, 0.72);
+}
+html[data-theme="menta"] .bg-\[\#050506\],
+html[data-theme="menta"] .bg-\[\#050506\]\/95,
+html[data-theme="menta"] .bg-\[\#070709\]\/95 {
+  background-color: rgba(4, 11, 9, 0.96);
+}
+html[data-theme="menta"] .bg-\[\#08080a\],
+html[data-theme="menta"] .bg-\[\#0b0b0e\],
+html[data-theme="menta"] .bg-\[\#0d0d11\],
+html[data-theme="menta"] .bg-\[\#0e0e13\],
+html[data-theme="menta"] .bg-\[\#101014\],
+html[data-theme="menta"] .bg-\[\#121216\],
+html[data-theme="menta"] .bg-\[\#14141b\],
+html[data-theme="menta"] .bg-\[\#16161d\] {
+  background-color: #0b1c17;
+}
+html[data-theme="menta"] .border-zinc-800,
+html[data-theme="menta"] .border-zinc-800\/90,
+html[data-theme="menta"] .border-zinc-800\/80,
+html[data-theme="menta"] .border-zinc-800\/70 {
+  border-color: rgba(16, 185, 129, 0.24);
 }
 
 /* =========================================================

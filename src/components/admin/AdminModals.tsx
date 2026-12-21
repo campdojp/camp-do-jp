@@ -1,4 +1,5 @@
 import { Download } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import type { Group, Participant, YouTubeLookupResult } from '../../types/championship';
 import { ParticipantAvatar } from '../ParticipantAvatar';
 
@@ -46,18 +47,19 @@ export function ParticipantEditorModal({
       !(editingParticipant.channelUrl || '').trim() &&
       !editingParticipant.youtubeUrl.trim());
 
-  return (
+  const modal = (
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[78] bg-black/85 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
     >
       <form
+        data-preserve-dark="true"
         onSubmit={(e) => {
           e.preventDefault();
           void onSaveParticipant(editingParticipant, false);
         }}
-        className="w-full max-w-xl border border-zinc-800 bg-[#0b0b0e] rounded-sm p-6 space-y-5 max-h-[92vh] overflow-y-auto"
+        className="w-full max-w-xl border border-zinc-800 bg-[#0b0b0f] text-zinc-100 rounded-2xl p-5 sm:p-6 space-y-5 max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
           <div>
@@ -305,6 +307,7 @@ export function ParticipantEditorModal({
       </form>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }
 
 interface GroupEditorModalProps {
@@ -326,15 +329,16 @@ export function GroupEditorModal({
 }: GroupEditorModalProps) {
   if (!open || !editingGroup) return null;
 
-  return (
+  const modal = (
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[78] bg-black/85 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
     >
       <form
+        data-preserve-dark="true"
         onSubmit={(e) => void onSaveGroup(e)}
-        className="w-full max-w-md border border-zinc-800 bg-[#0b0b0e] rounded-sm p-6 space-y-4"
+        className="w-full max-w-md border border-zinc-800 bg-[#0b0b0f] text-zinc-100 rounded-2xl p-5 sm:p-6 space-y-4 max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] overflow-y-auto overscroll-contain shadow-2xl"
       >
         <h2 className="font-display text-xl font-semibold text-white">Configurar Grupo</h2>
 
@@ -416,4 +420,5 @@ export function GroupEditorModal({
       </form>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }

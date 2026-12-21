@@ -2323,7 +2323,7 @@ export function AdminSettingsTab({
               )}
 
               {/* Single Clear Sticky Save Bar */}
-              <div className="sticky bottom-[66px] md:bottom-4 z-30 px-4 py-3 border border-zinc-700/80 bg-[#09090b]/95 backdrop-blur-xl rounded-md shadow-[0_-12px_30px_rgba(0,0,0,0.4)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="sticky bottom-[66px] md:bottom-4 z-30 px-4 py-3 border border-zinc-700/80 bg-[#09090b]/95 sm:backdrop-blur-sm rounded-xl shadow-[0_-12px_30px_rgba(0,0,0,0.4)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <span className="text-xs text-zinc-300">
                   Lembre de salvar após alterar os campos acima.
                 </span>

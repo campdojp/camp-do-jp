@@ -22,9 +22,11 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from '../context/RouterContext';
 import { fetchAdminChatRoles } from '../services/adminApiClient';
 import {
+  clearAllLiveChatMessages,
   deleteLiveChatMessage,
   getChatSlowModeRemainingSec,
   getCommunitySnapshot,
@@ -165,6 +167,8 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   const [adminRoles, setAdminRoles] = useState<ChatRole[]>([]);
   const [modTarget, setModTarget] = useState<LiveChatMessage | null>(null);
   const [tagModalOpen, setTagModalOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [clearingChat, setClearingChat] = useState(false);
 
   const [channelName, setChannelName] = useState<string>(() => {
     const saved = getSavedChatChannelProfile().channelName.trim();
@@ -297,6 +301,26 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
     }
   };
 
+  const handleClearChatFromHome = async () => {
+    setClearingChat(true);
+    setChatError(null);
+    try {
+      const removed = await clearAllLiveChatMessages();
+      setConfirmClearOpen(false);
+      setChatNotice(
+        removed > 0
+          ? `Chat limpo (${removed} mensagen${removed === 1 ? '' : 's'} removida${removed === 1 ? '' : 's'}).`
+          : 'Chat limpo com sucesso.',
+      );
+      window.setTimeout(() => setChatNotice(null), 5000);
+    } catch (err) {
+      setConfirmClearOpen(false);
+      setChatError(err instanceof Error ? err.message : 'Não foi possível limpar o chat agora.');
+    } finally {
+      setClearingChat(false);
+    }
+  };
+
   const scrollToLatest = () => {
     const el = chatScrollRef.current;
     if (!el) return;
@@ -409,14 +433,27 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {authSession.isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setTagModalOpen(true)}
-                  className="min-h-[30px] inline-flex items-center gap-1 px-2.5 rounded-md border border-amber-400/45 bg-amber-400/12 hover:bg-amber-400/20 text-[11px] font-bold text-amber-200 transition-colors"
-                >
-                  <Tag className="w-3 h-3" />
-                  <span>Minha tag</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTagModalOpen(true)}
+                    className="min-h-[30px] inline-flex items-center gap-1 px-2.5 rounded-md border border-amber-400/45 bg-amber-400/12 hover:bg-amber-400/20 text-[11px] font-bold text-amber-200 transition-colors"
+                  >
+                    <Tag className="w-3 h-3" />
+                    <span>Minha tag</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={feed.chatMessages.length === 0 || clearingChat}
+                    onClick={() => setConfirmClearOpen(true)}
+                    title="Limpar todas as mensagens do chat"
+                    aria-label="Limpar chat"
+                    className="min-h-[30px] inline-flex items-center gap-1 px-2.5 rounded-md border border-zinc-700 bg-zinc-900/80 hover:border-red-500/50 hover:bg-red-500/15 hover:text-red-200 disabled:opacity-40 text-[11px] font-semibold text-zinc-300 transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span className="hidden sm:inline">Limpar</span>
+                  </button>
+                </div>
               )}
               <span className="font-mono-tabular text-[11px] text-zinc-400">
                 {chatClosed
@@ -486,7 +523,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                 </p>
               </div>
             ) : feed.chatMessages.length > 0 ? (
-              <AnimatePresence initial={false}>
+              <div className="space-y-2.5">
                 {feed.chatMessages.map((msg) => {
                   const isMine =
                     Boolean(feed.visitorUuid && msg.userUuid && msg.userUuid === feed.visitorUuid) ||
@@ -497,11 +534,9 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                   return (
                     <motion.div
                       key={msg.id}
-                      layout="position"
-                      initial={{ opacity: 0, y: 14, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.92 }}
-                      transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                       className={`flex ${isMine ? 'justify-end' : 'justify-start'} ${
                         isOptimistic ? 'opacity-70' : ''
                       }`}
@@ -584,7 +619,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                     </motion.div>
                   );
                 })}
-              </AnimatePresence>
+              </div>
             ) : (
               <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center px-6 space-y-1.5">
                 <MessageCircle className="w-6 h-6 text-zinc-700" />
@@ -783,18 +818,17 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
 
               <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-zinc-800/75">
                 {displayedAnnouncements.length > 0 ? (
-                  <AnimatePresence initial={false}>
+                  <div>
                     {displayedAnnouncements.map((ann) => {
                       const isLiked = likedSet.has(ann.id);
                       const isClosed = ann.status === 'closed';
                       return (
                         <motion.article
                           key={ann.id}
-                          layout="position"
-                          initial={{ opacity: 0, y: 8 }}
+                          initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.22 }}
-                          className={`p-4 space-y-2.5 ${
+                          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                          className={`p-4 space-y-2.5 border-b border-zinc-800/75 last:border-b-0 ${
                             isClosed ? 'opacity-70' : ann.pinned ? 'bg-amber-400/[0.04]' : ''
                           }`}
                         >
@@ -845,7 +879,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                         </motion.article>
                       );
                     })}
-                  </AnimatePresence>
+                  </div>
                 ) : (
                   <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center p-8 space-y-2">
                     <Megaphone className="w-6 h-6 text-zinc-700" />
@@ -900,6 +934,67 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
             onClose={() => setTagModalOpen(false)}
             onRolesUpdated={loadAdminRoles}
           />
+          {typeof document !== 'undefined' &&
+            createPortal(
+              <AnimatePresence>
+                {confirmClearOpen && (
+                  <motion.div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Confirmar limpeza do chat"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                    onClick={(e) => {
+                      if (e.target === e.currentTarget && !clearingChat) {
+                        setConfirmClearOpen(false);
+                      }
+                    }}
+                    className="fixed inset-0 z-[82] bg-black/84 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
+                  >
+                    <motion.div
+                      data-preserve-dark="true"
+                      initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 8, scale: 0.97 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                      className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-[#0c0c11] text-zinc-100 p-5 space-y-4 shadow-2xl"
+                    >
+                      <div className="space-y-1.5">
+                        <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                          <Trash2 className="w-4 h-4 text-red-400 shrink-0" />
+                          <span>Limpar chat ao vivo?</span>
+                        </h3>
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          Isso apaga todas as {feed.chatMessages.length} mensagens visíveis para
+                          todo mundo agora. Essa ação não pode ser desfeita.
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={clearingChat}
+                          onClick={() => setConfirmClearOpen(false)}
+                          className="min-h-[40px] px-4 rounded-xl border border-zinc-800 text-xs font-medium text-zinc-300 hover:text-white hover:border-zinc-600 transition-colors"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={clearingChat}
+                          onClick={() => void handleClearChatFromHome()}
+                          className="min-h-[40px] px-4 rounded-xl bg-red-500 hover:bg-red-400 disabled:opacity-50 text-white text-xs font-bold transition-colors"
+                        >
+                          {clearingChat ? 'Limpando...' : 'Limpar tudo'}
+                        </button>
+                      </div>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>,
+              document.body,
+            )}
         </>
       )}
     </section>

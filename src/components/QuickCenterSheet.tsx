@@ -237,20 +237,20 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
 
   return (
     <>
-      {/* Discreet mobile-app-style floating launcher button */}
+      {/* Discreet mobile-app-style floating launcher button (non-intrusive on mobile) */}
       <button
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Abrir central de alertas e feedback"
         title="Alertas e Feedback"
-        className="fixed right-3.5 sm:right-5 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-5 z-40 h-11 px-3 rounded-full border border-amber-400/45 bg-[#0e0e13]/92 hover:bg-[#16161e] backdrop-blur-md text-zinc-100 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.85),0_0_20px_-10px_rgba(250,204,21,0.5)] inline-flex items-center gap-2 transition-all active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+        className="fixed right-2.5 sm:right-5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 z-40 h-10 w-10 sm:w-auto sm:h-11 sm:px-3.5 rounded-full border border-amber-400/35 sm:border-amber-400/45 bg-[#0e0e13]/95 hover:bg-[#16161e] sm:backdrop-blur-sm text-zinc-100 shadow-[0_10px_26px_-8px_rgba(0,0,0,0.85)] inline-flex items-center justify-center gap-2 transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
       >
         <Bell className="w-4 h-4 text-amber-400 shrink-0" />
         <span className="text-[11px] font-bold tracking-tight hidden sm:inline whitespace-nowrap">
           Alertas &amp; Feedback
         </span>
         {isAdmin && unreadFeedback > 0 && (
-          <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-zinc-950 font-mono-tabular text-[10px] font-extrabold inline-flex items-center justify-center">
+          <span className="absolute -top-1 -right-1 sm:static min-w-[17px] h-[17px] px-1 rounded-full bg-amber-400 text-zinc-950 font-mono-tabular text-[10px] font-extrabold inline-flex items-center justify-center shadow">
             {unreadFeedback > 9 ? '9+' : unreadFeedback}
           </span>
         )}
@@ -260,38 +260,42 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
         createPortal(
           <AnimatePresence>
             {open && (
-              <div
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
                 role="dialog"
                 aria-modal="true"
                 aria-label="Central de Alertas e Feedback"
                 onClick={(e) => {
                   if (e.target === e.currentTarget) setOpen(false);
                 }}
-                className="fixed inset-0 z-[76] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-5"
+                className="fixed inset-0 z-[78] bg-black/84 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
               >
                 <motion.div
                   data-preserve-dark="true"
-                  initial={{ opacity: 0, y: 42, scale: 0.98 }}
+                  initial={{ opacity: 0, y: 14, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 42, scale: 0.98 }}
-                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                  className="w-full sm:max-w-[440px] max-h-[88dvh] sm:max-h-[84dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-zinc-800/95 bg-[#0c0c11] text-zinc-100 shadow-[0_-18px_60px_-14px_rgba(0,0,0,0.9)] overflow-hidden pb-[env(safe-area-inset-bottom)]"
+                  exit={{ opacity: 0, y: 10, scale: 0.97 }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  className="w-full max-w-[440px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col rounded-2xl border border-zinc-800 bg-[#0c0c11] text-zinc-100 shadow-[0_28px_80px_-14px_rgba(0,0,0,0.94)] overflow-hidden"
                 >
-                  {/* Mobile grab handle */}
-                  <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-                    <span className="w-10 h-1 rounded-full bg-zinc-700/80" />
-                  </div>
+                  {/* Top glowing hairline */}
+                  <div className="h-[2px] shrink-0 w-full bg-gradient-to-r from-transparent via-amber-400/80 to-transparent" />
 
-                  {/* Sheet header */}
-                  <div className="px-5 py-3.5 border-b border-zinc-800/80 flex items-center justify-between gap-3 shrink-0">
+                  {/* Modal header */}
+                  <div className="px-4 sm:px-5 py-3.5 border-b border-zinc-800/80 flex items-center justify-between gap-3 shrink-0 bg-[#101017]">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <CampJpLogo size={32} showShadow={false} />
+                      <CampJpLogo size={30} showShadow={false} />
                       <div className="min-w-0">
                         <p className="font-display text-sm font-extrabold text-white truncate">
-                          Central CAMP JP
+                          {tab === 'alerts' ? 'Alertas do Torneio' : 'Enviar Feedback'}
                         </p>
                         <p className="text-[11px] text-zinc-400 truncate">
-                          Alertas rápidos e recado direto pro JP
+                          {tab === 'alerts'
+                            ? 'Notificação no aparelho ou e-mail'
+                            : 'Recado direto para a organização'}
                         </p>
                       </div>
                     </div>
@@ -305,8 +309,8 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
                     </button>
                   </div>
 
-                  {/* Segmented tab bar */}
-                  <div className="px-5 pt-3.5 pb-1 shrink-0">
+                  {/* Clean segmented tab switcher */}
+                  <div className="px-4 sm:px-5 pt-3 pb-2 shrink-0 bg-[#0d0d13]">
                     <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl border border-zinc-800 bg-zinc-950/90">
                       <button
                         type="button"
@@ -363,18 +367,33 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
                     </div>
                   </div>
 
-                  {/* Body */}
+                  {/* Animated Body */}
+                  <AnimatePresence mode="wait" initial={false}>
                   {tab === 'feedback' ? (
-                    <div className="flex-1 min-h-[340px] flex flex-col overflow-hidden px-4 py-3">
+                    <motion.div
+                      key="qc-feedback"
+                      initial={{ opacity: 0, x: 10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: -10 }}
+                      transition={{ duration: 0.14 }}
+                      className="flex-1 min-h-[320px] flex flex-col overflow-hidden px-4 py-3"
+                    >
                       <FeedbackDrawerPanel
                         embedded
                         isAdmin={isAdmin}
                         defaultAuthor={defaultAuthor}
                         onUnreadChange={setUnreadFeedback}
                       />
-                    </div>
+                    </motion.div>
                   ) : (
-                    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4 space-y-4">
+                    <motion.div
+                      key="qc-alerts"
+                      initial={{ opacity: 0, x: -8 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 8 }}
+                      transition={{ duration: 0.14 }}
+                      className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4 space-y-4"
+                    >
                       {/* Push Notification compact card */}
                       <div className="rounded-2xl border border-zinc-800 bg-zinc-950/80 p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
@@ -558,10 +577,11 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
                           </button>
                         )}
                       </form>
-                    </div>
+                    </motion.div>
                   )}
+                  </AnimatePresence>
                 </motion.div>
-              </div>
+              </motion.div>
             )}
           </AnimatePresence>,
           document.body,

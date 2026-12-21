@@ -140,9 +140,12 @@ export function ThemeSecretFeatures({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[72] min-h-[100dvh] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
+          className="fixed inset-0 z-[78] bg-black/85 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
         >
-          <div className="w-full max-w-3xl border border-amber-400/40 bg-[#0b0b0e] rounded-2xl overflow-hidden shadow-2xl max-h-[calc(100dvh-2rem)] flex flex-col my-auto">
+          <div
+            data-preserve-dark="true"
+            className="w-full max-w-3xl border border-amber-400/40 bg-[#0b0b0f] text-zinc-100 rounded-2xl overflow-hidden shadow-2xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col"
+          >
             <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5">
                 <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
@@ -163,13 +166,13 @@ export function ThemeSecretFeatures({
                 type="button"
                 onClick={() => setActiveSecret(null)}
                 aria-label="Fechar recurso secreto"
-                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-sm"
+                className="w-9 h-9 inline-flex items-center justify-center text-zinc-400 hover:text-white rounded-full hover:bg-zinc-800/80"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 overflow-y-auto space-y-5 text-xs">
+            <div className="flex-1 min-h-0 p-5 overflow-y-auto overscroll-contain space-y-5 text-xs">
               {/* 1. DOURADO: Live Standings & Projection Overview */}
               {activeSecret.theme === 'dourado' && (
                 <div className="space-y-4">

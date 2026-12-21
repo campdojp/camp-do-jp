@@ -223,22 +223,22 @@ export function VoteReminderModal({ open, onClose }: VoteReminderModalProps) {
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[75] min-h-[100dvh] bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-[78] bg-black/84 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
     >
       <motion.div
         data-preserve-dark="true"
-        initial={{ opacity: 0, y: 18, scale: 0.96 }}
+        initial={{ opacity: 0, y: 14, scale: 0.97 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ type: 'spring', stiffness: 400, damping: 32 }}
-        className="relative w-full max-w-[460px] max-h-[calc(100dvh-1.5rem)] my-auto flex flex-col rounded-3xl border border-amber-400/35 bg-gradient-to-b from-[#121117] via-[#0c0c11] to-[#08080b] text-zinc-100 shadow-[0_30px_90px_-18px_rgba(0,0,0,0.92),0_0_50px_-24px_rgba(250,204,21,0.42)] overflow-hidden"
+        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+        className="relative w-full max-w-[460px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col rounded-2xl border border-zinc-800 bg-[#0c0c11] text-zinc-100 shadow-[0_30px_90px_-18px_rgba(0,0,0,0.92)] overflow-hidden"
       >
         {/* Top glowing signature bar */}
-        <div className="h-[3px] shrink-0 w-full bg-gradient-to-r from-amber-600 via-yellow-300 to-amber-500" />
+        <div className="h-[2px] shrink-0 w-full bg-gradient-to-r from-transparent via-amber-400/80 to-transparent" />
 
-        {/* Ambient radial highlight */}
+        {/* Ambient radial highlight (desktop only for mobile GPU smoothness) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-80 h-44 rounded-full bg-amber-400/14 blur-3xl"
+          className="hidden sm:block pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-80 h-44 rounded-full bg-amber-400/12 blur-3xl"
         />
 
         {/* Header with golden trophy emblem */}

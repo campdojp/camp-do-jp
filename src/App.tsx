@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
@@ -735,12 +735,14 @@ function AppShell() {
 
 export default function App() {
   return (
-    <ErrorBoundary>
-      <ThemeProvider>
-        <RouterProvider>
-          <AppShell />
-        </RouterProvider>
-      </ThemeProvider>
-    </ErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary>
+        <ThemeProvider>
+          <RouterProvider>
+            <AppShell />
+          </RouterProvider>
+        </ThemeProvider>
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }

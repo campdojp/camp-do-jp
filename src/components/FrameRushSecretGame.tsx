@@ -342,16 +342,16 @@ export function FrameRushSecretGame({ open, onClose }: FrameRushSecretGameProps)
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           data-preserve-dark="true"
-          className="fixed inset-0 z-[72] min-h-[100dvh] bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
+          className="fixed inset-0 z-[78] bg-black/88 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96 }}
-            className="w-full max-w-lg border border-amber-400/55 bg-[#09090c] rounded-2xl shadow-2xl overflow-hidden text-zinc-100 max-h-[calc(100dvh-2rem)] flex flex-col my-auto"
+            className="w-full max-w-lg border border-amber-400/50 bg-[#09090c] rounded-2xl shadow-2xl overflow-hidden text-zinc-100 max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col"
           >
             {/* Header */}
-            <div className="px-4 py-3 border-b border-zinc-800 bg-[#0d0d12] flex items-center justify-between gap-2">
+            <div className="shrink-0 px-4 py-3 border-b border-zinc-800 bg-[#0d0d12] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Scissors className="w-4 h-4 text-amber-400 shrink-0" />
                 <div className="min-w-0">
@@ -369,7 +369,7 @@ export function FrameRushSecretGame({ open, onClose }: FrameRushSecretGameProps)
                   type="button"
                   onClick={() => setSoundEnabled(!soundEnabled)}
                   aria-label={soundEnabled ? 'Silenciar áudio' : 'Ativar áudio'}
-                  className="p-2 border border-zinc-800 rounded-sm text-zinc-300 hover:text-white"
+                  className="w-9 h-9 inline-flex items-center justify-center border border-zinc-800 rounded-full text-zinc-300 hover:text-white"
                 >
                   {soundEnabled ? <Volume2 className="w-4 h-4 text-amber-400" /> : <VolumeX className="w-4 h-4" />}
                 </button>
@@ -377,14 +377,14 @@ export function FrameRushSecretGame({ open, onClose }: FrameRushSecretGameProps)
                   type="button"
                   onClick={onClose}
                   aria-label="Fechar minigame Frame Rush"
-                  className="p-2 border border-zinc-800 rounded-sm text-zinc-400 hover:text-white"
+                  className="w-9 h-9 inline-flex items-center justify-center border border-zinc-800 rounded-full text-zinc-400 hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="p-4 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3">
               {/* Telemetry Strip */}
               <div className="grid grid-cols-4 gap-2 text-center font-mono-tabular text-xs border border-zinc-800 bg-[#0c0c10] p-2.5 rounded-sm">
                 <div>

@@ -33,7 +33,11 @@ function pickGroupedCountdown(
     if (stages.length === 1 && stages[0] === 'groups') {
       return { ms: first.ms, iso: first.iso, label: `${prefix} · Fase de Grupos` };
     }
-    return { ms: first.ms, iso: first.iso, label: `${prefix} da Rodada (${simultaneous.length} confrontos)` };
+    return {
+      ms: first.ms,
+      iso: first.iso,
+      label: `${prefix} da Rodada (${simultaneous.length} confrontos)`,
+    };
   }
 
   return { ms: first.ms, iso: first.iso, label: first.label };
@@ -228,6 +232,54 @@ interface CountdownTimerProps {
   subtitle?: string;
 }
 
+function ChronoDigit({
+  value,
+  accent,
+  reduceMotion,
+  urgent,
+}: {
+  value: string;
+  accent?: boolean;
+  reduceMotion: boolean;
+  urgent: boolean;
+}) {
+  const sizeClass =
+    'font-mono-tabular text-[clamp(1.7rem,6.8vw,2.85rem)] font-extrabold leading-none tracking-[-0.03em]';
+
+  if (reduceMotion) {
+    return (
+      <span
+        className={`inline-flex items-center justify-center w-[2ch] h-[1.18em] ${sizeClass} ${
+          accent ? 'text-amber-400' : 'text-white'
+        }`}
+      >
+        {value}
+      </span>
+    );
+  }
+
+  return (
+    <div
+      className={`relative inline-flex items-center justify-center w-[2.15ch] h-[1.18em] overflow-hidden select-none ${sizeClass} ${
+        accent ? 'text-amber-400' : 'text-white'
+      }`}
+    >
+      <AnimatePresence initial={false}>
+        <motion.span
+          key={value}
+          initial={{ y: urgent ? '-65%' : '-55%', opacity: 0 }}
+          animate={{ y: '0%', opacity: 1 }}
+          exit={{ y: urgent ? '65%' : '55%', opacity: 0 }}
+          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          className="absolute inset-0 flex items-center justify-center"
+        >
+          {value}
+        </motion.span>
+      </AnimatePresence>
+    </div>
+  );
+}
+
 export function CountdownTimer({
   targetIso,
   label,
@@ -236,7 +288,7 @@ export function CountdownTimer({
   variant = 'hero',
   subtitle,
 }: CountdownTimerProps) {
-  const shouldReduceMotion = useReducedMotion();
+  const shouldReduceMotion = Boolean(useReducedMotion());
   const [parts, setParts] = useState<TimeParts>(() => computeRemaining(targetIso));
 
   const isLowRemaining = parts.diffMs > 0 && parts.diffMs <= 15_000;
@@ -260,17 +312,15 @@ export function CountdownTimer({
   const justThankYou = !isDefaultCycle && !isStartPhase && parts.expired;
 
   if (isDefaultCycle || !targetIso) {
-    if (variant === 'inline') {
-      return null;
-    }
+    if (variant === 'inline') return null;
     return (
-      <div className="rounded-lg border border-zinc-800/90 bg-[#060609] py-5 px-4 text-center space-y-1.5">
-        <p className="inline-flex items-center justify-center gap-2 text-xs font-semibold text-amber-300">
-          <Clock className="w-3.5 h-3.5 shrink-0" />
-          <span>{label || 'Aguardando horário oficial'}</span>
-        </p>
-        <p className="text-[11px] text-zinc-400">
-          O cronômetro será ativado assim que o organizador definir a próxima janela.
+      <div className="border-y border-zinc-800/80 py-6 text-center space-y-2">
+        <div className="inline-flex items-center gap-2 text-xs text-zinc-400">
+          <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="font-medium text-zinc-200">{label || 'Aguardando horário oficial'}</span>
+        </div>
+        <p className="text-xs text-zinc-500 max-w-xs mx-auto leading-relaxed">
+          O cronômetro entra no ar automaticamente assim que a próxima janela for agendada.
         </p>
       </div>
     );
@@ -278,24 +328,13 @@ export function CountdownTimer({
 
   if (variant === 'inline') {
     return (
-      <div
-        className={`inline-flex flex-wrap items-center gap-2 border px-3.5 py-2 rounded-md text-xs ${
-          isFinalTen
-            ? 'border-amber-400/75 bg-amber-400/10'
-            : 'border-zinc-800 bg-[#0c0c10]'
-        }`}
-      >
-        <Clock
-          className={`w-3.5 h-3.5 shrink-0 ${
-            isStartPhase ? 'text-emerald-400' : 'text-amber-400'
-          }`}
-        />
-        <span className="text-zinc-400 truncate max-w-[200px]">{label}</span>
+      <div className="inline-flex items-center gap-2 text-xs whitespace-nowrap">
+        <span className="text-zinc-400 truncate max-w-[160px]">{label}</span>
         <span aria-hidden="true" className="text-zinc-700">
           ·
         </span>
         {parts.expired ? (
-          <span className="font-mono-tabular font-semibold text-amber-300">
+          <span className="font-mono-tabular font-semibold text-amber-400">
             {isStartPhase ? 'Aberta agora' : 'Encerrado'}
           </span>
         ) : (
@@ -314,7 +353,7 @@ export function CountdownTimer({
   const progressRatio = parts.expired
     ? 0
     : isFinalTen
-      ? Math.max(0.05, Math.min(1, parts.diffMs / 10_000))
+      ? Math.max(0.04, Math.min(1, parts.diffMs / 10_000))
       : isUnderHour
         ? Math.max(0.06, Math.min(1, parts.diffMs / 3_600_000))
         : isUnder24h
@@ -323,106 +362,102 @@ export function CountdownTimer({
 
   const statusText = parts.expired
     ? isStartPhase
-      ? 'Aberta agora'
+      ? 'Votação aberta'
       : 'Encerrado'
     : isFinalTen
-      ? 'Reta final'
+      ? 'Últimos segundos'
       : isStartPhase
-        ? 'Começa em'
+        ? 'Abertura agendada'
         : isUnder24h
           ? 'Últimas horas'
-          : 'Restam';
+          : 'Contagem oficial';
 
-  const accentText = isStartPhase ? 'text-emerald-400' : 'text-amber-400';
-  const accentBar = isStartPhase ? 'bg-emerald-400' : 'bg-amber-400';
-
-  const units = [
-    { val: pad(parts.days), label: 'Dias', accent: false },
-    { val: pad(parts.hours), label: 'Horas', accent: false },
-    { val: pad(parts.minutes), label: 'Min', accent: false },
-    { val: pad(parts.seconds), label: 'Seg', accent: true },
-  ];
+  const units =
+    parts.days > 0
+      ? [
+          { val: pad(parts.days), label: 'dias', accent: false },
+          { val: pad(parts.hours), label: 'horas', accent: false },
+          { val: pad(parts.minutes), label: 'min', accent: false },
+          { val: pad(parts.seconds), label: 'seg', accent: true },
+        ]
+      : [
+          { val: pad(parts.hours), label: 'horas', accent: false },
+          { val: pad(parts.minutes), label: 'min', accent: false },
+          { val: pad(parts.seconds), label: 'seg', accent: true },
+        ];
 
   return (
     <div className="space-y-4">
-      {/* Phase Metadata & Title */}
+      {/* Unboxed editorial metadata header */}
       <div className="space-y-1">
-        <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
           <span
-            className={`inline-flex items-center gap-1.5 font-semibold ${
-              isFinalTen ? 'text-amber-300' : accentText
+            className={`font-semibold ${
+              parts.expired
+                ? 'text-zinc-400'
+                : isStartPhase
+                  ? 'text-emerald-400'
+                  : isFinalTen
+                    ? 'text-amber-300'
+                    : 'text-amber-400'
             }`}
           >
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>{statusText}</span>
+            {statusText}
           </span>
           {!parts.expired && (
-            <span className="font-mono-tabular text-[11px] text-zinc-400 truncate">
-              {formatDateTimeBR(targetIso)}
-            </span>
+            <span className="font-mono-tabular text-zinc-400">{formatDateTimeBR(targetIso)}</span>
           )}
         </div>
-        <p className="font-display text-sm sm:text-[15px] font-bold text-white leading-snug line-clamp-2">
+        <p className="font-display text-sm sm:text-base font-bold text-white leading-snug line-clamp-2">
           {label}
         </p>
       </div>
 
-      {/* Broadcast Scoreboard Clock */}
+      {/* Minimalist Cinema Chronograph Band */}
       {parts.expired ? (
-        <div className="rounded-lg border border-zinc-800/90 bg-[#060609] py-6 px-4 text-center space-y-2">
-          <p className="font-mono-tabular text-4xl sm:text-5xl font-extrabold tracking-[0.06em] text-white leading-none">
+        <div className="border-y border-zinc-800/80 py-6 text-center space-y-2">
+          <p className="font-mono-tabular text-3xl sm:text-5xl font-extrabold tracking-[0.06em] text-white leading-none">
             00:00:00
           </p>
           {justThankYou ? (
-            <p className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-amber-300">
+            <p className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-amber-300">
               <Heart className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
-              <span>Obrigado por virem votar no CAMP JP!</span>
+              <span>Obrigado por votarem no CAMP JP</span>
             </p>
           ) : (
             <p className="text-xs text-zinc-400">
-              {isStartPhase ? 'Votação liberada!' : 'Janela encerrada.'}
+              {isStartPhase ? 'A votação já está liberada.' : 'Esta janela foi encerrada.'}
             </p>
           )}
         </div>
       ) : (
-        <div className="rounded-lg border border-zinc-800/90 bg-[#060609] overflow-hidden">
-          <div className="px-2 sm:px-4 py-4 sm:py-5 grid grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr] items-center">
-            {units.map((u, i) => (
-              <div key={u.label} className="contents">
-                <div className="text-center min-w-0">
-                  <div className="min-h-[2.6rem] sm:min-h-[3.4rem] flex items-center justify-center overflow-hidden">
-                    {u.accent && !shouldReduceMotion ? (
-                      <AnimatePresence mode="popLayout" initial={false}>
-                        <motion.span
-                          key={u.val}
-                          initial={{ y: isFinalTen ? 10 : 5, opacity: 0.4 }}
-                          animate={{ y: 0, opacity: 1 }}
-                          exit={{ y: isFinalTen ? -10 : -5, opacity: 0 }}
-                          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                          className={`font-mono-tabular text-[clamp(1.75rem,5.8vw,2.95rem)] font-extrabold leading-none tracking-[-0.04em] ${accentText}`}
-                        >
-                          {u.val}
-                        </motion.span>
-                      </AnimatePresence>
-                    ) : (
-                      <span
-                        className={`font-mono-tabular text-[clamp(1.75rem,5.8vw,2.95rem)] font-extrabold leading-none tracking-[-0.04em] ${
-                          u.accent ? accentText : 'text-white'
-                        }`}
-                      >
-                        {u.val}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[10px] sm:text-[11px] font-medium text-zinc-500 mt-1.5">
+        <div className="space-y-3">
+          <div className="border-y border-zinc-800/80 py-4 sm:py-5 flex items-baseline justify-between gap-1 sm:gap-2">
+            {units.map((u, idx) => (
+              <div key={u.label} className="flex items-baseline flex-1 min-w-0 justify-center">
+                <div className="flex flex-col items-center">
+                  <ChronoDigit
+                    value={u.val}
+                    accent={u.accent}
+                    reduceMotion={shouldReduceMotion}
+                    urgent={isFinalTen}
+                  />
+                  <span
+                    className={`mt-1.5 text-[10px] sm:text-[11px] font-medium ${
+                      u.accent
+                        ? isStartPhase
+                          ? 'text-emerald-400'
+                          : 'text-amber-400'
+                        : 'text-zinc-500'
+                    }`}
+                  >
                     {u.label}
-                  </p>
+                  </span>
                 </div>
-
-                {i < units.length - 1 && (
+                {idx < units.length - 1 && (
                   <span
                     aria-hidden="true"
-                    className="font-mono-tabular text-lg sm:text-2xl font-light text-zinc-700 select-none pb-4 px-0.5 sm:px-1"
+                    className="ml-auto font-mono-tabular text-[clamp(1.25rem,4.5vw,2rem)] font-bold text-zinc-700 leading-none select-none pb-4"
                   >
                     :
                   </span>
@@ -431,22 +466,22 @@ export function CountdownTimer({
             ))}
           </div>
 
-          {/* Crisp bottom progress rail */}
-          <div className="h-[3px] w-full bg-zinc-900 overflow-hidden">
+          {/* Razor-thin GPU-composited progress line */}
+          <div className="h-[2px] w-full bg-zinc-800/90 overflow-hidden rounded-full">
             <div
               style={{
                 transform: `scaleX(${progressRatio})`,
                 transformOrigin: 'left center',
               }}
               className={`h-full w-full transition-transform duration-300 ease-linear ${
-                isFinalTen || isUnder24h || isStartPhase ? accentBar : 'bg-zinc-600'
+                isStartPhase ? 'bg-emerald-400' : 'bg-amber-400'
               }`}
             />
           </div>
         </div>
       )}
 
-      {subtitle && <p className="text-xs text-zinc-400 leading-relaxed">{subtitle}</p>}
+      {subtitle && <p className="text-[11px] text-zinc-400 leading-relaxed">{subtitle}</p>}
     </div>
   );
 }

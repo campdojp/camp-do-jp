@@ -35,11 +35,24 @@ interface TestEmailResponse {
   to: string;
 }
 
+type TestPhase = 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
+type TestKind = 'initial' | 'followup';
+
+const TEST_PHASES: Array<{ id: TestPhase; label: string }> = [
+  { id: 'round_of_16', label: 'Oitavas' },
+  { id: 'quarterfinals', label: 'Quartas' },
+  { id: 'semifinals', label: 'Semis' },
+  { id: 'final', label: 'Final' },
+];
+
 export function AdminReminderCard() {
   const [stats, setStats] = useState<ReminderStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [dispatching, setDispatching] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
+  const [testingAll, setTestingAll] = useState(false);
+  const [testPhase, setTestPhase] = useState<TestPhase>('round_of_16');
+  const [testKind, setTestKind] = useState<TestKind>('initial');
   const [testTo, setTestTo] = useState('');
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(
     null,
@@ -107,23 +120,30 @@ export function AdminReminderCard() {
     }
   };
 
+  const sendSingleTest = async (phase: TestPhase, kind: TestKind) => {
+    const res = await adminAuthFetch('/api/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'send-test-reminder',
+        to: testTo.trim(),
+        phase,
+        kind,
+      }),
+    });
+    return parseApiJson<TestEmailResponse>(res, 'Falha ao enviar e-mail de teste.');
+  };
+
   const handleSendTestEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     setTestingEmail(true);
     setFeedback(null);
     try {
-      const res = await adminAuthFetch('/api/admin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'send-test-reminder',
-          to: testTo.trim(),
-        }),
-      });
-      const data = await parseApiJson<TestEmailResponse>(res, 'Falha ao enviar e-mail de teste.');
+      const data = await sendSingleTest(testPhase, testKind);
+      const pLabel = TEST_PHASES.find((p) => p.id === testPhase)?.label || testPhase;
       setFeedback({
         kind: 'ok',
-        text: `E-mail de teste enviado via ${data.provider || 'provedor'} de ${data.fromAddress} para ${data.to}! Confira a caixa de entrada (e o spam/promoções).`,
+        text: `Teste enviado (${pLabel}${testKind === 'followup' ? ' · Reenvio' : ''}) via ${data.provider || 'provedor'} para ${data.to}. Confira a caixa de entrada e spam/promoções.`,
       });
     } catch (err) {
       setFeedback({
@@ -132,6 +152,40 @@ export function AdminReminderCard() {
       });
     } finally {
       setTestingEmail(false);
+    }
+  };
+
+  const handleSendAllPhaseTests = async () => {
+    setTestingAll(true);
+    setFeedback(null);
+    const sequence: Array<{ phase: TestPhase; kind: TestKind; name: string }> = [
+      { phase: 'round_of_16', kind: 'initial', name: 'Oitavas' },
+      { phase: 'quarterfinals', kind: 'initial', name: 'Quartas' },
+      { phase: 'semifinals', kind: 'initial', name: 'Semis' },
+      { phase: 'final', kind: 'initial', name: 'Final' },
+      { phase: 'final', kind: 'followup', name: 'Lembrete' },
+    ];
+    let okCount = 0;
+    let lastErr = '';
+    for (const step of sequence) {
+      try {
+        await sendSingleTest(step.phase, step.kind);
+        okCount += 1;
+      } catch (err) {
+        lastErr = `${step.name}: ${err instanceof Error ? err.message : 'erro'}`;
+      }
+    }
+    setTestingAll(false);
+    if (okCount === sequence.length) {
+      setFeedback({
+        kind: 'ok',
+        text: `Os ${okCount} e-mails de teste foram enviados (Oitavas, Quartas, Semis, Final e Lembrete).`,
+      });
+    } else {
+      setFeedback({
+        kind: okCount > 0 ? 'warn' : 'err',
+        text: `${okCount}/${sequence.length} enviados. ${lastErr}`,
+      });
     }
   };
 
@@ -219,29 +273,85 @@ export function AdminReminderCard() {
         </div>
       </div>
 
-      {/* Real test email sender so organizer can immediately verify delivery */}
+      {/* Real test email sender with per-phase selector */}
       <form
         onSubmit={handleSendTestEmail}
-        className="rounded-sm border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-2.5"
+        className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 space-y-3"
       >
-        <p className="text-xs font-semibold text-zinc-200">
-          Testar chegada do e-mail agora
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-zinc-200">
+            Testar chegada do e-mail por fase
+          </p>
+          <div className="inline-flex items-center p-0.5 rounded-lg border border-zinc-800 bg-[#08080b] text-[11px]">
+            <button
+              type="button"
+              onClick={() => setTestKind('initial')}
+              className={`min-h-[28px] px-2.5 rounded-md font-semibold transition-colors ${
+                testKind === 'initial'
+                  ? 'bg-zinc-100 text-zinc-950'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Abertura
+            </button>
+            <button
+              type="button"
+              onClick={() => setTestKind('followup')}
+              className={`min-h-[28px] px-2.5 rounded-md font-semibold transition-colors ${
+                testKind === 'followup'
+                  ? 'bg-amber-400 text-zinc-950'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Lembrete
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          {TEST_PHASES.map((ph) => {
+            const active = testPhase === ph.id;
+            return (
+              <button
+                key={ph.id}
+                type="button"
+                onClick={() => setTestPhase(ph.id)}
+                className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                  active
+                    ? 'border-amber-400 bg-amber-400/15 text-amber-200'
+                    : 'border-zinc-800 bg-[#0b0b10] text-zinc-400 hover:text-white hover:border-zinc-700'
+                }`}
+              >
+                {ph.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="flex flex-col sm:flex-row gap-2">
           <input
             type="email"
             value={testTo}
             onChange={(e) => setTestTo(e.target.value)}
             placeholder="Deixe vazio para enviar ao seu e-mail admin"
-            className="flex-1 min-h-[42px] px-3 rounded-sm border border-zinc-700 bg-[#08080b] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
+            className="flex-1 min-h-[42px] px-3 rounded-lg border border-zinc-700 bg-[#08080b] text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
           />
           <button
             type="submit"
-            disabled={testingEmail}
-            className="min-h-[42px] px-4 py-2 rounded-sm border border-amber-400/50 bg-amber-400/12 hover:bg-amber-400/22 text-amber-200 font-semibold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+            disabled={testingEmail || testingAll}
+            className="min-h-[42px] px-4 py-2 rounded-lg border border-amber-400/50 bg-amber-400/12 hover:bg-amber-400/22 text-amber-200 font-semibold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
           >
             <Mail className="w-3.5 h-3.5" />
-            <span>{testingEmail ? 'Enviando teste...' : 'Enviar E-mail de Teste'}</span>
+            <span>{testingEmail ? 'Enviando...' : 'Testar fase'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={testingEmail || testingAll}
+            onClick={() => void handleSendAllPhaseTests()}
+            className="min-h-[42px] px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{testingAll ? 'Enviando 5...' : 'Testar todas (5)'}</span>
           </button>
         </div>
       </form>

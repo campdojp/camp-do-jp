@@ -1554,9 +1554,20 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
           return;
         }
         try {
+          const rawPhase = String(body['phase'] || '').trim();
+          const phase =
+            rawPhase === 'round_of_16' ||
+            rawPhase === 'quarterfinals' ||
+            rawPhase === 'semifinals' ||
+            rawPhase === 'final'
+              ? rawPhase
+              : undefined;
+          const kind = body['kind'] === 'followup' ? 'followup' : 'initial';
           const result = await sendTestReminderEmail({
             to: String(body['to'] || admin.email),
             appBaseUrl: resolveRequestAppOrigin(req),
+            phase,
+            kind,
           });
           sendJson(res, 200, result);
         } catch (err) {

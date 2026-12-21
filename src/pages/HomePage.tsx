@@ -4,14 +4,21 @@ import {
   CheckCircle2,
   Clock,
   Film,
+  Loader2,
   Lock,
+  MessageSquare,
+  MessageSquarePlus,
   Play,
+  RefreshCw,
+  ShieldCheck,
+  Sliders,
   Sparkles,
   Trophy,
   Vote,
+  Wrench,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
@@ -26,6 +33,7 @@ import { applyParticipantStageVideo, getMatchupSeedLabels } from '../config/cons
 import { useRouter } from '../context/RouterContext';
 import { useTheme } from '../context/ThemeContext';
 import { resolveFocusCandidateIds, resolveFocusScope } from '../server/votingFocusRotation';
+import { saveChampionshipConfig } from '../services/championshipService';
 import { fetchAllVoterReceipts } from '../services/votingService';
 import type {
   AuthSessionState,
@@ -83,9 +91,60 @@ export function HomePage({
   const [votedGroupIds, setVotedGroupIds] = useState<Record<string, boolean>>({});
   const [groupFilterTab, setGroupFilterTab] = useState<'all' | 'open' | 'pending'>('all');
   const [showAllVideos, setShowAllVideos] = useState(false);
+  const [organizerMenuOpen, setOrganizerMenuOpen] = useState(false);
+  const [organizerBusy, setOrganizerBusy] = useState<'chat' | 'maintenance' | 'refresh' | null>(null);
+  const [organizerNotice, setOrganizerNotice] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const isOrganizer = Boolean(authSession.isAdmin);
   const chronoClickCountRef = useRef(0);
   const chronoTimerRef = useRef<number | null>(null);
   const triggeredFocusSwitchRef = useRef<number>(0);
+
+  const handleOrganizerToggle = async (field: 'liveChatLocked' | 'maintenanceMode') => {
+    if (!isOrganizer || organizerBusy) return;
+    const actionKey = field === 'liveChatLocked' ? 'chat' : 'maintenance';
+    const nextValue = !Boolean(config[field]);
+    setOrganizerBusy(actionKey);
+    setOrganizerNotice(null);
+    try {
+      await saveChampionshipConfig({ ...config, [field]: nextValue });
+      await onRefreshData?.();
+      setOrganizerNotice({
+        type: 'ok',
+        text:
+          field === 'liveChatLocked'
+            ? nextValue
+              ? 'Chat colocado em somente leitura.'
+              : 'Chat liberado para todos!'
+            : nextValue
+              ? 'Modo manutenção ativado.'
+              : 'Modo manutenção desativado!',
+      });
+    } catch (err) {
+      setOrganizerNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Não foi possível salvar o ajuste.',
+      });
+    } finally {
+      setOrganizerBusy(null);
+    }
+  };
+
+  const handleOrganizerRefresh = async () => {
+    if (!isOrganizer || organizerBusy) return;
+    setOrganizerBusy('refresh');
+    setOrganizerNotice(null);
+    try {
+      await onRefreshData?.();
+      setOrganizerNotice({ type: 'ok', text: 'Dados da página inicial atualizados.' });
+    } catch {
+      setOrganizerNotice({ type: 'err', text: 'Erro ao atualizar dados.' });
+    } finally {
+      setOrganizerBusy(null);
+    }
+  };
 
   const handleChronoHeaderClick = () => {
     chronoClickCountRef.current += 1;
@@ -351,6 +410,144 @@ export function HomePage({
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="space-y-10 sm:space-y-14"
     >
+      {isOrganizer && (
+        <div
+          data-preserve-dark="true"
+          className="fixed left-3 sm:left-5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 z-40"
+        >
+          <AnimatePresence>
+            {organizerMenuOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 10, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                className="mb-2.5 w-60 rounded-2xl border border-zinc-800 bg-[#0d0d13] shadow-[0_20px_50px_-14px_rgba(0,0,0,0.9)] overflow-hidden p-2 space-y-1 text-xs"
+              >
+                <div className="px-2.5 py-1.5 flex items-center justify-between border-b border-zinc-800/80 mb-1">
+                  <span className="font-semibold text-amber-400">Atalhos do admin</span>
+                  <button
+                    type="button"
+                    onClick={() => setOrganizerMenuOpen(false)}
+                    aria-label="Fechar atalhos"
+                    className="w-6 h-6 rounded-md hover:bg-zinc-800 text-zinc-400 hover:text-white inline-flex items-center justify-center"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {organizerNotice && (
+                  <p
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium ${
+                      organizerNotice.type === 'ok'
+                        ? 'bg-emerald-500/12 text-emerald-300'
+                        : 'bg-red-500/12 text-red-200'
+                    }`}
+                  >
+                    {organizerNotice.text}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrganizerMenuOpen(false);
+                    navigate('/admin');
+                  }}
+                  className="w-full min-h-[38px] px-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold flex items-center gap-2 transition-colors"
+                >
+                  <Sliders className="w-3.5 h-3.5 shrink-0" />
+                  <span>Abrir Painel Admin</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrganizerMenuOpen(false);
+                    navigate('/admin?tab=ai');
+                  }}
+                  className="w-full min-h-[38px] px-2.5 rounded-xl hover:bg-zinc-800/80 text-amber-300 font-semibold flex items-center gap-2 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>Conversar com Kroma IA</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(organizerBusy)}
+                  onClick={() => void handleOrganizerToggle('liveChatLocked')}
+                  className="w-full min-h-[38px] px-2.5 rounded-xl hover:bg-zinc-800/80 text-zinc-200 flex items-center justify-between gap-2 transition-colors disabled:opacity-60"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    {organizerBusy === 'chat' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
+                    )}
+                    <span>{config.liveChatLocked ? 'Liberar chat' : 'Pausar chat'}</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(organizerBusy)}
+                  onClick={() => void handleOrganizerToggle('maintenanceMode')}
+                  className="w-full min-h-[38px] px-2.5 rounded-xl hover:bg-zinc-800/80 text-zinc-200 flex items-center justify-between gap-2 transition-colors disabled:opacity-60"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    {organizerBusy === 'maintenance' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Wrench className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
+                    )}
+                    <span>{config.maintenanceMode ? 'Desativar manutenção' : 'Ativar manutenção'}</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrganizerMenuOpen(false);
+                    window.dispatchEvent(
+                      new CustomEvent('campjp:open-quick-center', { detail: { tab: 'feedback' } }),
+                    );
+                  }}
+                  className="w-full min-h-[38px] px-2.5 rounded-xl hover:bg-zinc-800/80 text-zinc-200 flex items-center gap-2 transition-colors"
+                >
+                  <MessageSquarePlus className="w-3.5 h-3.5 shrink-0 text-zinc-400" />
+                  <span>Ler feedbacks</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(organizerBusy)}
+                  onClick={() => void handleOrganizerRefresh()}
+                  className="w-full min-h-[38px] px-2.5 rounded-xl hover:bg-zinc-800/80 text-zinc-300 flex items-center gap-2 transition-colors disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 shrink-0 text-zinc-400 ${
+                      organizerBusy === 'refresh' ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>Atualizar dados</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <button
+            type="button"
+            onClick={() => setOrganizerMenuOpen((v) => !v)}
+            aria-label="Abrir atalhos do organizador"
+            aria-expanded={organizerMenuOpen}
+            className="h-10 px-3 rounded-full border border-amber-400/40 bg-[#0d0d13]/92 hover:bg-[#16161f] text-amber-300 text-[11px] font-bold inline-flex items-center gap-1.5 shadow-[0_8px_22px_-8px_rgba(0,0,0,0.85)] transition-all active:scale-95"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>Admin</span>
+          </button>
+        </div>
+      )}
+
       {isPreviewDemo && (
         <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5">
           <div className="border border-zinc-700 bg-[#0b0b0e] px-4 py-3 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-zinc-300">
@@ -1204,9 +1401,15 @@ export function HomePage({
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-[70] min-h-[100dvh] bg-black/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-8 overflow-y-auto overscroll-contain"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setTheaterParticipant(null);
+            }}
+            className="fixed inset-0 z-[70] bg-black/88 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
           >
-            <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-2xl overflow-hidden shadow-2xl my-auto">
+            <div
+              data-preserve-dark="true"
+              className="w-full max-w-4xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col border border-zinc-800 bg-[#0b0b0f] rounded-2xl overflow-hidden shadow-2xl"
+            >
               <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-zinc-800">
                 <div className="min-w-0">
                   <p className="text-xs text-zinc-400">

@@ -1,23 +1,33 @@
 import {
   ArrowLeft,
+  Bell,
+  BookOpen,
   Check,
   Contrast,
+  Copy,
   Eye,
   Film,
   Gamepad2,
+  GitBranch,
   LayoutGrid,
+  MessageSquarePlus,
   Palette,
   RotateCcw,
   Smartphone,
+  Trash2,
   Type,
+  UserPlus,
+  Users,
   Volume2,
   VolumeX,
   ZoomIn,
   type LucideIcon,
 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useState } from 'react';
 import { useRouter } from '../context/RouterContext';
 import { SITE_THEMES, playStudioTone, useTheme } from '../context/ThemeContext';
+import { clearAvatarCache } from '../services/youtubeLookupService';
 
 interface SwitchRowProps {
   icon: LucideIcon;
@@ -114,6 +124,7 @@ export function SettingsPage() {
     resetVisualDefaults,
     showNotice,
   } = useTheme();
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const activePrefsCount = [
     soundEnabled,
@@ -125,6 +136,23 @@ export function SettingsPage() {
     thumbMode,
     highContrastBorders,
   ].filter(Boolean).length;
+
+  const handleCopySiteLink = async () => {
+    const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://campjp.com';
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      showNotice('Link do CAMP JP copiado.');
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      showNotice('Não foi possível copiar automaticamente.');
+    }
+  };
+
+  const handleClearCache = () => {
+    clearAvatarCache();
+    showNotice('Cache de fotos dos canais limpo.');
+  };
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -169,7 +197,7 @@ export function SettingsPage() {
             type="button"
             onClick={() => {
               resetVisualDefaults();
-              showNotice('Tema e preferências restaurados para Ouro Cinema.');
+              showNotice('Tema e preferências restaurados para Ouro de Oscar.');
             }}
             className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-md transition-colors whitespace-nowrap"
           >
@@ -216,7 +244,7 @@ export function SettingsPage() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
               {SITE_THEMES.map((item) => {
                 const active = theme === item.id;
                 const [bgHex, cardHex, accentHex] = item.swatches;
@@ -399,72 +427,113 @@ export function SettingsPage() {
           </section>
         </div>
 
-        {/* Right Sticky Live Preview */}
+        {/* Right Sticky Useful Tools */}
         <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
-          <section className="studio-panel-accent rounded-xl p-5 space-y-4">
+          <section className="studio-panel rounded-xl p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
               <div>
-                <p className="text-[11px] font-mono-tabular text-amber-400">Prévia ao vivo</p>
-                <h2 className="font-display text-base font-bold text-white">{themeMeta.name}</h2>
+                <p className="text-[11px] font-mono-tabular text-amber-400">Central rápida</p>
+                <h2 className="font-display text-base font-bold text-white">Alertas e utilitários</h2>
               </div>
-              <span className="camp-vs-badge px-2 py-1 border border-amber-400/40 rounded-sm text-[11px] font-mono-tabular font-bold text-amber-400">
-                VS
+              <span className="text-[11px] font-mono-tabular text-zinc-400">
+                {themeMeta.mode === 'light' ? 'Claro' : 'Escuro'}
               </span>
             </div>
 
-            <div className="border border-zinc-800/90 bg-[#0b0b0e] rounded-md p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-display font-bold text-white">Duelo de Oitavas</span>
-                <span className="font-mono-tabular text-amber-400">68% / 32%</span>
-              </div>
-              <p
-                className={`text-xs text-zinc-300 leading-relaxed ${
-                  expandedTitles || theme === 'claro' ? '' : 'line-clamp-1'
-                }`}
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('campjp:open-quick-center', { detail: { tab: 'alerts' } }),
+                  )
+                }
+                className="w-full min-h-[42px] px-3.5 rounded-lg border border-amber-400/45 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 text-xs font-semibold flex items-center justify-between gap-2 transition-colors touch-manipulation"
               >
-                Edição cinematográfica em 24FPS com corte no tempo, color grading e sound design
-                oficial do torneio.
-              </p>
-              <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
-                <div className="h-full w-[68%] bg-amber-400 transition-all" />
-              </div>
-              <div className="flex items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => navigate('/grupos')}
-                  className={`flex-1 ${
-                    thumbMode ? 'min-h-[48px]' : 'min-h-[38px]'
-                  } px-3 text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-md transition-colors`}
-                >
-                  Ver grupos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playStudioTone(theme === 'pb' ? 'shutter' : 'click', soundEnabled);
-                    showNotice(`Testado no tema ${themeMeta.name}.`);
-                  }}
-                  className={`flex-1 ${
-                    thumbMode ? 'min-h-[48px]' : 'min-h-[38px]'
-                  } px-3 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-md transition-colors`}
-                >
-                  Testar som
-                </button>
+                <span className="inline-flex items-center gap-2">
+                  <Bell className="w-3.5 h-3.5 shrink-0" />
+                  <span>Lembretes de votação</span>
+                </span>
+                <span className="font-mono-tabular text-[10px] opacity-80">E-mail / Push</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('campjp:open-quick-center', { detail: { tab: 'feedback' } }),
+                  )
+                }
+                className="w-full min-h-[42px] px-3.5 rounded-lg border border-zinc-800 bg-[#0d0d12] hover:border-zinc-600 text-zinc-200 text-xs font-medium flex items-center gap-2 transition-colors touch-manipulation"
+              >
+                <MessageSquarePlus className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <span>Enviar feedback ou bug</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopySiteLink()}
+                className="w-full min-h-[42px] px-3.5 rounded-lg border border-zinc-800 bg-[#0d0d12] hover:border-zinc-600 text-zinc-200 text-xs font-medium flex items-center justify-between gap-2 transition-colors touch-manipulation"
+              >
+                <span className="inline-flex items-center gap-2">
+                  {copiedLink ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  )}
+                  <span>{copiedLink ? 'Link copiado' : 'Copiar link do site'}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClearCache}
+                className="w-full min-h-[42px] px-3.5 rounded-lg border border-zinc-800 bg-[#0d0d12] hover:border-zinc-600 text-zinc-200 text-xs font-medium flex items-center gap-2 transition-colors touch-manipulation"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <span>Atualizar fotos dos canais</span>
+              </button>
+            </div>
+
+            <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+              <p className="text-[11px] font-mono-tabular text-zinc-400">Atalhos do torneio</p>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { path: '/grupos', label: 'Grupos', icon: Users },
+                  { path: '/chaveamento', label: 'Mata-Mata', icon: GitBranch },
+                  { path: '/inscricao', label: 'Inscrição', icon: UserPlus },
+                  { path: '/regulamento', label: 'Regras', icon: BookOpen },
+                ].map((link) => {
+                  const Icon = link.icon;
+                  return (
+                    <button
+                      key={link.path}
+                      type="button"
+                      onClick={() => navigate(link.path)}
+                      className="min-h-[38px] px-3 rounded-lg border border-zinc-800/90 bg-[#0b0b0f] hover:border-amber-400/50 text-zinc-200 hover:text-white text-xs font-medium inline-flex items-center gap-2 transition-colors touch-manipulation"
+                    >
+                      <Icon className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span className="truncate">{link.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="text-[11px] text-zinc-400 space-y-1.5 pt-1 border-t border-zinc-800/70">
-              <div className="flex justify-between font-mono-tabular">
-                <span>Modo</span>
-                <span className="text-zinc-200">
-                  {themeMeta.mode === 'light' ? 'Claro' : 'Escuro'}
-                </span>
+            <div className="text-[11px] text-zinc-400 space-y-1.5 pt-3 border-t border-zinc-800/80 font-mono-tabular">
+              <div className="flex justify-between">
+                <span>Tema ativo</span>
+                <span className="text-zinc-200">{themeMeta.name}</span>
               </div>
-              <div className="flex justify-between font-mono-tabular">
+              <div className="flex justify-between">
                 <span>Botões mobile</span>
                 <span className="text-zinc-200">{thumbMode ? 'Maiores' : 'Padrão'}</span>
               </div>
-              <div className="flex justify-between font-mono-tabular">
+              <div className="flex justify-between">
+                <span>Efeitos</span>
+                <span className="text-zinc-200">{reducedEffects ? 'Leve' : 'Padrão'}</span>
+              </div>
+              <div className="flex justify-between">
                 <span>Áudio</span>
                 <span className="text-zinc-200">{soundEnabled ? 'Ligado' : 'Mudo'}</span>
               </div>
@@ -474,9 +543,9 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('campjp:open-arcade'))}
-            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-300 rounded-xl transition-colors touch-manipulation"
+            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold border border-zinc-800 bg-[#0d0d12] hover:border-amber-400/50 text-zinc-200 hover:text-amber-300 rounded-xl transition-colors touch-manipulation"
           >
-            <Gamepad2 className="w-4 h-4" />
+            <Gamepad2 className="w-4 h-4 text-amber-400" />
             <span>Abrir Beat-Sync e ranking</span>
           </button>
         </aside>

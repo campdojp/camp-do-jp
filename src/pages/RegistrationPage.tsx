@@ -829,25 +829,30 @@ export function RegistrationPage({
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-20 space-y-10"
     >
-      {/* Clean Editorial Header */}
-      <header className="space-y-4 border-b border-zinc-800/80 pb-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-          <p className="font-mono-tabular text-amber-400/95">
-            Inscrição Oficial · {config.edition} · {realParticipants.length}/{totalCapacity} confirmados
-          </p>
-          <p className="font-mono-tabular text-zinc-300">
+      {/* Studio Registration Header */}
+      <header className="relative studio-panel-accent rounded-3xl p-5 sm:p-8 space-y-5 overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-amber-400/12 blur-3xl"
+        />
+        <div className="relative flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-amber-400/40 bg-amber-400/12 font-mono-tabular font-semibold text-amber-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+            {config.edition} · {realParticipants.length}/{totalCapacity} confirmados
+          </span>
+          <span className="font-mono-tabular text-[11px] px-3 py-1 rounded-full border border-zinc-700/80 bg-[#08080c]/90 text-zinc-200">
             {!isPreRegHidden && isPreRegOpen
               ? preRegSlots.limit > 0
-                ? `Pré-Inscrição Ano Novo · ${preRegSlots.count}/${preRegSlots.limit} confirmados`
-                : 'Pré-Inscrição Ano Novo Aberta'
+                ? `Pré Ano Novo · ${preRegSlots.count}/${preRegSlots.limit}`
+                : 'Pré Ano Novo Aberta'
               : registrationMode === 'open'
                 ? exampleSlotsLeft > 0
-                  ? `Edição Atual Aberta · ${exampleSlotsLeft} vagas disponíveis`
-                  : 'Edição Atual Aberta'
+                  ? `Aberta · ${exampleSlotsLeft} vagas`
+                  : 'Inscrições Abertas'
                 : registrationMode === 'paused'
-                  ? 'Edição Atual Pausada'
-                  : 'Edição Atual Finalizada'}
-          </p>
+                  ? 'Pausada'
+                  : 'Finalizada'}
+          </span>
         </div>
 
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
@@ -877,7 +882,7 @@ export function RegistrationPage({
             <div
               role="tablist"
               aria-label="Escolher modalidade de inscrição"
-              className="grid grid-cols-2 sm:inline-flex items-center p-1 bg-[#0b0b0e] border border-zinc-800/90 rounded-lg self-stretch lg:self-end shrink-0 gap-1"
+              className="grid grid-cols-2 sm:inline-flex items-center p-1.5 bg-[#07070b] border border-zinc-800/90 rounded-2xl self-stretch lg:self-end shrink-0 gap-1"
             >
               <button
                 type="button"
@@ -887,9 +892,9 @@ export function RegistrationPage({
                   setErrorMsg(null);
                   setMode('current');
                 }}
-                className={`inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-bold rounded-xl transition-colors whitespace-nowrap shrink-0 ${
                   mode === 'current'
-                    ? 'bg-zinc-100 text-zinc-950'
+                    ? 'bg-zinc-100 text-zinc-950 shadow'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
@@ -913,9 +918,9 @@ export function RegistrationPage({
                   setErrorMsg(null);
                   setMode('new_year');
                 }}
-                className={`inline-flex items-center justify-center gap-2 px-3.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] text-xs font-bold rounded-xl transition-colors whitespace-nowrap shrink-0 ${
                   mode === 'new_year'
-                    ? 'bg-amber-400 text-zinc-950'
+                    ? 'bg-amber-400 text-zinc-950 shadow'
                     : isPreRegOpen
                       ? 'text-amber-300 hover:text-amber-200'
                       : 'text-zinc-400 hover:text-white'
@@ -928,9 +933,7 @@ export function RegistrationPage({
                     ? '(Aberta)'
                     : preRegSlots.isFull
                       ? '(Lotado)'
-                      : preRegSlots.hasFutureSchedule
-                        ? '(Breve)'
-                        : '(Breve)'}
+                      : '(Breve)'}
                 </span>
               </button>
             </div>
@@ -939,17 +942,17 @@ export function RegistrationPage({
       </header>
 
       {/* Asymmetric 2-Column Registration Desk */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
         {/* Left Context & Capacity Desk */}
-        <aside className="lg:col-span-5 space-y-6">
+        <aside className="lg:col-span-5 space-y-5">
           {/* Live Capacity / Slot Limit Meter */}
           {mode === 'new_year' && !isPreRegHidden ? (
-            <section className="studio-panel-accent p-5 rounded-sm space-y-4">
+            <section className="studio-panel-accent p-5 sm:p-6 rounded-2xl space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <p className="font-mono-tabular text-xs text-amber-400">
+                <p className="font-mono-tabular text-xs font-semibold text-amber-400">
                   Confirmados na Pré · Ano Novo
                 </p>
-                <span className="font-mono-tabular text-xs font-semibold text-white">
+                <span className="font-mono-tabular text-xs font-bold text-white">
                   {preRegSlots.limit > 0
                     ? `${preRegSlots.count}/${preRegSlots.limit} confirmados`
                     : `${preRegSlots.count} confirmados`}
@@ -957,11 +960,11 @@ export function RegistrationPage({
               </div>
 
               {preRegSlots.limit > 0 && (
-                <div className="space-y-1.5">
-                  <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                <div className="space-y-2">
+                  <div className="h-2.5 w-full bg-zinc-900 rounded-full overflow-hidden">
                     <div
-                      className={`h-full transition-all duration-300 ${
-                        preRegSlots.isFull ? 'bg-red-400' : 'bg-amber-400'
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        preRegSlots.isFull ? 'bg-red-400' : 'bg-gradient-to-r from-amber-500 to-yellow-300'
                       }`}
                       style={{ width: `${preRegSlots.percentUsed}%` }}
                     />
@@ -1000,18 +1003,18 @@ export function RegistrationPage({
               )}
             </section>
           ) : (
-            <section className="studio-panel p-5 rounded-sm space-y-4">
+            <section className="studio-panel p-5 sm:p-6 rounded-2xl space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <p className="font-mono-tabular text-xs text-amber-400">
+                <p className="font-mono-tabular text-xs font-semibold text-amber-400">
                   Ocupação da Edição Atual
                 </p>
-                <span className="font-mono-tabular text-xs font-semibold text-white">
+                <span className="font-mono-tabular text-xs font-bold text-white">
                   {realParticipants.length}/{totalCapacity} confirmados
                 </span>
               </div>
-              <div className="h-2 w-full bg-zinc-900 rounded-sm overflow-hidden">
+              <div className="h-2.5 w-full bg-zinc-900 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-amber-400 transition-all duration-300"
+                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-300"
                   style={{ width: `${currentPercent}%` }}
                 />
               </div>
@@ -1029,7 +1032,7 @@ export function RegistrationPage({
 
           {/* Future Reopening Countdown when scheduled */}
           {hasFutureReopen && config.registrationOpensAt && (
-            <section className="border border-emerald-500/35 bg-[#0b0b0e] p-5 rounded-sm space-y-4">
+            <section className="border border-emerald-500/35 bg-[#0b0b0e] p-5 rounded-2xl space-y-4">
               <CountdownTimer
                 targetIso={config.registrationOpensAt}
                 label="Reabertura Automática · Nova Edição"
@@ -1040,9 +1043,9 @@ export function RegistrationPage({
           )}
 
           {/* 3-Step Editorial Index */}
-          <section className="border border-zinc-800/80 bg-[#0b0b0e] rounded-sm divide-y divide-zinc-800/80">
-            <div className="px-5 py-3.5">
-              <h2 className="font-display text-sm font-semibold text-white">
+          <section className="studio-panel rounded-2xl divide-y divide-zinc-800/80 overflow-hidden">
+            <div className="px-5 py-4 bg-white/[0.02]">
+              <h2 className="font-display text-sm font-bold text-white">
                 {mode === 'new_year'
                   ? 'Como funciona a Pré-Inscrição'
                   : 'Etapas até entrar nos grupos'}
@@ -1188,7 +1191,7 @@ export function RegistrationPage({
 
           {mode === 'new_year' ? (
             preReceipt ? (
-              <section className="border border-amber-500/50 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm space-y-5">
+            <section className="studio-panel-accent p-6 sm:p-8 rounded-3xl space-y-5">
                 <div className="flex items-start gap-4">
                   <ParticipantAvatar
                     name={preReceipt.name}
@@ -1198,7 +1201,7 @@ export function RegistrationPage({
                     sizeClass="w-14 h-14"
                   />
                   <div className="space-y-1.5">
-                    <p className="font-mono-tabular text-[11px] text-amber-400">
+                    <p className="font-mono-tabular text-[11px] font-semibold text-amber-400">
                       {preReceipt.firstTimePriority
                         ? 'Pré-Inscrição Confirmada · Prioridade Estreante'
                         : 'Pré-Inscrição Confirmada · Fila Geral'}
@@ -1213,7 +1216,7 @@ export function RegistrationPage({
                   </div>
                 </div>
 
-                <div className="border border-zinc-800 bg-[#050506] p-4 rounded-sm flex flex-wrap items-center justify-between gap-4 text-xs">
+                <div className="border border-zinc-800 bg-[#050506] p-4 rounded-xl flex flex-wrap items-center justify-between gap-4 text-xs">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Youtube className="w-4 h-4 text-red-400 shrink-0" />
                     <span className="text-zinc-200 font-medium truncate">
@@ -1235,7 +1238,7 @@ export function RegistrationPage({
                   <button
                     type="button"
                     onClick={() => navigate('/grupos')}
-                    className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                    className="min-h-[44px] px-5 py-2.5 text-xs font-bold bg-zinc-100 text-zinc-950 hover:bg-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
                     Ver campeonato atual
                   </button>
@@ -1253,8 +1256,10 @@ export function RegistrationPage({
                 </div>
               </section>
             ) : !isPreRegOpen ? (
-              <section className="border border-zinc-800 bg-[#0b0b0e] p-8 sm:p-10 rounded-sm text-center space-y-5">
-                <CalendarClock className="w-9 h-9 text-amber-400/85 mx-auto" />
+              <section className="studio-panel p-7 sm:p-10 rounded-3xl text-center space-y-5">
+                <div className="w-14 h-14 mx-auto rounded-2xl border border-amber-400/35 bg-amber-400/10 flex items-center justify-center">
+                  <CalendarClock className="w-7 h-7 text-amber-400" />
+                </div>
                 <div className="space-y-2 max-w-md mx-auto">
                   <h2 className="font-display text-2xl font-bold text-white">
                     {preRegSlots.isFull
@@ -1271,21 +1276,21 @@ export function RegistrationPage({
                   <button
                     type="button"
                     onClick={() => navigate('/grupos')}
-                    className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                    className="min-h-[44px] px-5 py-2.5 text-xs font-bold bg-zinc-100 text-zinc-950 hover:bg-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
                     Acompanhar Grupos Atuais
                   </button>
                   <button
                     type="button"
                     onClick={() => navigate('/regulamento')}
-                    className="px-5 py-2.5 text-xs font-medium border border-zinc-800 text-zinc-300 hover:border-zinc-600 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                    className="min-h-[44px] px-5 py-2.5 text-xs font-semibold border border-zinc-700 text-zinc-200 hover:border-zinc-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
                     Ler Regulamento
                   </button>
                 </div>
               </section>
             ) : (
-              <section className="border border-amber-500/40 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm">
+              <section className="studio-panel-accent p-5 sm:p-8 rounded-3xl">
                 <form onSubmit={(e) => void handleSubmitPreReg(e)} className="space-y-6">
                   <div className="border-b border-zinc-800/80 pb-4 flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -1399,7 +1404,7 @@ export function RegistrationPage({
               </section>
             )
           ) : approvedMatch ? (
-            <section className="border border-amber-500/45 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm space-y-5">
+            <section className="studio-panel p-6 sm:p-8 rounded-3xl space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-center gap-4">
                   <ParticipantAvatar
@@ -1411,7 +1416,7 @@ export function RegistrationPage({
                     sizeClass="w-16 h-16"
                   />
                   <div className="space-y-1">
-                    <p className="font-mono-tabular text-[11px] text-amber-400">
+                    <p className="font-mono-tabular text-[11px] font-semibold text-amber-400">
                       Inscrição Aprovada · Confirmado no Campeonato
                     </p>
                     <h2 className="font-display text-2xl font-bold text-white">
@@ -1427,7 +1432,7 @@ export function RegistrationPage({
                 <button
                   type="button"
                   onClick={() => navigate(`/grupos/${approvedMatch.groupId}`)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   <span>Ver {approvedGroup?.name || 'meu Grupo'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -1452,8 +1457,10 @@ export function RegistrationPage({
               </div>
             </section>
           ) : !isRegistrationOpen ? (
-            <section className="border border-zinc-800 bg-[#0b0b0e] p-8 sm:p-10 rounded-sm text-center space-y-5">
-              <CheckCircle2 className="w-9 h-9 text-zinc-400 mx-auto" />
+            <section className="studio-panel p-7 sm:p-10 rounded-3xl text-center space-y-5">
+              <div className="w-14 h-14 mx-auto rounded-2xl border border-zinc-700 bg-zinc-900/70 flex items-center justify-center">
+                <CheckCircle2 className="w-7 h-7 text-zinc-300" />
+              </div>
               <div className="space-y-2 max-w-md mx-auto">
                 <h2 className="font-display text-2xl font-bold text-white">
                   {registrationMode === 'paused'
@@ -1474,7 +1481,7 @@ export function RegistrationPage({
                   <button
                     type="button"
                     onClick={() => setMode('new_year')}
-                    className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold bg-amber-400 text-zinc-950 hover:bg-amber-300 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold bg-amber-400 text-zinc-950 hover:bg-amber-300 rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Ir para Pré-Inscrição Ano Novo</span>
@@ -1482,22 +1489,22 @@ export function RegistrationPage({
                 )}
                 <button
                   type="button"
-                  onClick={() => navigate('/grupos')}
-                  className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  onClick={() => navigate('/chaveamento')}
+                  className="min-h-[44px] px-5 py-2.5 text-xs font-bold bg-zinc-100 text-zinc-950 hover:bg-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
-                  Ver Grupos e Votar
+                  Ir para o Mata-Mata
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate('/regulamento')}
-                  className="px-5 py-2.5 text-xs font-medium border border-zinc-800 text-zinc-300 hover:border-zinc-600 rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[44px] px-5 py-2.5 text-xs font-semibold border border-zinc-700 text-zinc-200 hover:border-zinc-500 rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   Ler Regulamento
                 </button>
               </div>
             </section>
           ) : receipt ? (
-            <section className="border border-emerald-900/60 bg-[#0b0b0e] p-6 sm:p-8 rounded-sm space-y-5">
+            <section className="border border-emerald-500/40 bg-[#0b0b0e] p-6 sm:p-8 rounded-3xl space-y-5">
               <div className="flex items-start gap-4">
                 <ParticipantAvatar
                   name={receipt.name}
@@ -1507,7 +1514,7 @@ export function RegistrationPage({
                   sizeClass="w-12 h-12"
                 />
                 <div className="space-y-1.5">
-                  <p className="font-mono-tabular text-[11px] text-emerald-400">
+                  <p className="font-mono-tabular text-[11px] font-semibold text-emerald-400">
                     Inscrição recebida · Aguardando aprovação e sorteio
                   </p>
                   <h2 className="font-display text-xl font-bold text-white">
@@ -1521,7 +1528,7 @@ export function RegistrationPage({
                 </div>
               </div>
 
-              <div className="border border-zinc-800 bg-[#050506] p-4 rounded-sm flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="border border-zinc-800 bg-[#050506] p-4 rounded-xl flex flex-wrap items-center justify-between gap-4 text-xs">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Youtube className="w-4 h-4 text-red-400 shrink-0" />
                   <span className="text-zinc-200 font-medium truncate">{receipt.channelUrl}</span>
@@ -1541,7 +1548,7 @@ export function RegistrationPage({
                 <button
                   type="button"
                   onClick={() => navigate('/grupos')}
-                  className="px-5 py-2.5 text-xs font-semibold bg-zinc-100 text-zinc-950 hover:bg-white rounded-sm transition-colors whitespace-nowrap shrink-0"
+                  className="min-h-[44px] px-5 py-2.5 text-xs font-bold bg-zinc-100 text-zinc-950 hover:bg-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                 >
                   Ver grupos do campeonato
                 </button>
@@ -1559,10 +1566,10 @@ export function RegistrationPage({
               </div>
             </section>
           ) : (
-            <section className="studio-panel p-6 sm:p-8 rounded-sm">
+            <section className="studio-panel-accent p-5 sm:p-8 rounded-3xl">
               <form onSubmit={(e) => void handleSubmitCurrent(e)} className="space-y-6">
                 <div className="border-b border-zinc-800/80 pb-4">
-                  <p className="font-mono-tabular text-[11px] text-amber-400">
+                  <p className="font-mono-tabular text-[11px] font-semibold text-amber-400">
                     Formulário Oficial · {config.edition}
                   </p>
                   <h2 className="font-display text-xl font-bold text-white mt-0.5">
@@ -1582,7 +1589,7 @@ export function RegistrationPage({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Ex: JP Edits"
-                    className="w-full px-3.5 py-2.5 min-h-[44px] text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 min-h-[48px] text-base sm:text-sm bg-[#060609] border border-zinc-800 focus:border-amber-400/70 rounded-xl text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
                   />
                 </div>
 
@@ -1599,12 +1606,12 @@ export function RegistrationPage({
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="Ex: After Effects · Velocity / AMV / Motion..."
-                    className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-[#050506] border border-zinc-800 focus:border-amber-400/70 rounded-lg text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
+                    className="w-full px-4 py-3 text-base sm:text-sm bg-[#060609] border border-zinc-800 focus:border-amber-400/70 rounded-xl text-white placeholder:text-zinc-600 focus:outline-none transition-colors"
                   />
                 </div>
 
                 {errorMsg && (
-                  <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-sm text-xs text-red-200 flex items-start gap-2">
+                  <div className="border border-red-900/60 bg-red-950/30 px-4 py-3 rounded-xl text-xs text-red-200 flex items-start gap-2">
                     <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                     <span>{errorMsg}</span>
                   </div>
@@ -1617,7 +1624,7 @@ export function RegistrationPage({
                   <button
                     type="submit"
                     disabled={submitting || !channelPreview.ok}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] text-sm font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[48px] text-sm font-extrabold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-xl transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                   >
                     <Send className="w-4 h-4" />
                     <span>{submitting ? 'Enviando inscrição...' : 'Enviar inscrição'}</span>

@@ -392,23 +392,23 @@ export function AdminOverviewTab({
   return (
     <div className="space-y-5">
       {/* 1. Executive Header + Fast Live Actions */}
-      <section className="studio-panel-accent rounded-xl p-5 sm:p-6 space-y-4">
+      <section className="studio-panel-accent rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tabular text-amber-400">
-              <BarChart2 className="w-4 h-4 shrink-0" />
-              <span>VISÃO GERAL · CABINE DE DIREÇÃO</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+              <BarChart2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="font-medium text-amber-400">Visão geral</span>
               {stageCueLive && (
                 <>
-                  <span className="text-zinc-600">·</span>
-                  <span className="text-emerald-400 font-semibold">TELÃO NO AR</span>
+                  <span aria-hidden="true" className="text-zinc-600">·</span>
+                  <span className="text-emerald-400 font-semibold">Telão no ar</span>
                 </>
               )}
             </div>
             <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white">
               {config.tournamentFormat === '64_8x8'
-                ? 'Modo 64 Vagas · 16-avos até a Final'
-                : 'Oitavas de Final & Temporada em Andamento'}
+                ? 'Modo 64 vagas · 16-avos até a Final'
+                : 'Oitavas de Final & Temporada em andamento'}
             </h2>
             <p className="text-xs text-zinc-400 leading-relaxed">
               Foco na Home:{' '}
@@ -417,7 +417,7 @@ export function AdminOverviewTab({
                   ? `${focusScope === 'round_of_16' ? 'Oitavas' : focusScope === 'groups' ? 'Grupos' : focusScope} (${(config.votingFocusGroupId || 'a').toUpperCase()})`
                   : 'Todos os grupos'}
               </strong>{' '}
-              · Duelos das Oitavas:{' '}
+              · Oitavas:{' '}
               <strong className="text-zinc-200 font-mono-tabular">
                 {r16FilledCount}/8 preenchidos ({r16OpenCount} abertos)
               </strong>
@@ -427,24 +427,33 @@ export function AdminOverviewTab({
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs shrink-0">
             <button
               type="button"
+              onClick={() => onNavigateTab('ai')}
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-xl whitespace-nowrap transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>Abrir Kroma IA</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => onNavigateTab('participants', 'videos_oitavas')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg whitespace-nowrap transition-colors shadow-[0_8px_22px_-10px_rgba(251,191,36,0.65)]"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-xl whitespace-nowrap transition-colors"
             >
               <Film className="w-3.5 h-3.5 shrink-0" />
-              <span>Edits das Oitavas</span>
+              <span>Edits Oitavas</span>
             </button>
 
             <button
               type="button"
               onClick={() => onNavigateTab('broadcast')}
-              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold rounded-lg border whitespace-nowrap transition-colors ${
+              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold rounded-xl border whitespace-nowrap transition-colors ${
                 stageCueLive
-                  ? 'border-emerald-400/60 bg-emerald-400/15 text-emerald-200 hover:bg-emerald-400/25'
-                  : 'border-amber-400/50 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20'
+                  ? 'border-emerald-400/50 bg-emerald-400/12 text-emerald-200 hover:bg-emerald-400/20'
+                  : 'border-zinc-700 bg-[#121216] text-zinc-200 hover:border-amber-400/50'
               }`}
             >
               <Clapperboard className="w-3.5 h-3.5 shrink-0" />
-              <span>Telão &amp; Anúncios ({scheduledCuesCount})</span>
+              <span>Telão ({scheduledCuesCount})</span>
             </button>
 
             {onFocusOitavas && (
@@ -452,25 +461,16 @@ export function AdminOverviewTab({
                 type="button"
                 disabled={Boolean(busyAction)}
                 onClick={onFocusOitavas}
-                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-lg whitespace-nowrap disabled:opacity-45 transition-colors"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/50 bg-[#121216] rounded-xl whitespace-nowrap disabled:opacity-45 transition-colors"
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <GitBranch className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {focusActive && focusScope === 'round_of_16'
-                    ? 'Foco Oitavas ATIVO'
+                    ? 'Foco Oitavas ativo'
                     : 'Focar Oitavas'}
                 </span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => onNavigateTab('voting', 'oitavas')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 bg-[#121216] rounded-lg whitespace-nowrap transition-colors"
-            >
-              <GitBranch className="w-3.5 h-3.5 shrink-0" />
-              <span>Gerenciar Oitavas</span>
-            </button>
           </div>
         </div>
 

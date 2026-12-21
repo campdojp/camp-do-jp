@@ -112,6 +112,7 @@ export function AdminVotingTab({
   const [voteScopeFilter, setVoteScopeFilter] = useState<
     'all' | 'groups' | 'knockout' | 'with_votes'
   >('all');
+  const [koVoteStageFilter, setKoVoteStageFilter] = useState<'all' | KnockoutStage>('all');
   const [voteSearch, setVoteSearch] = useState('');
   const [recentContestFilter, setRecentContestFilter] = useState('all');
 
@@ -260,10 +261,11 @@ export function AdminVotingTab({
     if (voteScopeFilter === 'groups') return [];
     const q = voteSearch.trim().toLowerCase();
     return matchups.filter((m) => {
+      if (koVoteStageFilter !== 'all' && m.stage !== koVoteStageFilter) return false;
       const hasAnyContestant = Boolean(m.participantAId || m.participantBId);
       const total = totalVotesByContest[m.id] || 0;
       if (voteScopeFilter === 'with_votes' && total === 0) return false;
-      if (!hasAnyContestant && total === 0 && !q) return false;
+      if (!hasAnyContestant && total === 0 && !q && koVoteStageFilter === 'all') return false;
       if (!q) return true;
       const partA = participantMap.get(m.participantAId);
       const partB = participantMap.get(m.participantBId);
@@ -275,7 +277,7 @@ export function AdminVotingTab({
         Boolean(partB?.name.toLowerCase().includes(q))
       );
     });
-  }, [matchups, participantMap, totalVotesByContest, voteScopeFilter, voteSearch]);
+  }, [matchups, participantMap, totalVotesByContest, voteScopeFilter, koVoteStageFilter, voteSearch]);
 
   const filteredRecentVotes = useMemo(() => {
     const list = Array.isArray(votes) ? votes : [];
@@ -518,13 +520,45 @@ export function AdminVotingTab({
           </div>
 
           {/* Knockout Live Scoreboards */}
-          {filteredMatchupsForVotes.length > 0 && (
+          {voteScopeFilter !== 'groups' && (
             <section className="space-y-3">
-              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
                 <h3 className="font-display text-base font-bold text-white">
-                  Votos no Mata-Mata ({filteredMatchupsForVotes.length})
+                  Mata-Mata ({filteredMatchupsForVotes.length})
                 </h3>
+                <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setKoVoteStageFilter('all')}
+                    className={`min-h-[32px] px-2.5 rounded-lg font-medium transition-colors ${
+                      koVoteStageFilter === 'all'
+                        ? 'bg-amber-400 text-zinc-950 font-semibold'
+                        : 'text-zinc-400 hover:text-white bg-zinc-900/70'
+                    }`}
+                  >
+                    Todas fases
+                  </button>
+                  {knockoutStages.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setKoVoteStageFilter(st.id)}
+                      className={`min-h-[32px] px-2.5 rounded-lg font-medium transition-colors whitespace-nowrap ${
+                        koVoteStageFilter === st.id
+                          ? 'bg-amber-400 text-zinc-950 font-semibold'
+                          : 'text-zinc-400 hover:text-white bg-zinc-900/70'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+              {filteredMatchupsForVotes.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-4 text-center">
+                  Nenhum confronto preenchido nesta fase ainda.
+                </p>
+              ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {filteredMatchupsForVotes.map((m) => {
                   const { totalVotes, standings } = computeMatchupStandings(
@@ -543,26 +577,29 @@ export function AdminVotingTab({
                   const stInfo = getVotingStatusInfo(m, nowMs);
                   const seeds = getMatchupSeedLabels(m.id, hasRoundOf32);
                   const diff = Math.abs(votesA - votesB);
+                  const isOpen = m.votingStatus === 'open';
 
                   return (
                     <div
                       key={m.id}
-                      className="studio-panel p-4 sm:p-5 rounded-sm space-y-3.5 text-xs"
+                      className="studio-panel p-4 sm:p-5 rounded-xl space-y-3.5 text-xs"
                     >
-                      <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
-                        <div>
+                      <div className="flex items-start justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
+                        <div className="min-w-0">
                           <p className="font-mono-tabular text-[11px] text-amber-400">
                             {getKnockoutStageLabel(m.stage)} · {stInfo.label}
                           </p>
-                          <h4 className="font-display text-base font-bold text-white">{m.label}</h4>
+                          <h4 className="font-display text-base font-bold text-white truncate">
+                            {m.label}
+                          </h4>
                         </div>
-                        <div className="text-right font-mono-tabular">
-                          <p className="text-lg font-extrabold text-white">{totalVotes}</p>
-                          <p className="text-[10px] text-zinc-500">votos totais</p>
+                        <div className="text-right font-mono-tabular shrink-0">
+                          <p className="text-lg font-extrabold text-white leading-none">{totalVotes}</p>
+                          <p className="text-[10px] text-zinc-500 mt-0.5">votos</p>
                         </div>
                       </div>
 
-                      {/* Head-to-head Dual Progress Bar */}
+                      {/* Head-to-head Dual Progress Bar (GPU scaleX) */}
                       <div className="space-y-2">
                         <div className="grid grid-cols-2 gap-3 items-center">
                           <div className="min-w-0">
@@ -573,7 +610,7 @@ export function AdminVotingTab({
                               {partA ? partA.name : 'A definir'}
                             </p>
                             <p className="font-mono-tabular text-amber-400 font-bold">
-                              {votesA} votos ({totalVotes > 0 ? `${pctA}%` : '0%'})
+                              {votesA} ({totalVotes > 0 ? `${pctA}%` : '0%'})
                             </p>
                           </div>
 
@@ -585,34 +622,92 @@ export function AdminVotingTab({
                               {partB ? partB.name : 'A definir'}
                             </p>
                             <p className="font-mono-tabular text-zinc-200 font-bold">
-                              {votesB} votos ({totalVotes > 0 ? `${pctB}%` : '0%'})
+                              {votesB} ({totalVotes > 0 ? `${pctB}%` : '0%'})
                             </p>
                           </div>
                         </div>
 
-                        <div className="h-2.5 w-full bg-zinc-900 rounded-sm overflow-hidden flex border border-zinc-800">
+                        <div className="h-2 w-full bg-zinc-800 rounded-full overflow-hidden relative">
                           <div
-                            style={{ width: `${totalVotes > 0 ? pctA : 50}%` }}
-                            className="h-full bg-amber-400 transition-all"
-                          />
-                          <div
-                            style={{ width: `${totalVotes > 0 ? pctB : 50}%` }}
-                            className="h-full bg-zinc-600 transition-all"
+                            style={{
+                              transform: `scaleX(${(totalVotes > 0 ? pctA : 50) / 100})`,
+                              transformOrigin: 'left center',
+                            }}
+                            className="h-full w-full bg-amber-400 transition-transform duration-300"
                           />
                         </div>
 
-                        {totalVotes > 0 && (
-                          <p className="text-[11px] font-mono-tabular text-zinc-400">
-                            {votesA === votesB
-                              ? 'Empate técnico no momento!'
-                              : `${votesA > votesB ? partA?.name || 'Lado A' : partB?.name || 'Lado B'} lidera por +${diff} voto(s)`}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <p className="text-[11px] font-mono-tabular text-zinc-400 truncate">
+                            {totalVotes === 0
+                              ? 'Sem votos ainda'
+                              : votesA === votesB
+                                ? 'Empate técnico'
+                                : `${votesA > votesB ? partA?.name || 'Lado A' : partB?.name || 'Lado B'} +${diff}`}
                           </p>
-                        )}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() =>
+                                void runAction(
+                                  `toggle-match-open-${m.id}`,
+                                  async () => {
+                                    await upsertMatchup({
+                                      ...m,
+                                      votingStatus: isOpen ? 'closed' : 'open',
+                                    });
+                                  },
+                                  isOpen ? `${m.label} fechado!` : `${m.label} aberto para votação!`,
+                                )
+                              }
+                              className={`min-h-[32px] px-2.5 rounded-lg border font-medium transition-colors ${
+                                isOpen
+                                  ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                                  : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-amber-400/50'
+                              }`}
+                            >
+                              {isOpen ? 'Fechar' : 'Abrir'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={Boolean(busyAction)}
+                              onClick={() =>
+                                void runAction(
+                                  `toggle-match-pub-${m.id}`,
+                                  async () => {
+                                    await upsertMatchup({
+                                      ...m,
+                                      resultsPublished: !m.resultsPublished,
+                                    });
+                                  },
+                                  m.resultsPublished
+                                    ? `Placar de ${m.label} ocultado.`
+                                    : `Placar de ${m.label} publicado!`,
+                                )
+                              }
+                              className="min-h-[32px] px-2.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:border-amber-400/50 text-zinc-200 font-medium inline-flex items-center gap-1 transition-colors"
+                            >
+                              {m.resultsPublished ? (
+                                <>
+                                  <EyeOff className="w-3 h-3" />
+                                  <span>Ocultar</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Eye className="w-3 h-3" />
+                                  <span>Publicar</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
+              )}
             </section>
           )}
 
@@ -666,13 +761,40 @@ export function AdminVotingTab({
                           </h4>
                         </div>
 
-                        <div className="flex items-center gap-3">
-                          <div className="text-right font-mono-tabular">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="text-right font-mono-tabular mr-1">
                             <p className="text-xl font-extrabold text-amber-400 leading-none">
                               {totalVotes}
                             </p>
                             <p className="text-[10px] text-zinc-500 mt-0.5">votos</p>
                           </div>
+
+                          <button
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={() =>
+                              void runAction(
+                                `toggle-grp-open-${g.id}`,
+                                async () => {
+                                  if (isPreviewDemo) await ensureChampionshipInitialized(true);
+                                  await upsertGroup({
+                                    ...g,
+                                    votingStatus: g.votingStatus === 'open' ? 'closed' : 'open',
+                                  });
+                                },
+                                g.votingStatus === 'open'
+                                  ? `${g.name} fechado para votos.`
+                                  : `${g.name} aberto para votos!`,
+                              )
+                            }
+                            className={`min-h-[34px] px-2.5 rounded-lg border font-medium transition-colors ${
+                              g.votingStatus === 'open'
+                                ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-300'
+                                : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-amber-400/50'
+                            }`}
+                          >
+                            {g.votingStatus === 'open' ? 'Fechar' : 'Abrir'}
+                          </button>
 
                           <button
                             type="button"
@@ -695,7 +817,7 @@ export function AdminVotingTab({
                                   : `Resultados do ${g.name} publicados!`,
                               )
                             }
-                            className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border font-medium transition-colors ${
+                            className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 rounded-lg border font-medium transition-colors ${
                               g.resultsPublished
                                 ? 'border-zinc-700 bg-[#121216] text-zinc-200 hover:border-zinc-500'
                                 : 'border-amber-500/45 bg-amber-400/10 text-amber-300 hover:border-amber-400'

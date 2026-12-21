@@ -195,7 +195,7 @@ export function LiveBroadcastStageOverlay({
           exit={{ opacity: 0 }}
           transition={{ duration: reducedEffects ? 0.1 : 0.28 }}
           data-preserve-dark="true"
-          className="fixed inset-0 z-[75] flex items-center justify-center p-4 sm:p-6 bg-black/88 backdrop-blur-md overflow-y-auto"
+          className="fixed inset-0 z-[75] flex items-center justify-center p-4 sm:p-6 bg-black/88 sm:backdrop-blur-sm overflow-y-auto"
         >
           {/* Ambient radial glow + subtle scanning filmstrip lines */}
           <div

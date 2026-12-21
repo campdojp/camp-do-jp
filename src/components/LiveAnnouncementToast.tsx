@@ -144,7 +144,7 @@ export function LiveAnnouncementToast() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -24, scale: 0.94 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="pointer-events-auto w-full max-w-[390px] rounded-2xl border border-amber-400/50 bg-[#0d0d12]/96 backdrop-blur-xl shadow-[0_22px_60px_-14px_rgba(0,0,0,0.88),0_0_0_1px_rgba(250,204,21,0.12)] overflow-hidden text-zinc-100"
+            className="pointer-events-auto w-full max-w-[390px] rounded-2xl border border-amber-400/50 bg-[#0d0d12]/98 sm:backdrop-blur-sm shadow-[0_22px_60px_-14px_rgba(0,0,0,0.88),0_0_0_1px_rgba(250,204,21,0.12)] overflow-hidden text-zinc-100"
             data-preserve-dark="true"
           >
             <div className="h-[2px] w-full bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-500" />

@@ -47,7 +47,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#050506]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-[#050506]/98 sm:backdrop-blur-sm">
       {/* Signature studio gold/accent hairline glow along top edge */}
       <div
         aria-hidden="true"

@@ -152,14 +152,15 @@ export function FinalCountdownCelebration({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.2 }}
-          className="fixed inset-0 z-[74] min-h-[100dvh] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto overscroll-contain"
+          className="fixed inset-0 z-[78] bg-black/84 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
         >
           <motion.div
+            data-preserve-dark="true"
             initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: 8 }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="relative w-full max-w-lg my-auto border border-amber-400/60 bg-[#09090c] rounded-2xl shadow-[0_0_70px_-15px_rgba(245,158,11,0.45)] overflow-hidden"
+            className="relative w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col border border-amber-400/55 bg-[#09090c] text-zinc-100 rounded-2xl shadow-[0_0_70px_-15px_rgba(245,158,11,0.45)] overflow-hidden"
           >
             {/* Subtle radial broadcast glow */}
             <div

@@ -925,7 +925,10 @@ test('Vote reminder encryption, HMAC dedup, unsubscribe tokens, HTML escaping, a
   assert.ok(!content.html.includes('<script>'));
   assert.ok(content.html.includes('&lt;script&gt;'));
   assert.ok(content.html.includes('campdojp@gmail.com'));
-  assert.ok(content.html.includes('Ainda dá tempo de decidir o campeão'));
+  assert.ok(content.html.includes('Sua decisão ainda pode mudar o campeão'));
+  assert.ok(content.html.includes('Editor &lt;A&gt;'));
+  assert.ok(content.html.includes('&quot;B&quot;'));
+  assert.ok(content.html.includes('>VS<'));
 
   // CRON_SECRET verification
   const prevCron = process.env['CRON_SECRET'];

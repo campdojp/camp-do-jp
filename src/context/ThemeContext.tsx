@@ -14,7 +14,10 @@ export type SiteThemeId =
   | 'escuro'
   | 'pb'
   | 'esmeralda'
-  | 'carmesim';
+  | 'carmesim'
+  | 'brasa'
+  | 'ametista'
+  | 'menta';
 
 export interface SiteThemeDefinition {
   id: SiteThemeId;
@@ -30,69 +33,102 @@ export interface SiteThemeDefinition {
 export const SITE_THEMES: SiteThemeDefinition[] = [
   {
     id: 'dourado',
-    name: 'Ouro Cinema',
-    subtitle: 'Preto & Ouro Troféu · Padrão CAMP JP',
-    badge: 'Padrão Oficial',
+    name: 'Ouro de Oscar',
+    subtitle: 'Noite de gala e ouro metálico',
+    badge: 'Oficial',
     mode: 'dark',
     swatches: ['#070709', '#14141a', '#facc15'],
-    featureTitle: 'Identidade Oficial',
+    featureTitle: 'Paleta oficial',
     featureDescription:
-      'Combina fundo preto profundo, dourado metálico do troféu oficial e painéis de estúdio com ótimo contraste no celular.',
+      'Preto profundo de sala escura com o dourado clássico do troféu CAMP JP.',
   },
   {
     id: 'pb',
-    name: 'Película 35mm P&B',
-    subtitle: 'Preto e Branco · Contraste Puro',
-    badge: 'Monocromático',
+    name: 'Noir 35mm',
+    subtitle: 'Preto e branco de alto contraste',
+    badge: 'Cinema',
     mode: 'dark',
     swatches: ['#030303', '#161616', '#f4f4f5'],
-    featureTitle: 'Película 35mm & Obturador',
+    featureTitle: 'Película monocromática',
     featureDescription:
-      'Converte fotos e vitrines em preto e branco de cinema com clique de obturador de câmera.',
+      'Transforma capas e vitrines em preto e branco com clique de obturador.',
   },
   {
     id: 'claro',
     name: 'Papel Editorial',
-    subtitle: 'Claro · Leitura Diurna Nítida',
-    badge: 'Modo Claro',
+    subtitle: 'Claro suave para leitura no sol',
+    badge: 'Claro',
     mode: 'light',
-    swatches: ['#f7f5f0', '#ffffff', '#b45309'],
-    featureTitle: 'Fundo Claro de Alto Contraste',
+    swatches: ['#f7f4ec', '#ffffff', '#b45309'],
+    featureTitle: 'Leitura diurna',
     featureDescription:
-      'Adapta cabeçalho, menus, cards, chat e janelas para leitura confortável sob luz forte no celular ou PC.',
+      'Títulos sempre completos sobre papel quente claro com excelente nitidez.',
   },
   {
     id: 'escuro',
-    name: 'Noite Platina',
-    subtitle: 'Azul Grafite · Ilha de Edição',
-    badge: 'Modo Escuro',
+    name: 'Ilha de Corte',
+    subtitle: 'Grafite frio de pós-produção',
+    badge: 'Estúdio',
     mode: 'dark',
     swatches: ['#060b14', '#101827', '#cbd5e1'],
-    featureTitle: 'Foco Total nos Vídeos',
+    featureTitle: 'Zero distração',
     featureDescription:
-      'Visual frio azul-grafite inspirado em softwares de edição, suave para os olhos à noite.',
+      'Tons neutros de timeline para deixar as edits dos participantes em evidência.',
   },
   {
     id: 'esmeralda',
-    name: 'Ciano Estúdio',
-    subtitle: 'Azul Noturno & Ciano Elétrico',
-    badge: 'Novo',
+    name: 'Horizonte Ciano',
+    subtitle: 'Azul profundo com acento ciano',
+    badge: 'Ao vivo',
     mode: 'dark',
     swatches: ['#040b10', '#0c1c26', '#22d3ee'],
-    featureTitle: 'Clima Broadcast Moderno',
+    featureTitle: 'Clima de transmissão',
     featureDescription:
-      'Substitui o verde antigo por azul meia-noite com destaques ciano super nítidos em telas pequenas.',
+      'Prioriza automaticamente os grupos abertos no topo e destaca prazos.',
   },
   {
     id: 'carmesim',
-    name: 'Noite Rubi',
-    subtitle: 'Roxo Escuro & Rosa Final',
-    badge: 'Clímax Final',
+    name: 'Tapete Rubi',
+    subtitle: 'Ameixa escuro e rosa intenso',
+    badge: 'Final',
     mode: 'dark',
     swatches: ['#0a060f', '#170f22', '#fb7185'],
-    featureTitle: 'Tensão de Grande Final',
+    featureTitle: 'Tensão de decisão',
     featureDescription:
-      'Combina ameixa profundo e rubi luminoso para destacar confrontos eliminatórios e placas VS.',
+      'Atmosfera de mata-mata decisivo com destaque rubi nos duelos eliminatórios.',
+  },
+  {
+    id: 'brasa',
+    name: 'Âmbar Solar',
+    subtitle: 'Carvão quente e laranja vivo',
+    badge: 'Arena',
+    mode: 'dark',
+    swatches: ['#0b0604', '#1a0f0a', '#fb923c'],
+    featureTitle: 'Energia quente',
+    featureDescription:
+      'Contraste firme entre carvão e brasa laranja, confortável em qualquer brilho.',
+  },
+  {
+    id: 'ametista',
+    name: 'Prisma Violeta',
+    subtitle: 'Índigo noturno e lilás limpo',
+    badge: 'Color',
+    mode: 'dark',
+    swatches: ['#07050f', '#140f24', '#c084fc'],
+    featureTitle: 'Assinatura criativa',
+    featureDescription:
+      'Inspirado em painéis de color grading com contraste limpo para leitura rápida.',
+  },
+  {
+    id: 'menta',
+    name: 'Jade Digital',
+    subtitle: 'Petróleo suave e verde menta',
+    badge: 'Leve',
+    mode: 'dark',
+    swatches: ['#040b09', '#0b1d18', '#34d399'],
+    featureTitle: 'Conforto prolongado',
+    featureDescription:
+      'Verde-petróleo calmo com botões menta nítidos, ideal para votar pelo celular.',
   },
 ];
 
@@ -288,9 +324,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('camp-large-text', prefs.largeText);
     root.classList.toggle('camp-thumb-mode', prefs.thumbMode);
     root.classList.toggle('camp-high-contrast', prefs.highContrastBorders);
+
+    // Match mobile browser address bar / status bar color to active theme
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeMeta.swatches[0]);
+    }
   }, [
     theme,
     themeMeta.mode,
+    themeMeta.swatches,
     prefs.reducedEffects,
     prefs.studioRecHud,
     prefs.compactCards,

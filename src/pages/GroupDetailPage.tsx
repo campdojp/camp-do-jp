@@ -594,9 +594,15 @@ export function GroupDetailPage({
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-[70] min-h-[100dvh] bg-black/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-8 overflow-y-auto overscroll-contain"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setTheaterParticipant(null);
+            }}
+            className="fixed inset-0 z-[70] bg-black/88 sm:backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-hidden"
           >
-            <div className="w-full max-w-4xl border border-zinc-800 bg-[#0b0b0e] rounded-2xl overflow-hidden shadow-2xl my-auto">
+            <div
+              data-preserve-dark="true"
+              className="w-full max-w-4xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col border border-zinc-800 bg-[#0b0b0f] rounded-2xl overflow-hidden shadow-2xl"
+            >
               <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-zinc-800">
                 <div className="min-w-0">
                   <p className="text-xs text-zinc-400">
