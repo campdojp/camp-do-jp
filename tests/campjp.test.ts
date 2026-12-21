@@ -18,6 +18,7 @@ import {
   isSafeHttpUrl,
   resolveParticipantVideoForStage,
 } from '../src/config/constants.js';
+import { resolveActiveCountdown } from '../src/components/CountdownTimer.js';
 import {
   extractErrorMessageFromResponse,
   parseApiJson,
@@ -41,6 +42,10 @@ import {
   verifySubmittedChallengeProof,
   verifyCronSecretHeader,
 } from '../src/server/apiHandlers.js';
+import {
+  sanitizeAiAnnouncement,
+  sanitizeAiConfigPatch,
+} from '../src/server/geminiService.js';
 import {
   buildVoteReminderEmailContent,
   clampFollowUpHours,
@@ -943,5 +948,86 @@ test('Vote reminder encryption, HMAC dedup, unsubscribe tokens, HTML escaping, a
     if (prevCron === undefined) delete process.env['CRON_SECRET'];
     else process.env['CRON_SECRET'] = prevCron;
   }
+});
+
+test('resolveActiveCountdown: groups simultaneous stage matchups instead of showing Confronto 1', () => {
+  const now = Date.UTC(2026, 11, 20, 18, 0, 0);
+  const closesAt = new Date(now + 2 * 3600_000).toISOString();
+  const opensAtFuture = new Date(now + 24 * 3600_000).toISOString();
+
+  const openMatchups = buildInitialMatchups().map((m) =>
+    m.stage === 'round_of_16'
+      ? {
+          ...m,
+          votingStatus: 'open' as const,
+          votingOpensAt: new Date(now - 3600_000).toISOString(),
+          votingClosesAt: closesAt,
+        }
+      : m,
+  );
+
+  const closingCd = resolveActiveCountdown(
+    { ...DEFAULT_CHAMPIONSHIP_CONFIG, countdownEndsAt: '' },
+    [],
+    openMatchups,
+    now,
+  );
+  assert.equal(closingCd.phase, 'until_end');
+  assert.equal(closingCd.label, 'Encerramento · Oitavas de Final');
+  assert.equal(closingCd.targetIso, closesAt);
+
+  const scheduledMatchups = buildInitialMatchups().map((m) =>
+    m.stage === 'quarterfinals'
+      ? {
+          ...m,
+          votingStatus: 'scheduled' as const,
+          votingOpensAt: opensAtFuture,
+          votingClosesAt: '',
+        }
+      : { ...m, votingStatus: 'closed' as const, votingOpensAt: '', votingClosesAt: '' },
+  );
+
+  const openingCd = resolveActiveCountdown(
+    { ...DEFAULT_CHAMPIONSHIP_CONFIG, countdownEndsAt: '' },
+    [],
+    scheduledMatchups,
+    now,
+  );
+  assert.equal(openingCd.phase, 'until_start');
+  assert.equal(openingCd.label, 'Início · Quartas de Final');
+  assert.equal(openingCd.targetIso, opensAtFuture);
+});
+
+test('No bogus Sunday fallback countdown & strict AI config/announcement sanitization', () => {
+  const emptyCd = resolveActiveCountdown(
+    { ...DEFAULT_CHAMPIONSHIP_CONFIG, countdownEndsAt: '' },
+    [],
+    [],
+    Date.now(),
+  );
+  assert.equal(emptyCd.isDefaultCycle, true);
+  assert.equal(emptyCd.targetIso, '');
+
+  const patch = sanitizeAiConfigPatch({
+    minWatchSecondsBeforeVote: 999,
+    liveChatSlowModeSeconds: -5,
+    liveChatLocked: true,
+    evilField: 'drop table',
+    admins: ['hacker@evil.com'],
+  });
+  assert.ok(patch);
+  assert.equal(patch?.minWatchSecondsBeforeVote, 120);
+  assert.equal(patch?.liveChatSlowModeSeconds, 0);
+  assert.equal(patch?.liveChatLocked, true);
+  assert.equal((patch as Record<string, unknown>)['evilField'], undefined);
+  assert.equal((patch as Record<string, unknown>)['admins'], undefined);
+
+  const ann = sanitizeAiAnnouncement({
+    title: 'Oitavas abertas!',
+    message: 'Venha votar nas edits.',
+    ctaRoute: 'javascript:alert(1)',
+  });
+  assert.ok(ann);
+  assert.equal(ann?.ctaRoute, '/chaveamento');
 });
 

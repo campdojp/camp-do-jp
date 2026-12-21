@@ -103,7 +103,8 @@ export function BracketPage({
   const hasRoundOf32 = stages.some((st) => st.id === 'round_of_32');
 
   const dueloQueryId = (() => {
-    const raw = new URLSearchParams(search || '').get('duelo');
+    const params = new URLSearchParams(search || '');
+    const raw = params.get('duelo') || params.get('matchup');
     return raw ? raw.trim().toLowerCase() : '';
   })();
 
@@ -160,6 +161,13 @@ export function BracketPage({
   }, [theaterParticipant]);
 
   const stageMatchups = matchups.filter((m) => m.stage === selectedStage);
+
+  useEffect(() => {
+    if (stageMatchups.length === 0) return;
+    if (focusedMatchId && stageMatchups.some((m) => m.id === focusedMatchId)) return;
+    setFocusedMatchId(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedStage, matchups.length]);
 
   useEffect(() => {
     let active = true;
@@ -1132,7 +1140,11 @@ export function BracketPage({
                 focused={focusedMatchId === matchup.id}
                 exportingImage={exportingImage === matchup.id}
                 nowMs={nowMs}
-                onWatch={(p) => setTheaterParticipant(p)}
+                onFocusMatchup={(id) => setFocusedMatchId(id)}
+                onWatch={(p) => {
+                  setFocusedMatchId(matchup.id);
+                  setTheaterParticipant(p);
+                }}
                 onVote={openVoteForMatchup}
                 onDownloadPng={(m) => void handleDownloadMatchupCard(m)}
                 onVsSecretClick={(m) =>

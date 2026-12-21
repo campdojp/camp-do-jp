@@ -1,4 +1,4 @@
-import { ArrowRight, Bell, Heart, X } from 'lucide-react';
+import { ArrowRight, Heart, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from '../context/RouterContext';
@@ -8,6 +8,7 @@ import {
   subscribeCommunityFeed,
 } from '../services/communityService';
 import type { LiveAnnouncement } from '../types/championship';
+import { CampJpLogo } from './CampJpLogo';
 
 const DISMISSED_STORAGE_KEY = 'campjp_seen_live_push_ids_v1';
 
@@ -139,24 +140,25 @@ export function LiveAnnouncementToast() {
         >
           <motion.div
             key={activeNotif.id}
-            initial={{ opacity: 0, y: -28, scale: 0.96 }}
+            initial={{ opacity: 0, y: -32, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -24, scale: 0.96 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="pointer-events-auto w-full max-w-[390px] rounded-2xl border border-amber-400/45 bg-[#121216]/95 backdrop-blur-md shadow-[0_18px_48px_-12px_rgba(0,0,0,0.8)] overflow-hidden text-zinc-100"
+            exit={{ opacity: 0, y: -24, scale: 0.94 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="pointer-events-auto w-full max-w-[390px] rounded-2xl border border-amber-400/50 bg-[#0d0d12]/96 backdrop-blur-xl shadow-[0_22px_60px_-14px_rgba(0,0,0,0.88),0_0_0_1px_rgba(250,204,21,0.12)] overflow-hidden text-zinc-100"
             data-preserve-dark="true"
           >
+            <div className="h-[2px] w-full bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-500" />
             <div className="p-3.5 space-y-2.5">
               {/* Top app bar mimicking iOS/Android push notification */}
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-6 h-6 rounded-lg bg-amber-400 text-zinc-950 inline-flex items-center justify-center shrink-0">
-                    <Bell className="w-3.5 h-3.5" />
-                  </span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CampJpLogo size={28} />
                   <div className="min-w-0 flex items-center gap-1.5 text-[11px]">
-                    <span className="font-bold text-white truncate">CAMP JP</span>
-                    <span className="text-zinc-500">·</span>
-                    <span className="text-amber-300 font-medium truncate">
+                    <span className="font-display font-extrabold tracking-tight text-white truncate">
+                      CAMP <span className="text-amber-300">JP</span>
+                    </span>
+                    <span className="text-zinc-600">·</span>
+                    <span className="text-amber-300 font-semibold truncate">
                       {activeNotif.badge || 'Ao Vivo'}
                     </span>
                   </div>

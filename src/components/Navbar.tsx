@@ -3,11 +3,12 @@ import { motion } from 'motion/react';
 import { useRef, useState } from 'react';
 import { useRouter } from '../context/RouterContext';
 import { useTheme } from '../context/ThemeContext';
+import { CampJpLogo } from './CampJpLogo';
 
 const NAV_ITEMS = [
   { label: 'Início', path: '/' },
-  { label: 'Votar', path: '/grupos' },
-  { label: 'Mata-Mata', path: '/chaveamento' },
+  { label: 'Votar', path: '/chaveamento' },
+  { label: 'Grupos', path: '/grupos' },
   { label: 'Inscrição', path: '/inscricao' },
   { label: 'Resultados', path: '/resultados' },
   { label: 'Regulamento', path: '/regulamento' },
@@ -58,8 +59,9 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           href="/"
           whileTap={{ scale: 0.97 }}
           onClick={handleBrandClick}
-          className="inline-flex items-baseline gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-sm select-none"
+          className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-sm select-none"
         >
+          <CampJpLogo size={26} />
           <span className="font-display text-base font-extrabold tracking-tight text-white">
             CAMP <span className="text-amber-400">JP</span>
           </span>

@@ -9,6 +9,7 @@ import type {
 
 export type AdminWorkspace =
   | 'overview'
+  | 'ai'
   | 'broadcast'
   | 'voting'
   | 'bracket'
@@ -44,7 +45,7 @@ export interface ResolvedAdminRoute {
   bracketSub?: 'knockout' | 'groups' | 'draw';
   participantsSub?: 'roster' | 'videos' | 'registrations' | 'registry';
   videosStage?: 'groups' | 'round_of_32' | 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
-  communitySub?: 'chat' | 'announcements' | 'roles' | 'moderation';
+  communitySub?: 'chat' | 'announcements' | 'roles' | 'moderation' | 'feedback';
   settingsSub?: AdminSettingsSection;
 }
 
@@ -82,6 +83,8 @@ export function resolveAdminNavigation(tab: AdminTab, subTab?: string): Resolved
   switch (tab) {
     case 'overview':
       return { workspace: 'overview' };
+    case 'ai':
+      return { workspace: 'ai' };
     case 'broadcast':
       return { workspace: 'broadcast' };
     case 'voting':
@@ -142,7 +145,8 @@ export function resolveAdminNavigation(tab: AdminTab, subTab?: string): Resolved
           subTab === 'chat' ||
           subTab === 'announcements' ||
           subTab === 'roles' ||
-          subTab === 'moderation'
+          subTab === 'moderation' ||
+          subTab === 'feedback'
             ? subTab
             : undefined,
       };

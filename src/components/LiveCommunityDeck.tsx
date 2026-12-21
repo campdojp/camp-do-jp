@@ -9,17 +9,21 @@ import {
   Lock,
   Megaphone,
   MessageCircle,
+  MessageSquarePlus,
   Pencil,
   Pin,
   Send,
+  ShieldAlert,
   ShieldCheck,
+  Tag,
   Trash2,
   User,
   VolumeX,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from '../context/RouterContext';
+import { fetchAdminChatRoles } from '../services/adminApiClient';
 import {
   deleteLiveChatMessage,
   getChatSlowModeRemainingSec,
@@ -34,8 +38,12 @@ import {
 import type {
   AuthSessionState,
   ChampionshipConfig,
+  ChatRole,
   LiveAnnouncement,
+  LiveChatMessage,
 } from '../types/championship';
+import { InlineModeratorModal } from './chat/InlineModeratorModal';
+import { InlineTagManagerModal } from './chat/InlineTagManagerModal';
 
 interface LiveCommunityDeckProps {
   config: ChampionshipConfig;
@@ -154,6 +162,9 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   const [likeError, setLikeError] = useState<string | null>(null);
   const [copiedUuid, setCopiedUuid] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [adminRoles, setAdminRoles] = useState<ChatRole[]>([]);
+  const [modTarget, setModTarget] = useState<LiveChatMessage | null>(null);
+  const [tagModalOpen, setTagModalOpen] = useState(false);
 
   const [channelName, setChannelName] = useState<string>(() => {
     const saved = getSavedChatChannelProfile().channelName.trim();
@@ -162,10 +173,26 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   });
   const [messageInput, setMessageInput] = useState('');
   const [chatError, setChatError] = useState<string | null>(null);
+  const [chatNotice, setChatNotice] = useState<string | null>(null);
   const [cooldownSec, setCooldownSec] = useState(0);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const userNearBottomRef = useRef(true);
   const adminDefaultAppliedRef = useRef(false);
+
+  const loadAdminRoles = useCallback(async () => {
+    if (!authSession.isAdmin) return;
+    try {
+      const roles = await fetchAdminChatRoles();
+      setAdminRoles(roles);
+    } catch {
+      // silent fallback
+    }
+  }, [authSession.isAdmin]);
+
+  useEffect(() => {
+    if (!authSession.isAdmin) return;
+    void loadAdminRoles();
+  }, [authSession.isAdmin, loadAdminRoles]);
 
   useEffect(() => {
     if (!authSession.isAdmin || adminDefaultAppliedRef.current) return;
@@ -245,17 +272,24 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
       return;
     }
     setChatError(null);
+    setChatNotice(null);
     setMessageInput('');
     userNearBottomRef.current = true;
     setShowScrollBottom(false);
     setCooldownSec(canBypassSlowMode ? 0 : effectiveSlowModeSeconds);
     try {
-      await sendLiveChatMessage({
+      const res = await sendLiveChatMessage({
         channelName,
         message: draft,
         isAdmin: authSession.isAdmin,
         config,
       });
+      if (res?.heldForReview) {
+        setChatNotice(
+          `Em revisão pelo organizador: ${res.reason || 'A moderação vai avaliar sua mensagem em breve.'}`,
+        );
+        window.setTimeout(() => setChatNotice(null), 9000);
+      }
     } catch (err) {
       setMessageInput((cur) => (cur ? cur : draft));
       setCooldownSec(canBypassSlowMode ? 0 : getChatSlowModeRemainingSec(effectiveSlowModeSeconds));
@@ -331,35 +365,35 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
       </div>
 
       {/* Mobile Tab Switcher */}
-      <div className="grid grid-cols-2 gap-1 p-1 border border-zinc-800 bg-[#08080a] rounded-md lg:hidden">
+      <div className="grid grid-cols-2 gap-1 p-1 border border-zinc-800 bg-[#08080a] rounded-xl lg:hidden">
         <button
           type="button"
           onClick={() => setMobilePane('chat')}
-          className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold rounded-sm transition-colors touch-manipulation ${
+          className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-bold rounded-lg transition-colors touch-manipulation ${
             mobilePane === 'chat'
               ? 'bg-amber-400 text-zinc-950'
               : 'text-zinc-400 hover:text-white'
           }`}
         >
-          <MessageCircle className="w-3.5 h-3.5" />
-          <span>Chat ao vivo</span>
+          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>Chat ao Vivo</span>
         </button>
         <button
           type="button"
           onClick={() => setMobilePane('announcements')}
-          className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-semibold rounded-sm transition-colors touch-manipulation ${
+          className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-bold rounded-lg transition-colors touch-manipulation ${
             mobilePane === 'announcements'
               ? 'bg-amber-400 text-zinc-950'
               : 'text-zinc-400 hover:text-white'
           }`}
         >
-          <Megaphone className="w-3.5 h-3.5" />
+          <Megaphone className="w-3.5 h-3.5 shrink-0" />
           <span>Avisos ({feed.announcements.length})</span>
         </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* MAIN: CLEAN BROADCAST CHAT (NO FAKE AVATARS, CLEAR NAME FIELD, SMOOTH MOTION) */}
+        {/* MAIN: CLEAN BROADCAST CHAT */}
         <div
           className={`lg:col-span-7 studio-panel rounded-xl border border-amber-400/20 flex-col overflow-hidden min-h-[480px] max-h-[560px] relative shadow-[0_18px_48px_-32px_rgba(251,191,36,0.35)] ${
             mobilePane === 'chat' ? 'flex' : 'hidden lg:flex'
@@ -373,15 +407,27 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                 Chat dos Canais
               </span>
             </div>
-            <span className="font-mono-tabular text-[11px] text-zinc-400 shrink-0">
-              {chatClosed
-                ? 'Fechado'
-                : chatLocked
-                  ? 'Somente leitura'
-                  : effectiveSlowModeSeconds > 0
-                    ? `Intervalo ${effectiveSlowModeSeconds}s`
-                    : 'Aberto'}
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {authSession.isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setTagModalOpen(true)}
+                  className="min-h-[30px] inline-flex items-center gap-1 px-2.5 rounded-md border border-amber-400/45 bg-amber-400/12 hover:bg-amber-400/20 text-[11px] font-bold text-amber-200 transition-colors"
+                >
+                  <Tag className="w-3 h-3" />
+                  <span>Minha tag</span>
+                </button>
+              )}
+              <span className="font-mono-tabular text-[11px] text-zinc-400">
+                {chatClosed
+                  ? 'Fechado'
+                  : chatLocked
+                    ? 'Leitura'
+                    : effectiveSlowModeSeconds > 0
+                      ? `${effectiveSlowModeSeconds}s`
+                      : 'Aberto'}
+              </span>
+            </div>
           </div>
 
           {/* Pinned Announcement inside Chat */}
@@ -452,20 +498,21 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                     <motion.div
                       key={msg.id}
                       layout="position"
-                      initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                      initial={{ opacity: 0, y: 14, scale: 0.95 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                      exit={{ opacity: 0, scale: 0.92 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
                       className={`flex ${isMine ? 'justify-end' : 'justify-start'} ${
                         isOptimistic ? 'opacity-70' : ''
                       }`}
                     >
                       <div
-                        className={`max-w-[88%] sm:max-w-[80%] rounded-xl px-3.5 py-2 space-y-0.5 ${
+                        className={`max-w-[90%] sm:max-w-[82%] rounded-2xl px-3.5 py-2.5 space-y-0.5 transition-shadow ${
                           msg.isAdminBadge
-                            ? 'bg-amber-400/12 border border-amber-400/50 shadow-[0_0_20px_-10px_rgba(251,191,36,0.45)]'
+                            ? 'bg-gradient-to-br from-amber-400/18 to-amber-500/8 border border-amber-400/55 shadow-[0_6px_24px_-12px_rgba(251,191,36,0.55)]'
                             : isMine
-                              ? 'bg-zinc-100 text-zinc-950'
-                              : 'bg-[#14141b] border border-zinc-800/80 text-zinc-100'
+                              ? 'bg-zinc-100 text-zinc-950 shadow-sm'
+                              : 'bg-[#14141b] border border-zinc-800/85 text-zinc-100 hover:border-zinc-700'
                         }`}
                       >
                         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
@@ -504,6 +551,17 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                           >
                             {isOptimistic ? 'enviando' : formatMessageTime(msg.createdAt)}
                           </span>
+                          {authSession.isAdmin && !isOptimistic && msg.userUuid && (
+                            <button
+                              type="button"
+                              onClick={() => setModTarget(msg)}
+                              title="Histórico, mutar e tags"
+                              aria-label={`Moderar ${msg.channelName}`}
+                              className="text-zinc-400 hover:text-amber-300 transition-colors pl-1"
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           {authSession.isAdmin && !isOptimistic && (
                             <button
                               type="button"
@@ -549,7 +607,7 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 10 }}
                 onClick={scrollToLatest}
-                className="absolute bottom-[132px] left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-amber-400 text-zinc-950 text-[11px] font-bold shadow-lg inline-flex items-center gap-1"
+                className="absolute bottom-[132px] left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-amber-400 text-zinc-950 text-[11px] font-bold shadow-lg inline-flex items-center gap-1 whitespace-nowrap z-10"
               >
                 <ArrowDown className="w-3.5 h-3.5" />
                 <span>Novas mensagens</span>
@@ -666,6 +724,11 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                     </p>
                   )}
 
+                  {chatNotice && (
+                    <p className="text-[11px] text-amber-200 bg-amber-500/10 border border-amber-400/35 rounded-lg px-3 py-1.5">
+                      {chatNotice}
+                    </p>
+                  )}
                   {chatError && <p className="text-[11px] text-red-300">{chatError}</p>}
                 </>
               )}
@@ -673,19 +736,19 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
           )}
         </div>
 
-        {/* SIDE: OFFICIAL ANNOUNCEMENTS FEED */}
+        {/* SIDE: OFFICIAL ANNOUNCEMENTS */}
         <div
           className={`lg:col-span-5 studio-panel rounded-xl flex-col overflow-hidden min-h-[400px] max-h-[560px] ${
             mobilePane === 'announcements' ? 'flex' : 'hidden lg:flex'
           }`}
         >
-          <div className="px-4 py-3 border-b border-zinc-800/80 bg-[#0e0e13] flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 text-xs font-bold text-white">
+          <div className="px-3.5 py-3 border-b border-zinc-800/80 bg-[#0e0e13] flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 text-xs font-bold text-white min-w-0">
               <Megaphone className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>Avisos Oficiais</span>
+              <span className="truncate">Avisos Oficiais</span>
             </div>
 
-            <div className="inline-flex items-center p-0.5 rounded-md border border-zinc-800 bg-[#08080a] text-[11px]">
+            <div className="inline-flex items-center p-0.5 rounded-md border border-zinc-800 bg-[#08080a] text-[10px] sm:text-[11px]">
               <button
                 type="button"
                 onClick={() => setAnnTab('active')}
@@ -711,93 +774,134 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
             </div>
           </div>
 
-          {likeError && (
-            <div className="px-4 py-2 bg-red-950/40 border-b border-red-900/50 text-[11px] text-red-200">
-              {likeError}
-            </div>
-          )}
+          <>
+              {likeError && (
+                <div className="px-4 py-2 bg-red-950/40 border-b border-red-900/50 text-[11px] text-red-200">
+                  {likeError}
+                </div>
+              )}
 
-          <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-zinc-800/75">
-            {displayedAnnouncements.length > 0 ? (
-              <AnimatePresence initial={false}>
-                {displayedAnnouncements.map((ann) => {
-                  const isLiked = likedSet.has(ann.id);
-                  const isClosed = ann.status === 'closed';
-                  return (
-                    <motion.article
-                      key={ann.id}
-                      layout="position"
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.22 }}
-                      className={`p-4 space-y-2.5 ${
-                        isClosed ? 'opacity-70' : ann.pinned ? 'bg-amber-400/[0.04]' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {ann.pinned && !isClosed && (
-                            <Pin className="w-3 h-3 text-amber-400 shrink-0" />
-                          )}
-                          <span className="font-mono-tabular text-amber-400 font-semibold truncate">
-                            {ann.badge || 'Aviso'}
-                          </span>
-                        </div>
-                        <span className="font-mono-tabular text-zinc-500 shrink-0">
-                          {isClosed ? 'Encerrado' : formatMessageTime(ann.createdAt)}
-                        </span>
-                      </div>
+              <div className="flex-1 overflow-y-auto overscroll-contain divide-y divide-zinc-800/75">
+                {displayedAnnouncements.length > 0 ? (
+                  <AnimatePresence initial={false}>
+                    {displayedAnnouncements.map((ann) => {
+                      const isLiked = likedSet.has(ann.id);
+                      const isClosed = ann.status === 'closed';
+                      return (
+                        <motion.article
+                          key={ann.id}
+                          layout="position"
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.22 }}
+                          className={`p-4 space-y-2.5 ${
+                            isClosed ? 'opacity-70' : ann.pinned ? 'bg-amber-400/[0.04]' : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {ann.pinned && !isClosed && (
+                                <Pin className="w-3 h-3 text-amber-400 shrink-0" />
+                              )}
+                              <span className="font-mono-tabular text-amber-400 font-semibold truncate">
+                                {ann.badge || 'Aviso'}
+                              </span>
+                            </div>
+                            <span className="font-mono-tabular text-zinc-500 shrink-0">
+                              {isClosed ? 'Encerrado' : formatMessageTime(ann.createdAt)}
+                            </span>
+                          </div>
 
-                      <div className="space-y-1">
-                        <h3 className="font-display text-sm font-bold text-white leading-snug">
-                          {ann.title}
-                        </h3>
-                        {ann.message && (
-                          <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-line">
-                            {ann.message}
-                          </p>
-                        )}
-                      </div>
+                          <div className="space-y-1">
+                            <h3 className="font-display text-sm font-bold text-white leading-snug">
+                              {ann.title}
+                            </h3>
+                            {ann.message && (
+                              <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-line">
+                                {ann.message}
+                              </p>
+                            )}
+                          </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <LikeBurstButton
-                          liked={isLiked}
-                          count={ann.likesCount || 0}
-                          burstKey={likeBursts[ann.id] || 0}
-                          onClick={() => handleLike(ann)}
-                        />
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <LikeBurstButton
+                              liked={isLiked}
+                              count={ann.likesCount || 0}
+                              burstKey={likeBursts[ann.id] || 0}
+                              onClick={() => handleLike(ann)}
+                            />
 
-                        {ann.ctaLabel && ann.ctaRoute && !isClosed && (
-                          <button
-                            type="button"
-                            onClick={() => navigate(ann.ctaRoute)}
-                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 transition-colors"
-                          >
-                            <span>{ann.ctaLabel}</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </motion.article>
-                  );
-                })}
-              </AnimatePresence>
-            ) : (
-              <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center p-8 space-y-2">
-                <Megaphone className="w-6 h-6 text-zinc-700" />
-                <p className="text-xs text-zinc-400">
-                  {annTab === 'active'
-                    ? 'Nenhum aviso ao vivo publicado agora.'
-                    : 'Nenhum aviso encerrado ainda.'}
-                </p>
-                <p className="text-[11px] text-zinc-500">
-                  Novos avisos aparecem como notificação no topo da tela.
-                </p>
+                            {ann.ctaLabel && ann.ctaRoute && !isClosed && (
+                              <button
+                                type="button"
+                                onClick={() => navigate(ann.ctaRoute)}
+                                className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 rounded-full text-xs font-semibold bg-zinc-100 hover:bg-white text-zinc-950 transition-colors"
+                              >
+                                <span>{ann.ctaLabel}</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </motion.article>
+                      );
+                    })}
+                  </AnimatePresence>
+                ) : (
+                  <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center p-8 space-y-2">
+                    <Megaphone className="w-6 h-6 text-zinc-700" />
+                    <p className="text-xs text-zinc-400">
+                      {annTab === 'active'
+                        ? 'Nenhum aviso ao vivo publicado agora.'
+                        : 'Nenhum aviso encerrado ainda.'}
+                    </p>
+                    <p className="text-[11px] text-zinc-500">
+                      Novos avisos aparecem como notificação no topo da tela.
+                    </p>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+              <div className="px-4 py-2.5 border-t border-zinc-800/80 bg-[#0b0b10] flex items-center justify-between gap-2 shrink-0">
+                <span className="text-[11px] text-zinc-400 truncate">
+                  Sugestão ou alerta de voto?
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new CustomEvent('campjp:open-quick-center', {
+                        detail: { tab: 'feedback' },
+                      }),
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300 hover:text-amber-200 whitespace-nowrap"
+                >
+                  <MessageSquarePlus className="w-3.5 h-3.5" />
+                  <span>Abrir Central</span>
+                </button>
+              </div>
+          </>
         </div>
       </div>
+
+      {/* Inline Admin-only Chat Moderation & Tag Modals */}
+      {authSession.isAdmin && (
+        <>
+          <InlineModeratorModal
+            target={modTarget}
+            availableRoles={adminRoles}
+            onClose={() => setModTarget(null)}
+            onRolesChanged={() => void loadAdminRoles()}
+          />
+          <InlineTagManagerModal
+            open={tagModalOpen}
+            myUuid={feed.visitorUuid}
+            myCurrentRoles={feed.userStatus?.roles || []}
+            availableRoles={adminRoles}
+            onClose={() => setTagModalOpen(false)}
+            onRolesUpdated={loadAdminRoles}
+          />
+        </>
+      )}
     </section>
   );
 }

@@ -372,6 +372,35 @@ CREATE TABLE IF NOT EXISTS reminder_deliveries (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS reminder_deliveries_unique_idx ON reminder_deliveries (reminder_id, contest_id, kind);
 CREATE INDEX IF NOT EXISTS reminder_deliveries_reminder_idx ON reminder_deliveries (reminder_id, sent_at DESC);
+
+CREATE TABLE IF NOT EXISTS site_feedback (
+  id TEXT PRIMARY KEY,
+  author_name TEXT NOT NULL DEFAULT 'Anônimo',
+  category TEXT NOT NULL DEFAULT 'ideia',
+  message TEXT NOT NULL,
+  user_uuid TEXT NOT NULL DEFAULT '',
+  page_path TEXT NOT NULL DEFAULT '/',
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS site_feedback_created_idx ON site_feedback (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_moderation_queue (
+  id TEXT PRIMARY KEY,
+  user_uuid TEXT NOT NULL DEFAULT '',
+  channel_name TEXT NOT NULL,
+  channel_url TEXT NOT NULL DEFAULT '',
+  avatar_url TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL,
+  ai_risk TEXT NOT NULL DEFAULT 'medium',
+  ai_category TEXT NOT NULL DEFAULT 'outro',
+  ai_reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewed_by TEXT NOT NULL DEFAULT '',
+  reviewed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS chat_moderation_queue_status_idx ON chat_moderation_queue (status, created_at DESC);
 `;
 
 const REQUIRED_TABLES = [
@@ -399,6 +428,8 @@ const REQUIRED_TABLES = [
   'sandbox_test_votes',
   'vote_reminders',
   'reminder_deliveries',
+  'site_feedback',
+  'chat_moderation_queue',
 ];
 
 export async function ensureSchemaInitialized(): Promise<void> {

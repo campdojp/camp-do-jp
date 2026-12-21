@@ -17,7 +17,7 @@ import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { ScheduledCueCountdownBanner } from './components/ScheduledCueCountdownBanner';
 import { ThemeSecretFeatures } from './components/ThemeSecretFeatures';
-import { VoteReminderModal } from './components/VoteReminderModal';
+import { QuickCenterSheet } from './components/QuickCenterSheet';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
@@ -140,7 +140,6 @@ function AppShell() {
   const [easterEggTab, setEasterEggTab] = useState<EasterEggTab>('beatsync');
   const [frameRushOpen, setFrameRushOpen] = useState(false);
   const [uniqueSecretModal, setUniqueSecretModal] = useState<UniqueSecretModalKind>(null);
-  const [reminderOpen, setReminderOpen] = useState(false);
   const [liveSyncedCue, setLiveSyncedCue] = useState<ChampionshipConfig['liveStageCue']>(
     () => cachedBoot?.config.liveStageCue,
   );
@@ -150,9 +149,6 @@ function AppShell() {
       setEasterEggTab('beatsync');
       setEasterEggOpen(true);
     };
-    const onOpenReminder = () => {
-      setReminderOpen(true);
-    };
     const onStageCueSync = (ev: Event) => {
       const detail = (ev as CustomEvent<ChampionshipConfig['liveStageCue']>).detail;
       if (detail) {
@@ -160,11 +156,9 @@ function AppShell() {
       }
     };
     window.addEventListener('campjp:open-arcade', onOpenArcade);
-    window.addEventListener('campjp:open-reminder', onOpenReminder);
     window.addEventListener('campjp:stage-cue-sync', onStageCueSync);
     return () => {
       window.removeEventListener('campjp:open-arcade', onOpenArcade);
-      window.removeEventListener('campjp:open-reminder', onOpenReminder);
       window.removeEventListener('campjp:stage-cue-sync', onStageCueSync);
     };
   }, []);
@@ -703,10 +697,9 @@ function AppShell() {
         onOpenFrameRush={() => setFrameRushOpen(true)}
       />
 
-      <VoteReminderModal
-        open={reminderOpen}
-        onClose={() => setReminderOpen(false)}
-      />
+      {cleanPath !== '/admin' && (
+        <QuickCenterSheet isAdmin={authSession.isAdmin} />
+      )}
 
       {cleanPath !== '/admin' && <LiveAnnouncementToast />}
 

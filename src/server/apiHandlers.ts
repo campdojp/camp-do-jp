@@ -5,7 +5,10 @@ import { getFirebaseAdminStatus, verifyFirebaseIdToken } from '../lib/firebase-a
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   HttpError,
+  buildAdminAiContextSummary,
   checkChannelRegistryInDb,
+  deleteFeedbackInDb,
+  enqueueChatModerationItemInDb,
   executeAdminAction,
   getAdminFullState,
   getBeatSyncLeaderboardInDb,
@@ -18,15 +21,28 @@ import {
   getVoterReceiptsMap,
   hasVoterHistoryInDb,
   isEmailAuthorizedAdmin,
+  listChatModerationQueueForAdmin,
+  listChatRolesForAdmin,
+  listFeedbackForAdmin,
+  markFeedbackReadInDb,
+  resolveChatModerationItemInDb,
   sanitizePublicConfig,
   sendChatMessageInDb,
   submitBeatSyncScoreInDb,
+  submitFeedbackInDb,
   submitPreRegistrationInDb,
   submitRegistrationInDb,
   submitVoteInDb,
   toggleAnnouncementLikeInDb,
   validateSecretNewYearInviteInDb,
+  verifyChatSenderCanPostInDb,
 } from './dbService.js';
+import {
+  GEMINI_MODEL,
+  isGeminiConfigured,
+  moderateChatMessageWithAi,
+  runAdminAiAssistant,
+} from './geminiService.js';
 import {
   dispatchDueVoteReminders,
   escapeHtml,
@@ -1309,12 +1325,55 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
             isAdmin = false;
           }
         }
+        const rawChannelName = String(body['channelName'] || '');
+        const rawChannelUrl = typeof body['channelUrl'] === 'string' ? body['channelUrl'] : '';
+        const rawAvatarUrl = typeof body['avatarUrl'] === 'string' ? body['avatarUrl'] : '';
+        const rawMessage = String(body['message'] || '');
+
+        const { bypassAi } = await verifyChatSenderCanPostInDb({
+          userUuid: identity.userUuid,
+          channelName: rawChannelName,
+          message: rawMessage,
+          isAdmin,
+        });
+
+        if (!bypassAi && isGeminiConfigured()) {
+          try {
+            const verdict = await moderateChatMessageWithAi({
+              channelName: rawChannelName,
+              message: rawMessage,
+            });
+            if (verdict.action === 'hold') {
+              const held = await enqueueChatModerationItemInDb({
+                userUuid: identity.userUuid,
+                channelName: rawChannelName,
+                channelUrl: rawChannelUrl,
+                avatarUrl: rawAvatarUrl,
+                message: rawMessage,
+                aiRisk: verdict.risk,
+                aiCategory: verdict.category,
+                aiReason: verdict.reason,
+              });
+              sendJson(res, 200, {
+                ok: true,
+                heldForReview: true,
+                reason: held.aiReason,
+                visitorUuid: identity.userUuid,
+              });
+              return;
+            }
+          } catch (aiErr) {
+            // Log transient AI outage without silently faking a verdict or losing chat usability
+            console.warn('[chat-ai-moderation] falha transitória:', aiErr instanceof Error ? aiErr.message : aiErr);
+          }
+        }
+
         const message = await sendChatMessageInDb({
           userUuid: identity.userUuid,
-          channelName: String(body['channelName'] || ''),
-          channelUrl: typeof body['channelUrl'] === 'string' ? body['channelUrl'] : '',
-          avatarUrl: typeof body['avatarUrl'] === 'string' ? body['avatarUrl'] : '',
-          message: String(body['message'] || ''),
+          channelName: rawChannelName,
+          channelUrl: rawChannelUrl,
+          avatarUrl: rawAvatarUrl,
+          message: rawMessage,
           isAdmin,
         });
         sendJson(res, 200, { ok: true, message, visitorUuid: identity.userUuid });
@@ -1374,6 +1433,29 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
+      if (action === 'submit-feedback') {
+        const ip = getClientIp(req);
+        if (!checkRateLimit(ipRateMap, `feedback:${ip}`, 8, 60_000)) {
+          sendJson(res, 429, { error: 'Muitos envios em sequência. Aguarde um minuto.' });
+          return;
+        }
+        try {
+          const item = await submitFeedbackInDb({
+            authorName: typeof body['authorName'] === 'string' ? body['authorName'] : '',
+            category: body['category'],
+            message: String(body['message'] || ''),
+            userUuid: identity.userUuid,
+            pagePath: typeof body['pagePath'] === 'string' ? body['pagePath'] : '/',
+          });
+          sendJson(res, 200, { ok: true, id: item.id });
+        } catch (err) {
+          sendJson(res, 400, {
+            error: err instanceof Error ? err.message : 'Não foi possível enviar seu feedback.',
+          });
+        }
+        return;
+      }
+
       sendJson(res, 400, { error: 'Ação de comunidade inválida.' });
       return;
     }
@@ -1395,6 +1477,30 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
       if (query.get('view') === 'reminder-stats') {
         const stats = await getReminderStatsForAdmin();
         sendJson(res, 200, stats);
+        return;
+      }
+      if (query.get('view') === 'feedback') {
+        const fb = await listFeedbackForAdmin();
+        sendJson(res, 200, fb);
+        return;
+      }
+      if (query.get('view') === 'chat-roles') {
+        const roles = await listChatRolesForAdmin();
+        sendJson(res, 200, { roles });
+        return;
+      }
+      if (query.get('view') === 'ai-queue') {
+        const queue = await listChatModerationQueueForAdmin();
+        sendJson(res, 200, queue);
+        return;
+      }
+      if (query.get('view') === 'ai-status') {
+        const queue = await listChatModerationQueueForAdmin();
+        sendJson(res, 200, {
+          configured: isGeminiConfigured(),
+          model: GEMINI_MODEL,
+          pendingCount: queue.pendingCount,
+        });
         return;
       }
       const inspectUuid = query.get('userUuid');
@@ -1458,6 +1564,56 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
             error: err instanceof Error ? err.message : 'Falha ao enviar e-mail de teste.',
           });
         }
+        return;
+      }
+      if (action === 'mark-feedback-read') {
+        const result = await markFeedbackReadInDb(
+          String(body['feedbackId'] || ''),
+          body['isRead'] !== false,
+        );
+        sendJson(res, 200, result);
+        return;
+      }
+      if (action === 'delete-feedback') {
+        const result = await deleteFeedbackInDb(String(body['feedbackId'] || ''));
+        sendJson(res, 200, result);
+        return;
+      }
+      if (action === 'resolve-ai-queue') {
+        const decisionRaw = String(body['decision'] || '').trim();
+        const decision =
+          decisionRaw === 'approve' || decisionRaw === 'mute' ? decisionRaw : 'reject';
+        const durationRaw = Number(body['durationMinutes']);
+        const result = await resolveChatModerationItemInDb({
+          id: String(body['itemId'] || ''),
+          decision,
+          actorEmail: admin.email,
+          durationMinutes: Number.isFinite(durationRaw) && durationRaw > 0 ? durationRaw : null,
+          reason: typeof body['reason'] === 'string' ? body['reason'] : undefined,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+      if (action === 'ai-assist') {
+        if (!isGeminiConfigured()) {
+          sendJson(res, 503, {
+            error: 'GEMINI_API_KEY não está configurada neste ambiente. Adicione a chave nos segredos do servidor para ativar o assistente de IA.',
+          });
+          return;
+        }
+        const prompt = String(body['prompt'] || '').trim();
+        if (prompt.length < 2) {
+          sendJson(res, 400, { error: 'Digite uma pergunta ou pedido para o assistente.' });
+          return;
+        }
+        const ip = getClientIp(req);
+        if (!checkRateLimit(ipRateMap, `ai-assist:${ip}`, 20, 60_000)) {
+          sendJson(res, 429, { error: 'Muitos pedidos seguidos para a IA. Aguarde um minuto.' });
+          return;
+        }
+        const contextSummary = await buildAdminAiContextSummary();
+        const response = await runAdminAiAssistant({ prompt, contextSummary });
+        sendJson(res, 200, response);
         return;
       }
       const result = await executeAdminAction(admin.email, action, body, admin.role);

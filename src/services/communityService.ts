@@ -601,7 +601,7 @@ export async function sendLiveChatMessage(params: {
   message: string;
   isAdmin: boolean;
   config: ChampionshipConfig;
-}): Promise<void> {
+}): Promise<{ heldForReview?: boolean; reason?: string }> {
   const cleanChannel = params.channelName.trim().slice(0, 48);
   if (cleanChannel.length < 2) {
     throw new Error('Informe o nome do seu canal (mínimo 2 caracteres) para falar no chat.');
@@ -662,6 +662,8 @@ export async function sendLiveChatMessage(params: {
     });
     const data = await parseApiJson<{
       ok?: boolean;
+      heldForReview?: boolean;
+      reason?: string;
       message?: LiveChatMessage;
       visitorUuid?: string;
       error?: string;
@@ -677,6 +679,21 @@ export async function sendLiveChatMessage(params: {
     pendingOptimisticMessages = pendingOptimisticMessages.filter((m) => m.id !== tempId);
     const confirmedMsg = data.message;
     lastMutationSeq += 1;
+
+    if (data.heldForReview) {
+      latestSnapshot = {
+        ...latestSnapshot,
+        visitorUuid: data.visitorUuid || latestSnapshot.visitorUuid,
+        chatMessages: latestSnapshot.chatMessages.filter((m) => m.id !== tempId),
+      };
+      emitFeedSnapshot();
+      return {
+        heldForReview: true,
+        reason:
+          data.reason ||
+          'Sua mensagem foi enviada para revisão da moderação antes de aparecer no chat.',
+      };
+    }
 
     if (confirmedMsg && confirmedMsg.id) {
       const alreadyHasConfirmed = latestSnapshot.chatMessages.some((m) => m.id === confirmedMsg.id);
@@ -700,6 +717,7 @@ export async function sendLiveChatMessage(params: {
     }
     emitFeedSnapshot();
     scheduleNextPoll();
+    return {};
   } catch (err) {
     pendingOptimisticMessages = pendingOptimisticMessages.filter((m) => m.id !== tempId);
     lastMutationSeq += 1;
@@ -849,3 +867,26 @@ export async function submitSyncScore(input: {
   };
 }
 
+export async function submitSiteFeedback(input: {
+  authorName?: string;
+  category: 'ideia' | 'bug' | 'elogio' | 'outro';
+  message: string;
+  pagePath?: string;
+}): Promise<{ ok: boolean; id?: string }> {
+  const res = await fetch('/api/community', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getVisitorIdentityHeaders(),
+    },
+    body: JSON.stringify({
+      action: 'submit-feedback',
+      authorName: (input.authorName || '').trim().slice(0, 60),
+      category: input.category,
+      message: input.message.trim().slice(0, 800),
+      pagePath: input.pagePath || (typeof window !== 'undefined' ? window.location.pathname : '/'),
+    }),
+  });
+  return parseApiJson<{ ok: boolean; id?: string }>(res, 'Não foi possível enviar seu feedback.');
+}

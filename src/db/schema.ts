@@ -323,4 +323,29 @@ export const reminderDeliveriesTable = pgTable(
   ],
 );
 
+export const siteFeedbackTable = pgTable('site_feedback', {
+  id: text('id').primaryKey(),
+  authorName: text('author_name').notNull().default('Anônimo'),
+  category: text('category').notNull().default('ideia'),
+  message: text('message').notNull(),
+  userUuid: text('user_uuid').notNull().default(''),
+  pagePath: text('page_path').notNull().default('/'),
+  isRead: boolean('is_read').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
+export const chatModerationQueueTable = pgTable('chat_moderation_queue', {
+  id: text('id').primaryKey(),
+  userUuid: text('user_uuid').notNull().default(''),
+  channelName: text('channel_name').notNull(),
+  channelUrl: text('channel_url').notNull().default(''),
+  avatarUrl: text('avatar_url').notNull().default(''),
+  message: text('message').notNull(),
+  aiRisk: text('ai_risk').notNull().default('medium'),
+  aiCategory: text('ai_category').notNull().default('outro'),
+  aiReason: text('ai_reason').notNull().default(''),
+  status: text('status').notNull().default('pending'),
+  reviewedBy: text('reviewed_by').notNull().default(''),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});

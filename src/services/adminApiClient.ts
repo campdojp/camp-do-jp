@@ -19,6 +19,7 @@ import type {
   PublishedResult,
   RegistrationRecord,
   SandboxTestVote,
+  SiteFeedbackItem,
   SystemSelfTestReport,
   VoteRecord,
 } from '../types/championship';
@@ -343,5 +344,111 @@ export async function deleteSandboxVote(
     { voteId, contestId: contestId || '' },
   );
   return Array.isArray(res.votes) ? res.votes : [];
+}
+
+export async function fetchAdminFeedback(): Promise<{
+  items: SiteFeedbackItem[];
+  unreadCount: number;
+}> {
+  const res = await adminAuthFetch('/api/admin?view=feedback');
+  const { data, rawText } = await safeParseResponseJson<{
+    items?: SiteFeedbackItem[];
+    unreadCount?: number;
+  }>(res);
+  if (!res.ok) {
+    throw new AdminApiError(
+      res.status,
+      extractErrorMessageFromResponse(res.status, data, rawText, 'Falha ao carregar feedbacks.'),
+    );
+  }
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return {
+    items,
+    unreadCount: typeof data?.unreadCount === 'number' ? data.unreadCount : items.filter((i) => !i.isRead).length,
+  };
+}
+
+export async function markAdminFeedbackRead(feedbackId: string, isRead = true): Promise<void> {
+  await adminAction('mark-feedback-read', { feedbackId, isRead });
+}
+
+export async function deleteAdminFeedback(feedbackId: string): Promise<void> {
+  await adminAction('delete-feedback', { feedbackId });
+}
+
+export async function fetchAdminChatRoles(): Promise<ChatRole[]> {
+  const res = await adminAuthFetch('/api/admin?view=chat-roles');
+  const { data, rawText } = await safeParseResponseJson<{ roles?: ChatRole[] }>(res);
+  if (!res.ok) {
+    throw new AdminApiError(
+      res.status,
+      extractErrorMessageFromResponse(res.status, data, rawText, 'Falha ao carregar tags do chat.'),
+    );
+  }
+  return Array.isArray(data?.roles) ? data.roles : [];
+}
+
+export async function fetchAdminAiStatus(): Promise<{
+  configured: boolean;
+  model: string;
+  pendingCount: number;
+}> {
+  const res = await adminAuthFetch('/api/admin?view=ai-status');
+  const { data, rawText } = await safeParseResponseJson<{
+    configured?: boolean;
+    model?: string;
+    pendingCount?: number;
+  }>(res);
+  if (!res.ok) {
+    throw new AdminApiError(
+      res.status,
+      extractErrorMessageFromResponse(res.status, data, rawText, 'Falha ao consultar status da IA.'),
+    );
+  }
+  return {
+    configured: Boolean(data?.configured),
+    model: data?.model || 'gemini-helium',
+    pendingCount: typeof data?.pendingCount === 'number' ? data.pendingCount : 0,
+  };
+}
+
+export async function fetchAdminAiQueue(): Promise<{
+  items: import('../types/championship').ChatModerationQueueItem[];
+  pendingCount: number;
+}> {
+  const res = await adminAuthFetch('/api/admin?view=ai-queue');
+  const { data, rawText } = await safeParseResponseJson<{
+    items?: import('../types/championship').ChatModerationQueueItem[];
+    pendingCount?: number;
+  }>(res);
+  if (!res.ok) {
+    throw new AdminApiError(
+      res.status,
+      extractErrorMessageFromResponse(res.status, data, rawText, 'Falha ao carregar fila de retenção IA.'),
+    );
+  }
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return {
+    items,
+    pendingCount:
+      typeof data?.pendingCount === 'number'
+        ? data.pendingCount
+        : items.filter((i) => i.status === 'pending').length,
+  };
+}
+
+export async function resolveAdminAiQueue(params: {
+  itemId: string;
+  decision: 'approve' | 'reject' | 'mute';
+  durationMinutes?: number;
+  reason?: string;
+}): Promise<{ ok: true; status: string }> {
+  return adminAction<{ ok: true; status: string }>('resolve-ai-queue', params);
+}
+
+export async function askAdminAiAssistant(
+  prompt: string,
+): Promise<import('../types/championship').AiAssistResponse> {
+  return adminAction<import('../types/championship').AiAssistResponse>('ai-assist', { prompt });
 }
 

@@ -31,6 +31,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
+      icon: '/favicon.svg',
+      badge: '/favicon.svg',
       tag: 'campjp-vote-reminder',
       renotify: true,
       vibrate: [140, 60, 140],

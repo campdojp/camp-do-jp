@@ -118,7 +118,7 @@ export function SettingsPage() {
   const activePrefsCount = [
     soundEnabled,
     reducedEffects,
-    studioRecHud || theme === 'esmeralda',
+    studioRecHud,
     compactCards,
     expandedTitles || theme === 'claro',
     largeText,
@@ -169,7 +169,7 @@ export function SettingsPage() {
             type="button"
             onClick={() => {
               resetVisualDefaults();
-              showNotice('Tema e preferências restaurados para Ouro Imperial.');
+              showNotice('Tema e preferências restaurados para Ouro Cinema.');
             }}
             className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-md transition-colors whitespace-nowrap"
           >
@@ -345,9 +345,9 @@ export function SettingsPage() {
                 icon={Film}
                 title="Selo câmera 24FPS"
                 description="Mostra um marcador discreto no canto inferior esquerdo."
-                checked={studioRecHud || theme === 'esmeralda'}
+                checked={studioRecHud}
                 onToggle={() => setStudioRecHud(!studioRecHud)}
-                activeLabel={theme === 'esmeralda' ? 'Tema' : 'Ligado'}
+                activeLabel="Ligado"
               />
             </div>
           </section>

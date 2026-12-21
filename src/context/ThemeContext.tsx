@@ -30,36 +30,14 @@ export interface SiteThemeDefinition {
 export const SITE_THEMES: SiteThemeDefinition[] = [
   {
     id: 'dourado',
-    name: 'Ouro Imperial',
-    subtitle: 'Edição Sofisticada · Padrão CAMP JP',
+    name: 'Ouro Cinema',
+    subtitle: 'Preto & Ouro Troféu · Padrão CAMP JP',
     badge: 'Padrão Oficial',
     mode: 'dark',
-    swatches: ['#050506', '#11100c', '#fbbf24'],
-    featureTitle: 'Luz Metálica & Destaque de Campeão',
+    swatches: ['#070709', '#14141a', '#facc15'],
+    featureTitle: 'Identidade Oficial',
     featureDescription:
-      'Ativa filetes dourados chanfrados nos painéis principais, brilho quente no cronômetro e acordes metálicos na navegação.',
-  },
-  {
-    id: 'claro',
-    name: 'Marfim Editorial',
-    subtitle: 'Claro · Alta Legibilidade Diurna',
-    badge: 'Modo Claro',
-    mode: 'light',
-    swatches: ['#f6f2e8', '#ffffff', '#b45309'],
-    featureTitle: 'Leitura Ampliada & Papel Marfim',
-    featureDescription:
-      'Alterna toda a interface para claro editorial com alto contraste e expande títulos completos nos cards sem cortes.',
-  },
-  {
-    id: 'escuro',
-    name: 'Obsidiana Cinema',
-    subtitle: 'Escuro Profundo · Baixo Brilho',
-    badge: 'Modo Escuro',
-    mode: 'dark',
-    swatches: ['#04060a', '#0c1018', '#cbd5e1'],
-    featureTitle: 'Sala de Montagem & Foco Total',
-    featureDescription:
-      'Paleta fria em obsidiana e platina que atenua elementos periféricos em repouso para focar nos vídeos e duelos.',
+      'Combina fundo preto profundo, dourado metálico do troféu oficial e painéis de estúdio com ótimo contraste no celular.',
   },
   {
     id: 'pb',
@@ -68,31 +46,53 @@ export const SITE_THEMES: SiteThemeDefinition[] = [
     badge: 'Monocromático',
     mode: 'dark',
     swatches: ['#030303', '#161616', '#f4f4f5'],
-    featureTitle: 'Película 35mm & Clique de Obturador',
+    featureTitle: 'Película 35mm & Obturador',
     featureDescription:
-      'Converte fotos e vitrines em película monocromática de alto contraste com som de obturador de câmera.',
+      'Converte fotos e vitrines em preto e branco de cinema com clique de obturador de câmera.',
+  },
+  {
+    id: 'claro',
+    name: 'Papel Editorial',
+    subtitle: 'Claro · Leitura Diurna Nítida',
+    badge: 'Modo Claro',
+    mode: 'light',
+    swatches: ['#f7f5f0', '#ffffff', '#b45309'],
+    featureTitle: 'Fundo Claro de Alto Contraste',
+    featureDescription:
+      'Adapta cabeçalho, menus, cards, chat e janelas para leitura confortável sob luz forte no celular ou PC.',
+  },
+  {
+    id: 'escuro',
+    name: 'Noite Platina',
+    subtitle: 'Azul Grafite · Ilha de Edição',
+    badge: 'Modo Escuro',
+    mode: 'dark',
+    swatches: ['#060b14', '#101827', '#cbd5e1'],
+    featureTitle: 'Foco Total nos Vídeos',
+    featureDescription:
+      'Visual frio azul-grafite inspirado em softwares de edição, suave para os olhos à noite.',
   },
   {
     id: 'esmeralda',
-    name: 'Arena Broadcast',
-    subtitle: 'Verde Esmeralda · Estúdio Ao Vivo',
-    badge: 'Transmissão',
+    name: 'Ciano Estúdio',
+    subtitle: 'Azul Noturno & Ciano Elétrico',
+    badge: 'Novo',
     mode: 'dark',
-    swatches: ['#030806', '#0a1410', '#10b981'],
-    featureTitle: 'Prioridade Ao Vivo & Telemetria 24FPS',
+    swatches: ['#040b10', '#0c1c26', '#22d3ee'],
+    featureTitle: 'Clima Broadcast Moderno',
     featureDescription:
-      'Move grupos em votação aberta para o topo das listas e exibe o marcador discreto de cabine 24FPS.',
+      'Substitui o verde antigo por azul meia-noite com destaques ciano super nítidos em telas pequenas.',
   },
   {
     id: 'carmesim',
-    name: 'Corte Rubi',
-    subtitle: 'Noite de Premiação · Mata-Mata',
+    name: 'Noite Rubi',
+    subtitle: 'Roxo Escuro & Rosa Final',
     badge: 'Clímax Final',
     mode: 'dark',
-    swatches: ['#090305', '#15080c', '#f43f5e'],
-    featureTitle: 'Destaque Dramático de Confrontos',
+    swatches: ['#0a060f', '#170f22', '#fb7185'],
+    featureTitle: 'Tensão de Grande Final',
     featureDescription:
-      'Intensifica placas VS, troféus e contornos de eliminação direta para clima de grande final.',
+      'Combina ameixa profundo e rubi luminoso para destacar confrontos eliminatórios e placas VS.',
   },
 ];
 
@@ -275,7 +275,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
 
     root.classList.toggle('camp-reduced-effects', prefs.reducedEffects);
-    root.classList.toggle('studio-grid-overlay', prefs.studioRecHud || theme === 'esmeralda');
+    root.classList.toggle('studio-grid-overlay', prefs.studioRecHud);
     root.classList.toggle('camp-compact-cards', prefs.compactCards);
     root.classList.toggle(
       'theme-daylight-expanded',

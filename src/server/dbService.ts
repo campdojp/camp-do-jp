@@ -33,6 +33,7 @@ import {
   beatSyncScoresTable,
   championshipConfigTable,
   channelRegistryTable,
+  chatModerationQueueTable,
   chatNameHistoryTable,
   chatPunishmentsTable,
   chatRolesTable,
@@ -48,6 +49,7 @@ import {
   publishedResultsTable,
   registrationsTable,
   sandboxTestVotesTable,
+  siteFeedbackTable,
   votesTable,
   voterReceiptsTable,
 } from '../db/schema.js';
@@ -57,6 +59,7 @@ import type {
   BeatSyncLeaderboardEntry,
   ChampionshipConfig,
   ChannelRegistryRecord,
+  ChatModerationQueueItem,
   ChatNameHistoryEntry,
   ChatPunishment,
   ChatRole,
@@ -6405,3 +6408,430 @@ export async function migrateFirestorePayloadToDb(
     warnings,
   };
 }
+
+// =====================================================================
+// Site Feedback Box (public submit, admin-only read / mark / delete)
+// =====================================================================
+
+export type SiteFeedbackCategory = 'ideia' | 'bug' | 'elogio' | 'outro';
+
+export interface SiteFeedbackRecord {
+  id: string;
+  authorName: string;
+  category: SiteFeedbackCategory;
+  message: string;
+  userUuid: string;
+  pagePath: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+function sanitizeFeedbackCategory(raw: unknown): SiteFeedbackCategory {
+  if (raw === 'bug' || raw === 'elogio' || raw === 'outro' || raw === 'ideia') return raw;
+  return 'ideia';
+}
+
+export async function submitFeedbackInDb(input: {
+  authorName?: string;
+  category?: unknown;
+  message: string;
+  userUuid?: string;
+  pagePath?: string;
+}): Promise<SiteFeedbackRecord> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const cleanMessage = String(input.message || '').trim().slice(0, 800);
+  if (cleanMessage.length < 3) {
+    throw new HttpError(400, 'Escreva pelo menos 3 caracteres no seu feedback.');
+  }
+  const cleanAuthor = String(input.authorName || '').trim().slice(0, 60) || 'Anônimo';
+  const category = sanitizeFeedbackCategory(input.category);
+  const cleanUuid = String(input.userUuid || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  const rawPath = String(input.pagePath || '/').trim();
+  const cleanPath = rawPath.startsWith('/') ? rawPath.slice(0, 120) : '/';
+  const id = `fb_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const now = new Date();
+
+  await db.insert(siteFeedbackTable).values({
+    id,
+    authorName: cleanAuthor,
+    category,
+    message: cleanMessage,
+    userUuid: cleanUuid,
+    pagePath: cleanPath,
+    isRead: false,
+    createdAt: now,
+  });
+
+  return {
+    id,
+    authorName: cleanAuthor,
+    category,
+    message: cleanMessage,
+    userUuid: cleanUuid,
+    pagePath: cleanPath,
+    isRead: false,
+    createdAt: now.toISOString(),
+  };
+}
+
+export async function listFeedbackForAdmin(): Promise<{
+  items: SiteFeedbackRecord[];
+  unreadCount: number;
+}> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(siteFeedbackTable)
+    .orderBy(desc(siteFeedbackTable.createdAt))
+    .limit(120);
+
+  const items: SiteFeedbackRecord[] = rows.map((r) => ({
+    id: r.id,
+    authorName: r.authorName,
+    category: sanitizeFeedbackCategory(r.category),
+    message: r.message,
+    userUuid: r.userUuid,
+    pagePath: r.pagePath,
+    isRead: Boolean(r.isRead),
+    createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt || ''),
+  }));
+
+  return {
+    items,
+    unreadCount: items.filter((item) => !item.isRead).length,
+  };
+}
+
+export async function markFeedbackReadInDb(
+  id: string,
+  isRead = true,
+): Promise<{ ok: true }> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const cleanId = String(id || '').trim();
+  if (!cleanId) throw new HttpError(400, 'ID do feedback ausente.');
+  await db
+    .update(siteFeedbackTable)
+    .set({ isRead: Boolean(isRead) })
+    .where(eq(siteFeedbackTable.id, cleanId));
+  return { ok: true };
+}
+
+export async function deleteFeedbackInDb(id: string): Promise<{ ok: true }> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const cleanId = String(id || '').trim();
+  if (!cleanId) throw new HttpError(400, 'ID do feedback ausente.');
+  await db.delete(siteFeedbackTable).where(eq(siteFeedbackTable.id, cleanId));
+  return { ok: true };
+}
+
+export async function listChatRolesForAdmin(): Promise<ChatRole[]> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(chatRolesTable)
+    .orderBy(desc(chatRolesTable.priority), asc(chatRolesTable.name));
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    color: r.color,
+    displayTag: r.displayTag,
+    priority: r.priority,
+    permissions: (r.permissions || {}) as ChatRole['permissions'],
+    createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : undefined,
+    updatedAt: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : undefined,
+  }));
+}
+
+export async function verifyChatSenderCanPostInDb(params: {
+  userUuid: string;
+  channelName: string;
+  message: string;
+  isAdmin: boolean;
+}): Promise<{ bypassAi: boolean }> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+  const cleanChannel = params.channelName.trim().slice(0, 48);
+  const cleanMessage = params.message.trim().slice(0, 280);
+  if (cleanChannel.length < 2) {
+    throw new HttpError(400, 'Informe o nome do seu canal (mínimo 2 caracteres).');
+  }
+  if (!cleanMessage) {
+    throw new HttpError(400, 'Digite uma mensagem antes de enviar.');
+  }
+  if (params.isAdmin) {
+    return { bypassAi: true };
+  }
+
+  const [cfgRows, roleAndPun] = await Promise.all([
+    db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+    resolveUserRolesAndPunishments(params.userUuid),
+  ]);
+  const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+  const chatIsOpen = config.liveChatEnabled !== false && config.liveChatOpen !== false;
+  if (!chatIsOpen) {
+    throw new HttpError(403, 'O chat está fechado no momento pela organização.');
+  }
+  if (roleAndPun.activeBan) {
+    const expText = roleAndPun.activeBan.expiresAt
+      ? ` até ${new Date(roleAndPun.activeBan.expiresAt).toLocaleString('pt-BR')}`
+      : ' permanentemente';
+    throw new HttpError(
+      403,
+      `Você está banido do chat${expText}.${roleAndPun.activeBan.reason ? ` Motivo: ${roleAndPun.activeBan.reason}` : ''}`,
+    );
+  }
+  if (roleAndPun.activeMute) {
+    const expText = roleAndPun.activeMute.expiresAt
+      ? ` até ${new Date(roleAndPun.activeMute.expiresAt).toLocaleString('pt-BR')}`
+      : ' permanentemente';
+    throw new HttpError(
+      403,
+      `Você está silenciado (mute)${expText}.${roleAndPun.activeMute.reason ? ` Motivo: ${roleAndPun.activeMute.reason}` : ''}`,
+    );
+  }
+  if (config.liveChatLocked && !roleAndPun.permissions.canSendWhenLocked) {
+    throw new HttpError(403, 'Chat em modo somente leitura: apenas organizadores ou cargos autorizados podem enviar.');
+  }
+  const slowSeconds = Number(config.liveChatSlowModeSeconds ?? 0);
+  if (slowSeconds > 0 && !roleAndPun.permissions.canBypassSlowMode) {
+    const recentMsgs = await db
+      .select({ createdAt: liveChatMessagesTable.createdAt })
+      .from(liveChatMessagesTable)
+      .where(
+        and(
+          eq(liveChatMessagesTable.userUuid, params.userUuid),
+          isNull(liveChatMessagesTable.deletedAt),
+        ),
+      )
+      .orderBy(desc(liveChatMessagesTable.createdAt))
+      .limit(1);
+    const lastSent = recentMsgs[0]?.createdAt?.getTime() || 0;
+    const elapsedSec = Math.floor((Date.now() - lastSent) / 1000);
+    if (lastSent > 0 && elapsedSec < slowSeconds) {
+      throw new HttpError(
+        429,
+        `Modo lento ativo: aguarde ${slowSeconds - elapsedSec}s para enviar novamente.`,
+      );
+    }
+  }
+  return { bypassAi: false };
+}
+
+export async function enqueueChatModerationItemInDb(input: {
+  userUuid: string;
+  channelName: string;
+  channelUrl?: string;
+  avatarUrl?: string;
+  message: string;
+  aiRisk: 'low' | 'medium' | 'high';
+  aiCategory: string;
+  aiReason: string;
+}): Promise<ChatModerationQueueItem> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const id = `mod_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const now = new Date();
+  const safeChannelUrl = sanitizeSafeRouteOrUrl(input.channelUrl, '');
+  const safeAvatarUrl = isSafeHttpUrl(input.avatarUrl || '') ? (input.avatarUrl || '').trim().slice(0, 500) : '';
+  const cleanName = input.channelName.trim().slice(0, 48);
+  const cleanMsg = input.message.trim().slice(0, 280);
+  const cleanCat = input.aiCategory.trim().slice(0, 40) || 'revisao';
+  const cleanReason = input.aiReason.trim().slice(0, 220) || 'Mensagem retida para avaliação.';
+
+  await db.insert(chatModerationQueueTable).values({
+    id,
+    userUuid: input.userUuid.slice(0, 80),
+    channelName: cleanName,
+    channelUrl: safeChannelUrl,
+    avatarUrl: safeAvatarUrl,
+    message: cleanMsg,
+    aiRisk: input.aiRisk,
+    aiCategory: cleanCat,
+    aiReason: cleanReason,
+    status: 'pending',
+    reviewedBy: '',
+    createdAt: now,
+  });
+
+  return {
+    id,
+    userUuid: input.userUuid,
+    channelName: cleanName,
+    channelUrl: safeChannelUrl,
+    avatarUrl: safeAvatarUrl,
+    message: cleanMsg,
+    aiRisk: input.aiRisk,
+    aiCategory: cleanCat,
+    aiReason: cleanReason,
+    status: 'pending',
+    reviewedBy: '',
+    reviewedAt: null,
+    createdAt: now.toISOString(),
+  };
+}
+
+export async function listChatModerationQueueForAdmin(): Promise<{
+  items: ChatModerationQueueItem[];
+  pendingCount: number;
+}> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(chatModerationQueueTable)
+    .orderBy(desc(chatModerationQueueTable.createdAt))
+    .limit(100);
+
+  const items: ChatModerationQueueItem[] = rows.map((r) => ({
+    id: r.id,
+    userUuid: r.userUuid,
+    channelName: r.channelName,
+    channelUrl: r.channelUrl,
+    avatarUrl: r.avatarUrl,
+    message: r.message,
+    aiRisk: r.aiRisk === 'high' || r.aiRisk === 'low' ? r.aiRisk : 'medium',
+    aiCategory: r.aiCategory,
+    aiReason: r.aiReason,
+    status:
+      r.status === 'approved' || r.status === 'rejected' || r.status === 'muted'
+        ? r.status
+        : 'pending',
+    reviewedBy: r.reviewedBy,
+    reviewedAt: r.reviewedAt instanceof Date ? r.reviewedAt.toISOString() : null,
+    createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt || ''),
+  }));
+
+  return {
+    items,
+    pendingCount: items.filter((item) => item.status === 'pending').length,
+  };
+}
+
+export async function resolveChatModerationItemInDb(params: {
+  id: string;
+  decision: 'approve' | 'reject' | 'mute';
+  actorEmail: string;
+  durationMinutes?: number | null;
+  reason?: string;
+}): Promise<{ ok: true; status: ChatModerationQueueItem['status'] }> {
+  await ensureSchemaInitialized();
+  const db = getDb();
+  const cleanId = String(params.id || '').trim();
+  if (!cleanId) throw new HttpError(400, 'ID do item de moderação ausente.');
+
+  const rows = await db
+    .select()
+    .from(chatModerationQueueTable)
+    .where(eq(chatModerationQueueTable.id, cleanId))
+    .limit(1);
+  const item = rows[0];
+  if (!item) throw new HttpError(404, 'Item da fila de moderação não encontrado.');
+  if (item.status !== 'pending') {
+    return {
+      ok: true,
+      status:
+        item.status === 'approved' || item.status === 'rejected' || item.status === 'muted'
+          ? item.status
+          : 'rejected',
+    };
+  }
+
+  const now = new Date();
+  let finalStatus: ChatModerationQueueItem['status'] = 'rejected';
+
+  if (params.decision === 'approve') {
+    finalStatus = 'approved';
+    await sendChatMessageInDb({
+      userUuid: item.userUuid || `approved_${item.id}`,
+      channelName: item.channelName,
+      channelUrl: item.channelUrl,
+      avatarUrl: item.avatarUrl,
+      message: item.message,
+      isAdmin: true,
+    });
+  } else if (params.decision === 'mute') {
+    finalStatus = 'muted';
+    if (item.userUuid) {
+      const expiresAt =
+        typeof params.durationMinutes === 'number' && params.durationMinutes > 0
+          ? new Date(Date.now() + params.durationMinutes * 60_000)
+          : null;
+      await db.insert(chatPunishmentsTable).values({
+        id: `pun_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        userUuid: item.userUuid,
+        type: 'mute',
+        reason: (params.reason || item.aiReason || 'Mensagem retida pela moderação IA').slice(0, 200),
+        expiresAt,
+        active: true,
+        issuedBy: params.actorEmail,
+        createdAt: now,
+      });
+    }
+  } else {
+    finalStatus = 'rejected';
+  }
+
+  await db
+    .update(chatModerationQueueTable)
+    .set({
+      status: finalStatus,
+      reviewedBy: params.actorEmail,
+      reviewedAt: now,
+    })
+    .where(eq(chatModerationQueueTable.id, cleanId));
+
+  await writeAuditLog(
+    params.actorEmail,
+    `ai_queue_${finalStatus}`,
+    'chat_moderation',
+    cleanId,
+    `Moderação IA (${finalStatus}) para ${item.channelName}.`,
+  );
+
+  return { ok: true, status: finalStatus };
+}
+
+export async function buildAdminAiContextSummary(): Promise<string> {
+  const full = await getAdminFullState();
+  const cfg = full.state.config;
+  const openGroups = full.state.groups.filter((g) => g.votingStatus === 'open').length;
+  const openMatchups = full.state.matchups.filter((m) => m.votingStatus === 'open').length;
+  const totalVotes = full.dbCounts.votes ?? 0;
+  const qRows = await listChatModerationQueueForAdmin().catch(() => ({ pendingCount: 0 }));
+  const fbRows = await listFeedbackForAdmin().catch(() => ({ unreadCount: 0 }));
+  return JSON.stringify(
+    {
+      title: cfg.title,
+      edition: cfg.edition,
+      tournamentFormat: cfg.tournamentFormat,
+      minWatchSecondsBeforeVote: cfg.minWatchSecondsBeforeVote ?? 15,
+      liveChatOpen: cfg.liveChatOpen !== false,
+      liveChatLocked: Boolean(cfg.liveChatLocked),
+      liveChatSlowModeSeconds: cfg.liveChatSlowModeSeconds ?? 0,
+      maintenanceMode: Boolean(cfg.maintenanceMode),
+      registrationOpen: Boolean(cfg.registrationOpen),
+      countdownLabel: cfg.countdownLabel || '',
+      countdownEndsAt: cfg.countdownEndsAt || '',
+      groupsTotal: full.state.groups.length,
+      openGroups,
+      matchupsTotal: full.state.matchups.length,
+      openMatchups,
+      participantsTotal: full.state.participants.length,
+      totalVotes,
+      aiQueuePending: qRows.pendingCount,
+      unreadFeedback: fbRows.unreadCount,
+    },
+    null,
+    2,
+  );
+}
+
+

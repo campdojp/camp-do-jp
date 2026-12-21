@@ -1,14 +1,17 @@
 import {
   Award,
   Camera,
+  Check,
   CheckCircle2,
   Clock,
   ExternalLink,
   Lock,
   Play,
+  Share2,
   Trash2,
   Vote,
 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   applyParticipantStageVideo,
   isSafeHttpUrl,
@@ -48,6 +51,7 @@ interface KnockoutMatchupCardProps {
   onDeleteSandboxVote?: (voteId: string) => void;
   onWatch: (participant: Participant) => void;
   onVote: (matchup: Matchup, participant: Participant) => void;
+  onFocusMatchup?: (matchupId: string) => void;
   onDownloadPng?: (matchup: Matchup) => void;
   onVsSecretClick?: (matchup: Matchup) => void;
 }
@@ -72,10 +76,12 @@ export function KnockoutMatchupCard({
   onDeleteSandboxVote,
   onWatch,
   onVote,
+  onFocusMatchup,
   onDownloadPng,
   onVsSecretClick,
 }: KnockoutMatchupCardProps) {
   const { navigate } = useRouter();
+  const [shareCopied, setShareCopied] = useState(false);
   const info = sandboxMode
     ? { effectiveStatus: 'open' as const, label: 'Simulação Ativa · Votação aberta' }
     : getVotingStatusInfo(matchup, nowMs);
@@ -88,14 +94,42 @@ export function KnockoutMatchupCard({
       })
     : [];
 
+  const cardRef = useRef<HTMLElement | null>(null);
+  const [inViewport, setInViewport] = useState(false);
+
   const hasBothCompetitors = Boolean(matchup.participantAId && matchup.participantBId);
-  const watchActive =
+  const canRequireWatch =
     !sandboxMode &&
     votingOpen &&
     matchupsPersisted &&
     !isPreviewDemo &&
     !receipt &&
     hasBothCompetitors;
+
+  useEffect(() => {
+    if (!canRequireWatch) {
+      setInViewport(false);
+      return;
+    }
+    const el = cardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInViewport(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setInViewport(entry.isIntersecting);
+        }
+      },
+      { threshold: 0.25 },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [canRequireWatch]);
+
+  const watchActive = canRequireWatch && (inViewport || focused);
   const watchTimer = useVoteWatchTimer(
     `matchup:${matchup.id}`,
     sandboxMode ? 0 : config?.minWatchSecondsBeforeVote,
@@ -230,7 +264,10 @@ export function KnockoutMatchupCard({
         <div className="px-4 py-3 border-t border-zinc-800/80 bg-[#050506] flex flex-wrap items-center justify-between gap-2.5">
           <button
             type="button"
-            onClick={() => onWatch(participant)}
+            onClick={() => {
+              onFocusMatchup?.(matchup.id);
+              onWatch(participant);
+            }}
             className="min-h-[42px] inline-flex items-center gap-1.5 px-2 text-xs text-zinc-300 hover:text-white transition-colors"
           >
             <Play className="w-3.5 h-3.5 text-amber-400" />
@@ -243,39 +280,48 @@ export function KnockoutMatchupCard({
               <span>Seu voto</span>
             </span>
           ) : (
-            <button
-              type="button"
-              disabled={!voteReady || loadingReceipts}
-              onClick={() => onVote(matchup, participant)}
-              className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-sm transition-colors whitespace-nowrap ${
-                voteReady
-                  ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-                  : 'bg-zinc-900 text-zinc-400 border border-zinc-800 cursor-not-allowed'
-              }`}
-            >
-              <Vote className="w-3.5 h-3.5" />
-              <span
-                className={
-                  !sandboxMode && canVote && !receipt && !watchTimer.unlocked
-                    ? 'font-mono-tabular'
-                    : ''
-                }
-              >
-                {sandboxMode
-                  ? 'Votar (Teste 5s)'
-                  : !matchupsPersisted || isPreviewDemo
-                    ? 'Aguardando abertura'
-                    : !votingOpen
-                      ? info.label
-                      : receipt && !matchup.allowVoteChange
-                        ? 'Voto utilizado'
-                        : !receipt && !watchTimer.unlocked
-                          ? `Aguarde ${watchTimer.remainingSec}s`
-                          : receipt && matchup.allowVoteChange
-                            ? 'Trocar voto'
-                            : 'Votar neste confronto'}
-              </span>
-            </button>
+            (() => {
+              const isButtonDisabled = loadingReceipts || !voteReady;
+              return (
+                <button
+                  type="button"
+                  disabled={isButtonDisabled}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onFocusMatchup?.(matchup.id);
+                    onVote(matchup, participant);
+                  }}
+                  className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-md transition-colors whitespace-nowrap ${
+                    voteReady
+                      ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                      : 'bg-zinc-900 text-zinc-400 border border-zinc-800 cursor-not-allowed'
+                  }`}
+                >
+                  <Vote className="w-3.5 h-3.5" />
+                  <span
+                    className={
+                      !sandboxMode && canVote && !receipt && !watchTimer.unlocked
+                        ? 'font-mono-tabular'
+                        : ''
+                    }
+                  >
+                    {sandboxMode
+                      ? 'Votar (Teste 5s)'
+                      : !matchupsPersisted || isPreviewDemo
+                        ? 'Aguardando abertura'
+                        : !votingOpen
+                          ? info.label
+                          : receipt && !matchup.allowVoteChange
+                            ? 'Voto utilizado'
+                            : !receipt && !watchTimer.unlocked
+                              ? `Aguarde ${watchTimer.remainingSec}s`
+                              : receipt && matchup.allowVoteChange
+                                ? 'Trocar voto'
+                                : 'Votar neste confronto'}
+                  </span>
+                </button>
+              );
+            })()
           )}
         </div>
       </div>
@@ -286,11 +332,44 @@ export function KnockoutMatchupCard({
   const participantA = participants.find((p) => p.id === matchup.participantAId);
   const participantB = participants.find((p) => p.id === matchup.participantBId);
 
+  const handleShareMatchup = async () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://camp-do-jp.vercel.app';
+    const shareUrl = `${origin}/chaveamento?duelo=${encodeURIComponent(matchup.id)}`;
+    const stageName = getKnockoutStageLabel(matchup.stage);
+    const duelNames =
+      participantA && participantB
+        ? `${participantA.name} × ${participantB.name}`
+        : matchup.label;
+    const shareText = `🔥 ${duelNames} (${stageName}) no CAMP JP! Assista às edits e registre seu voto secreto:`;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: `CAMP JP · ${duelNames}`,
+          text: shareText,
+          url: shareUrl,
+        });
+        return;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    }
+    try {
+      await navigator.clipboard?.writeText(`${shareText} ${shareUrl}`);
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2200);
+    } catch {
+      setShareCopied(false);
+    }
+  };
+
   return (
     <section
+      ref={cardRef}
       id={`match-${matchup.id}`}
-      className={`border rounded-sm p-4 sm:p-6 space-y-5 bg-[#0b0b0e] transition-colors ${
-        focused ? 'border-zinc-400' : 'border-zinc-800/80'
+      className={`border rounded-xl p-4 sm:p-6 space-y-5 bg-[#0b0b0e] transition-all ${
+        watchActive
+          ? 'border-amber-400/65 shadow-[0_0_24px_-16px_rgba(251,191,36,0.4)]'
+          : 'border-zinc-800/80 hover:border-zinc-700'
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
@@ -308,7 +387,7 @@ export function KnockoutMatchupCard({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {sandboxMode ? (
             <span className="inline-flex items-center gap-1.5 font-mono-tabular text-xs text-amber-300">
               <Clock className="w-3.5 h-3.5" />
@@ -320,28 +399,59 @@ export function KnockoutMatchupCard({
             </span>
           ) : (
             <span className="font-mono-tabular text-xs text-zinc-500">
-              {receipt ? 'Voto registrado neste confronto' : '1 voto disponível'}
+              {receipt ? 'Voto registrado' : '1 voto disponível'}
             </span>
+          )}
+          {!sandboxMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleShareMatchup();
+              }}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold border rounded-md whitespace-nowrap transition-colors ${
+                shareCopied
+                  ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                  : 'border-amber-400/45 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200'
+              }`}
+            >
+              {shareCopied ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Link copiado!</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Compartilhar</span>
+                </>
+              )}
+            </button>
           )}
           {onDownloadPng && (
             <button
               type="button"
               disabled={exportingImage}
-              onClick={() => onDownloadPng(matchup)}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-200 hover:text-white rounded-sm whitespace-nowrap transition-colors"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDownloadPng(matchup);
+              }}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-200 hover:text-white rounded-md whitespace-nowrap transition-colors"
             >
               <Camera className="w-3 h-3 text-amber-400" />
-              <span>{exportingImage ? 'Gerando...' : 'Foto do Confronto (PNG)'}</span>
+              <span>{exportingImage ? 'Gerando...' : 'Foto PNG'}</span>
             </button>
           )}
         </div>
       </div>
 
-      {watchActive && (
+      {canRequireWatch && (
         <VoteWatchGateBar
           timer={watchTimer}
           compact
-          label="Assista às duas edits deste duelo antes de votar"
+          active={watchActive}
+          label="Assista às duas edits deste duelo para liberar o voto"
+          waitingLabel={`Role até este duelo para contar os ${watchTimer.totalSeconds}s`}
         />
       )}
 

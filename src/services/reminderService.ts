@@ -154,8 +154,8 @@ export async function showLocalVoteReminderNotification(params: {
         body: params.body,
         tag,
         data: { url: targetUrl },
-        badge: '/favicon.ico',
-        icon: '/favicon.ico',
+        badge: '/favicon.svg',
+        icon: '/favicon.svg',
         requireInteraction: false,
       });
       return true;
@@ -166,6 +166,8 @@ export async function showLocalVoteReminderNotification(params: {
   try {
     const notification = new Notification(params.title, {
       body: params.body,
+      icon: '/favicon.svg',
+      badge: '/favicon.svg',
       tag,
     });
     notification.onclick = () => {

@@ -2,7 +2,7 @@ import { Clock, Heart } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import type { ChampionshipConfig, Group, Matchup } from '../types/championship';
-import { formatDateTimeBR } from '../utils/votingRules';
+import { formatDateTimeBR, getKnockoutStageLabel } from '../utils/votingRules';
 
 export type CountdownPhase = 'until_start' | 'until_end';
 
@@ -13,18 +13,30 @@ export interface ActiveCountdownInfo {
   isDefaultCycle: boolean;
 }
 
-function getNextSundayEndIso(): string {
-  const now = new Date();
-  const daysUntilSunday = (7 - now.getDay()) % 7 || 7;
-  const target = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + daysUntilSunday,
-    23,
-    59,
-    59,
-  );
-  return target.toISOString();
+const SAME_ROUND_WINDOW_MS = 5 * 60 * 1000;
+
+function pickGroupedCountdown(
+  entries: Array<{ ms: number; iso: string; label: string; stage?: string }>,
+  prefix: 'Início' | 'Encerramento',
+): { ms: number; iso: string; label: string } | null {
+  if (entries.length === 0) return null;
+  const sorted = [...entries].sort((a, b) => a.ms - b.ms);
+  const first = sorted[0];
+  const simultaneous = sorted.filter((item) => Math.abs(item.ms - first.ms) <= SAME_ROUND_WINDOW_MS);
+
+  if (simultaneous.length > 1) {
+    const stages = Array.from(new Set(simultaneous.map((s) => s.stage).filter(Boolean))) as string[];
+    if (stages.length === 1 && stages[0] !== 'groups') {
+      const stageLabel = getKnockoutStageLabel(stages[0] as Matchup['stage']);
+      return { ms: first.ms, iso: first.iso, label: `${prefix} · ${stageLabel}` };
+    }
+    if (stages.length === 1 && stages[0] === 'groups') {
+      return { ms: first.ms, iso: first.iso, label: `${prefix} · Fase de Grupos` };
+    }
+    return { ms: first.ms, iso: first.iso, label: `${prefix} da Rodada (${simultaneous.length} confrontos)` };
+  }
+
+  return { ms: first.ms, iso: first.iso, label: first.label };
 }
 
 export function resolveActiveCountdown(
@@ -93,12 +105,17 @@ export function resolveActiveCountdown(
 
   const anyCurrentlyOpen = groups.some(isContestLiveOpen) || matchups.some(isContestLiveOpen);
 
-  const futureStarts: Array<{ ms: number; iso: string; label: string }> = [];
+  const futureStarts: Array<{ ms: number; iso: string; label: string; stage?: string }> = [];
   for (const g of groups) {
     if (g.votingStatus !== 'closed' && g.votingOpensAt) {
       const ms = Date.parse(g.votingOpensAt);
       if (!Number.isNaN(ms) && ms > now) {
-        futureStarts.push({ ms, iso: g.votingOpensAt, label: 'Início da Votação · Fase de Grupos' });
+        futureStarts.push({
+          ms,
+          iso: g.votingOpensAt,
+          label: 'Início da Votação · Fase de Grupos',
+          stage: 'groups',
+        });
       }
     }
   }
@@ -106,27 +123,39 @@ export function resolveActiveCountdown(
     if (m.votingStatus !== 'closed' && m.votingOpensAt) {
       const ms = Date.parse(m.votingOpensAt);
       if (!Number.isNaN(ms) && ms > now) {
-        futureStarts.push({ ms, iso: m.votingOpensAt, label: `Início · ${m.label}` });
+        futureStarts.push({
+          ms,
+          iso: m.votingOpensAt,
+          label: `Início · ${m.label}`,
+          stage: m.stage,
+        });
       }
     }
   }
 
   if (!anyCurrentlyOpen && futureStarts.length > 0) {
-    futureStarts.sort((a, b) => a.ms - b.ms);
-    return {
-      targetIso: futureStarts[0].iso,
-      label: futureStarts[0].label,
-      phase: 'until_start',
-      isDefaultCycle: false,
-    };
+    const picked = pickGroupedCountdown(futureStarts, 'Início');
+    if (picked) {
+      return {
+        targetIso: picked.iso,
+        label: picked.label,
+        phase: 'until_start',
+        isDefaultCycle: false,
+      };
+    }
   }
 
-  const futureEnds: Array<{ ms: number; iso: string; label: string }> = [];
+  const futureEnds: Array<{ ms: number; iso: string; label: string; stage?: string }> = [];
   for (const m of matchups) {
     if (m.votingStatus !== 'closed' && m.votingClosesAt) {
       const ms = Date.parse(m.votingClosesAt);
       if (!Number.isNaN(ms) && ms > now) {
-        futureEnds.push({ ms, iso: m.votingClosesAt, label: `Encerramento · ${m.label}` });
+        futureEnds.push({
+          ms,
+          iso: m.votingClosesAt,
+          label: `Encerramento · ${m.label}`,
+          stage: m.stage,
+        });
       }
     }
   }
@@ -134,24 +163,31 @@ export function resolveActiveCountdown(
     if (g.votingStatus !== 'closed' && g.votingClosesAt) {
       const ms = Date.parse(g.votingClosesAt);
       if (!Number.isNaN(ms) && ms > now) {
-        futureEnds.push({ ms, iso: g.votingClosesAt, label: `Encerramento · Fase de Grupos` });
+        futureEnds.push({
+          ms,
+          iso: g.votingClosesAt,
+          label: 'Encerramento · Fase de Grupos',
+          stage: 'groups',
+        });
       }
     }
   }
 
   if (futureEnds.length > 0) {
-    futureEnds.sort((a, b) => a.ms - b.ms);
-    return {
-      targetIso: futureEnds[0].iso,
-      label: futureEnds[0].label,
-      phase: 'until_end',
-      isDefaultCycle: false,
-    };
+    const picked = pickGroupedCountdown(futureEnds, 'Encerramento');
+    if (picked) {
+      return {
+        targetIso: picked.iso,
+        label: picked.label,
+        phase: 'until_end',
+        isDefaultCycle: false,
+      };
+    }
   }
 
   return {
-    targetIso: getNextSundayEndIso(),
-    label: 'Cronômetro da Rodada · Fase de Grupos',
+    targetIso: '',
+    label: 'Aguardando horário oficial',
     phase: 'until_end',
     isDefaultCycle: true,
   };
@@ -222,6 +258,23 @@ export function CountdownTimer({
   const isUnderHour = !parts.expired && parts.diffMs <= 3_600_000;
   const isUnder24h = !parts.expired && parts.diffMs <= 86_400_000;
   const justThankYou = !isDefaultCycle && !isStartPhase && parts.expired;
+
+  if (isDefaultCycle || !targetIso) {
+    if (variant === 'inline') {
+      return null;
+    }
+    return (
+      <div className="rounded-lg border border-zinc-800/90 bg-[#060609] py-5 px-4 text-center space-y-1.5">
+        <p className="inline-flex items-center justify-center gap-2 text-xs font-semibold text-amber-300">
+          <Clock className="w-3.5 h-3.5 shrink-0" />
+          <span>{label || 'Aguardando horário oficial'}</span>
+        </p>
+        <p className="text-[11px] text-zinc-400">
+          O cronômetro será ativado assim que o organizador definir a próxima janela.
+        </p>
+      </div>
+    );
+  }
 
   if (variant === 'inline') {
     return (

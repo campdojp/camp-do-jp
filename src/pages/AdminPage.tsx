@@ -15,11 +15,13 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  MessageSquarePlus,
   Radio,
   RefreshCw,
   Search,
   ShieldAlert,
   Sliders,
+  Sparkles,
   Users,
   Vote,
 } from 'lucide-react';
@@ -29,6 +31,7 @@ import {
   DramaticDrawStage,
   type DramaticDrawQueueItem,
 } from '../components/DramaticDrawStage';
+import { AdminAiAssistantTab } from '../components/admin/AdminAiAssistantTab';
 import { AdminAnnouncementsTab } from '../components/admin/AdminAnnouncementsPartnersTabs';
 import { AdminChatTab } from '../components/admin/AdminChatTab';
 import { AdminDrawTab, AdminGroupsTab } from '../components/admin/AdminDrawGroupsTabs';
@@ -52,13 +55,17 @@ import {
   resolveAdminNavigation,
   secureShuffle,
 } from '../components/admin/adminUtils';
+import { CampJpLogo } from '../components/CampJpLogo';
+import { FeedbackDrawerPanel } from '../components/chat/FeedbackDrawerPanel';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { useRouter } from '../context/RouterContext';
 import { useAutoSave } from '../hooks/useAutoSave';
 import {
   AdminApiError,
   type AdminDashboardResponse,
+  fetchAdminAiStatus,
   fetchAdminDashboard,
+  fetchAdminFeedback,
   normalizeAdminDashboardResponse,
 } from '../services/adminApiClient';
 import {
@@ -163,11 +170,14 @@ export function AdminPage({
   >(null);
   const [bracketSubTab, setBracketSubTab] = useState<'knockout' | 'groups' | 'draw'>('knockout');
   const [communitySubTab, setCommunitySubTab] = useState<
-    'chat' | 'announcements' | 'roles' | 'moderation'
+    'chat' | 'announcements' | 'roles' | 'moderation' | 'feedback'
   >('chat');
+  const [unreadFeedbackCount, setUnreadFeedbackCount] = useState(0);
+  const [aiPendingCount, setAiPendingCount] = useState(0);
   const [settingsSubRequest, setSettingsSubRequest] = useState<string | null>(null);
   const [commandJumpQuery, setCommandJumpQuery] = useState('');
   const [commandJumpOpen, setCommandJumpOpen] = useState(false);
+  const smartSearchRef = useRef<HTMLInputElement | null>(null);
   const [inspectedUserUuid, setInspectedUserUuid] = useState<string>('');
   const [registrySearch, setRegistrySearch] = useState('');
 
@@ -276,13 +286,27 @@ export function AdminPage({
         setLoadingAdmin(true);
       }
       try {
-        const dash = await fetchAdminDashboard();
+        const [dash, fbRes, aiRes] = await Promise.all([
+          fetchAdminDashboard(),
+          fetchAdminFeedback().catch(() => null),
+          fetchAdminAiStatus().catch(() => null),
+        ]);
         const normalized = normalizeAdminDashboardResponse(
           dash as unknown as Record<string, unknown>,
         );
         setDashboard(normalized);
         setActorRole(normalized.actorRole || null);
         setDbConfiguredState(normalized.state?.dbConfigured !== false);
+        if (fbRes && Array.isArray(fbRes.items)) {
+          setUnreadFeedbackCount(
+            typeof fbRes.unreadCount === 'number'
+              ? fbRes.unreadCount
+              : fbRes.items.filter((item) => !item.isRead).length,
+          );
+        }
+        if (aiRes) {
+          setAiPendingCount(aiRes.pendingCount);
+        }
         if (normalized.state?.config?.title) {
           setServerConfig(normalized.state.config);
           if (!configDirtyRef.current && !autoSaveBusyRef.current) {
@@ -386,6 +410,31 @@ export function AdminPage({
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [authSession.ready, authSession.isAdmin, busyAction, loadAdminRecords, onRefreshData]);
+
+  // Global Ctrl+K / Cmd+K / '/' shortcut for Smart Global Search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isField =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        smartSearchRef.current?.focus();
+        setCommandJumpOpen(true);
+        return;
+      }
+      if (!isField && e.key === '/') {
+        e.preventDefault();
+        smartSearchRef.current?.focus();
+        setCommandJumpOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleNavigate = (tab: AdminTab, subTab?: string) => {
     const resolved = resolveAdminNavigation(tab, subTab);
@@ -1312,6 +1361,13 @@ export function AdminPage({
       items: [
         { id: 'overview', label: 'Visão Geral', hint: 'Pré-Oitavas & KPIs', icon: BarChart2, badge: 0 },
         {
+          id: 'ai',
+          label: 'IA & Moderação',
+          hint: 'Assistente · Fila IA',
+          icon: Sparkles,
+          badge: aiPendingCount,
+        },
+        {
           id: 'broadcast',
           label: 'Telão & Anúncios',
           hint: 'Programar · Contagem',
@@ -1346,10 +1402,10 @@ export function AdminPage({
         },
         {
           id: 'community',
-          label: 'Chat, Anúncios & Cargos',
+          label: 'Chat, Feedback & Cargos',
           hint: 'Estúdio ao vivo · Moderação',
           icon: MessageSquare,
-          badge: activePunishmentsCount,
+          badge: activePunishmentsCount + unreadFeedbackCount,
         },
       ],
     },
@@ -1397,14 +1453,98 @@ export function AdminPage({
     { label: 'Guia Privado: Todos os Easter Eggs & Segredos', area: 'Sistema', tab: 'settings', sub: 'sistema' },
     { label: 'Sorteio ao Vivo dos Grupos', area: 'Chaveamento', tab: 'bracket', sub: 'draw' },
     { label: 'Vídeos & Participantes Pendentes', area: 'Elenco', tab: 'participants', sub: 'videos' },
+    { label: 'Assistente IA & Fila de Retenção do Chat', area: 'IA', tab: 'ai' },
+    { label: 'Caixa de Feedback da Galera', area: 'Comunidade', tab: 'community', sub: 'feedback' },
     { label: 'Anúncios Oficiais no Site', area: 'Comunidade', tab: 'community', sub: 'announcements' },
   ];
 
-  const matchingCommands = quickCommands.filter((cmd) => {
+  const smartSearchResults = useMemo(() => {
     const q = commandJumpQuery.trim().toLowerCase();
-    if (!q) return true;
-    return cmd.label.toLowerCase().includes(q) || cmd.area.toLowerCase().includes(q);
-  });
+    const out: Array<{
+      id: string;
+      label: string;
+      subtitle?: string;
+      area: string;
+      onSelect: () => void;
+    }> = [];
+
+    for (const cmd of quickCommands) {
+      if (!q || cmd.label.toLowerCase().includes(q) || cmd.area.toLowerCase().includes(q)) {
+        out.push({
+          id: `cmd-${cmd.tab}-${cmd.sub || 'root'}-${cmd.label}`,
+          label: cmd.label,
+          area: cmd.area,
+          onSelect: () => handleNavigate(cmd.tab, cmd.sub),
+        });
+      }
+    }
+
+    if (q.length >= 2) {
+      for (const p of safeParticipants) {
+        if (
+          p.name.toLowerCase().includes(q) ||
+          (p.channelName || '').toLowerCase().includes(q) ||
+          (p.editTitle || '').toLowerCase().includes(q)
+        ) {
+          out.push({
+            id: `part-${p.id}`,
+            label: p.name,
+            subtitle: p.channelName || p.editTitle || 'Participante',
+            area: 'Elenco',
+            onSelect: () => handleNavigate('participants', 'roster'),
+          });
+        }
+      }
+      for (const m of safeMatchups) {
+        if (m.label.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) {
+          out.push({
+            id: `match-${m.id}`,
+            label: m.label,
+            subtitle: `Status: ${m.votingStatus}`,
+            area: 'Mata-Mata',
+            onSelect: () => handleNavigate('bracket', 'knockout'),
+          });
+        }
+      }
+      for (const g of safeGroups) {
+        if (g.name.toLowerCase().includes(q)) {
+          out.push({
+            id: `grp-${g.id}`,
+            label: g.name,
+            subtitle: `Status: ${g.votingStatus}`,
+            area: 'Grupos',
+            onSelect: () => handleNavigate('bracket', 'groups'),
+          });
+        }
+      }
+      for (const r of safeRegistrations) {
+        if (
+          r.name.toLowerCase().includes(q) ||
+          (r.channelHandle || '').toLowerCase().includes(q)
+        ) {
+          out.push({
+            id: `reg-${r.id}`,
+            label: r.name,
+            subtitle: `Inscrição · ${r.status}`,
+            area: 'Inscrições',
+            onSelect: () => handleNavigate('participants', 'registrations'),
+          });
+        }
+      }
+    }
+
+    return out.slice(0, 14);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commandJumpQuery, safeParticipants, safeMatchups, safeGroups, safeRegistrations]);
+
+  const totalVotesCount = useMemo(() => {
+    const dbTotal = dashboard?.dbCounts?.votes;
+    if (typeof dbTotal === 'number') return dbTotal;
+    const map = dashboard?.totalVotesByContest || {};
+    return Object.values(map).reduce<number>((sum, n) => sum + (typeof n === 'number' ? n : 0), 0);
+  }, [dashboard?.dbCounts?.votes, dashboard?.totalVotesByContest]);
+
+  const openMatchupsCount = safeMatchups.filter((m) => m.votingStatus === 'open').length;
 
   const filteredChannelRegistry = safeChannelRegistry.filter((c) => {
     const q = registrySearch.trim().toLowerCase();
@@ -1431,34 +1571,80 @@ export function AdminPage({
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-6"
     >
-      {/* Top Admin Studio Header */}
-      <div className="studio-panel-accent p-5 sm:p-6 rounded-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-            <span className="font-mono-tabular text-amber-400 font-semibold">
-              CAMP JP STUDIO
-            </span>
-            <span>·</span>
-            <span>{configDraft?.edition || 'Edição Oficial'}</span>
-            <span>·</span>
-            <span className="truncate">{authSession.user.email || authSession.user.uid}</span>
-            {actorRole && (
-              <span className="px-1.5 py-0.5 text-[10px] font-mono-tabular border border-amber-400/40 text-amber-300 rounded-sm">
-                {actorRole}
-              </span>
-            )}
+      {/* Top Admin Studio Header — Mobile & Desktop */}
+      <div className="studio-panel-accent p-4 sm:p-6 rounded-2xl space-y-4">
+        {/* Row 1: Brand + Title + Compact Action Buttons */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="shrink-0">
+              <CampJpLogo size={42} />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
+                <span className="font-mono-tabular text-amber-400 font-bold tracking-wide">
+                  CAMP JP STUDIO
+                </span>
+                <span className="text-zinc-600">·</span>
+                <span className="truncate">{configDraft?.edition || 'Edição Oficial'}</span>
+                {actorRole && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono-tabular border border-amber-400/40 bg-amber-400/10 text-amber-300 rounded-md uppercase">
+                    {actorRole === 'super_admin' ? 'Organizador' : 'Admin'}
+                  </span>
+                )}
+              </div>
+              <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white truncate">
+                {configDraft?.title || 'CAMP JP'}
+              </h1>
+              <p className="text-[11px] text-zinc-500 truncate">
+                {authSession.user.email || authSession.user.uid}
+              </p>
+            </div>
           </div>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white">
-            Painel de Comando — {configDraft?.title || 'CAMP JP'}
-          </h1>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              title="Ver site público"
+              className="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-amber-400/45 rounded-xl transition-colors whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
+              <span>Ver Site</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={loadingAdmin || Boolean(busyAction)}
+              onClick={() => {
+                configDirtyRef.current = false;
+                void Promise.allSettled([onRefreshData(), loadAdminRecords()]);
+              }}
+              title="Atualizar dados"
+              className="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-xl transition-colors whitespace-nowrap"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingAdmin ? 'animate-spin' : ''}`} />
+              <span>Atualizar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void signOutAdmin()}
+              title="Sair do painel"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-400 border border-zinc-800 bg-[#0b0b0e] hover:border-red-500/40 hover:text-red-300 rounded-xl transition-colors whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sair</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Command Search / Jumper */}
-          <div className="relative">
+        {/* Row 2: Smart Global Search (Ctrl+K) + Auto-Save Status + Quick Shortcuts */}
+        <div className="pt-3 border-t border-zinc-800/70 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          <div className="relative flex-1 max-w-lg">
             <div className="relative flex items-center">
-              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-amber-400/80 absolute left-3.5 pointer-events-none" />
               <input
+                ref={smartSearchRef}
                 type="search"
                 value={commandJumpQuery}
                 onFocus={() => setCommandJumpOpen(true)}
@@ -1469,33 +1655,45 @@ export function AdminPage({
                   setCommandJumpQuery(e.target.value);
                   setCommandJumpOpen(true);
                 }}
-                placeholder="Ir rápido para..."
-                className="w-48 sm:w-56 min-h-[42px] pl-9 pr-3 py-2 text-xs bg-[#0b0b0e] border border-zinc-700 hover:border-amber-400/50 rounded-sm text-white"
+                placeholder="Pesquisa inteligente: editores, duelos, grupos, IA, config..."
+                className="w-full min-h-[42px] pl-9 pr-14 py-2 text-xs bg-[#0b0b0e] border border-zinc-800 focus:border-amber-400/70 focus:outline-none rounded-xl text-white placeholder:text-zinc-500"
               />
+              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-400 bg-zinc-900 border border-zinc-700 rounded absolute right-2.5 pointer-events-none">
+                Ctrl K
+              </kbd>
             </div>
 
             {commandJumpOpen && (
-              <div className="absolute right-0 left-0 sm:left-auto sm:w-80 top-[46px] z-40 border border-zinc-700 bg-[#0b0b0e] rounded-sm shadow-2xl max-h-80 overflow-y-auto divide-y divide-zinc-800/70">
-                {matchingCommands.length === 0 ? (
+              <div className="absolute right-0 left-0 top-[48px] z-40 border border-zinc-700 bg-[#0b0b0e] rounded-xl shadow-2xl max-h-80 overflow-y-auto divide-y divide-zinc-800/70">
+                {smartSearchResults.length === 0 ? (
                   <p className="px-3.5 py-4 text-xs text-zinc-500 text-center">
-                    Nenhum atalho encontrado.
+                    Nada encontrado para &ldquo;{commandJumpQuery}&rdquo;.
                   </p>
                 ) : (
-                  matchingCommands.map((cmd) => (
+                  smartSearchResults.map((item) => (
                     <button
-                      key={`${cmd.tab}-${cmd.sub || 'root'}-${cmd.label}`}
+                      key={item.id}
                       type="button"
                       onMouseDown={(e) => {
                         e.preventDefault();
-                        handleNavigate(cmd.tab, cmd.sub);
+                        item.onSelect();
                         setCommandJumpOpen(false);
                         setCommandJumpQuery('');
                       }}
-                      className="w-full px-3.5 py-2.5 text-left hover:bg-[#141418] flex items-center justify-between gap-3 text-xs transition-colors"
+                      className="w-full px-3.5 py-2.5 text-left hover:bg-[#14141b] flex items-center justify-between gap-3 text-xs transition-colors"
                     >
-                      <span className="font-medium text-zinc-100 truncate">{cmd.label}</span>
-                      <span className="font-mono-tabular text-[10px] text-amber-400 shrink-0">
-                        {cmd.area}
+                      <div className="min-w-0">
+                        <span className="font-semibold text-zinc-100 truncate block">
+                          {item.label}
+                        </span>
+                        {item.subtitle && (
+                          <span className="text-[10px] text-zinc-500 truncate block">
+                            {item.subtitle}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono-tabular text-[10px] px-2 py-0.5 rounded-md bg-amber-400/10 text-amber-300 border border-amber-400/25 shrink-0">
+                        {item.area}
                       </span>
                     </button>
                   ))
@@ -1504,97 +1702,136 @@ export function AdminPage({
             )}
           </div>
 
-          {/* Persistent Real Auto-Save Visual Indicator */}
-          {!dbConfiguredState ? (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-300 rounded-sm">
-              <CloudOff className="w-3.5 h-3.5 shrink-0" />
-              <span>Banco Pendente</span>
-            </div>
-          ) : autoSave.status === 'saving' ? (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-zinc-700 bg-[#121216] text-amber-300 rounded-sm">
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              <span>Salvando...</span>
-            </div>
-          ) : autoSave.status === 'reconnecting' ? (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-200 rounded-sm">
-              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-              <span>Reconectando...</span>
-            </div>
-          ) : autoSave.status === 'error' ? (
-            <div className="min-h-[42px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-red-800/70 bg-red-950/30 text-red-200 rounded-sm">
-              <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-              <span>Erro ao salvar</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {aiPendingCount > 0 && (
               <button
                 type="button"
-                onClick={() => void autoSave.flushNow(configDraft, true)}
-                className="px-2 py-0.5 bg-red-500 hover:bg-red-400 text-white font-semibold rounded-sm"
+                onClick={() => handleNavigate('ai')}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl border border-amber-400/60 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25 transition-colors whitespace-nowrap"
               >
-                Tentar
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                <span>
+                  {aiPendingCount} retida{aiPendingCount === 1 ? '' : 's'} (IA)
+                </span>
               </button>
-            </div>
-          ) : (
-            <div
-              className={`min-h-[42px] inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border rounded-sm ${
-                autoSave.hasUnsavedChanges
-                  ? 'border-amber-500/55 bg-amber-500/10 text-amber-200'
-                  : 'border-emerald-800/60 bg-emerald-950/20 text-emerald-200'
-              }`}
-            >
-              <Cloud
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  autoSave.hasUnsavedChanges ? 'text-amber-400' : 'text-emerald-400'
-                }`}
-              />
-              <span>
-                {autoSave.hasUnsavedChanges
-                  ? 'Não salvo (salva em 5s)'
-                  : autoSave.status === 'saved' && savedTimeFormatted
-                    ? `Salvo ${savedTimeFormatted}`
-                    : 'Tudo salvo'}
-              </span>
-              {autoSave.hasUnsavedChanges && (
+            )}
+            {unreadFeedbackCount > 0 && (
+              <button
+                type="button"
+                onClick={() => handleNavigate('community', 'feedback')}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-amber-400/50 bg-amber-400/12 text-amber-200 hover:bg-amber-400/20 transition-colors whitespace-nowrap"
+              >
+                <MessageSquarePlus className="w-3.5 h-3.5 text-amber-400" />
+                <span>
+                  {unreadFeedbackCount}{' '}
+                  {unreadFeedbackCount === 1 ? 'feedback novo' : 'feedbacks novos'}
+                </span>
+              </button>
+            )}
+
+            {/* Persistent Real Auto-Save Visual Indicator */}
+            {!dbConfiguredState ? (
+              <div className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-300 rounded-xl">
+                <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                <span>Banco Pendente</span>
+              </div>
+            ) : autoSave.status === 'saving' ? (
+              <div className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-zinc-700 bg-[#121216] text-amber-300 rounded-xl">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>Salvando...</span>
+              </div>
+            ) : autoSave.status === 'reconnecting' ? (
+              <div className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-200 rounded-xl">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span>Reconectando...</span>
+              </div>
+            ) : autoSave.status === 'error' ? (
+              <div className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-red-800/70 bg-red-950/30 text-red-200 rounded-xl">
+                <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                <span>Erro ao salvar</span>
                 <button
                   type="button"
                   onClick={() => void autoSave.flushNow(configDraft, true)}
-                  className="px-2.5 py-0.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold rounded-sm whitespace-nowrap"
+                  className="px-2 py-0.5 bg-red-500 hover:bg-red-400 text-white font-semibold rounded-md"
                 >
-                  Salvar agora
+                  Tentar
                 </button>
-              )}
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm whitespace-nowrap"
-          >
-            <span>Ver Site</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            disabled={loadingAdmin || Boolean(busyAction)}
-            onClick={() => {
-              configDirtyRef.current = false;
-              void Promise.allSettled([onRefreshData(), loadAdminRecords()]);
-            }}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-sm whitespace-nowrap"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingAdmin ? 'animate-spin' : ''}`} />
-            <span>Atualizar</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void signOutAdmin()}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 hover:text-white rounded-sm whitespace-nowrap"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sair</span>
-          </button>
+              </div>
+            ) : (
+              <div
+                className={`min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border rounded-xl ${
+                  autoSave.hasUnsavedChanges
+                    ? 'border-amber-500/55 bg-amber-500/10 text-amber-200'
+                    : 'border-emerald-800/60 bg-emerald-950/20 text-emerald-200'
+                }`}
+              >
+                <Cloud
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    autoSave.hasUnsavedChanges ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                />
+                <span className="whitespace-nowrap">
+                  {autoSave.hasUnsavedChanges
+                    ? 'Alterações pendentes'
+                    : autoSave.status === 'saved' && savedTimeFormatted
+                      ? `Salvo ${savedTimeFormatted}`
+                      : 'Tudo salvo'}
+                </span>
+                {autoSave.hasUnsavedChanges && (
+                  <button
+                    type="button"
+                    onClick={() => void autoSave.flushNow(configDraft, true)}
+                    className="px-2.5 py-0.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold rounded-md whitespace-nowrap"
+                  >
+                    Salvar
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
+      </div>
+
+      {/* 4-KPI Studio Glance Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          {
+            label: 'Total de Votos',
+            value: totalVotesCount.toLocaleString('pt-BR'),
+            accent: 'text-amber-300',
+            onClick: () => handleNavigate('voting', 'votes'),
+          },
+          {
+            label: 'Duelos Abertos',
+            value: String(openMatchupsCount),
+            accent: 'text-emerald-300',
+            onClick: () => handleNavigate('bracket', 'knockout'),
+          },
+          {
+            label: 'Retidas (IA)',
+            value: String(aiPendingCount),
+            accent: aiPendingCount > 0 ? 'text-amber-300' : 'text-zinc-200',
+            onClick: () => handleNavigate('ai'),
+          },
+          {
+            label: 'Feedbacks Novos',
+            value: String(unreadFeedbackCount),
+            accent: unreadFeedbackCount > 0 ? 'text-amber-300' : 'text-zinc-200',
+            onClick: () => handleNavigate('community', 'feedback'),
+          },
+        ].map((kpi) => (
+          <button
+            key={kpi.label}
+            type="button"
+            onClick={kpi.onClick}
+            className="studio-panel hover:border-amber-400/45 rounded-2xl p-4 text-left transition-colors space-y-1"
+          >
+            <p className="text-[11px] font-medium text-zinc-400 truncate">{kpi.label}</p>
+            <p className={`font-mono-tabular text-2xl font-extrabold tracking-tight ${kpi.accent}`}>
+              {kpi.value}
+            </p>
+          </button>
+        ))}
       </div>
 
       {/* Server Verify Diagnostic Banner */}
@@ -1692,7 +1929,7 @@ export function AdminPage({
         {/* Mobile Horizontal Category Bar */}
         <nav
           aria-label="Seções do painel administrativo"
-          className="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-1 studio-panel p-1.5 rounded-sm"
+          className="flex lg:hidden items-center gap-1.5 overflow-x-auto snap-x snap-mandatory studio-panel p-1.5 rounded-2xl -mx-1 px-2"
         >
           {flatNavItems.map((tab) => {
             const Icon = tab.icon;
@@ -1702,18 +1939,18 @@ export function AdminPage({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
+                className={`snap-start min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-zinc-100 text-zinc-950 font-semibold'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-[#121216]'
+                    ? 'bg-amber-400 text-zinc-950 font-bold shadow-sm'
+                    : 'text-zinc-300 hover:text-white hover:bg-[#14141b]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{tab.label}</span>
                 {tab.badge > 0 && (
                   <span
-                    className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-sm ${
-                      active ? 'bg-zinc-950 text-amber-400' : 'bg-amber-400/15 text-amber-400'
+                    className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-md ${
+                      active ? 'bg-zinc-950 text-amber-400' : 'bg-amber-400/15 text-amber-300'
                     }`}
                   >
                     {tab.badge}
@@ -1820,6 +2057,17 @@ export function AdminPage({
               onDataMigrated={async () => {
                 await Promise.allSettled([onRefreshData(), loadAdminRecords()]);
               }}
+            />
+          )}
+
+          {activeTab === 'ai' && (
+            <AdminAiAssistantTab
+              configDraft={configDraft}
+              setConfigDraft={setConfigDraft}
+              busyAction={busyAction}
+              runAction={runAction}
+              onNavigate={handleNavigate}
+              onPendingCountChange={setAiPendingCount}
             />
           )}
 
@@ -2141,28 +2389,38 @@ export function AdminPage({
 
           {activeTab === 'community' && (
             <div className="space-y-6">
-              <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">
+              <div className="studio-panel p-2 rounded-2xl flex items-center gap-1.5 overflow-x-auto text-xs">
                 {(
                   [
                     {
                       id: 'chat',
-                      label: `Chat ao Vivo (${safeChatMessages.filter((m) => !m.deletedAt).length})`,
+                      label: `Chat (${safeChatMessages.filter((m) => !m.deletedAt).length})`,
                       icon: MessageSquare,
+                      badge: 0,
+                    },
+                    {
+                      id: 'feedback',
+                      label: 'Feedback',
+                      icon: MessageSquarePlus,
+                      badge: unreadFeedbackCount,
                     },
                     {
                       id: 'announcements',
                       label: `Anúncios (${safeAnnouncements.filter((a) => a.status !== 'closed').length})`,
                       icon: Megaphone,
+                      badge: 0,
                     },
                     {
                       id: 'roles',
                       label: `Cargos (${safeChatRoles.length})`,
                       icon: Users,
+                      badge: 0,
                     },
                     {
                       id: 'moderation',
                       label: `Moderação (${activePunishmentsCount})`,
                       icon: ShieldAlert,
+                      badge: 0,
                     },
                   ] as const
                 ).map((sub) => {
@@ -2173,14 +2431,25 @@ export function AdminPage({
                       key={sub.id}
                       type="button"
                       onClick={() => setCommunitySubTab(sub.id)}
-                      className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm font-semibold transition-colors ${
+                      className={`min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl font-semibold transition-colors whitespace-nowrap shrink-0 ${
                         active
-                          ? 'bg-zinc-100 text-zinc-950'
-                          : 'text-zinc-400 hover:text-white hover:bg-[#121216]'
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'text-zinc-300 hover:text-white hover:bg-[#14141b]'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5" />
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
                       <span>{sub.label}</span>
+                      {sub.badge > 0 && (
+                        <span
+                          className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-md ${
+                            active
+                              ? 'bg-zinc-950 text-amber-400'
+                              : 'bg-amber-400/20 text-amber-300'
+                          }`}
+                        >
+                          {sub.badge}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -2219,6 +2488,17 @@ export function AdminPage({
                   busyAction={busyAction}
                   runAction={runAction}
                 />
+              )}
+
+              {communitySubTab === 'feedback' && (
+                <div className="studio-panel rounded-2xl overflow-hidden">
+                  <FeedbackDrawerPanel
+                    isAdmin
+                    embedded
+                    defaultAuthor={authSession.user?.displayName || 'Organizador JP'}
+                    onUnreadChange={setUnreadFeedbackCount}
+                  />
+                </div>
               )}
 
               {communitySubTab === 'moderation' && (

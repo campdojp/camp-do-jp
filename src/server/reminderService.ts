@@ -270,8 +270,8 @@ export function buildVoteReminderEmailContent(params: {
       ? 'Chegou o momento mais esperado do campeonato! Assista às duas edits finalistas com calma e vote em quem merece levantar o troféu.'
       : 'Um novo confronto acabou de abrir no chaveamento oficial. Entre agora, assista às edits com som e garanta o seu voto.';
 
-  const badgeBg = isFinal ? '#f59e0b' : '#27272a';
-  const badgeColor = isFinal ? '#09090b' : '#fbbf24';
+  const badgeBg = isFinal ? '#facc15' : '#27272a';
+  const badgeColor = isFinal ? '#09090b' : '#fde047';
 
   const html = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -281,56 +281,77 @@ export function buildVoteReminderEmailContent(params: {
   <title>${escapeHtml(subject)}</title>
 </head>
 <body style="margin:0;padding:0;background-color:#070709;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#e4e4e7;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#070709;padding:28px 14px;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#070709;padding:28px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#0f0f13;border:1px solid #27272a;border-radius:16px;overflow:hidden;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#0e0e13;border:1px solid #2b261b;border-radius:18px;overflow:hidden;">
           <tr>
-            <td style="padding:22px 26px;background-color:#131318;border-bottom:1px solid #27272a;">
-              <span style="display:inline-block;padding:5px 10px;border-radius:6px;background-color:${badgeBg};color:${badgeColor};font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">
-                ${safePhase}
-              </span>
-              <span style="float:right;font-size:12px;color:#a1a1aa;line-height:22px;">CAMP JP · @JPEdits00</span>
+            <td style="height:4px;background:linear-gradient(90deg,#b45309 0%,#fde047 50%,#d97706 100%);font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+          <tr>
+            <td style="padding:20px 24px;background-color:#131218;border-bottom:1px solid #25252e;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    <table role="presentation" cellspacing="0" cellpadding="0">
+                      <tr>
+                        <td style="width:34px;height:34px;background-color:#1b1710;border:1.5px solid #f59e0b;border-radius:9px;text-align:center;vertical-align:middle;font-size:17px;line-height:32px;">
+                          &#127942;
+                        </td>
+                        <td style="padding-left:10px;vertical-align:middle;">
+                          <span style="display:block;font-size:15px;font-weight:900;letter-spacing:-0.02em;color:#ffffff;line-height:1.1;">CAMP <span style="color:#facc15;">JP</span></span>
+                          <span style="display:block;font-size:10px;color:#a1a1aa;letter-spacing:0.04em;">@JPEdits00</span>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:5px 10px;border-radius:999px;background-color:${badgeBg};color:${badgeColor};font-size:10px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;">
+                      ${safePhase}
+                    </span>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
           <tr>
-            <td style="padding:30px 26px 24px 26px;">
-              <h1 style="margin:0 0 12px 0;font-size:24px;line-height:1.25;font-weight:800;color:#ffffff;">
+            <td style="padding:28px 24px 24px 24px;">
+              <h1 style="margin:0 0 12px 0;font-size:23px;line-height:1.25;font-weight:800;color:#ffffff;letter-spacing:-0.02em;">
                 ${headline}
               </h1>
-              <p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#a1a1aa;">
+              <p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#b4b4bd;">
                 ${escapeHtml(intro)}
               </p>
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#17171d;border:1px solid #2e2e36;border-radius:12px;margin-bottom:24px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#16161d;border:1px solid #302b1f;border-radius:14px;margin-bottom:24px;">
                 <tr>
-                  <td style="padding:16px 18px;">
-                    <p style="margin:0 0 4px 0;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#fbbf24;font-weight:700;">
+                  <td style="padding:18px 20px;">
+                    <p style="margin:0 0 6px 0;font-size:10px;letter-spacing:0.09em;text-transform:uppercase;color:#facc15;font-weight:800;">
                       ${safeLabel}
                     </p>
-                    <p style="margin:0;font-size:17px;font-weight:700;color:#fafafa;">
+                    <p style="margin:0;font-size:18px;font-weight:800;color:#fafafa;line-height:1.3;">
                       ${safeDuel}
                     </p>
                   </td>
                 </tr>
               </table>
-              <table role="presentation" cellspacing="0" cellpadding="0" style="margin-bottom:18px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:20px;">
                 <tr>
-                  <td align="center" style="border-radius:10px;background-color:#fbbf24;">
-                    <a href="${safeVoteUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;font-size:14px;font-weight:800;color:#09090b;text-decoration:none;border-radius:10px;">
-                      Assistir e votar agora &rarr;
+                  <td align="center" style="border-radius:12px;background-color:#facc15;">
+                    <a href="${safeVoteUrl}" target="_blank" rel="noopener noreferrer" style="display:block;padding:15px 24px;font-size:14px;font-weight:800;color:#09090b;text-decoration:none;border-radius:12px;text-align:center;">
+                      Assistir e votar no Mata-Mata &rarr;
                     </a>
                   </td>
                 </tr>
               </table>
-              <p style="margin:0;font-size:12px;line-height:1.6;color:#71717a;">
-                Se o botão não abrir, copie este link no navegador:<br />
-                <a href="${safeVoteUrl}" style="color:#fbbf24;word-break:break-all;">${safeVoteUrl}</a>
+              <p style="margin:0;font-size:11px;line-height:1.6;color:#71717a;">
+                Link direto caso o botão não abra:<br />
+                <a href="${safeVoteUrl}" style="color:#facc15;word-break:break-all;text-decoration:none;">${safeVoteUrl}</a>
               </p>
             </td>
           </tr>
           <tr>
-            <td style="padding:18px 26px;background-color:#0b0b0e;border-top:1px solid #27272a;font-size:11px;line-height:1.6;color:#71717a;">
-              Você pediu para receber lembretes do CAMP JP (enviado por campdojp@gmail.com). Seu endereço fica criptografado com AES-256.<br />
+            <td style="padding:16px 24px;background-color:#0a0a0e;border-top:1px solid #22222a;font-size:11px;line-height:1.6;color:#71717a;">
+              Aviso oficial enviado por <span style="color:#d4d4d8;">campdojp@gmail.com</span>. Seu e-mail fica protegido com criptografia AES-256.<br />
               <a href="${safeUnsubUrl}" style="color:#a1a1aa;text-decoration:underline;">Cancelar estes lembretes</a>
             </td>
           </tr>

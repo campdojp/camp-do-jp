@@ -489,6 +489,68 @@ export interface AdminAuditLog {
   createdAt: string;
 }
 
+export type AiModerationStatus = 'pending' | 'approved' | 'rejected' | 'muted';
+
+export interface AiModerationVerdict {
+  action: 'allow' | 'hold';
+  risk: 'low' | 'medium' | 'high';
+  category: string;
+  reason: string;
+}
+
+export interface ChatModerationQueueItem {
+  id: string;
+  userUuid: string;
+  channelName: string;
+  channelUrl: string;
+  avatarUrl: string;
+  message: string;
+  aiRisk: 'low' | 'medium' | 'high';
+  aiCategory: string;
+  aiReason: string;
+  status: AiModerationStatus;
+  reviewedBy: string;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface AiSystemStatus {
+  configured: boolean;
+  model: string;
+  pendingCount: number;
+}
+
+export interface AiConfigPatch {
+  championshipName?: string;
+  edition?: string;
+  minWatchSecondsBeforeVote?: number;
+  liveChatOpen?: boolean;
+  liveChatLocked?: boolean;
+  liveChatSlowModeSeconds?: number;
+  maintenanceMode?: boolean;
+  maintenanceMessage?: string;
+  countdownLabel?: string;
+  registrationOpen?: boolean;
+  showPartnersCorner?: boolean;
+  customFooterNote?: string;
+}
+
+export interface AiSuggestedAnnouncement {
+  badge: string;
+  title: string;
+  message: string;
+  ctaLabel: string;
+  ctaRoute: string;
+  pinned?: boolean;
+}
+
+export interface AiAssistResponse {
+  reply: string;
+  recommendedTab?: string;
+  suggestedConfigPatch?: AiConfigPatch;
+  suggestedAnnouncement?: AiSuggestedAnnouncement;
+}
+
 export interface MigrationReport {
   ok: boolean;
   counts: {
@@ -556,3 +618,15 @@ export interface SystemSelfTestReport {
   results: SystemSelfTestItem[];
 }
 
+export type FeedbackCategory = 'ideia' | 'bug' | 'elogio' | 'outro';
+
+export interface SiteFeedbackItem {
+  id: string;
+  authorName: string;
+  category: FeedbackCategory;
+  message: string;
+  userUuid: string;
+  pagePath: string;
+  isRead: boolean;
+  createdAt: string;
+}

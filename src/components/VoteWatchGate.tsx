@@ -105,12 +105,17 @@ interface VoteWatchGateBarProps {
   timer: VoteWatchTimerState;
   compact?: boolean;
   label?: string;
+  active?: boolean;
+  waitingLabel?: string;
+  onActivate?: () => void;
 }
 
 export function VoteWatchGateBar({
   timer,
   compact = false,
   label = 'Assista às edits antes de votar',
+  active = true,
+  waitingLabel = 'Role até este duelo ou clique em Assistir para liberar o voto',
 }: VoteWatchGateBarProps) {
   if (timer.totalSeconds === 0) return null;
 
@@ -118,7 +123,7 @@ export function VoteWatchGateBar({
     return (
       <div
         role="status"
-        className={`rounded-sm border border-emerald-500/35 bg-emerald-500/[0.06] flex items-center justify-between gap-3 ${
+        className={`rounded-md border border-emerald-500/35 bg-emerald-500/[0.06] flex items-center justify-between gap-3 ${
           compact ? 'px-3 py-2 text-[11px]' : 'px-4 py-2.5 text-xs'
         }`}
       >
@@ -133,17 +138,36 @@ export function VoteWatchGateBar({
     );
   }
 
+  if (!active) {
+    return (
+      <div
+        role="status"
+        className={`rounded-md border border-zinc-800/90 bg-zinc-950/60 flex items-center justify-between gap-2.5 ${
+          compact ? 'px-3 py-2 text-[11px]' : 'px-4 py-2.5 text-xs'
+        }`}
+      >
+        <span className="inline-flex items-center gap-2 text-zinc-400 min-w-0">
+          <Eye className="w-3.5 h-3.5 text-amber-400/75 shrink-0" />
+          <span className="leading-snug truncate">{waitingLabel}</span>
+        </span>
+        <span className="font-mono-tabular text-[11px] text-zinc-400 shrink-0">
+          {timer.remainingSec}s
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div
       role="status"
       aria-live="polite"
-      className={`rounded-sm border border-amber-400/45 bg-amber-400/[0.06] space-y-2 ${
-        compact ? 'px-3 py-2.5 text-[11px]' : 'px-4 py-3 text-xs'
+      className={`rounded-md border border-amber-400/40 bg-amber-400/[0.06] space-y-1.5 ${
+        compact ? 'px-3 py-2 text-[11px]' : 'px-4 py-2.5 text-xs'
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-zinc-100 font-medium min-w-0">
-          <Eye className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <Eye className="w-3.5 h-3.5 text-amber-400 shrink-0 animate-pulse" />
           <span className="truncate">{label}</span>
         </span>
         <span className="inline-flex items-center gap-1.5 font-mono-tabular font-bold text-amber-300 shrink-0">
@@ -152,7 +176,7 @@ export function VoteWatchGateBar({
         </span>
       </div>
 
-      <div className="h-1.5 w-full bg-zinc-900/90 rounded-sm overflow-hidden">
+      <div className="h-1 w-full bg-zinc-900/90 rounded-full overflow-hidden">
         <div
           style={{
             transform: `scaleX(${Math.max(0.02, timer.progress)})`,

@@ -3,8 +3,8 @@ import { useRouter } from '../context/RouterContext';
 
 const MOBILE_TABS = [
   { label: 'Início', path: '/', icon: Home },
-  { label: 'Votar', path: '/grupos', icon: Vote },
-  { label: 'Chave', path: '/chaveamento', icon: GitBranch },
+  { label: 'Votar', path: '/chaveamento', icon: Vote },
+  { label: 'Grupos', path: '/grupos', icon: GitBranch },
   { label: 'Placar', path: '/resultados', icon: Trophy },
   { label: 'Temas', path: '/configuracoes', icon: Settings },
 ] as const;
