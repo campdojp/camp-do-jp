@@ -13,9 +13,11 @@ import {
   RefreshCw,
   ShieldAlert,
   Sliders,
+  Square,
   Trash2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -304,6 +306,139 @@ function KromaFormattedText({ text }: { text: string }) {
   return <div className="space-y-3">{blocks}</div>;
 }
 
+const THINKING_STAGES = [
+  'Consultando o campeonato ao vivo…',
+  'Comparando placares e pendências…',
+  'Organizando resposta clara…',
+];
+
+function KromaThinkingState({ mode }: { mode: 'fast' | 'deep' }) {
+  const [stageIdx, setStageIdx] = useState(0);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setStageIdx((prev) => Math.min(prev + 1, THINKING_STAGES.length - 1));
+    }, mode === 'deep' ? 2200 : 1200);
+    return () => window.clearInterval(id);
+  }, [mode]);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      className="flex items-start gap-3.5 sm:gap-4"
+    >
+      <div className="relative pt-0.5 shrink-0">
+        <motion.span
+          aria-hidden="true"
+          animate={{ scale: [0.95, 1.45, 0.95], opacity: [0.22, 0.5, 0.22] }}
+          transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
+          className="absolute inset-0 rounded-full bg-amber-400/25 pointer-events-none"
+        />
+        <KromaMark size={26} spinning />
+      </div>
+
+      <div className="flex-1 min-w-0 space-y-2.5 pt-0.5">
+        <div className="flex items-center gap-2 text-xs font-medium text-amber-200/90">
+          <AnimatePresence mode="wait">
+            <motion.span
+              key={stageIdx}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16 }}
+            >
+              {THINKING_STAGES[stageIdx]}
+            </motion.span>
+          </AnimatePresence>
+        </div>
+
+        {/* Compositor-friendly shimmer bars */}
+        <div className="space-y-2 max-w-md" aria-hidden="true">
+          {[92, 74, 52].map((w, i) => (
+            <div
+              key={i}
+              style={{ width: `${w}%` }}
+              className="h-2.5 rounded-full bg-zinc-800/80 overflow-hidden relative"
+            >
+              <motion.span
+                initial={{ x: '-100%' }}
+                animate={{ x: '200%' }}
+                transition={{
+                  duration: 1.4,
+                  repeat: Infinity,
+                  delay: i * 0.14,
+                  ease: 'easeInOut',
+                }}
+                className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-amber-400/25 to-transparent"
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+function KromaAnimatedReply({
+  text,
+  shouldAnimate,
+  onRevealComplete,
+}: {
+  text: string;
+  shouldAnimate: boolean;
+  onRevealComplete?: () => void;
+}) {
+  const [visibleLen, setVisibleLen] = useState(shouldAnimate ? 0 : text.length);
+
+  useEffect(() => {
+    if (!shouldAnimate) {
+      setVisibleLen(text.length);
+      return;
+    }
+    setVisibleLen(0);
+    const step = Math.max(8, Math.ceil(text.length / 42));
+    const timer = window.setInterval(() => {
+      setVisibleLen((prev) => {
+        const next = prev + step;
+        if (next >= text.length) {
+          window.clearInterval(timer);
+          onRevealComplete?.();
+          return text.length;
+        }
+        return next;
+      });
+    }, 20);
+    return () => window.clearInterval(timer);
+  }, [text, shouldAnimate, onRevealComplete]);
+
+  const isStreaming = visibleLen < text.length;
+  const shown = isStreaming ? text.slice(0, visibleLen) : text;
+
+  return (
+    <div
+      onClick={() => {
+        if (isStreaming) {
+          setVisibleLen(text.length);
+          onRevealComplete?.();
+        }
+      }}
+      title={isStreaming ? 'Clique para mostrar tudo agora' : undefined}
+      className={isStreaming ? 'cursor-pointer' : undefined}
+    >
+      <KromaFormattedText text={shown} />
+      {isStreaming && (
+        <span
+          aria-hidden="true"
+          className="inline-block w-2 h-4 ml-1 align-middle bg-amber-400 rounded-[2px] animate-pulse"
+        />
+      )}
+    </div>
+  );
+}
+
 export function AdminAiAssistantTab({
   setConfigDraft,
   busyAction,
@@ -324,8 +459,11 @@ export function AdminAiAssistantTab({
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
   const [promptInput, setPromptInput] = useState('');
+  const [aiMode, setAiMode] = useState<'fast' | 'deep'>('fast');
   const [asking, setAsking] = useState(false);
+  const [animatingMsgId, setAnimatingMsgId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -405,6 +543,12 @@ export function AdminAiAssistantTab({
     );
   };
 
+  const handleStopAsk = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setAsking(false);
+  };
+
   const handleAsk = async (rawText?: string) => {
     const prompt = (rawText ?? promptInput).trim();
     if (!prompt || asking) return;
@@ -412,6 +556,15 @@ export function AdminAiAssistantTab({
     setPanelView('chat');
     setMobileHistoryOpen(false);
     setPromptInput('');
+
+    const priorMessages = activeThread ? activeThread.messages : [];
+    const historyPayload = priorMessages
+      .filter((m) => !m.isError)
+      .slice(-6)
+      .map((m) => ({
+        role: m.role,
+        text: m.text.slice(0, 500),
+      }));
 
     const userMsg: ChatEntry = {
       id: `u_${Date.now()}`,
@@ -441,23 +594,34 @@ export function AdminAiAssistantTab({
       });
     }
 
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setAsking(true);
     const tid = targetThreadId;
     try {
-      const res = await askAdminAiAssistant(prompt);
+      const res = await askAdminAiAssistant(prompt, {
+        history: historyPayload,
+        mode: aiMode,
+        signal: controller.signal,
+      });
+      const replyId = `a_${Date.now()}`;
       const replyEntry: ChatEntry = {
-        id: `a_${Date.now()}`,
+        id: replyId,
         role: 'assistant',
         text: res.reply,
         response: res,
         timestamp: nowTimeLabel(),
       };
+      setAnimatingMsgId(replyId);
       setThreads((prev) =>
         prev.map((t) =>
           t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, replyEntry] } : t,
         ),
       );
     } catch (err) {
+      if (controller.signal.aborted) {
+        return;
+      }
       const errEntry: ChatEntry = {
         id: `e_${Date.now()}`,
         role: 'assistant',
@@ -471,6 +635,9 @@ export function AdminAiAssistantTab({
         ),
       );
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setAsking(false);
     }
   };
@@ -1003,7 +1170,13 @@ export function AdminAiAssistantTab({
                                 {msg.text}
                               </p>
                             ) : (
-                              <KromaFormattedText text={msg.text} />
+                              <KromaAnimatedReply
+                                text={msg.text}
+                                shouldAnimate={animatingMsgId === msg.id}
+                                onRevealComplete={() =>
+                                  setAnimatingMsgId((prev) => (prev === msg.id ? null : prev))
+                                }
+                              />
                             )}
 
                             {/* 1-Click Config Patch Card */}
@@ -1118,38 +1291,45 @@ export function AdminAiAssistantTab({
                                 </button>
                               )}
                               <span className="font-mono-tabular">{msg.timestamp}</span>
+                              {typeof msg.response?.elapsedMs === 'number' && !msg.isError && (
+                                <span className="font-mono-tabular text-zinc-600">
+                                  · {(msg.response.elapsedMs / 1000).toFixed(1)}s
+                                  {msg.response.mode === 'deep' ? ' · Análise' : ' · Rápida'}
+                                </span>
+                              )}
                             </div>
+
+                            {/* Smart Follow-up Suggestions */}
+                            {msg.response?.followUps &&
+                              msg.response.followUps.length > 0 &&
+                              !asking &&
+                              msg.id === messages[messages.length - 1]?.id && (
+                                <motion.div
+                                  initial={{ opacity: 0, y: 6 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  transition={{ duration: 0.2, delay: 0.08 }}
+                                  className="flex flex-wrap gap-2 pt-1.5"
+                                >
+                                  {msg.response.followUps.map((fq) => (
+                                    <button
+                                      key={fq}
+                                      type="button"
+                                      onClick={() => void handleAsk(fq)}
+                                      className="px-3 py-1.5 rounded-xl border border-zinc-800 hover:border-amber-400/50 bg-[#0e0e15] hover:bg-[#151520] text-xs text-zinc-300 hover:text-amber-200 transition-colors text-left"
+                                    >
+                                      {fq}
+                                    </button>
+                                  ))}
+                                </motion.div>
+                              )}
                           </div>
                         </motion.div>
                       );
                     })}
 
-                    {asking && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="flex items-center gap-3.5 sm:gap-4"
-                      >
-                        <KromaMark size={26} spinning />
-                        <div className="flex items-center gap-1.5 py-2 text-xs text-zinc-400">
-                          <span>Kroma está pensando</span>
-                          <span className="inline-flex gap-1 pl-0.5" aria-hidden="true">
-                            {[0, 1, 2].map((dot) => (
-                              <motion.span
-                                key={dot}
-                                animate={{ opacity: [0.25, 1, 0.25] }}
-                                transition={{
-                                  duration: 1.1,
-                                  repeat: Infinity,
-                                  delay: dot * 0.18,
-                                }}
-                                className="w-1.5 h-1.5 rounded-full bg-amber-400"
-                              />
-                            ))}
-                          </span>
-                        </div>
-                      </motion.div>
-                    )}
+                    <AnimatePresence>
+                      {asking && <KromaThinkingState mode={aiMode} />}
+                    </AnimatePresence>
 
                     <div ref={chatEndRef} />
                   </div>
@@ -1166,33 +1346,74 @@ export function AdminAiAssistantTab({
               className="shrink-0 px-3 sm:px-8 pt-2 pb-3.5 bg-[#09090d]"
             >
               <div className="max-w-[740px] mx-auto space-y-2">
-                <div className="flex items-end gap-2 rounded-[26px] border border-zinc-700/80 bg-[#121218] px-3.5 py-2 focus-within:border-amber-400/70 transition-colors shadow-[0_12px_32px_-16px_rgba(0,0,0,0.85)]">
-                  <textarea
-                    ref={textareaRef}
-                    rows={1}
-                    value={promptInput}
-                    onChange={(e) => setPromptInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        void handleAsk();
-                      }
-                    }}
-                    placeholder="Pergunte qualquer coisa à Kroma..."
-                    className="flex-1 bg-transparent px-1.5 py-2 text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none max-h-[152px]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={asking || !promptInput.trim()}
-                    aria-label="Enviar mensagem para Kroma"
-                    className="w-10 h-10 rounded-full bg-amber-400 hover:bg-amber-300 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
-                  >
-                    <ArrowUp className="w-4.5 h-4.5 stroke-[2.5]" />
-                  </button>
+                <div className="flex flex-col gap-1.5 rounded-[24px] border border-zinc-700/80 bg-[#121218] px-3.5 pt-2 pb-2 focus-within:border-amber-400/70 transition-colors shadow-[0_12px_32px_-16px_rgba(0,0,0,0.85)]">
+                  <div className="flex items-end gap-2">
+                    <textarea
+                      ref={textareaRef}
+                      rows={1}
+                      value={promptInput}
+                      onChange={(e) => setPromptInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          void handleAsk();
+                        }
+                      }}
+                      placeholder="Pergunte qualquer coisa à Kroma..."
+                      className="flex-1 bg-transparent px-1.5 py-2 text-sm text-white placeholder:text-zinc-500 resize-none focus:outline-none max-h-[152px]"
+                    />
+                    {asking ? (
+                      <button
+                        type="button"
+                        onClick={handleStopAsk}
+                        aria-label="Parar resposta da Kroma"
+                        className="w-10 h-10 rounded-full bg-zinc-200 hover:bg-white text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
+                      >
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!promptInput.trim()}
+                        aria-label="Enviar mensagem para Kroma"
+                        className="w-10 h-10 rounded-full bg-amber-400 hover:bg-amber-300 disabled:bg-zinc-800 disabled:text-zinc-500 text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
+                      >
+                        <ArrowUp className="w-4.5 h-4.5 stroke-[2.5]" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 px-1 pt-0.5 border-t border-zinc-800/60">
+                    <div className="inline-flex items-center gap-1" role="group" aria-label="Velocidade da Kroma">
+                      <button
+                        type="button"
+                        onClick={() => setAiMode('fast')}
+                        className={`min-h-[26px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                          aiMode === 'fast'
+                            ? 'bg-amber-400/18 text-amber-300'
+                            : 'text-zinc-500 hover:text-zinc-300'
+                        }`}
+                      >
+                        <Zap className="w-3 h-3" />
+                        <span>Rápida</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAiMode('deep')}
+                        className={`min-h-[26px] px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                          aiMode === 'deep'
+                            ? 'bg-amber-400/18 text-amber-300'
+                            : 'text-zinc-500 hover:text-zinc-300'
+                        }`}
+                      >
+                        <span>Análise</span>
+                      </button>
+                    </div>
+                    <span className="text-[11px] text-zinc-500 truncate">
+                      Memória ativa · Dados ao vivo
+                    </span>
+                  </div>
                 </div>
-                <p className="text-center text-[11px] text-zinc-500">
-                  Kroma consulta os dados ao vivo do CAMP JP · Alterações exigem sua confirmação
-                </p>
               </div>
             </form>
           </>

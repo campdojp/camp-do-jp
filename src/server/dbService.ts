@@ -2120,6 +2120,8 @@ export async function sendChatMessageInDb(params: {
   avatarUrl?: string;
   message: string;
   isAdmin: boolean;
+  skipPreChecks?: boolean;
+  preCheckedRoles?: Awaited<ReturnType<typeof resolveUserRolesAndPunishments>>;
 }): Promise<LiveChatMessage> {
   if (!isDatabaseConfigured()) {
     throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
@@ -2139,11 +2141,14 @@ export async function sendChatMessageInDb(params: {
   const safeChannelUrl = sanitizeSafeRouteOrUrl(params.channelUrl, '');
   const safeAvatarUrl = isSafeHttpUrl(params.avatarUrl || '') ? (params.avatarUrl || '').trim().slice(0, 500) : '';
 
-  const [cfgRows, roleAndPun] = await Promise.all([
-    db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
-    resolveUserRolesAndPunishments(params.userUuid),
-  ]);
-  const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
+  let roleAndPun = params.preCheckedRoles;
+  if (!params.skipPreChecks) {
+    const [cfgRows, resolvedRoles] = await Promise.all([
+      db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+      roleAndPun ? Promise.resolve(roleAndPun) : resolveUserRolesAndPunishments(params.userUuid),
+    ]);
+    roleAndPun = resolvedRoles;
+    const config = mergeWithDefaultConfig(cfgRows[0]?.data, cfgRows[0]?.version ?? 1);
 
   const chatIsOpen = config.liveChatEnabled !== false && config.liveChatOpen !== false;
   if (!chatIsOpen && !params.isAdmin) {
@@ -2174,29 +2179,33 @@ export async function sendChatMessageInDb(params: {
     throw new HttpError(403, 'Chat em modo somente leitura: apenas organizadores ou cargos autorizados podem enviar.');
   }
 
-  const slowSeconds = Number(config.liveChatSlowModeSeconds ?? 0);
-  if (slowSeconds > 0 && !params.isAdmin && !roleAndPun.permissions.canBypassSlowMode) {
-    const recentMsgs = await db
-      .select({ createdAt: liveChatMessagesTable.createdAt })
-      .from(liveChatMessagesTable)
-      .where(
-        and(
-          eq(liveChatMessagesTable.userUuid, params.userUuid),
-          isNull(liveChatMessagesTable.deletedAt),
-        ),
-      )
-      .orderBy(desc(liveChatMessagesTable.createdAt))
-      .limit(1);
-    const lastSent = recentMsgs[0]?.createdAt?.getTime() || 0;
-    const elapsedSec = Math.floor((Date.now() - lastSent) / 1000);
-    if (lastSent > 0 && elapsedSec < slowSeconds) {
-      throw new HttpError(
-        429,
-        `Modo lento ativo: aguarde ${slowSeconds - elapsedSec}s para enviar novamente.`,
-      );
+    const slowSeconds = Number(config.liveChatSlowModeSeconds ?? 0);
+    if (slowSeconds > 0 && !params.isAdmin && !roleAndPun.permissions.canBypassSlowMode) {
+      const recentMsgs = await db
+        .select({ createdAt: liveChatMessagesTable.createdAt })
+        .from(liveChatMessagesTable)
+        .where(
+          and(
+            eq(liveChatMessagesTable.userUuid, params.userUuid),
+            isNull(liveChatMessagesTable.deletedAt),
+          ),
+        )
+        .orderBy(desc(liveChatMessagesTable.createdAt))
+        .limit(1);
+      const lastSent = recentMsgs[0]?.createdAt?.getTime() || 0;
+      const elapsedSec = Math.floor((Date.now() - lastSent) / 1000);
+      if (lastSent > 0 && elapsedSec < slowSeconds) {
+        throw new HttpError(
+          429,
+          `Modo lento ativo: aguarde ${slowSeconds - elapsedSec}s para enviar novamente.`,
+        );
+      }
     }
+  } else if (!roleAndPun) {
+    roleAndPun = await resolveUserRolesAndPunishments(params.userUuid);
   }
 
+  const resolvedRoles = roleAndPun!;
   const now = new Date();
   const msgId = `msg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
@@ -2251,7 +2260,7 @@ export async function sendChatMessageInDb(params: {
       message,
       senderDeviceId: params.userUuid,
       isAdminBadge: params.isAdmin,
-      rolesSnapshot: roleAndPun.roles as unknown as Array<Record<string, unknown>>,
+      rolesSnapshot: resolvedRoles.roles as unknown as Array<Record<string, unknown>>,
       createdAt: now,
     });
   });
@@ -2265,7 +2274,7 @@ export async function sendChatMessageInDb(params: {
     message,
     senderDeviceId: params.userUuid,
     isAdminBadge: params.isAdmin,
-    roles: roleAndPun.roles,
+    roles: resolvedRoles.roles,
     createdAt: now.toISOString(),
   };
 }
@@ -6552,7 +6561,10 @@ export async function verifyChatSenderCanPostInDb(params: {
   channelName: string;
   message: string;
   isAdmin: boolean;
-}): Promise<{ bypassAi: boolean }> {
+}): Promise<{
+  bypassAi: boolean;
+  preCheckedRoles?: Awaited<ReturnType<typeof resolveUserRolesAndPunishments>>;
+}> {
   if (!isDatabaseConfigured()) {
     throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
   }
@@ -6622,7 +6634,7 @@ export async function verifyChatSenderCanPostInDb(params: {
       );
     }
   }
-  return { bypassAi: false };
+  return { bypassAi: false, preCheckedRoles: roleAndPun };
 }
 
 export async function enqueueChatModerationItemInDb(input: {
@@ -6799,7 +6811,19 @@ export async function resolveChatModerationItemInDb(params: {
   return { ok: true, status: finalStatus };
 }
 
+let aiContextCache: { value: string; expiresAt: number } | null = null;
+const AI_CONTEXT_CACHE_TTL_MS = 12_000;
+
+export function invalidateAiContextCache(): void {
+  aiContextCache = null;
+}
+
 export async function buildAdminAiContextSummary(): Promise<string> {
+  const now = Date.now();
+  if (aiContextCache && aiContextCache.expiresAt > now) {
+    return aiContextCache.value;
+  }
+
   const full = await getAdminFullState();
   const cfg = full.state.config;
   const participantById = new Map(full.state.participants.map((p) => [p.id, p]));
@@ -6816,188 +6840,130 @@ export async function buildAdminAiContextSummary(): Promise<string> {
     })),
   ]);
 
-  const groupsSummary = full.state.groups.map((g) => {
+  const realParticipants = full.state.participants.filter((p) => !p.isDemo);
+  const missingVideoNames = realParticipants
+    .filter((p) => !p.youtubeUrl?.trim())
+    .slice(0, 20)
+    .map((p) => p.name);
+
+  const openGroupsCount = full.state.groups.filter((g) => g.votingStatus === 'open').length;
+  const openMatchupsCount = full.state.matchups.filter((m) => m.votingStatus === 'open').length;
+  const pendingRegs = full.registrations.filter((r) => r.status === 'pending');
+
+  const lines: string[] = [];
+  lines.push(
+    `CONFIG: ${cfg.title} (${cfg.edition}) | formato=${cfg.tournamentFormat} | status=${cfg.status} | mataMataLiberado=${Boolean(cfg.knockoutUnlocked)} | esperaVoto=${cfg.minWatchSecondsBeforeVote ?? 15}s | foco=${Boolean(cfg.votingFocusEnabled || cfg.votingFocusMode) ? cfg.votingFocusScope : 'off'} | chat=${cfg.liveChatOpen !== false ? (cfg.liveChatLocked ? 'travado' : 'aberto') : 'fechado'} | slowMode=${cfg.liveChatSlowModeSeconds ?? 0}s | manut=${Boolean(cfg.maintenanceMode)} | inscr=${Boolean(cfg.registrationOpen)} | preInscr=${Boolean(cfg.preRegistrationOpen)} (oculta=${Boolean(cfg.preRegistrationHidden)})`,
+  );
+  lines.push(
+    `TOTAIS: votos=${totalVotes} | grupos=${full.state.groups.length} (${openGroupsCount} abertos) | confrontos=${full.state.matchups.length} (${openMatchupsCount} abertos) | participantes=${full.state.participants.length} (${realParticipants.length} reais, ${missingVideoNames.length} sem video) | inscrPendentes=${pendingRegs.length}/${full.registrations.length} | preInscr=${full.preRegistrations.length} | chatMsgs=${full.chatMessages.length} | cargos=${full.chatRoles.length} | retencoesIA=${qRows.pendingCount} | feedbackNaoLido=${fbRows.unreadCount}`,
+  );
+
+  lines.push('\nGRUPOS:');
+  for (const g of full.state.groups) {
     const members = full.state.participants.filter((p) => p.groupId === g.id);
     const breakdown = full.votesByContest[g.id] || {};
     const groupTotal = full.totalVotesByContest[g.id] ?? 0;
-    const ranking = members
-      .map((p) => ({
-        name: p.name,
-        votes: breakdown[p.id] ?? 0,
-        hasVideo: Boolean(p.youtubeUrl?.trim()),
-      }))
-      .sort((a, b) => b.votes - a.votes);
-    return {
-      id: g.id,
-      name: g.name,
-      votingStatus: g.votingStatus,
-      resultsPublished: Boolean(g.resultsPublished),
-      votingOpensAt: g.votingOpensAt || '',
-      votingClosesAt: g.votingClosesAt || '',
-      totalVotes: groupTotal,
-      ranking,
-    };
-  });
+    const ranked = members
+      .map((p) => ({ name: p.name, v: breakdown[p.id] ?? 0 }))
+      .sort((a, b) => b.v - a.v);
+    const rankStr = ranked
+      .map((r) => {
+        const pct = groupTotal > 0 ? Math.round((r.v / groupTotal) * 100) : 0;
+        return `${r.name}: ${r.v}${groupTotal > 0 ? `(${pct}%)` : ''}`;
+      })
+      .join(' | ');
+    lines.push(`- ${g.name} [${g.votingStatus}${g.resultsPublished ? ',pub' : ''}] tot=${groupTotal}: ${rankStr || 'vazio'}`);
+  }
 
-  const matchupsSummary = full.state.matchups.map((m) => {
-    const partA = m.participantAId ? participantById.get(m.participantAId) : undefined;
-    const partB = m.participantBId ? participantById.get(m.participantBId) : undefined;
-    const a = partA?.name || (m.participantAId ? m.participantAId : 'A definir');
-    const b = partB?.name || (m.participantBId ? m.participantBId : 'A definir');
-    const winner = m.winnerId ? participantById.get(m.winnerId)?.name || m.winnerId : '';
+  lines.push('\nMATA-MATA:');
+  const tightDuels: string[] = [];
+  for (const m of full.state.matchups) {
+    const a = m.participantAId ? participantById.get(m.participantAId)?.name || m.participantAId : 'A definir';
+    const b = m.participantBId ? participantById.get(m.participantBId)?.name || m.participantBId : 'A definir';
     const breakdown = full.votesByContest[m.id] || {};
-    const votesA = m.participantAId ? breakdown[m.participantAId] ?? 0 : 0;
-    const votesB = m.participantBId ? breakdown[m.participantBId] ?? 0 : 0;
-    const matchTotal = full.totalVotesByContest[m.id] ?? votesA + votesB;
-    const leader =
-      votesA === votesB
-        ? matchTotal > 0
-          ? 'Empate'
-          : ''
-        : votesA > votesB
-          ? `${a} (+${votesA - votesB})`
-          : `${b} (+${votesB - votesA})`;
-    return {
-      id: m.id,
-      label: m.label,
-      stage: m.stage,
-      duel: `${a} vs ${b}`,
-      votingStatus: m.votingStatus,
-      resultsPublished: Boolean(m.resultsPublished),
-      votingOpensAt: m.votingOpensAt || '',
-      votingClosesAt: m.votingClosesAt || '',
-      totalVotes: matchTotal,
-      score: `${a}: ${votesA} · ${b}: ${votesB}`,
-      leader,
-      winner,
-    };
-  });
+    const va = m.participantAId ? breakdown[m.participantAId] ?? 0 : 0;
+    const vb = m.participantBId ? breakdown[m.participantBId] ?? 0 : 0;
+    const total = full.totalVotesByContest[m.id] ?? va + vb;
+    const winner = m.winnerId ? participantById.get(m.winnerId)?.name || m.winnerId : '';
+    const diff = Math.abs(va - vb);
+    if (total >= 2 && !winner && diff <= Math.max(3, Math.round(total * 0.12))) {
+      tightDuels.push(`${m.label} (${a} ${va} x ${vb} ${b}, dif ${diff})`);
+    }
+    const statusTag = winner ? `VENC:${winner}` : m.votingStatus;
+    const closes = m.votingClosesAt ? ` fecha=${m.votingClosesAt.slice(0, 16)}` : '';
+    lines.push(`- ${m.label} (${m.stage}) [${statusTag}${closes}]: ${a} ${va} x ${vb} ${b} (tot ${total})`);
+  }
 
-  const participantsSummary = full.state.participants.slice(0, 120).map((p) => ({
-    name: p.name,
-    channel: p.channelName || '',
-    groupId: p.groupId,
-    editTitle: (p.editTitle || '').slice(0, 60),
-    hasVideo: Boolean(p.youtubeUrl?.trim()),
-    isDemo: Boolean(p.isDemo),
-  }));
+  if (tightDuels.length > 0) {
+    lines.push(`\nDUELOS ACIRRADOS: ${tightDuels.slice(0, 6).join(' | ')}`);
+  }
 
-  const registrationsSummary = full.registrations.slice(0, 35).map((r) => ({
-    name: r.name,
-    handle: r.channelHandle,
-    status: r.status,
-    notes: (r.notes || '').slice(0, 80),
-  }));
+  if (missingVideoNames.length > 0) {
+    lines.push(`\nSEM VIDEO (${missingVideoNames.length}): ${missingVideoNames.join(', ')}`);
+  }
 
-  const preRegistrationsRecent = full.preRegistrations.slice(0, 20).map((r) => ({
-    name: r.name,
-    handle: r.channelHandle,
-    status: r.status,
-  }));
+  if (pendingRegs.length > 0) {
+    lines.push(
+      `\nINSCRICOES PENDENTES (${pendingRegs.length}): ${pendingRegs
+        .slice(0, 12)
+        .map((r) => `${r.name}${r.channelHandle ? `(${r.channelHandle})` : ''}`)
+        .join(', ')}`,
+    );
+  }
 
-  const now = Date.now();
-  const activeAnnouncements = full.announcements
+  const activeAnn = full.announcements
     .filter((a) => !a.expiresAt || Date.parse(a.expiresAt) > now)
-    .slice(0, 12)
-    .map((a) => ({
-      badge: a.badge,
-      title: a.title,
-      message: (a.message || '').slice(0, 140),
-      pinned: Boolean(a.pinned),
-      likes: a.likesCount ?? 0,
-    }));
-
-  const recentChatMessages = full.chatMessages.slice(-20).map((msg) => ({
-    author: msg.channelName,
-    text: (msg.message || '').slice(0, 120),
-    createdAt: msg.createdAt,
-  }));
+    .slice(0, 6);
+  if (activeAnn.length > 0) {
+    lines.push(
+      `\nAVISOS ATIVOS: ${activeAnn
+        .map((a) => `[${a.badge}] ${a.title}${a.pinned ? ' (fix)' : ''}`)
+        .join(' | ')}`,
+    );
+  }
 
   const chatUserByUuid = new Map(full.chatUsers.map((u) => [u.userUuid, u.currentName]));
-  const activePunishments = full.chatPunishments
+  const activePuns = full.chatPunishments
     .filter((p) => !p.revokedAt && (!p.expiresAt || Date.parse(p.expiresAt) > now))
-    .slice(0, 15)
-    .map((p) => ({
-      user: chatUserByUuid.get(p.userUuid) || p.userUuid.slice(0, 8),
-      type: p.type,
-      reason: (p.reason || '').slice(0, 80),
-      expiresAt: p.expiresAt || 'permanente',
-    }));
+    .slice(0, 8);
+  if (activePuns.length > 0) {
+    lines.push(
+      `\nPUNICOES ATIVAS: ${activePuns
+        .map((p) => `${chatUserByUuid.get(p.userUuid) || p.userUuid.slice(0, 6)}:${p.type}`)
+        .join(', ')}`,
+    );
+  }
 
-  return JSON.stringify(
-    {
-      assistantName: 'Kroma',
-      generatedAt: new Date().toISOString(),
-      config: {
-        title: cfg.title,
-        edition: cfg.edition,
-        tournamentFormat: cfg.tournamentFormat,
-        status: cfg.status,
-        knockoutUnlocked: Boolean(cfg.knockoutUnlocked),
-        qualifiedPerGroup: cfg.qualifiedPerGroup ?? 2,
-        minWatchSecondsBeforeVote: cfg.minWatchSecondsBeforeVote ?? 15,
-        votingFocusEnabled: Boolean(cfg.votingFocusEnabled || cfg.votingFocusMode),
-        votingFocusScope: cfg.votingFocusScope || 'groups',
-        votingFocusGroupId: cfg.votingFocusGroupId || '',
-        liveChatOpen: cfg.liveChatOpen !== false,
-        liveChatLocked: Boolean(cfg.liveChatLocked),
-        liveChatSlowModeSeconds: cfg.liveChatSlowModeSeconds ?? 0,
-        maintenanceMode: Boolean(cfg.maintenanceMode),
-        maintenanceMessage: cfg.maintenanceMessage || '',
-        registrationOpen: Boolean(cfg.registrationOpen),
-        preRegistrationOpen: Boolean(cfg.preRegistrationOpen),
-        preRegistrationHidden: Boolean(cfg.preRegistrationHidden),
-        showPartnersCorner: cfg.showPartnersCorner !== false,
-        countdownLabel: cfg.countdownLabel || '',
-        countdownEndsAt: cfg.countdownEndsAt || '',
-      },
-      totals: {
-        groups: full.state.groups.length,
-        openGroups: groupsSummary.filter((g) => g.votingStatus === 'open').length,
-        publishedGroups: groupsSummary.filter((g) => g.resultsPublished).length,
-        matchups: full.state.matchups.length,
-        openMatchups: matchupsSummary.filter((m) => m.votingStatus === 'open').length,
-        publishedMatchups: matchupsSummary.filter((m) => m.resultsPublished).length,
-        participants: full.state.participants.length,
-        realParticipants: full.state.participants.filter((p) => !p.isDemo).length,
-        missingVideos: full.state.participants.filter((p) => !p.isDemo && !p.youtubeUrl?.trim()).length,
-        totalVotes,
-        registrationsTotal: full.registrations.length,
-        registrationsPending: full.registrations.filter((r) => r.status === 'pending').length,
-        preRegistrationsTotal: full.preRegistrations.length,
-        chatMessagesTotal: full.chatMessages.length,
-        chatRolesTotal: full.chatRoles.length,
-        activePunishments: activePunishments.length,
-        aiQueuePending: qRows.pendingCount,
-        unreadFeedback: fbRows.unreadCount,
-      },
-      groups: groupsSummary,
-      matchups: matchupsSummary,
-      participants: participantsSummary,
-      registrations: registrationsSummary,
-      preRegistrationsRecent,
-      activeAnnouncements,
-      recentChatMessages,
-      chatRoles: full.chatRoles.map((r) => r.name),
-      activePunishments,
-      moderationQueue: qRows.items.slice(0, 15).map((i) => ({
-        status: i.status,
-        author: i.channelName,
-        risk: i.aiRisk,
-        category: i.aiCategory,
-        reason: i.aiReason,
-        message: i.message.slice(0, 120),
-      })),
-      recentFeedback: fbRows.items.slice(0, 15).map((f) => ({
-        author: f.authorName,
-        category: f.category,
-        read: Boolean(f.isRead),
-        message: f.message.slice(0, 160),
-      })),
-    },
-    null,
-    0,
-  );
+  const pendingQueue = qRows.items.filter((i) => i.status === 'pending').slice(0, 8);
+  if (pendingQueue.length > 0) {
+    lines.push(
+      `\nFILA IA PENDENTE (${qRows.pendingCount}): ${pendingQueue
+        .map((i) => `${i.channelName}[${i.aiRisk}/${i.aiCategory}]: "${i.message.slice(0, 70)}"`)
+        .join(' | ')}`,
+    );
+  }
+
+  const recentFb = fbRows.items.slice(0, 6);
+  if (recentFb.length > 0) {
+    lines.push(
+      `\nFEEDBACKS RECENTES: ${recentFb
+        .map((f) => `${f.authorName}(${f.category}${f.isRead ? '' : ',NOVO'}): "${f.message.slice(0, 80)}"`)
+        .join(' | ')}`,
+    );
+  }
+
+  const recentChat = full.chatMessages.slice(-10);
+  if (recentChat.length > 0) {
+    lines.push(
+      `\nCHAT RECENTE: ${recentChat
+        .map((msg) => `${msg.channelName}: "${(msg.message || '').slice(0, 65)}"`)
+        .join(' | ')}`,
+    );
+  }
+
+  const summary = lines.join('\n');
+  aiContextCache = { value: summary, expiresAt: now + AI_CONTEXT_CACHE_TTL_MS };
+  return summary;
 }
 
 

@@ -2,17 +2,30 @@ import { GoogleGenAI } from '@google/genai';
 import type {
   AiAssistResponse,
   AiConfigPatch,
+  AiConversationTurn,
   AiModerationVerdict,
   AiSuggestedAnnouncement,
 } from '../types/championship.js';
 
 export const GEMINI_MODEL = 'gemini-helium';
+export const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite';
+
+const MODERATION_TIMEOUT_MS = 4000;
+const ASSISTANT_FAST_TIMEOUT_MS = 18000;
+const ASSISTANT_DEEP_TIMEOUT_MS = 22000;
+
+export class GeminiTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'GeminiTimeoutError';
+  }
+}
 
 export function isGeminiConfigured(): boolean {
   return Boolean(process.env['GEMINI_API_KEY']?.trim());
 }
 
-function createGeminiClient(): GoogleGenAI {
+function createGeminiClient(timeoutMs: number): GoogleGenAI {
   const apiKey = process.env['GEMINI_API_KEY']?.trim();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY não configurada no servidor.');
@@ -20,11 +33,46 @@ function createGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: timeoutMs,
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   });
+}
+
+async function withDeadline<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new GeminiTimeoutError(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function safeParseJsonObject(raw: string | undefined): Record<string, unknown> {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return {};
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    const match = trimmed.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        const parsed = JSON.parse(match[0]);
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  }
 }
 
 const VALID_ADMIN_TABS = new Set([
@@ -52,8 +100,14 @@ export function sanitizeAiConfigPatch(raw: unknown): AiConfigPatch | undefined {
   if (typeof obj['edition'] === 'string' && obj['edition'].trim()) {
     patch.edition = obj['edition'].trim().slice(0, 32);
   }
-  if (typeof obj['minWatchSecondsBeforeVote'] === 'number' && Number.isFinite(obj['minWatchSecondsBeforeVote'])) {
-    patch.minWatchSecondsBeforeVote = Math.max(0, Math.min(120, Math.round(obj['minWatchSecondsBeforeVote'])));
+  if (
+    typeof obj['minWatchSecondsBeforeVote'] === 'number' &&
+    Number.isFinite(obj['minWatchSecondsBeforeVote'])
+  ) {
+    patch.minWatchSecondsBeforeVote = Math.max(
+      0,
+      Math.min(120, Math.round(obj['minWatchSecondsBeforeVote'])),
+    );
   }
   if (typeof obj['liveChatOpen'] === 'boolean') {
     patch.liveChatOpen = obj['liveChatOpen'];
@@ -61,8 +115,14 @@ export function sanitizeAiConfigPatch(raw: unknown): AiConfigPatch | undefined {
   if (typeof obj['liveChatLocked'] === 'boolean') {
     patch.liveChatLocked = obj['liveChatLocked'];
   }
-  if (typeof obj['liveChatSlowModeSeconds'] === 'number' && Number.isFinite(obj['liveChatSlowModeSeconds'])) {
-    patch.liveChatSlowModeSeconds = Math.max(0, Math.min(120, Math.round(obj['liveChatSlowModeSeconds'])));
+  if (
+    typeof obj['liveChatSlowModeSeconds'] === 'number' &&
+    Number.isFinite(obj['liveChatSlowModeSeconds'])
+  ) {
+    patch.liveChatSlowModeSeconds = Math.max(
+      0,
+      Math.min(120, Math.round(obj['liveChatSlowModeSeconds'])),
+    );
   }
   if (typeof obj['maintenanceMode'] === 'boolean') {
     patch.maintenanceMode = obj['maintenanceMode'];
@@ -92,12 +152,14 @@ export function sanitizeAiAnnouncement(raw: unknown): AiSuggestedAnnouncement | 
   const title = typeof obj['title'] === 'string' ? obj['title'].trim().slice(0, 90) : '';
   const message = typeof obj['message'] === 'string' ? obj['message'].trim().slice(0, 420) : '';
   if (!title || !message) return undefined;
-  const badge = typeof obj['badge'] === 'string' && obj['badge'].trim()
-    ? obj['badge'].trim().slice(0, 24)
-    : 'Aviso Oficial';
-  const ctaLabel = typeof obj['ctaLabel'] === 'string' && obj['ctaLabel'].trim()
-    ? obj['ctaLabel'].trim().slice(0, 32)
-    : 'Ver Mata-Mata';
+  const badge =
+    typeof obj['badge'] === 'string' && obj['badge'].trim()
+      ? obj['badge'].trim().slice(0, 24)
+      : 'Aviso Oficial';
+  const ctaLabel =
+    typeof obj['ctaLabel'] === 'string' && obj['ctaLabel'].trim()
+      ? obj['ctaLabel'].trim().slice(0, 32)
+      : 'Ver Mata-Mata';
   const rawRoute = typeof obj['ctaRoute'] === 'string' ? obj['ctaRoute'].trim() : '/chaveamento';
   const ctaRoute = rawRoute.startsWith('/') ? rawRoute.slice(0, 80) : '/chaveamento';
   return {
@@ -110,50 +172,70 @@ export function sanitizeAiAnnouncement(raw: unknown): AiSuggestedAnnouncement | 
   };
 }
 
+export function sanitizeAiFollowUps(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw
+    .map((item) => (typeof item === 'string' ? item.trim().slice(0, 72) : ''))
+    .filter((item) => item.length >= 4)
+    .slice(0, 3);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+export function sanitizeAiHistory(raw: unknown): AiConversationTurn[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (item): item is { role: unknown; text: unknown } =>
+        Boolean(item) && typeof item === 'object',
+    )
+    .map((item) => ({
+      role: item.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+      text: typeof item.text === 'string' ? item.text.trim().slice(0, 500) : '',
+    }))
+    .filter((turn) => turn.text.length > 0)
+    .slice(-6);
+}
+
 export async function moderateChatMessageWithAi(params: {
   channelName: string;
   message: string;
 }): Promise<AiModerationVerdict> {
-  const ai = createGeminiClient();
-  const prompt = `Analise esta mensagem do chat ao vivo do campeonato de edits no YouTube "CAMP JP" (@JPEdits00).
-Autor/Canal: "${params.channelName.slice(0, 48)}"
+  const ai = createGeminiClient(MODERATION_TIMEOUT_MS);
+  const prompt = `Autor: "${params.channelName.slice(0, 48)}"
 Mensagem: "${params.message.slice(0, 280)}"
+Marque "hold" APENAS se houver: ódio/racismo/homofobia/assédio/ameaça, sexo explícito/gore/violência, golpes/phishing/spam abusivo/fraude de voto, ou xingamento pesado contra outro participante.
+Torcida, risadas, gírias leves ("brabo", "amassou", "edit insana", "kk", "salve") e opiniões respeitosas = "allow".`;
 
-Classifique como "hold" (reter para avaliação do organizador) APENAS se houver:
-- ofensas graves, discurso de ódio, racismo, homofobia, assédio ou ameaças;
-- conteúdo sexual explícito, gore ou incentivo a violência/autolesão;
-- golpes, links suspeitos, phishing, divulgação spam abusiva ou fraude de votos;
-- palavrões pesados direcionados a outros participantes/canais.
-
-Torcida saudável, elogios, críticas respeitosas sobre edits, risadas, gírias leves de internet/YouTube (ex.: "brabo", "amassou", "edit insana", "kk") DEVEM ser "allow".`;
-
-  const interaction = await ai.interactions.create({
-    model: GEMINI_MODEL,
-    store: false,
-    system_instruction:
-      'Você é um moderador rápido e justo de chat brasileiro de campeonato de edição de vídeos (YouTube). Responda sempre em JSON válido no schema solicitado, com motivo curto e objetivo em português do Brasil.',
-    input: prompt,
-    generation_config: {
-      thinking_level: 'minimal',
-    },
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          action: { type: 'string', enum: ['allow', 'hold'] },
-          risk: { type: 'string', enum: ['low', 'medium', 'high'] },
-          category: { type: 'string' },
-          reason: { type: 'string' },
-        },
-        required: ['action', 'risk', 'category', 'reason'],
+  const interaction = await withDeadline(
+    ai.interactions.create({
+      model: GEMINI_FAST_MODEL,
+      store: false,
+      system_instruction:
+        'Moderador ultrarrápido do chat brasileiro de edits CAMP JP (@JPEdits00). Responda APENAS o JSON do schema com motivo curto em pt-BR.',
+      input: prompt,
+      generation_config: {
+        thinking_level: 'minimal',
       },
-    },
-  });
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['allow', 'hold'] },
+            risk: { type: 'string', enum: ['low', 'medium', 'high'] },
+            category: { type: 'string' },
+            reason: { type: 'string' },
+          },
+          required: ['action', 'risk', 'category', 'reason'],
+        },
+      },
+    }),
+    MODERATION_TIMEOUT_MS,
+    'Tempo limite atingido na moderação rápida do chat.',
+  );
 
-  const text = interaction.output_text || '';
-  const parsed = JSON.parse(text) as Partial<AiModerationVerdict>;
+  const parsed = safeParseJsonObject(interaction.output_text) as Partial<AiModerationVerdict>;
   const action = parsed.action === 'hold' ? 'hold' : 'allow';
   const risk =
     parsed.risk === 'high' || parsed.risk === 'medium' || parsed.risk === 'low'
@@ -164,43 +246,67 @@ Torcida saudável, elogios, críticas respeitosas sobre edits, risadas, gírias 
   return {
     action,
     risk,
-    category: typeof parsed.category === 'string' && parsed.category.trim()
-      ? parsed.category.trim().slice(0, 40)
-      : action === 'hold'
-        ? 'revisao'
-        : 'seguro',
-    reason: typeof parsed.reason === 'string' && parsed.reason.trim()
-      ? parsed.reason.trim().slice(0, 200)
-      : action === 'hold'
-        ? 'Mensagem marcada para revisão do organizador.'
-        : 'Conteúdo apropriado.',
+    category:
+      typeof parsed.category === 'string' && parsed.category.trim()
+        ? parsed.category.trim().slice(0, 40)
+        : action === 'hold'
+          ? 'revisao'
+          : 'seguro',
+    reason:
+      typeof parsed.reason === 'string' && parsed.reason.trim()
+        ? parsed.reason.trim().slice(0, 200)
+        : action === 'hold'
+          ? 'Mensagem marcada para revisão do organizador.'
+          : 'Conteúdo apropriado.',
   };
 }
 
 export async function runAdminAiAssistant(params: {
   prompt: string;
   contextSummary: string;
+  history?: AiConversationTurn[];
+  mode?: 'fast' | 'deep';
 }): Promise<AiAssistResponse> {
-  const ai = createGeminiClient();
-  const interaction = await ai.interactions.create({
+  const mode: 'fast' | 'deep' = params.mode === 'deep' ? 'deep' : 'fast';
+  const timeoutMs = mode === 'deep' ? ASSISTANT_DEEP_TIMEOUT_MS : ASSISTANT_FAST_TIMEOUT_MS;
+  const startedAt = Date.now();
+  const ai = createGeminiClient(timeoutMs);
+
+  const historyBlock =
+    params.history && params.history.length > 0
+      ? `\n\nMemória recente da conversa:\n${params.history
+          .map((t) => `${t.role === 'user' ? 'JP' : 'Kroma'}: ${t.text}`)
+          .join('\n')}`
+      : '';
+
+  const modelInput = `Snapshot ao vivo do CAMP JP:\n${params.contextSummary.slice(0, 12000)}${historyBlock}\n\nPedido atual de JP:\n${params.prompt.slice(0, 1500)}`;
+
+  const systemInstruction = `Você é **Kroma**, a inteligência artificial oficial do painel admin do CAMP JP (@JPEdits00).
+Você lê o campeonato inteiro em tempo real (grupos, votos, %, duelos do mata-mata, pendências, inscrições, avisos, chat, punições e feedbacks).
+
+Como responder (OBRIGATÓRIO):
+- Português do Brasil, inteligente, ágil e parceira — vá direto ao ponto, sem enrolar.
+- Organize sempre com:
+  • Títulos curtos "### " quando houver mais de um bloco
+  • Itens com "• " para listas, placares e pendências
+  • **Negrito** em nomes, placares, diferenças e alertas
+  • Uma linha em branco entre seções
+- Use SOMENTE números e nomes reais do snapshot. Se algo não estiver lá, avise.
+- Aponte insights úteis pro organizador (ex.: duelos apertados, participantes sem vídeo, mensagens retidas, feedbacks urgentes, sugestões práticas para live).
+- Quando fizer sentido, preencha:
+  • "suggestedConfigPatch": apenas os campos realmente pedidos ou recomendados
+  • "suggestedAnnouncement": pronto para publicar se pedirem aviso/anúncio
+  • "recommendedTab": overview, ai, voting, groups, knockout, participants, registrations, community, settings, system ou feedback
+  • "followUps": 2 ou 3 próximas perguntas curtas e inteligentes (máx. 60 chars cada) baseadas na resposta.
+- Nunca peça chave de API e nunca invente dados.`;
+
+  const callPromise = ai.interactions.create({
     model: GEMINI_MODEL,
     store: false,
-    system_instruction: `Você é **Kroma**, a inteligência artificial oficial e copiloto do painel administrativo do CAMP JP (campeonato de edits no YouTube do @JPEdits00).
-Você tem acesso de leitura completo ao campeonato em tempo real: configurações, grupos com ranking e votos por participante, confrontos do mata-mata (com placar, diferença, status e horários), todos os participantes (e se estão com vídeo), inscrições, pré-inscrições, avisos ativos, mensagens recentes do chat público, cargos, punições ativas, fila de retenção e feedbacks recentes.
-
-Regras de organização das respostas (OBRIGATÓRIO):
-- Responda em português do Brasil, tom inteligente, parceiro e direto (sem enrolação).
-- Organize SEMPRE a resposta para ser fácil e gostosa de ler:
-  • Use títulos curtos com "### " quando houver mais de um assunto.
-  • Use listas com "• " para separar duelos, grupos, pendências ou passos.
-  • Destaque nomes, números e status importantes com **negrito**.
-  • Deixe uma linha em branco entre blocos.
-- Cite sempre números e nomes REAIS do snapshot. Se algo não existir no snapshot, diga claramente.
-- Você pode propor ajustes seguros em "suggestedConfigPatch" (só os campos necessários), redigir avisos prontos em "suggestedAnnouncement" e apontar a aba ideal em "recommendedTab" (overview, ai, voting, groups, knockout, participants, registrations, community, settings, system, feedback).
-- Nunca peça chaves de API e nunca invente dados.`,
-    input: `Snapshot completo ao vivo do CAMP JP:\n${params.contextSummary.slice(0, 22000)}\n\nMensagem do organizador:\n${params.prompt.slice(0, 1500)}`,
+    system_instruction: systemInstruction,
+    input: modelInput,
     generation_config: {
-      thinking_level: 'low',
+      thinking_level: mode === 'deep' ? 'low' : 'minimal',
     },
     response_format: {
       type: 'text',
@@ -210,6 +316,10 @@ Regras de organização das respostas (OBRIGATÓRIO):
         properties: {
           reply: { type: 'string' },
           recommendedTab: { type: 'string' },
+          followUps: {
+            type: 'array',
+            items: { type: 'string' },
+          },
           suggestedConfigPatch: {
             type: 'object',
             properties: {
@@ -244,14 +354,26 @@ Regras de organização das respostas (OBRIGATÓRIO):
     },
   });
 
-  const raw = JSON.parse(interaction.output_text || '{}') as Record<string, unknown>;
-  const recommendedRaw = typeof raw['recommendedTab'] === 'string' ? raw['recommendedTab'].trim() : '';
+  const interaction = await withDeadline(
+    callPromise,
+    timeoutMs,
+    'A Kroma demorou mais que o normal para responder. Tente no modo Rápida ou envie uma pergunta mais direta.',
+  );
+
+  const raw = safeParseJsonObject(interaction.output_text);
+  const recommendedRaw =
+    typeof raw['recommendedTab'] === 'string' ? raw['recommendedTab'].trim() : '';
+
   return {
-    reply: typeof raw['reply'] === 'string' && raw['reply'].trim()
-      ? raw['reply'].trim()
-      : 'Pronto! Veja a sugestão abaixo.',
+    reply:
+      typeof raw['reply'] === 'string' && raw['reply'].trim()
+        ? raw['reply'].trim()
+        : 'Pronto! Veja os detalhes abaixo.',
     recommendedTab: VALID_ADMIN_TABS.has(recommendedRaw) ? recommendedRaw : undefined,
     suggestedConfigPatch: sanitizeAiConfigPatch(raw['suggestedConfigPatch']),
     suggestedAnnouncement: sanitizeAiAnnouncement(raw['suggestedAnnouncement']),
+    followUps: sanitizeAiFollowUps(raw['followUps']),
+    elapsedMs: Date.now() - startedAt,
+    mode,
   };
 }

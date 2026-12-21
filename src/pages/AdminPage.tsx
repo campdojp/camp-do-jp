@@ -499,7 +499,7 @@ export function AdminPage({
     setSmartAiError(null);
     setSmartAiResult(null);
     try {
-      const res = await askAdminAiAssistant(prompt);
+      const res = await askAdminAiAssistant(prompt, { mode: 'fast' });
       setSmartAiResult(res);
     } catch (err) {
       setSmartAiError(formatAdminError(err));

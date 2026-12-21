@@ -544,11 +544,19 @@ export interface AiSuggestedAnnouncement {
   pinned?: boolean;
 }
 
+export interface AiConversationTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 export interface AiAssistResponse {
   reply: string;
   recommendedTab?: string;
   suggestedConfigPatch?: AiConfigPatch;
   suggestedAnnouncement?: AiSuggestedAnnouncement;
+  followUps?: string[];
+  elapsedMs?: number;
+  mode?: 'fast' | 'deep';
 }
 
 export interface MigrationReport {

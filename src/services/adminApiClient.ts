@@ -448,7 +448,72 @@ export async function resolveAdminAiQueue(params: {
 
 export async function askAdminAiAssistant(
   prompt: string,
+  options?: {
+    history?: import('../types/championship').AiConversationTurn[];
+    mode?: 'fast' | 'deep';
+    signal?: AbortSignal;
+  },
 ): Promise<import('../types/championship').AiAssistResponse> {
-  return adminAction<import('../types/championship').AiAssistResponse>('ai-assist', { prompt });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort('timeout'), 25_000);
+  const onExternalAbort = () => controller.abort('cancelled');
+  if (options?.signal) {
+    if (options.signal.aborted) {
+      window.clearTimeout(timeoutId);
+      throw new AdminApiError(499, 'Pergunta cancelada.');
+    }
+    options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  try {
+    const res = await adminAuthFetch('/api/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        action: 'ai-assist',
+        prompt,
+        history: options?.history,
+        mode: options?.mode || 'fast',
+      }),
+    });
+    const { data, rawText } = await safeParseResponseJson<
+      import('../types/championship').AiAssistResponse
+    >(res);
+    if (!res.ok) {
+      throw new AdminApiError(
+        res.status,
+        extractErrorMessageFromResponse(
+          res.status,
+          data,
+          rawText,
+          res.status === 504
+            ? 'A Kroma demorou demais para responder. Tente novamente no modo Rápida.'
+            : 'Falha ao consultar a Kroma.',
+        ),
+      );
+    }
+    return data as import('../types/championship').AiAssistResponse;
+  } catch (err) {
+    if (err instanceof AdminApiError) throw err;
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      if (options?.signal?.aborted) {
+        throw new AdminApiError(499, 'Pergunta cancelada.');
+      }
+      throw new AdminApiError(
+        504,
+        'A Kroma demorou mais que o esperado. Tente novamente no modo Rápida.',
+      );
+    }
+    throw new AdminApiError(
+      0,
+      err instanceof Error ? err.message : 'Sem conexão com a Kroma agora.',
+    );
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (options?.signal) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
 

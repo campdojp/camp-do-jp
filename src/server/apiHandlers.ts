@@ -20,6 +20,7 @@ import {
   getUserHistoryForAdmin,
   getVoterReceiptsMap,
   hasVoterHistoryInDb,
+  invalidateAiContextCache,
   isEmailAuthorizedAdmin,
   listChatModerationQueueForAdmin,
   listChatRolesForAdmin,
@@ -39,9 +40,11 @@ import {
 } from './dbService.js';
 import {
   GEMINI_MODEL,
+  GeminiTimeoutError,
   isGeminiConfigured,
   moderateChatMessageWithAi,
   runAdminAiAssistant,
+  sanitizeAiHistory,
 } from './geminiService.js';
 import {
   dispatchDueVoteReminders,
@@ -1330,7 +1333,7 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
         const rawAvatarUrl = typeof body['avatarUrl'] === 'string' ? body['avatarUrl'] : '';
         const rawMessage = String(body['message'] || '');
 
-        const { bypassAi } = await verifyChatSenderCanPostInDb({
+        const { bypassAi, preCheckedRoles } = await verifyChatSenderCanPostInDb({
           userUuid: identity.userUuid,
           channelName: rawChannelName,
           message: rawMessage,
@@ -1375,6 +1378,8 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
           avatarUrl: rawAvatarUrl,
           message: rawMessage,
           isAdmin,
+          skipPreChecks: true,
+          preCheckedRoles,
         });
         sendJson(res, 200, { ok: true, message, visitorUuid: identity.userUuid });
         return;
@@ -1602,6 +1607,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
           durationMinutes: Number.isFinite(durationRaw) && durationRaw > 0 ? durationRaw : null,
           reason: typeof body['reason'] === 'string' ? body['reason'] : undefined,
         });
+        invalidateAiContextCache();
         sendJson(res, 200, result);
         return;
       }
@@ -1622,12 +1628,23 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
           sendJson(res, 429, { error: 'Muitos pedidos seguidos para a IA. Aguarde um minuto.' });
           return;
         }
+        const history = sanitizeAiHistory(body['history']);
+        const mode: 'fast' | 'deep' = body['mode'] === 'deep' ? 'deep' : 'fast';
         const contextSummary = await buildAdminAiContextSummary();
-        const response = await runAdminAiAssistant({ prompt, contextSummary });
-        sendJson(res, 200, response);
+        try {
+          const response = await runAdminAiAssistant({ prompt, contextSummary, history, mode });
+          sendJson(res, 200, response);
+        } catch (aiErr) {
+          if (aiErr instanceof GeminiTimeoutError) {
+            sendJson(res, 504, { error: aiErr.message });
+            return;
+          }
+          throw aiErr;
+        }
         return;
       }
       const result = await executeAdminAction(admin.email, action, body, admin.role);
+      invalidateAiContextCache();
       // Automatically send reminders immediately when organizer updates matchups/groups/config
       if (
         action.includes('matchup') ||
