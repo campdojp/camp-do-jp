@@ -83,7 +83,7 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
   const res = await fetch(`/api/state${isAdmin ? '?admin=1' : ''}`, {
     method: 'GET',
     credentials: 'include',
-    cache: 'no-store',
+    cache: isAdmin ? 'no-store' : 'default',
   });
 
   const data = await parseApiJson<Partial<LoadedChampionshipBundle>>(

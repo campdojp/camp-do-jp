@@ -900,7 +900,7 @@ function mapPublishedResultRow(r: typeof publishedResultsTable.$inferSelect): Pu
   };
 }
 
-export async function getPublicChampionshipState(includeUnpublishedResults = false): Promise<{
+type PublicChampionshipStateResult = {
   config: ChampionshipConfig;
   groups: Group[];
   matchups: Matchup[];
@@ -910,7 +910,20 @@ export async function getPublicChampionshipState(includeUnpublishedResults = fal
   matchupsPersisted: boolean;
   dbConfigured: boolean;
   serverTimeMs: number;
-}> {
+};
+
+const PUBLIC_STATE_CACHE_TTL_MS = 3_500;
+const publicStateCache = new Map<string, { value: PublicChampionshipStateResult; expiresAt: number }>();
+const publicStateInFlight = new Map<string, Promise<PublicChampionshipStateResult>>();
+
+export function invalidatePublicStateCache(): void {
+  publicStateCache.clear();
+  publicStateInFlight.clear();
+}
+
+export async function getPublicChampionshipState(
+  includeUnpublishedResults = false,
+): Promise<PublicChampionshipStateResult> {
   if (!isDatabaseConfigured()) {
     return {
       config: DEFAULT_CHAMPIONSHIP_CONFIG,
@@ -925,61 +938,89 @@ export async function getPublicChampionshipState(includeUnpublishedResults = fal
     };
   }
 
-  await ensureBaselineSeedIfEmpty();
-  const db = getDb();
+  const cacheKey = includeUnpublishedResults ? 'admin' : 'public';
+  const now = Date.now();
+  const cached = publicStateCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return { ...cached.value, serverTimeMs: now };
+  }
+  const existingFlight = publicStateInFlight.get(cacheKey);
+  if (existingFlight) {
+    const res = await existingFlight;
+    return { ...res, serverTimeMs: Date.now() };
+  }
 
-  const [cfgRows, groupRows, matchupRows, participantRows, resultRows, secretCountRows] = await Promise.all([
-    db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
-    db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
-    db.select().from(matchupsTable).orderBy(asc(matchupsTable.matchOrder)),
-    db.select().from(participantsTable).orderBy(asc(participantsTable.groupId), asc(participantsTable.slotOrder)),
-    includeUnpublishedResults
-      ? db.select().from(publishedResultsTable)
-      : db.select().from(publishedResultsTable).where(eq(publishedResultsTable.published, true)),
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(preRegistrationsTable)
-      .where(
-        and(
-          eq(preRegistrationsTable.editionTag, SECRET_NEW_YEAR_EDITION_TAG),
-          sql`${preRegistrationsTable.status} != 'archived'`,
+  const loadPromise = (async (): Promise<PublicChampionshipStateResult> => {
+    await ensureBaselineSeedIfEmpty();
+    const db = getDb();
+
+    const [cfgRows, groupRows, matchupRows, participantRows, resultRows, secretCountRows] = await Promise.all([
+      db.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+      db.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+      db.select().from(matchupsTable).orderBy(asc(matchupsTable.matchOrder)),
+      db.select().from(participantsTable).orderBy(asc(participantsTable.groupId), asc(participantsTable.slotOrder)),
+      includeUnpublishedResults
+        ? db.select().from(publishedResultsTable)
+        : db.select().from(publishedResultsTable).where(eq(publishedResultsTable.published, true)),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(preRegistrationsTable)
+        .where(
+          and(
+            eq(preRegistrationsTable.editionTag, SECRET_NEW_YEAR_EDITION_TAG),
+            sql`${preRegistrationsTable.status} != 'archived'`,
+          ),
         ),
-      ),
-  ]);
+    ]);
 
-  const cfgRow = cfgRows[0];
-  const rawConfig = mergeWithDefaultConfig(cfgRow?.data, cfgRow?.version ?? 1);
-  const groups = groupRows.map(mapGroupRow);
-  const matchups = matchupRows.map(mapMatchupRow);
-  const rotatedConfig = await advanceVotingFocusIfDueInDb({
-    config: rawConfig,
-    cfgVersion: cfgRow?.version ?? 1,
-    orderedGroupIds: groups.map((g) => g.id),
-    matchups,
-  });
-  const secretCount = secretCountRows[0]?.count ?? rotatedConfig.secretNewYearRegCount ?? 0;
-  const config: ChampionshipConfig = {
-    ...rotatedConfig,
-    secretNewYearRegCount: secretCount,
-  };
-  const dbParticipants = participantRows.map(mapParticipantRow);
-  const hasRealParticipants = dbParticipants.some((p) => !p.isDemo);
-  const participants =
-    dbParticipants.length > 0 ? dbParticipants : buildDemoParticipants(config.slotsPerGroup || 4);
+    const cfgRow = cfgRows[0];
+    const rawConfig = mergeWithDefaultConfig(cfgRow?.data, cfgRow?.version ?? 1);
+    const groups = groupRows.map(mapGroupRow);
+    const matchups = matchupRows.map(mapMatchupRow);
+    const rotatedConfig = await advanceVotingFocusIfDueInDb({
+      config: rawConfig,
+      cfgVersion: cfgRow?.version ?? 1,
+      orderedGroupIds: groups.map((g) => g.id),
+      matchups,
+    });
+    const secretCount = secretCountRows[0]?.count ?? rotatedConfig.secretNewYearRegCount ?? 0;
+    const config: ChampionshipConfig = {
+      ...rotatedConfig,
+      secretNewYearRegCount: secretCount,
+    };
+    const dbParticipants = participantRows.map(mapParticipantRow);
+    const hasRealParticipants = dbParticipants.some((p) => !p.isDemo);
+    const participants =
+      dbParticipants.length > 0 ? dbParticipants : buildDemoParticipants(config.slotsPerGroup || 4);
 
-  const publishedResults = resultRows.map(mapPublishedResultRow);
+    const publishedResults = resultRows.map(mapPublishedResultRow);
 
-  return {
-    config,
-    groups,
-    matchups,
-    participants,
-    publishedResults,
-    isPreviewDemo: dbParticipants.length === 0 || !hasRealParticipants,
-    matchupsPersisted: matchups.length > 0,
-    dbConfigured: true,
-    serverTimeMs: Date.now(),
-  };
+    const result: PublicChampionshipStateResult = {
+      config,
+      groups,
+      matchups,
+      participants,
+      publishedResults,
+      isPreviewDemo: dbParticipants.length === 0 || !hasRealParticipants,
+      matchupsPersisted: matchups.length > 0,
+      dbConfigured: true,
+      serverTimeMs: Date.now(),
+    };
+    publicStateCache.set(cacheKey, {
+      value: result,
+      expiresAt: Date.now() + PUBLIC_STATE_CACHE_TTL_MS,
+    });
+    return result;
+  })();
+
+  publicStateInFlight.set(cacheKey, loadPromise);
+  try {
+    return await loadPromise;
+  } finally {
+    if (publicStateInFlight.get(cacheKey) === loadPromise) {
+      publicStateInFlight.delete(cacheKey);
+    }
+  }
 }
 
 export async function hasVoterHistoryInDb(voterId: string): Promise<boolean> {

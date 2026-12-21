@@ -829,29 +829,28 @@ export function RegistrationPage({
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-20 space-y-10"
     >
-      {/* Studio Registration Header */}
-      <header className="relative studio-panel-accent rounded-3xl p-5 sm:p-8 space-y-5 overflow-hidden">
+      {/* Editorial Registration Header */}
+      <header className="relative studio-panel-accent rounded-2xl p-5 sm:p-8 space-y-5 overflow-hidden">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-amber-400/12 blur-3xl"
+          className="hidden sm:block pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-amber-400/10 blur-3xl"
         />
-        <div className="relative flex flex-wrap items-center justify-between gap-2.5 text-xs">
-          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-amber-400/40 bg-amber-400/12 font-mono-tabular font-semibold text-amber-300">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+        <div className="relative flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tabular border-b border-zinc-800/75 pb-3.5">
+          <span className="text-amber-300 font-semibold">
             {config.edition} · {realParticipants.length}/{totalCapacity} confirmados
           </span>
-          <span className="font-mono-tabular text-[11px] px-3 py-1 rounded-full border border-zinc-700/80 bg-[#08080c]/90 text-zinc-200">
+          <span className="text-zinc-300">
             {!isPreRegHidden && isPreRegOpen
               ? preRegSlots.limit > 0
                 ? `Pré Ano Novo · ${preRegSlots.count}/${preRegSlots.limit}`
-                : 'Pré Ano Novo Aberta'
+                : 'Pré Ano Novo aberta'
               : registrationMode === 'open'
                 ? exampleSlotsLeft > 0
-                  ? `Aberta · ${exampleSlotsLeft} vagas`
-                  : 'Inscrições Abertas'
+                  ? `Inscrições abertas · ${exampleSlotsLeft} vagas`
+                  : 'Inscrições abertas'
                 : registrationMode === 'paused'
-                  ? 'Pausada'
-                  : 'Finalizada'}
+                  ? 'Inscrições pausadas'
+                  : 'Inscrições encerradas'}
           </span>
         </div>
 
@@ -1191,7 +1190,7 @@ export function RegistrationPage({
 
           {mode === 'new_year' ? (
             preReceipt ? (
-            <section className="studio-panel-accent p-6 sm:p-8 rounded-3xl space-y-5">
+            <section className="studio-panel-accent p-6 sm:p-8 rounded-2xl space-y-5">
                 <div className="flex items-start gap-4">
                   <ParticipantAvatar
                     name={preReceipt.name}
@@ -1256,7 +1255,7 @@ export function RegistrationPage({
                 </div>
               </section>
             ) : !isPreRegOpen ? (
-              <section className="studio-panel p-7 sm:p-10 rounded-3xl text-center space-y-5">
+              <section className="studio-panel p-7 sm:p-10 rounded-2xl text-center space-y-5">
                 <div className="w-14 h-14 mx-auto rounded-2xl border border-amber-400/35 bg-amber-400/10 flex items-center justify-center">
                   <CalendarClock className="w-7 h-7 text-amber-400" />
                 </div>
@@ -1290,7 +1289,7 @@ export function RegistrationPage({
                 </div>
               </section>
             ) : (
-              <section className="studio-panel-accent p-5 sm:p-8 rounded-3xl">
+              <section className="studio-panel-accent p-5 sm:p-8 rounded-2xl">
                 <form onSubmit={(e) => void handleSubmitPreReg(e)} className="space-y-6">
                   <div className="border-b border-zinc-800/80 pb-4 flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -1404,7 +1403,7 @@ export function RegistrationPage({
               </section>
             )
           ) : approvedMatch ? (
-            <section className="studio-panel p-6 sm:p-8 rounded-3xl space-y-5">
+            <section className="studio-panel p-6 sm:p-8 rounded-2xl space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-center gap-4">
                   <ParticipantAvatar
@@ -1457,7 +1456,7 @@ export function RegistrationPage({
               </div>
             </section>
           ) : !isRegistrationOpen ? (
-            <section className="studio-panel p-7 sm:p-10 rounded-3xl text-center space-y-5">
+            <section className="studio-panel p-7 sm:p-10 rounded-2xl text-center space-y-5">
               <div className="w-14 h-14 mx-auto rounded-2xl border border-zinc-700 bg-zinc-900/70 flex items-center justify-center">
                 <CheckCircle2 className="w-7 h-7 text-zinc-300" />
               </div>
@@ -1504,7 +1503,7 @@ export function RegistrationPage({
               </div>
             </section>
           ) : receipt ? (
-            <section className="border border-emerald-500/40 bg-[#0b0b0e] p-6 sm:p-8 rounded-3xl space-y-5">
+            <section className="border border-emerald-500/40 bg-[#0b0b0e] p-6 sm:p-8 rounded-2xl space-y-5">
               <div className="flex items-start gap-4">
                 <ParticipantAvatar
                   name={receipt.name}
@@ -1566,7 +1565,7 @@ export function RegistrationPage({
               </div>
             </section>
           ) : (
-            <section className="studio-panel-accent p-5 sm:p-8 rounded-3xl">
+            <section className="studio-panel-accent p-5 sm:p-8 rounded-2xl">
               <form onSubmit={(e) => void handleSubmitCurrent(e)} className="space-y-6">
                 <div className="border-b border-zinc-800/80 pb-4">
                   <p className="font-mono-tabular text-[11px] font-semibold text-amber-400">

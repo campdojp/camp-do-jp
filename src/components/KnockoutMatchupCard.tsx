@@ -598,7 +598,7 @@ export function KnockoutMatchupCard({
         <div className="border-t border-zinc-800/80 pt-4 space-y-2">
           <div className="flex items-center justify-between text-xs text-zinc-400">
             <span>Apuração oficial do confronto</span>
-            <span className="font-mono-tabular">{publishedResult.totalVotes} votos contabilizados</span>
+            <span className="font-mono-tabular">Percentual oficial</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {publishedResult.standings.map((row) => (
@@ -608,8 +608,8 @@ export function KnockoutMatchupCard({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-zinc-100 truncate">{row.participantName}</span>
-                  <span className="font-mono-tabular text-zinc-300 shrink-0">
-                    {row.votes} ({row.percentage.toFixed(1)}%)
+                  <span className="font-mono-tabular font-semibold text-white shrink-0">
+                    {row.percentage.toFixed(1)}%
                   </span>
                 </div>
                 <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">

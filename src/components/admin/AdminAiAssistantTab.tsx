@@ -20,21 +20,16 @@ import {
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import {
-  askAdminAiAssistant,
-  fetchAdminAiQueue,
-  fetchAdminAiStatus,
-  resolveAdminAiQueue,
-} from '../../services/adminApiClient';
+import { useEffect, useId, useRef, useState } from 'react';
+import { resolveAdminAiQueue } from '../../services/adminApiClient';
 import { createLiveAnnouncement } from '../../services/communityService';
 import type {
-  AiAssistResponse,
   AiConfigPatch,
   AiSuggestedAnnouncement,
   ChampionshipConfig,
   ChatModerationQueueItem,
 } from '../../types/championship';
+import { type KromaChatEntry, useKroma } from './KromaContext';
 import type { AdminActionRunner, AdminNavigateFn } from './adminUtils';
 
 interface AdminAiAssistantTabProps {
@@ -45,27 +40,6 @@ interface AdminAiAssistantTabProps {
   onNavigate: AdminNavigateFn;
   onPendingCountChange?: (count: number) => void;
 }
-
-interface ChatEntry {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  response?: AiAssistResponse;
-  appliedPatch?: boolean;
-  publishedAnn?: boolean;
-  isError?: boolean;
-  timestamp: string;
-}
-
-interface KromaThread {
-  id: string;
-  title: string;
-  updatedAt: number;
-  messages: ChatEntry[];
-}
-
-const THREADS_STORAGE_KEY = 'campjp_kroma_threads_v2';
-const MAX_SAVED_THREADS = 18;
 
 const STARTER_CARDS = [
   {
@@ -108,49 +82,6 @@ const PATCH_LABELS: Record<keyof AiConfigPatch, string> = {
 function formatPatchValue(val: unknown): string {
   if (typeof val === 'boolean') return val ? 'Ativado' : 'Desativado';
   return String(val);
-}
-
-function nowTimeLabel(): string {
-  return new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-}
-
-function makeThreadTitle(text: string): string {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (!clean) return 'Nova conversa';
-  return clean.length > 42 ? `${clean.slice(0, 42).trim()}…` : clean;
-}
-
-function loadSavedThreads(): KromaThread[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(THREADS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (t): t is KromaThread =>
-          Boolean(t) &&
-          typeof t === 'object' &&
-          typeof (t as KromaThread).id === 'string' &&
-          typeof (t as KromaThread).title === 'string' &&
-          Array.isArray((t as KromaThread).messages),
-      )
-      .slice(0, MAX_SAVED_THREADS);
-  } catch {
-    return [];
-  }
-}
-
-function persistThreads(threads: KromaThread[]) {
-  try {
-    window.localStorage.setItem(
-      THREADS_STORAGE_KEY,
-      JSON.stringify(threads.slice(0, MAX_SAVED_THREADS)),
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
 }
 
 /**
@@ -444,35 +375,43 @@ export function AdminAiAssistantTab({
   busyAction,
   runAction,
   onNavigate,
-  onPendingCountChange,
 }: AdminAiAssistantTabProps) {
-  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
-  const [queueItems, setQueueItems] = useState<ChatModerationQueueItem[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
+  const {
+    threads,
+    activeThreadId,
+    activeThread,
+    setActiveThreadId,
+    aiMode,
+    setAiMode,
+    askingThreadId,
+    isAsking,
+    animatingMsgId,
+    setAnimatingMsgId,
+    aiConfigured,
+    localFilterActive,
+    queueItems,
+    pendingCount,
+    loadingQueue,
+    loadAiData,
+    handleAsk: askKroma,
+    handleStopAsk,
+    handleNewChat: newKromaChat,
+    handleDeleteThread,
+    updateMessageInThread,
+  } = useKroma();
+
   const [panelView, setPanelView] = useState<'chat' | 'queue'>('chat');
   const [queueFilter, setQueueFilter] = useState<'pending' | 'all'>('pending');
-  const [loadingQueue, setLoadingQueue] = useState(false);
-
-  const [threads, setThreads] = useState<KromaThread[]>(() => loadSavedThreads());
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
   const [promptInput, setPromptInput] = useState('');
-  const [aiMode, setAiMode] = useState<'fast' | 'deep'>('fast');
-  const [asking, setAsking] = useState(false);
-  const [animatingMsgId, setAnimatingMsgId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const activeThread = activeThreadId ? threads.find((t) => t.id === activeThreadId) || null : null;
-  const messages = activeThread ? activeThread.messages : [];
-
-  useEffect(() => {
-    persistThreads(threads);
-  }, [threads]);
+  const messages: KromaChatEntry[] = activeThread ? activeThread.messages : [];
+  const asking = activeThreadId !== null && askingThreadId === activeThreadId;
 
   useEffect(() => {
     if (messages.length === 0 && !asking) return;
@@ -486,37 +425,15 @@ export function AdminAiAssistantTab({
     el.style.height = `${Math.min(el.scrollHeight, 152)}px`;
   }, [promptInput]);
 
-  const loadAiData = useCallback(async () => {
-    setLoadingQueue(true);
-    try {
-      const [status, queue] = await Promise.all([fetchAdminAiStatus(), fetchAdminAiQueue()]);
-      setAiConfigured(status.configured);
-      setQueueItems(queue.items);
-      setPendingCount(queue.pendingCount);
-      onPendingCountChange?.(queue.pendingCount);
-    } catch {
-      setAiConfigured(false);
-    } finally {
-      setLoadingQueue(false);
-    }
-  }, [onPendingCountChange]);
-
   useEffect(() => {
     void loadAiData();
   }, [loadAiData]);
 
   const handleNewChat = () => {
-    setActiveThreadId(null);
+    newKromaChat();
     setPanelView('chat');
     setMobileHistoryOpen(false);
     window.setTimeout(() => textareaRef.current?.focus(), 60);
-  };
-
-  const handleDeleteThread = (threadId: string) => {
-    setThreads((prev) => prev.filter((t) => t.id !== threadId));
-    if (activeThreadId === threadId) {
-      setActiveThreadId(null);
-    }
   };
 
   const handleCopyReply = async (id: string, text: string) => {
@@ -529,117 +446,14 @@ export function AdminAiAssistantTab({
     }
   };
 
-  const updateMessageInThread = (
-    threadId: string,
-    entryId: string,
-    updater: (m: ChatEntry) => ChatEntry,
-  ) => {
-    setThreads((prev) =>
-      prev.map((t) =>
-        t.id === threadId
-          ? { ...t, messages: t.messages.map((m) => (m.id === entryId ? updater(m) : m)) }
-          : t,
-      ),
-    );
-  };
-
-  const handleStopAsk = () => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    setAsking(false);
-  };
-
   const handleAsk = async (rawText?: string) => {
     const prompt = (rawText ?? promptInput).trim();
-    if (!prompt || asking) return;
+    if (!prompt || isAsking) return;
 
     setPanelView('chat');
     setMobileHistoryOpen(false);
     setPromptInput('');
-
-    const priorMessages = activeThread ? activeThread.messages : [];
-    const historyPayload = priorMessages
-      .filter((m) => !m.isError)
-      .slice(-6)
-      .map((m) => ({
-        role: m.role,
-        text: m.text.slice(0, 500),
-      }));
-
-    const userMsg: ChatEntry = {
-      id: `u_${Date.now()}`,
-      role: 'user',
-      text: prompt,
-      timestamp: nowTimeLabel(),
-    };
-
-    let targetThreadId = activeThreadId;
-    if (!targetThreadId || !threads.some((t) => t.id === targetThreadId)) {
-      targetThreadId = `kr_${Date.now()}`;
-      const newThread: KromaThread = {
-        id: targetThreadId,
-        title: makeThreadTitle(prompt),
-        updatedAt: Date.now(),
-        messages: [userMsg],
-      };
-      setThreads((prev) => [newThread, ...prev].slice(0, MAX_SAVED_THREADS));
-      setActiveThreadId(targetThreadId);
-    } else {
-      const tid = targetThreadId;
-      setThreads((prev) => {
-        const updated = prev.map((t) =>
-          t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, userMsg] } : t,
-        );
-        return updated.sort((a, b) => b.updatedAt - a.updatedAt);
-      });
-    }
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    setAsking(true);
-    const tid = targetThreadId;
-    try {
-      const res = await askAdminAiAssistant(prompt, {
-        history: historyPayload,
-        mode: aiMode,
-        signal: controller.signal,
-      });
-      const replyId = `a_${Date.now()}`;
-      const replyEntry: ChatEntry = {
-        id: replyId,
-        role: 'assistant',
-        text: res.reply,
-        response: res,
-        timestamp: nowTimeLabel(),
-      };
-      setAnimatingMsgId(replyId);
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, replyEntry] } : t,
-        ),
-      );
-    } catch (err) {
-      if (controller.signal.aborted) {
-        return;
-      }
-      const errEntry: ChatEntry = {
-        id: `e_${Date.now()}`,
-        role: 'assistant',
-        text: err instanceof Error ? err.message : 'Não consegui consultar a Kroma agora.',
-        isError: true,
-        timestamp: nowTimeLabel(),
-      };
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, errEntry] } : t,
-        ),
-      );
-    } finally {
-      if (abortControllerRef.current === controller) {
-        abortControllerRef.current = null;
-      }
-      setAsking(false);
-    }
+    await askKroma(prompt, { targetThreadId: activeThreadId });
   };
 
   const handleApplyPatch = async (threadId: string, entryId: string, patch: AiConfigPatch) => {
@@ -796,7 +610,11 @@ export function AdminAiAssistantTab({
                   }}
                   className="flex-1 min-w-0 flex items-center gap-2 text-left text-xs"
                 >
-                  <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                  {askingThreadId === t.id ? (
+                    <KromaMark size={14} spinning />
+                  ) : (
+                    <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                  )}
                   <span className="truncate">{t.title}</span>
                 </button>
                 <button
@@ -821,8 +639,10 @@ export function AdminAiAssistantTab({
           {aiConfigured === null
             ? 'Conectando…'
             : aiConfigured
-              ? 'Leitura ao vivo'
-              : 'Chave pendente'}
+              ? 'IA + Filtro ativo'
+              : localFilterActive
+                ? 'Filtro local ativo'
+                : 'Chave pendente'}
         </span>
         <button
           type="button"
@@ -1410,7 +1230,9 @@ export function AdminAiAssistantTab({
                       </button>
                     </div>
                     <span className="text-[11px] text-zinc-500 truncate">
-                      Memória ativa · Dados ao vivo
+                      {isAsking && !asking
+                        ? 'Respondendo em outro chat…'
+                        : 'Continua em 2º plano · Título automático'}
                     </span>
                   </div>
                 </div>

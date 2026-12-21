@@ -21,6 +21,7 @@ import {
   getVoterReceiptsMap,
   hasVoterHistoryInDb,
   invalidateAiContextCache,
+  invalidatePublicStateCache,
   isEmailAuthorizedAdmin,
   listChatModerationQueueForAdmin,
   listChatRolesForAdmin,
@@ -41,6 +42,7 @@ import {
 import {
   GEMINI_MODEL,
   GeminiTimeoutError,
+  detectExplicitViolation,
   isGeminiConfigured,
   moderateChatMessageWithAi,
   runAdminAiAssistant,
@@ -1023,14 +1025,20 @@ export async function handlePublicState(req: ApiRequest, res: ApiResponse) {
     return;
   }
   try {
-    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const query = getQueryParams(req);
+    const isAdminQuery = query.get('admin') === '1';
+    if (isAdminQuery) {
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=1, s-maxage=3, stale-while-revalidate=12');
+    }
     const state = await getPublicChampionshipState(false);
-    // No-cron auto-dispatcher (runs at most once every 3 minutes when email provider is configured)
-    await maybeAutoDispatchDueReminders({
+    // No-cron auto-dispatcher: trigger without blocking the state response
+    void maybeAutoDispatchDueReminders({
       appBaseUrl: resolveRequestAppOrigin(req),
       force: false,
       timeoutMs: 3500,
-    });
+    }).catch(() => undefined);
     sendJson(res, 200, {
       ...state,
       config: sanitizePublicConfig(state.config),
@@ -1080,6 +1088,7 @@ export async function handleRegistrations(req: ApiRequest, res: ApiResponse) {
           editionTag: typeof body['editionTag'] === 'string' ? body['editionTag'] : 'Edição de Ano Novo',
           inviteToken: typeof body['inviteToken'] === 'string' ? body['inviteToken'] : '',
         });
+        invalidatePublicStateCache();
         sendJson(res, 200, {
           ok: true,
           record,
@@ -1096,6 +1105,7 @@ export async function handleRegistrations(req: ApiRequest, res: ApiResponse) {
         notes: typeof body['notes'] === 'string' ? body['notes'] : '',
         editionTag: typeof body['editionTag'] === 'string' ? body['editionTag'] : '',
       });
+      invalidatePublicStateCache();
       sendJson(res, 200, { ok: true, record });
       return;
     }
@@ -1340,34 +1350,41 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
           isAdmin,
         });
 
-        if (!bypassAi && isGeminiConfigured()) {
-          try {
-            const verdict = await moderateChatMessageWithAi({
-              channelName: rawChannelName,
-              message: rawMessage,
-            });
-            if (verdict.action === 'hold') {
-              const held = await enqueueChatModerationItemInDb({
-                userUuid: identity.userUuid,
+        if (!bypassAi) {
+          let verdict = detectExplicitViolation(rawMessage);
+          if (!verdict && isGeminiConfigured()) {
+            try {
+              const aiVerdict = await moderateChatMessageWithAi({
                 channelName: rawChannelName,
-                channelUrl: rawChannelUrl,
-                avatarUrl: rawAvatarUrl,
                 message: rawMessage,
-                aiRisk: verdict.risk,
-                aiCategory: verdict.category,
-                aiReason: verdict.reason,
               });
-              sendJson(res, 200, {
-                ok: true,
-                heldForReview: true,
-                reason: held.aiReason,
-                visitorUuid: identity.userUuid,
-              });
-              return;
+              if (aiVerdict.action === 'hold') {
+                verdict = aiVerdict;
+              }
+            } catch (aiErr) {
+              // Log transient AI outage without silently losing chat usability
+              console.warn('[chat-ai-moderation] falha transitória:', aiErr instanceof Error ? aiErr.message : aiErr);
             }
-          } catch (aiErr) {
-            // Log transient AI outage without silently faking a verdict or losing chat usability
-            console.warn('[chat-ai-moderation] falha transitória:', aiErr instanceof Error ? aiErr.message : aiErr);
+          }
+
+          if (verdict && verdict.action === 'hold') {
+            const held = await enqueueChatModerationItemInDb({
+              userUuid: identity.userUuid,
+              channelName: rawChannelName,
+              channelUrl: rawChannelUrl,
+              avatarUrl: rawAvatarUrl,
+              message: rawMessage,
+              aiRisk: verdict.risk,
+              aiCategory: verdict.category,
+              aiReason: verdict.reason,
+            });
+            sendJson(res, 200, {
+              ok: true,
+              heldForReview: true,
+              reason: held.aiReason,
+              visitorUuid: identity.userUuid,
+            });
+            return;
           }
         }
 
@@ -1503,6 +1520,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         const queue = await listChatModerationQueueForAdmin();
         sendJson(res, 200, {
           configured: isGeminiConfigured(),
+          localFilterActive: true,
           model: GEMINI_MODEL,
           pendingCount: queue.pendingCount,
         });
@@ -1645,6 +1663,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
       }
       const result = await executeAdminAction(admin.email, action, body, admin.role);
       invalidateAiContextCache();
+      invalidatePublicStateCache();
       // Automatically send reminders immediately when organizer updates matchups/groups/config
       if (
         action.includes('matchup') ||

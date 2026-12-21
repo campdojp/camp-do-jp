@@ -1,5 +1,5 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
 import {
@@ -22,61 +22,15 @@ import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AdminPage } from './pages/AdminPage';
+import { BracketPage } from './pages/BracketPage';
+import { GroupDetailPage } from './pages/GroupDetailPage';
+import { GroupsPage } from './pages/GroupsPage';
 import { HomePage } from './pages/HomePage';
-import type { ComponentType } from 'react';
-
-function lazyWithRetry<T extends ComponentType<any>>(
-  factory: () => Promise<{ default: T }>,
-) {
-  return lazy(async () => {
-    const reloadKey = 'campjp_chunk_reload_once';
-    try {
-      const mod = await factory();
-      try {
-        window.sessionStorage.removeItem(reloadKey);
-      } catch {
-        // Ignore storage errors
-      }
-      return mod;
-    } catch (err) {
-      try {
-        const alreadyReloaded = window.sessionStorage.getItem(reloadKey) === '1';
-        if (!alreadyReloaded) {
-          window.sessionStorage.setItem(reloadKey, '1');
-          window.location.reload();
-        }
-      } catch {
-        // Ignore storage errors
-      }
-      throw err;
-    }
-  });
-}
-
-const BracketPage = lazyWithRetry(() =>
-  import('./pages/BracketPage').then((m) => ({ default: m.BracketPage })),
-);
-const GroupDetailPage = lazyWithRetry(() =>
-  import('./pages/GroupDetailPage').then((m) => ({ default: m.GroupDetailPage })),
-);
-const GroupsPage = lazyWithRetry(() =>
-  import('./pages/GroupsPage').then((m) => ({ default: m.GroupsPage })),
-);
-const ParticipantDetailPage = lazyWithRetry(() =>
-  import('./pages/ParticipantDetailPage').then((m) => ({ default: m.ParticipantDetailPage })),
-);
-const RegistrationPage = lazyWithRetry(() =>
-  import('./pages/RegistrationPage').then((m) => ({ default: m.RegistrationPage })),
-);
-const RegulationPage = lazyWithRetry(() =>
-  import('./pages/RegulationPage').then((m) => ({ default: m.RegulationPage })),
-);
-const ResultsPage = lazyWithRetry(() =>
-  import('./pages/ResultsPage').then((m) => ({ default: m.ResultsPage })),
-);
-const SettingsPage = lazyWithRetry(() =>
-  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
-);
+import { ParticipantDetailPage } from './pages/ParticipantDetailPage';
+import { RegistrationPage } from './pages/RegistrationPage';
+import { RegulationPage } from './pages/RegulationPage';
+import { ResultsPage } from './pages/ResultsPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { subscribeAuthSession } from './services/authService';
 import {
   fetchChampionshipBundle,
@@ -392,7 +346,7 @@ function AppShell() {
 
     const scheduleNext = () => {
       if (disposed) return;
-      const delayMs = document.visibilityState === 'visible' ? 5000 : 20000;
+      const delayMs = document.visibilityState === 'visible' ? 10000 : 30000;
       timerId = window.setTimeout(async () => {
         await refreshData({ silent: true });
         scheduleNext();
@@ -416,19 +370,13 @@ function AppShell() {
   }, [authSession.ready, cleanPath, refreshData]);
 
   useEffect(() => {
-    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 4500);
-    const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 6000);
+    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 1200);
+    const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 2500);
     return () => {
       window.clearTimeout(authSafetyTimer);
       window.clearTimeout(safetyTimer);
     };
   }, []);
-
-  const lazyFallback = (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-20 text-center text-xs text-zinc-400">
-      Carregando seção do CAMP JP...
-    </div>
-  );
 
   const openEggModal = (tab: EasterEggTab = 'claquete') => {
     setEasterEggTab(tab);
@@ -455,123 +403,93 @@ function AppShell() {
 
     if (cleanPath === '/grupos') {
       return (
-        <div key="grupos">
-          <Suspense fallback={lazyFallback}>
-            <GroupsPage
-              config={config}
-              groups={groups}
-              participants={participants}
-              loading={loadingData}
-              isPreviewDemo={isPreviewDemo}
-            />
-          </Suspense>
-        </div>
+        <GroupsPage
+          key="grupos"
+          config={config}
+          groups={groups}
+          participants={participants}
+          loading={loadingData}
+          isPreviewDemo={isPreviewDemo}
+        />
       );
     }
 
     if (cleanPath === '/chaveamento') {
       return (
-        <div key="chaveamento">
-          <Suspense fallback={lazyFallback}>
-            <BracketPage
-              config={config}
-              groups={groups}
-              matchups={matchups}
-              participants={participants}
-              publishedResults={publishedResults}
-              isPreviewDemo={isPreviewDemo}
-              matchupsPersisted={matchupsPersisted}
-              onRefreshData={() => refreshData({ silent: true })}
-            />
-          </Suspense>
-        </div>
+        <BracketPage
+          key="chaveamento"
+          config={config}
+          groups={groups}
+          matchups={matchups}
+          participants={participants}
+          publishedResults={publishedResults}
+          isPreviewDemo={isPreviewDemo}
+          matchupsPersisted={matchupsPersisted}
+          onRefreshData={() => refreshData({ silent: true })}
+        />
       );
     }
 
     if (cleanPath === '/inscricao') {
       return (
-        <div key="inscricao">
-          <Suspense fallback={lazyFallback}>
-            <RegistrationPage
-              config={config}
-              groups={groups}
-              participants={participants}
-              onRefreshData={refreshData}
-            />
-          </Suspense>
-        </div>
+        <RegistrationPage
+          key="inscricao"
+          config={config}
+          groups={groups}
+          participants={participants}
+          onRefreshData={refreshData}
+        />
       );
     }
 
     if (cleanPath.startsWith('/grupos/')) {
       const groupId = cleanPath.slice('/grupos/'.length).split('/')[0];
       return (
-        <div key={`grupo-${groupId}`}>
-          <Suspense fallback={lazyFallback}>
-            <GroupDetailPage
-              groupId={groupId}
-              config={config}
-              groups={groups}
-              participants={participants}
-              publishedResults={publishedResults}
-              isPreviewDemo={isPreviewDemo}
-              onRefreshData={() => refreshData({ silent: true })}
-            />
-          </Suspense>
-        </div>
+        <GroupDetailPage
+          key={`grupo-${groupId}`}
+          groupId={groupId}
+          config={config}
+          groups={groups}
+          participants={participants}
+          publishedResults={publishedResults}
+          isPreviewDemo={isPreviewDemo}
+          onRefreshData={() => refreshData({ silent: true })}
+        />
       );
     }
 
     if (cleanPath.startsWith('/participantes/')) {
       const participantId = cleanPath.slice('/participantes/'.length).split('/')[0];
       return (
-        <div key={`part-${participantId}`}>
-          <Suspense fallback={lazyFallback}>
-            <ParticipantDetailPage
-              participantId={participantId}
-              config={config}
-              groups={groups}
-              participants={participants}
-            />
-          </Suspense>
-        </div>
+        <ParticipantDetailPage
+          key={`part-${participantId}`}
+          participantId={participantId}
+          config={config}
+          groups={groups}
+          participants={participants}
+        />
       );
     }
 
     if (cleanPath === '/resultados') {
       return (
-        <div key="resultados">
-          <Suspense fallback={lazyFallback}>
-            <ResultsPage
-              config={config}
-              groups={groups}
-              matchups={matchups}
-              publishedResults={publishedResults}
-              loading={loadingData}
-            />
-          </Suspense>
-        </div>
+        <ResultsPage
+          key="resultados"
+          config={config}
+          groups={groups}
+          matchups={matchups}
+          publishedResults={publishedResults}
+          loading={loadingData}
+        />
       );
     }
 
     if (cleanPath === '/regulamento') {
-      return (
-        <div key="regulamento">
-          <Suspense fallback={lazyFallback}>
-            <RegulationPage config={config} />
-          </Suspense>
-        </div>
-      );
+      return <RegulationPage key="regulamento" config={config} />;
     }
 
     if (cleanPath === '/configuracoes') {
-      return (
-        <div key="configuracoes">
-          <Suspense fallback={lazyFallback}>
-            <SettingsPage />
-          </Suspense>
-        </div>
-      );
+      return <SettingsPage key="configuracoes" />;
     }
 
     if (cleanPath === '/admin') {
@@ -606,7 +524,7 @@ function AppShell() {
     );
   };
 
-  const isBootLoading = (!authSession.ready && !bootAuthTimedOut) || !hasLoadedOnce;
+  const isBootLoading = !hasLoadedOnce && !bootAuthTimedOut;
 
   return (
     <div className="min-h-screen flex flex-col studio-backdrop text-zinc-100">
@@ -657,7 +575,7 @@ function AppShell() {
       )}
 
       <main className="flex-1 pb-28 md:pb-14">
-        <AnimatePresence mode="wait">{renderPage()}</AnimatePresence>
+        {renderPage()}
       </main>
 
       {cleanPath !== '/admin' &&

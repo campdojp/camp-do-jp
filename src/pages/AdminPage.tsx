@@ -32,6 +32,8 @@ import {
   type DramaticDrawQueueItem,
 } from '../components/DramaticDrawStage';
 import { AdminAiAssistantTab, KromaMark } from '../components/admin/AdminAiAssistantTab';
+import { KromaProvider } from '../components/admin/KromaContext';
+import { KromaFloatingAlert, KromaNavThinkingDot } from '../components/admin/KromaFloatingOverlay';
 import { AdminAnnouncementsTab } from '../components/admin/AdminAnnouncementsPartnersTabs';
 import { AdminChatTab } from '../components/admin/AdminChatTab';
 import { AdminDrawTab, AdminGroupsTab } from '../components/admin/AdminDrawGroupsTabs';
@@ -1637,6 +1639,7 @@ export function AdminPage({
     : null;
 
   return (
+    <KromaProvider isAiTabVisible={activeTab === 'ai'} onPendingCountChange={setAiPendingCount}>
     <motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
@@ -2121,6 +2124,7 @@ export function AdminPage({
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{tab.label}</span>
+                {tab.id === 'ai' && <KromaNavThinkingDot active={active} />}
                 {tab.badge > 0 && (
                   <span
                     className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-md ${
@@ -2175,15 +2179,18 @@ export function AdminPage({
                         )}
                       </span>
                     </span>
-                    {tab.badge > 0 && (
-                      <span
-                        className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-sm shrink-0 ${
-                          active ? 'bg-zinc-950 text-amber-400' : 'bg-amber-400/15 text-amber-400'
-                        }`}
-                      >
-                        {tab.badge}
-                      </span>
-                    )}
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      {tab.id === 'ai' && <KromaNavThinkingDot active={active} />}
+                      {tab.badge > 0 && (
+                        <span
+                          className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-sm shrink-0 ${
+                            active ? 'bg-zinc-950 text-amber-400' : 'bg-amber-400/15 text-amber-400'
+                          }`}
+                        >
+                          {tab.badge}
+                        </span>
+                      )}
+                    </span>
                   </button>
                 );
               })}
@@ -2751,6 +2758,10 @@ export function AdminPage({
         onClose={() => setIsGroupModalOpen(false)}
         onSaveGroup={handleSaveGroup}
       />
+
+      {/* Persistent In-Site Notification when Kroma Replies in Background */}
+      <KromaFloatingAlert onOpenThread={() => handleNavigate('ai')} />
     </motion.div>
+    </KromaProvider>
   );
 }

@@ -43,6 +43,7 @@ import {
   verifyCronSecretHeader,
 } from '../src/server/apiHandlers.js';
 import {
+  detectExplicitViolation,
   sanitizeAiAnnouncement,
   sanitizeAiConfigPatch,
 } from '../src/server/geminiService.js';
@@ -1032,5 +1033,38 @@ test('No bogus Sunday fallback countdown & strict AI config/announcement sanitiz
   });
   assert.ok(ann);
   assert.equal(ann?.ctaRoute, '/chaveamento');
+});
+
+test('detectExplicitViolation: holds Portuguese profanity & leet-speak bypasses while allowing hype', () => {
+  // Explicit profanity & obfuscations must ALWAYS be held locally in < 1ms
+  const badMessages = [
+    'porra isso ai',
+    'p0rr@ mano',
+    'v t n c',
+    'p.o.r.r.a',
+    'vai tomar no cu',
+    'filho da p',
+    'lixo do caralho',
+    'seu arrombado',
+  ];
+  for (const msg of badMessages) {
+    const verdict = detectExplicitViolation(msg);
+    assert.ok(verdict, `Deveria reter: "${msg}"`);
+    assert.equal(verdict?.action, 'hold');
+  }
+
+  // Normal community hype must pass untouched
+  const safeMessages = [
+    'amassou demais nessa edit!',
+    'brabo demais, mereceu ganhar',
+    'edit insana no beat',
+    'kkkkk muito bom',
+    'salve jp, live top',
+    'votei no grupo A',
+  ];
+  for (const msg of safeMessages) {
+    const verdict = detectExplicitViolation(msg);
+    assert.equal(verdict, null, `Não deveria reter mensagem segura: "${msg}"`);
+  }
 });
 

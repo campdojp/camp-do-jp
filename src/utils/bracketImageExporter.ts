@@ -748,10 +748,11 @@ export async function exportFullBracketPng(params: {
         ctx.font = '700 11px "JetBrains Mono", monospace';
         ctx.fillText('VENC', box.x + box.w - 10, centerY);
       } else if (voteEntry) {
+        const pct = Number.isFinite(voteEntry.percentage) ? Math.round(voteEntry.percentage) : 0;
         ctx.textAlign = 'right';
         ctx.fillStyle = palette.textMuted;
         ctx.font = '600 11px "JetBrains Mono", monospace';
-        ctx.fillText(`${voteEntry.votes}v`, box.x + box.w - 10, centerY);
+        ctx.fillText(`${pct}%`, box.x + box.w - 10, centerY);
       }
     });
     ctx.restore();

@@ -390,12 +390,14 @@ export async function fetchAdminChatRoles(): Promise<ChatRole[]> {
 
 export async function fetchAdminAiStatus(): Promise<{
   configured: boolean;
+  localFilterActive: boolean;
   model: string;
   pendingCount: number;
 }> {
   const res = await adminAuthFetch('/api/admin?view=ai-status');
   const { data, rawText } = await safeParseResponseJson<{
     configured?: boolean;
+    localFilterActive?: boolean;
     model?: string;
     pendingCount?: number;
   }>(res);
@@ -407,6 +409,7 @@ export async function fetchAdminAiStatus(): Promise<{
   }
   return {
     configured: Boolean(data?.configured),
+    localFilterActive: data?.localFilterActive !== false,
     model: data?.model || 'gemini-helium',
     pendingCount: typeof data?.pendingCount === 'number' ? data.pendingCount : 0,
   };
@@ -455,7 +458,8 @@ export async function askAdminAiAssistant(
   },
 ): Promise<import('../types/championship').AiAssistResponse> {
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort('timeout'), 25_000);
+  const clientTimeoutMs = options?.mode === 'deep' ? 28_000 : 23_000;
+  const timeoutId = window.setTimeout(() => controller.abort('timeout'), clientTimeoutMs);
   const onExternalAbort = () => controller.abort('cancelled');
   if (options?.signal) {
     if (options.signal.aborted) {

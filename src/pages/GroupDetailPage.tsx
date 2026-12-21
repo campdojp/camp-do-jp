@@ -501,8 +501,8 @@ export function GroupDetailPage({
             </h2>
           </div>
           {publishedResult ? (
-            <span className="font-mono-tabular text-xs text-zinc-300">
-              {publishedResult.totalVotes} votos contabilizados
+            <span className="font-mono-tabular text-xs text-zinc-400">
+              Apuração oficial (%)
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-xs text-zinc-500">
@@ -529,8 +529,8 @@ export function GroupDetailPage({
                       <span className="text-xs font-medium text-zinc-200">· Classificado</span>
                     )}
                   </div>
-                  <div className="font-mono-tabular text-xs text-zinc-300">
-                    {entry.votes} votos ({entry.percentage.toFixed(1)}%)
+                  <div className="font-mono-tabular text-xs font-semibold text-white">
+                    {entry.percentage.toFixed(1)}%
                   </div>
                 </div>
                 <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">

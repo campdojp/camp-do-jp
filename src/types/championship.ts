@@ -551,6 +551,7 @@ export interface AiConversationTurn {
 
 export interface AiAssistResponse {
   reply: string;
+  suggestedTitle?: string;
   recommendedTab?: string;
   suggestedConfigPatch?: AiConfigPatch;
   suggestedAnnouncement?: AiSuggestedAnnouncement;

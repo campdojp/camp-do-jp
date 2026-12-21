@@ -13,7 +13,7 @@ export function AppLoadingScreen({ visible }: AppLoadingScreenProps) {
           initial={{ opacity: 1 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0, scale: 1.02 }}
-          transition={{ duration: 0.56, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           role="status"
           aria-live="polite"
           aria-label="Carregando CAMP JP"
@@ -26,7 +26,7 @@ export function AppLoadingScreen({ visible }: AppLoadingScreenProps) {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             className="relative flex flex-col items-center gap-6 text-center"
           >
             <div className="camp-loading-orbit">
