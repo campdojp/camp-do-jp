@@ -40,11 +40,18 @@ import {
   verifyChatSenderCanPostInDb,
 } from './dbService.js';
 import {
+  DEFAULT_KROMA_PERMISSIONS,
+  GEMINI_FAST_MODEL,
   GEMINI_MODEL,
+  GeminiQuotaError,
   GeminiTimeoutError,
+  clearKromaErrorLogs,
   detectExplicitViolation,
+  getKromaUsageSummary,
   isGeminiConfigured,
   moderateChatMessageWithAi,
+  pingKromaModel,
+  recordKromaAction,
   runAdminAiAssistant,
   sanitizeAiHistory,
 } from './geminiService.js';
@@ -1517,12 +1524,51 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         return;
       }
       if (query.get('view') === 'ai-status') {
-        const queue = await listChatModerationQueueForAdmin();
+        const [queue, summary] = await Promise.all([
+          listChatModerationQueueForAdmin(),
+          Promise.resolve(getKromaUsageSummary()),
+        ]);
         sendJson(res, 200, {
           configured: isGeminiConfigured(),
           localFilterActive: true,
           model: GEMINI_MODEL,
+          fallbackModel: GEMINI_FAST_MODEL,
           pendingCount: queue.pendingCount,
+          status: summary.status,
+          quotaPctDay: summary.usage.quotaPctDay,
+          quotaExhausted: summary.usage.quotaExhausted,
+          quotaWarning: summary.usage.quotaWarning,
+          callsToday: summary.usage.callsToday,
+          softDailyLimit: summary.usage.softDailyLimit,
+          callsLastMinute: summary.usage.callsLastMinute,
+          softMinuteLimit: summary.usage.softMinuteLimit,
+        });
+        return;
+      }
+      if (query.get('view') === 'kroma-hq') {
+        const [queue, full] = await Promise.all([
+          listChatModerationQueueForAdmin(),
+          getAdminFullState(),
+        ]);
+        const summary = getKromaUsageSummary();
+        sendJson(res, 200, {
+          configured: isGeminiConfigured(),
+          localFilterActive: true,
+          status: summary.status,
+          primaryModel: GEMINI_MODEL,
+          fallbackModel: GEMINI_FAST_MODEL,
+          lastModelUsed: summary.lastModelUsed,
+          usage: summary.usage,
+          pendingModerationCount: queue.pendingCount,
+          recentModeration: queue.items.slice(0, 15),
+          recentActions: summary.recentActions,
+          recentErrors: summary.recentErrors,
+          memories: full.state.config.kromaMemories || [],
+          permissions: {
+            ...DEFAULT_KROMA_PERMISSIONS,
+            ...(full.state.config.kromaPermissions || {}),
+          },
+          generatedAt: new Date().toISOString(),
         });
         return;
       }
@@ -1629,6 +1675,21 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         sendJson(res, 200, result);
         return;
       }
+      if (action === 'kroma-ping') {
+        const result = await pingKromaModel();
+        sendJson(res, 200, result);
+        return;
+      }
+      if (action === 'kroma-clear-errors') {
+        clearKromaErrorLogs();
+        recordKromaAction({
+          kind: 'config',
+          summary: 'Log de erros limpo',
+          detail: `Limpo manualmente por ${admin.email}`,
+        });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
       if (action === 'ai-assist') {
         if (!isGeminiConfigured()) {
           sendJson(res, 503, {
@@ -1643,16 +1704,41 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         }
         const ip = getClientIp(req);
         if (!checkRateLimit(ipRateMap, `ai-assist:${ip}`, 20, 60_000)) {
-          sendJson(res, 429, { error: 'Muitos pedidos seguidos para a IA. Aguarde um minuto.' });
+          sendJson(res, 429, {
+            error: 'Muitos pedidos seguidos para a IA. Aguarde um minuto.',
+            quotaExhausted: true,
+          });
           return;
         }
         const history = sanitizeAiHistory(body['history']);
         const mode: 'fast' | 'deep' = body['mode'] === 'deep' ? 'deep' : 'fast';
-        const contextSummary = await buildAdminAiContextSummary();
+        const [contextSummary, full] = await Promise.all([
+          buildAdminAiContextSummary(),
+          getAdminFullState(),
+        ]);
+        const permissions = {
+          ...DEFAULT_KROMA_PERMISSIONS,
+          ...(full.state.config.kromaPermissions || {}),
+        };
+        const memories = full.state.config.kromaMemories || [];
         try {
-          const response = await runAdminAiAssistant({ prompt, contextSummary, history, mode });
+          const response = await runAdminAiAssistant({
+            prompt,
+            contextSummary,
+            history,
+            mode,
+            memories,
+            permissions,
+          });
           sendJson(res, 200, response);
         } catch (aiErr) {
+          if (aiErr instanceof GeminiQuotaError) {
+            sendJson(res, 429, {
+              error: aiErr.message,
+              quotaExhausted: true,
+            });
+            return;
+          }
           if (aiErr instanceof GeminiTimeoutError) {
             sendJson(res, 504, { error: aiErr.message });
             return;
@@ -1662,6 +1748,37 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         return;
       }
       const result = await executeAdminAction(admin.email, action, body, admin.role);
+      if (action === 'save-config') {
+        const patch =
+          (body['config'] as Record<string, unknown>) ||
+          (body['patch'] as Record<string, unknown>) ||
+          {};
+        if ('customThemes' in patch || 'disabledThemeIds' in patch) {
+          recordKromaAction({
+            kind: 'tema',
+            summary: 'Temas do site atualizados',
+            detail: `Salvo por ${admin.email}`,
+          });
+        } else if ('kromaMemories' in patch) {
+          recordKromaAction({
+            kind: 'memoria',
+            summary: 'Memórias da Kroma atualizadas',
+            detail: `Salvo por ${admin.email}`,
+          });
+        } else if ('kromaPermissions' in patch) {
+          recordKromaAction({
+            kind: 'config',
+            summary: 'Permissões da Kroma atualizadas',
+            detail: `Salvo por ${admin.email}`,
+          });
+        } else if ('chatAutoAvatarByHandle' in patch) {
+          recordKromaAction({
+            kind: 'config',
+            summary: `Foto por @ no chat: ${patch['chatAutoAvatarByHandle'] ? 'ATIVADA' : 'DESATIVADA'}`,
+            detail: `Alterado por ${admin.email}`,
+          });
+        }
+      }
       invalidateAiContextCache();
       invalidatePublicStateCache();
       // Automatically send reminders immediately when organizer updates matchups/groups/config

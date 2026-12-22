@@ -10,6 +10,8 @@ import type {
 export type AdminWorkspace =
   | 'overview'
   | 'ai'
+  | 'kroma-hq'
+  | 'themes'
   | 'broadcast'
   | 'voting'
   | 'bracket'
@@ -85,6 +87,10 @@ export function resolveAdminNavigation(tab: AdminTab, subTab?: string): Resolved
       return { workspace: 'overview' };
     case 'ai':
       return { workspace: 'ai' };
+    case 'kroma-hq':
+      return { workspace: 'kroma-hq' };
+    case 'themes':
+      return { workspace: 'themes' };
     case 'broadcast':
       return { workspace: 'broadcast' };
     case 'voting':

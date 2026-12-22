@@ -236,7 +236,7 @@ export function AdminRegistrationsTab({
   return (
     <div className="space-y-5">
       {/* Clean Sub-Navigation Bar */}
-      <div className="studio-panel p-4 sm:p-5 rounded-sm space-y-4">
+      <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] px-4 sm:px-5 pt-4 sm:pt-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <h2 className="font-display text-lg font-semibold text-white">Central de Inscrições</h2>
@@ -274,10 +274,10 @@ export function AdminRegistrationsTab({
                     : 'Pré-Inscrição visível novamente no site público.',
                 );
               }}
-              className={`min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap ${
+              className={`min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
                 configDraft.votingFocusMode ?? configDraft.preRegistrationHidden
                   ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/25'
-                  : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-amber-400/50'
+                  : 'bg-[#08090c] border-white/[0.1] text-zinc-200 hover:border-amber-400/50'
               }`}
             >
               {(configDraft.votingFocusMode ?? configDraft.preRegistrationHidden) ? (
@@ -295,7 +295,7 @@ export function AdminRegistrationsTab({
             <button
               type="button"
               onClick={() => navigate('/inscricao')}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-zinc-800 hover:border-zinc-600 rounded-sm whitespace-nowrap"
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 text-xs text-zinc-300 border border-white/[0.09] hover:border-white/[0.22] rounded-lg whitespace-nowrap transition-colors"
             >
               <span>Ver /inscricao</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -303,15 +303,15 @@ export function AdminRegistrationsTab({
           </div>
         </div>
 
-        {/* 3-Tab Clean Switcher */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-t border-zinc-800/80 pt-3 text-xs">
+        {/* 3-Tab Clean Underline Switcher */}
+        <div className="flex items-center gap-2 overflow-x-auto border-t border-white/[0.06] text-xs">
           <button
             type="button"
             onClick={() => setRegSubView('current')}
-            className={`min-h-[42px] px-3.5 py-2 rounded-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[44px] px-3 py-2.5 border-b-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
               regSubView === 'current'
-                ? 'bg-zinc-100 text-zinc-950'
-                : 'border border-zinc-800 bg-[#08080a] text-zinc-400 hover:text-white'
+                ? 'border-white text-white'
+                : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
             Edição Atual ({registrations.length})
@@ -320,10 +320,10 @@ export function AdminRegistrationsTab({
           <button
             type="button"
             onClick={() => setRegSubView('new_year')}
-            className={`min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2.5 border-b-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
               regSubView === 'new_year'
-                ? 'bg-amber-400 text-zinc-950'
-                : 'border border-zinc-800 bg-[#08080a] text-amber-300/85 hover:text-amber-200'
+                ? 'border-amber-400 text-amber-300'
+                : 'border-transparent text-zinc-400 hover:text-amber-200'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
@@ -339,10 +339,10 @@ export function AdminRegistrationsTab({
           <button
             type="button"
             onClick={() => setRegSubView('registry')}
-            className={`min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2.5 border-b-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
               regSubView === 'registry'
-                ? 'bg-emerald-400 text-zinc-950'
-                : 'border border-zinc-800 bg-[#08080a] text-emerald-300/85 hover:text-emerald-200'
+                ? 'border-emerald-400 text-emerald-300'
+                : 'border-transparent text-zinc-400 hover:text-emerald-200'
             }`}
           >
             <Database className="w-3.5 h-3.5" />
@@ -354,7 +354,7 @@ export function AdminRegistrationsTab({
       {regSubView === 'current' ? (
         <>
           {/* Current Edition Quick Status + Scheduled Reopen */}
-          <div className="studio-panel p-4 sm:p-5 rounded-sm space-y-4 text-xs">
+          <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] p-4 sm:p-5 space-y-4 text-xs">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div
                 role="group"

@@ -1,7 +1,9 @@
 import {
+  Activity,
   AlertCircle,
   BarChart2,
   CheckCircle2,
+  ChevronRight,
   Cloud,
   CloudOff,
   Database,
@@ -14,26 +16,40 @@ import {
   Lock,
   LogOut,
   Megaphone,
+  Menu,
   MessageSquare,
+  MessageSquareOff,
   MessageSquarePlus,
+  Palette,
   Radio,
   RefreshCw,
   Search,
+  Shield,
   ShieldAlert,
   Sliders,
   Sparkles,
+  Trash2,
+  Unlock,
   Users,
   Vote,
+  X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DramaticDrawStage,
   type DramaticDrawQueueItem,
 } from '../components/DramaticDrawStage';
-import { AdminAiAssistantTab, KromaMark } from '../components/admin/AdminAiAssistantTab';
+import { AdminAiAssistantTab } from '../components/admin/AdminAiAssistantTab';
+import { KromaMark } from '../components/admin/KromaMark';
 import { KromaProvider } from '../components/admin/KromaContext';
-import { KromaFloatingAlert, KromaNavThinkingDot } from '../components/admin/KromaFloatingOverlay';
+import {
+  KromaFloatingAlert,
+  KromaNavThinkingDot,
+  KromaQuotaBannerStrip,
+} from '../components/admin/KromaFloatingOverlay';
+import { KromaHqView } from '../components/admin/KromaHqView';
+import { AdminThemesTab } from '../components/admin/AdminThemesTab';
 import { AdminAnnouncementsTab } from '../components/admin/AdminAnnouncementsPartnersTabs';
 import { AdminChatTab } from '../components/admin/AdminChatTab';
 import { AdminDrawTab, AdminGroupsTab } from '../components/admin/AdminDrawGroupsTabs';
@@ -65,12 +81,14 @@ import { useAutoSave } from '../hooks/useAutoSave';
 import {
   AdminApiError,
   type AdminDashboardResponse,
+  adminAction,
   askAdminAiAssistant,
   fetchAdminAiStatus,
   fetchAdminDashboard,
   fetchAdminFeedback,
   normalizeAdminDashboardResponse,
 } from '../services/adminApiClient';
+import { clearAllLiveChatMessages } from '../services/communityService';
 import {
   revalidateAdminSession,
   signInAdmin,
@@ -102,8 +120,11 @@ import {
 } from '../services/youtubeLookupService';
 import type {
   AiAssistResponse,
+  AiSuggestedChatAction,
+  AiSuggestedRole,
   AuthSessionState,
   ChampionshipConfig,
+  CustomSiteTheme,
   Group,
   Matchup,
   Participant,
@@ -184,6 +205,9 @@ export function AdminPage({
   const [smartAiLoading, setSmartAiLoading] = useState(false);
   const [smartAiResult, setSmartAiResult] = useState<AiAssistResponse | null>(null);
   const [smartAiError, setSmartAiError] = useState<string | null>(null);
+  const [smartActionBusy, setSmartActionBusy] = useState(false);
+  const [smartConfirmClear, setSmartConfirmClear] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const smartSearchRef = useRef<HTMLInputElement | null>(null);
   const smartSearchBoxRef = useRef<HTMLDivElement | null>(null);
   const [inspectedUserUuid, setInspectedUserUuid] = useState<string>('');
@@ -468,6 +492,8 @@ export function AdminPage({
     const validTabs: AdminTab[] = [
       'overview',
       'ai',
+      'kroma-hq',
+      'themes',
       'broadcast',
       'voting',
       'bracket',
@@ -503,10 +529,98 @@ export function AdminPage({
     try {
       const res = await askAdminAiAssistant(prompt, { mode: 'fast' });
       setSmartAiResult(res);
+      setSmartConfirmClear(false);
     } catch (err) {
       setSmartAiError(formatAdminError(err));
     } finally {
       setSmartAiLoading(false);
+    }
+  };
+
+  const handleSmartChatAction = async (act: AiSuggestedChatAction) => {
+    if (smartActionBusy) return;
+    if (act.action === 'clear' && !smartConfirmClear) {
+      setSmartConfirmClear(true);
+      return;
+    }
+    setSmartActionBusy(true);
+    try {
+      if (act.action === 'clear') {
+        await clearAllLiveChatMessages();
+        setFeedback({ type: 'success', text: 'Chat ao vivo limpo com sucesso!' });
+        setSmartConfirmClear(false);
+      } else {
+        const patch: Partial<ChampionshipConfig> =
+          act.action === 'close'
+            ? { liveChatOpen: false }
+            : act.action === 'open'
+              ? { liveChatOpen: true, liveChatLocked: false }
+              : act.action === 'lock'
+                ? { liveChatLocked: true }
+                : { liveChatLocked: false };
+        await adminAction('save-config', { config: patch });
+        setConfigDraft((prev) => ({ ...prev, ...patch }));
+        setFeedback({
+          type: 'success',
+          text:
+            act.action === 'close'
+              ? 'Chat ao vivo fechado!'
+              : act.action === 'open'
+                ? 'Chat ao vivo reaberto!'
+                : act.action === 'lock'
+                  ? 'Chat travado (somente leitura)!'
+                  : 'Chat destravado para todos!',
+        });
+      }
+      await loadAdminRecords({ silent: true });
+      setSmartAiResult(null);
+      setCommandJumpOpen(false);
+    } catch (err) {
+      setSmartAiError(formatAdminError(err));
+    } finally {
+      setSmartActionBusy(false);
+    }
+  };
+
+  const handleSmartCreateRole = async (role: AiSuggestedRole) => {
+    if (smartActionBusy) return;
+    setSmartActionBusy(true);
+    try {
+      await adminAction('save-chat-role', {
+        role: {
+          name: role.name,
+          displayTag: role.displayTag,
+          color: role.color,
+          priority: role.priority,
+          permissions: role.permissions,
+        },
+      });
+      await loadAdminRecords({ silent: true });
+      setFeedback({ type: 'success', text: `Cargo "${role.name}" criado pela Kroma!` });
+      setSmartAiResult(null);
+      setCommandJumpOpen(false);
+    } catch (err) {
+      setSmartAiError(formatAdminError(err));
+    } finally {
+      setSmartActionBusy(false);
+    }
+  };
+
+  const handleSmartSaveTheme = async (theme: CustomSiteTheme) => {
+    if (smartActionBusy) return;
+    setSmartActionBusy(true);
+    try {
+      const existing = configDraft.customThemes || [];
+      const nextThemes = [theme, ...existing.filter((t) => t.id !== theme.id)].slice(0, 24);
+      await adminAction('save-config', { config: { customThemes: nextThemes } });
+      setConfigDraft((prev) => ({ ...prev, customThemes: nextThemes }));
+      setFeedback({ type: 'success', text: `Tema "${theme.name}" salvo no site!` });
+      setSmartAiResult(null);
+      setCommandJumpOpen(false);
+    } catch (err) {
+      setSmartAiError(formatAdminError(err));
+    } finally {
+      setSmartActionBusy(false);
     }
   };
 
@@ -600,6 +714,332 @@ export function AdminPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isParticipantModalOpen, editingParticipant?.channelUrl, editingParticipant?.youtubeUrl]);
 
+  // All hooks MUST run before any conditional early return (fixes React Error #310 on /admin)
+  const quickCommands: Array<{
+    label: string;
+    area: string;
+    keywords?: string;
+    tab?: AdminTab;
+    sub?: string;
+    run?: () => void;
+  }> = [
+    {
+      label:
+        configDraft.liveChatOpen === false ? 'Abrir chat ao vivo agora' : 'Fechar chat ao vivo agora',
+      area: 'Ação rápida',
+      keywords: 'chat fechar abrir encerrar desligar ligar live ao vivo',
+      run: () =>
+        void handleSmartChatAction({
+          action: configDraft.liveChatOpen === false ? 'open' : 'close',
+          reason: 'Atalho rápido da busca',
+        }),
+    },
+    {
+      label: configDraft.liveChatLocked
+        ? 'Destravar chat (liberar mensagens)'
+        : 'Travar chat (somente leitura)',
+      area: 'Ação rápida',
+      keywords: 'chat travar bloquear leitura slow destravar',
+      run: () =>
+        void handleSmartChatAction({
+          action: configDraft.liveChatLocked ? 'unlock' : 'lock',
+          reason: 'Atalho rápido da busca',
+        }),
+    },
+    {
+      label: 'Limpar todas as mensagens do chat',
+      area: 'Ação rápida',
+      keywords: 'limpar apagar deletar resetar zerar mensagens chat',
+      tab: 'community',
+      sub: 'chat',
+    },
+    {
+      label: 'Criar & Editar Cargos do Chat',
+      area: 'Comunidade',
+      keywords: 'cargo role tag cor permissao vip mod moderador criar',
+      tab: 'community',
+      sub: 'roles',
+    },
+    {
+      label: 'Estúdio de Temas (Criar/Excluir com Kroma)',
+      area: 'Visual',
+      keywords: 'tema cor paleta criar excluir custom design visual claro escuro',
+      tab: 'themes',
+    },
+    {
+      label: 'Explorar & Ver Votos ao Vivo',
+      area: 'Votações',
+      keywords: 'voto votos placar apuracao resultado ranking porcentagem live csv',
+      tab: 'voting',
+      sub: 'votes',
+    },
+    {
+      label: 'Kroma IA & Fila de Retenção do Chat',
+      area: 'Kroma',
+      keywords: 'ia kroma assistente pergunta retencao filtro palavrao moderacao',
+      tab: 'ai',
+    },
+    {
+      label: 'Kroma HQ (Uso, Cota, Memórias e Permissões)',
+      area: 'IA',
+      keywords: 'hq cota limite gemini erro log memoria permissao auditoria api',
+      tab: 'kroma-hq',
+    },
+    {
+      label: 'Inscrições, Pré-Inscrição & Banco de Canais',
+      area: 'Inscrições',
+      keywords: 'inscricao inscricoes cadastro aprovar recusar pre ano novo 64 convite secreto',
+      tab: 'participants',
+      sub: 'registrations',
+    },
+    {
+      label: 'Link Secreto 64 Vagas · Ano Novo',
+      area: 'Inscrições',
+      keywords: 'secreto link convite 64 ano novo pre inscricao',
+      tab: 'participants',
+      sub: 'registrations',
+    },
+    {
+      label: 'Configurar & Agendar Oitavas',
+      area: 'Votações',
+      keywords: 'oitavas mata mata duelo confronto agendar abrir fechar',
+      tab: 'voting',
+      sub: 'oitavas',
+    },
+    {
+      label: 'Executar Testes Gerais & Simulador 5s',
+      area: 'Votações',
+      keywords: 'teste testar simulador 5s cronometro email',
+      tab: 'voting',
+      sub: 'tools',
+    },
+    {
+      label: 'Edits das Oitavas (Trocar ou Manter)',
+      area: 'Elenco',
+      keywords: 'video edit oitavas trocar manter youtube',
+      tab: 'participants',
+      sub: 'videos_oitavas',
+    },
+    {
+      label: 'Edits da Grande Final',
+      area: 'Elenco',
+      keywords: 'video edit final youtube',
+      tab: 'participants',
+      sub: 'videos_final',
+    },
+    {
+      label: 'Vídeos & Participantes Pendentes',
+      area: 'Elenco',
+      keywords: 'video pendente faltando link participante editor elenco',
+      tab: 'participants',
+      sub: 'videos',
+    },
+    {
+      label: 'Sorteio ao Vivo dos Grupos',
+      area: 'Chaveamento',
+      keywords: 'sorteio sortear chaveamento grupo dramatico live',
+      tab: 'bracket',
+      sub: 'draw',
+    },
+    {
+      label: 'Programar Anúncios com Contagem',
+      area: 'Ao Vivo',
+      keywords: 'telao anuncio popup contagem cronometro programar live',
+      tab: 'broadcast',
+    },
+    {
+      label: 'Ocultar Pré-Inscrição (Manter Banco)',
+      area: 'Visão Geral',
+      keywords: 'ocultar pre foco votacao esconder',
+      tab: 'overview',
+    },
+    {
+      label: 'Spoilers Misteriosos & Viagem (Ano Novo)',
+      area: 'Configurações',
+      keywords: 'spoiler easter egg misterio viagem ano novo segredo',
+      tab: 'settings',
+      sub: 'inscricoes',
+    },
+    {
+      label: 'Foco de Votação & Rotação Automática',
+      area: 'Configurações',
+      keywords: 'foco votacao rotacao automatica banner home',
+      tab: 'settings',
+      sub: 'votacao',
+    },
+    {
+      label: 'Alternar Formato 32 vs 64 Vagas (16-avos)',
+      area: 'Configurações',
+      keywords: 'formato 32 64 vagas 16-avos estrutura grupos',
+      tab: 'settings',
+      sub: 'estrutura',
+    },
+    {
+      label: 'Chat ao Vivo, Avatar por @ & Modo Lento',
+      area: 'Configurações',
+      keywords: 'chat avatar foto arroba @ modo lento slow mode',
+      tab: 'settings',
+      sub: 'comunidade',
+    },
+    {
+      label: 'Nome, Edição, Hero & Rodapé do Site',
+      area: 'Configurações',
+      keywords: 'nome logo edicao hero rodape identidade titulo',
+      tab: 'settings',
+      sub: 'identidade',
+    },
+    {
+      label: 'Inscrições, Pré-Inscrição & Limites',
+      area: 'Configurações',
+      keywords: 'inscricao limite prazo data abertura fechamento',
+      tab: 'settings',
+      sub: 'inscricoes',
+    },
+    {
+      label: 'Fases & Cronograma na Home',
+      area: 'Configurações',
+      keywords: 'fase cronograma timeline data calendario',
+      tab: 'settings',
+      sub: 'timeline',
+    },
+    {
+      label: 'Regulamento Oficial (Capítulos 01–08)',
+      area: 'Configurações',
+      keywords: 'regulamento regra regras capitulo texto editar',
+      tab: 'settings',
+      sub: 'regulamento',
+    },
+    {
+      label: 'Parceiros YouTube & Sincronizar Fotos',
+      area: 'Configurações',
+      keywords: 'parceiro parceiros youtube foto avatar sincronizar',
+      tab: 'settings',
+      sub: 'parceiros',
+    },
+    {
+      label: 'Admins, Exportar JSON & Auditoria',
+      area: 'Configurações',
+      keywords: 'admin admins exportar backup json seguranca auditoria',
+      tab: 'settings',
+      sub: 'sistema',
+    },
+    {
+      label: 'Caixa de Feedback da Galera',
+      area: 'Comunidade',
+      keywords: 'feedback sugestao reclamacao mensagem galera inbox',
+      tab: 'community',
+      sub: 'feedback',
+    },
+    {
+      label: 'Anúncios Oficiais no Site',
+      area: 'Comunidade',
+      keywords: 'anuncio aviso comunicado banner oficial publicar',
+      tab: 'community',
+      sub: 'announcements',
+    },
+  ];
+
+  const smartSearchResults = useMemo(() => {
+    const q = commandJumpQuery
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const out: Array<{
+      id: string;
+      label: string;
+      subtitle?: string;
+      area: string;
+      onSelect: () => void;
+    }> = [];
+
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+    for (const cmd of quickCommands) {
+      const hay = norm(`${cmd.label} ${cmd.area} ${cmd.keywords || ''}`);
+      if (!q || q.split(/\s+/).every((tok) => hay.includes(tok))) {
+        out.push({
+          id: `cmd-${cmd.tab || 'act'}-${cmd.sub || 'root'}-${cmd.label}`,
+          label: cmd.label,
+          area: cmd.area,
+          onSelect: () => {
+            if (cmd.run) {
+              cmd.run();
+            } else if (cmd.tab) {
+              handleNavigate(cmd.tab, cmd.sub);
+            }
+          },
+        });
+      }
+    }
+
+    if (q.length >= 2) {
+      for (const p of safeParticipants) {
+        if (
+          norm(p.name).includes(q) ||
+          norm(p.channelName || '').includes(q) ||
+          norm(p.editTitle || '').includes(q)
+        ) {
+          out.push({
+            id: `part-${p.id}`,
+            label: p.name,
+            subtitle: p.channelName || p.editTitle || 'Participante',
+            area: 'Elenco',
+            onSelect: () => handleNavigate('participants', 'roster'),
+          });
+        }
+      }
+      for (const m of safeMatchups) {
+        if (norm(m.label).includes(q) || norm(m.id).includes(q)) {
+          out.push({
+            id: `match-${m.id}`,
+            label: m.label,
+            subtitle: `Status: ${m.votingStatus}`,
+            area: 'Mata-Mata',
+            onSelect: () => handleNavigate('bracket', 'knockout'),
+          });
+        }
+      }
+      for (const g of safeGroups) {
+        if (norm(g.name).includes(q)) {
+          out.push({
+            id: `grp-${g.id}`,
+            label: g.name,
+            subtitle: `Status: ${g.votingStatus}`,
+            area: 'Grupos',
+            onSelect: () => handleNavigate('bracket', 'groups'),
+          });
+        }
+      }
+      for (const r of safeRegistrations) {
+        if (norm(r.name).includes(q) || norm(r.channelHandle || '').includes(q)) {
+          out.push({
+            id: `reg-${r.id}`,
+            label: r.name,
+            subtitle: `Inscrição · ${r.status}`,
+            area: 'Inscrições',
+            onSelect: () => handleNavigate('participants', 'registrations'),
+          });
+        }
+      }
+    }
+
+    return out.slice(0, 14);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    commandJumpQuery,
+    configDraft.liveChatOpen,
+    configDraft.liveChatLocked,
+    safeParticipants,
+    safeMatchups,
+    safeGroups,
+    safeRegistrations,
+  ]);
+
   if (!authSession.ready) {
     return (
       <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-16 text-center text-sm text-zinc-400">
@@ -641,45 +1081,61 @@ export function AdminPage({
 
   if (!authSession.user) {
     return (
-      <div className="max-w-md mx-auto px-4 pt-20">
-        <div className="studio-panel p-8 rounded-sm space-y-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-xs text-zinc-400">
-              <Lock className="w-3.5 h-3.5 text-amber-400" />
-              <span>Área restrita · CAMP JP</span>
+      <div className="min-h-dvh w-full flex flex-col items-center justify-center bg-[#07080b] px-4 py-12">
+        <div className="w-full max-w-sm space-y-6">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <CampJpLogo size={48} />
+            <div className="space-y-1">
+              <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
+                Central do Organizador
+              </h1>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Entre com sua conta Google autorizada para gerenciar o campeonato, votações, temas e a Kroma IA.
+              </p>
             </div>
-            <h1 className="font-display text-2xl font-bold text-white">Painel Administrativo</h1>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Acesse com sua conta Google autorizada para gerenciar participantes, canais, vídeos,
-              janelas de votação, chat ao vivo e publicação de resultados.
-            </p>
           </div>
 
-          {displayedAuthError && (
-            <div
-              role="alert"
-              className="border border-red-900/50 bg-red-950/20 px-3.5 py-2.5 rounded-sm text-xs text-red-200 leading-relaxed"
-            >
-              {displayedAuthError}
-            </div>
-          )}
+          <div className="rounded-2xl border border-white/[0.08] bg-[#0c0e13] p-6 space-y-3">
+            {displayedAuthError && (
+              <div
+                role="alert"
+                className="border border-red-500/35 bg-red-950/25 px-3.5 py-2.5 rounded-lg text-xs text-red-200 leading-relaxed"
+              >
+                {displayedAuthError}
+              </div>
+            )}
 
-          <div className="space-y-2.5">
             <button
               type="button"
               disabled={signingIn}
               onClick={() => void handleGoogleSignIn(false)}
-              className="w-full min-h-[44px] py-3 px-4 text-sm font-semibold bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 rounded-sm transition-colors"
+              className="w-full min-h-[44px] py-2.5 px-4 text-sm font-bold bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 rounded-lg transition-colors"
             >
-              {signingIn ? 'Conectando...' : 'Entrar com Google'}
+              {signingIn ? 'Conectando…' : 'Entrar com Google'}
             </button>
             <button
               type="button"
               disabled={signingIn}
               onClick={() => void handleGoogleSignIn(true)}
-              className="w-full min-h-[42px] py-2.5 px-4 text-xs font-medium text-zinc-400 hover:text-zinc-200 border border-zinc-800 hover:border-zinc-700 rounded-sm transition-colors"
+              className="w-full min-h-[40px] py-2 px-4 text-xs font-medium text-zinc-400 hover:text-zinc-200 border border-white/[0.08] hover:border-white/[0.16] rounded-lg transition-colors"
             >
-              Entrar por redirecionamento (alternativo)
+              Entrar por redirecionamento
+            </button>
+          </div>
+
+          <div className="flex items-center justify-center gap-3 text-xs text-zinc-500">
+            <span className="inline-flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5" />
+              Acesso restrito
+            </span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="inline-flex items-center gap-1 text-zinc-400 hover:text-white transition-colors"
+            >
+              <span>Voltar ao site</span>
+              <ExternalLink className="w-3 h-3" />
             </button>
           </div>
         </div>
@@ -689,32 +1145,34 @@ export function AdminPage({
 
   if (!authSession.isAdmin) {
     return (
-      <div className="max-w-lg mx-auto px-4 pt-20">
-        <div className="studio-panel p-8 rounded-sm space-y-5">
-          <div className="flex items-center gap-2 text-xs text-zinc-300">
-            <ShieldAlert className="w-4 h-4 text-amber-400" />
+      <div className="min-h-dvh w-full flex flex-col items-center justify-center bg-[#07080b] px-4 py-12">
+        <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[#0c0e13] p-7 space-y-5">
+          <div className="flex items-center gap-2 text-xs text-amber-300 font-medium">
+            <ShieldAlert className="w-4 h-4" />
             <span>Acesso não autorizado</span>
           </div>
-          <h1 className="font-display text-2xl font-bold text-white">
-            Permissão administrativa necessária
-          </h1>
-          <p className="text-sm text-zinc-400 leading-relaxed">
-            A conta conectada (
-            <span className="text-zinc-200">
-              {authSession.user.email || authSession.user.uid}
-            </span>
-            ) não possui permissão administrativa registrada para o CAMP JP.
-          </p>
+          <div className="space-y-2">
+            <h1 className="font-display text-xl font-bold text-white">
+              Permissão administrativa necessária
+            </h1>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              A conta{' '}
+              <span className="text-zinc-200 font-medium">
+                {authSession.user.email || authSession.user.uid}
+              </span>{' '}
+              não possui permissão administrativa registrada para o CAMP JP.
+            </p>
+          </div>
           {authSession.serverVerifyError && (
             <div
               role="alert"
-              className="border border-red-900/60 bg-red-950/30 px-3.5 py-2.5 rounded-sm text-xs text-red-200 leading-relaxed"
+              className="border border-red-500/35 bg-red-950/25 px-3.5 py-2.5 rounded-lg text-xs text-red-200 leading-relaxed"
             >
               Detalhe do servidor: {authSession.serverVerifyError}
             </div>
           )}
-          <p className="text-xs text-zinc-500 font-mono-tabular">UID: {authSession.user.uid}</p>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <p className="text-[11px] text-zinc-500 font-mono-tabular">UID: {authSession.user.uid}</p>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={signingIn}
@@ -722,10 +1180,10 @@ export function AdminPage({
                 setSigningIn(true);
                 void revalidateAdminSession().finally(() => setSigningIn(false));
               }}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 rounded-sm"
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 text-xs font-semibold bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 rounded-lg transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${signingIn ? 'animate-spin' : ''}`} />
-              <span>{signingIn ? 'Verificando...' : 'Verificar acesso novamente'}</span>
+              <span>{signingIn ? 'Verificando…' : 'Verificar novamente'}</span>
             </button>
             <button
               type="button"
@@ -736,17 +1194,25 @@ export function AdminPage({
                   .then(() => handleGoogleSignIn(false))
                   .finally(() => setSigningIn(false));
               }}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 rounded-sm"
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 text-xs font-bold bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 rounded-lg transition-colors"
             >
-              <span>Trocar conta Google</span>
+              <span>Trocar conta</span>
             </button>
             <button
               type="button"
               onClick={() => void signOutAdmin()}
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-zinc-200 border border-zinc-700 hover:border-zinc-500 rounded-sm"
+              className="min-h-[40px] inline-flex items-center gap-2 px-3.5 text-xs font-medium text-zinc-300 border border-white/[0.1] hover:bg-white/[0.05] rounded-lg transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Sair da conta</span>
+              <span>Sair</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 text-xs font-medium text-zinc-400 hover:text-white transition-colors"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Ir para o site</span>
             </button>
           </div>
         </div>
@@ -1431,15 +1897,22 @@ export function AdminPage({
     }>;
   }> = [
     {
-      section: 'Comando & Ao Vivo',
+      section: 'Comando',
       items: [
-        { id: 'overview', label: 'Visão Geral', hint: 'Pré-Oitavas & KPIs', icon: BarChart2, badge: 0 },
+        { id: 'overview', label: 'Visão Geral', hint: 'Resumo ao vivo', icon: BarChart2, badge: 0 },
         {
           id: 'ai',
           label: 'Kroma IA',
           hint: 'Chat ao vivo · Retenções',
           icon: Sparkles,
           badge: aiPendingCount,
+        },
+        {
+          id: 'kroma-hq',
+          label: 'Kroma HQ',
+          hint: 'Uso, cota, memórias e logs',
+          icon: Activity,
+          badge: 0,
         },
         {
           id: 'broadcast',
@@ -1458,7 +1931,7 @@ export function AdminPage({
       ],
     },
     {
-      section: 'Torneio & Comunidade',
+      section: 'Torneio',
       items: [
         {
           id: 'bracket',
@@ -1469,7 +1942,7 @@ export function AdminPage({
         },
         {
           id: 'participants',
-          label: 'Elenco & 64 Vagas',
+          label: 'Elenco & Inscrições',
           hint: 'Editores · Vídeos · Convite',
           icon: Users,
           badge: pendingRegistrationsCount + missingVideosCount,
@@ -1477,19 +1950,26 @@ export function AdminPage({
         {
           id: 'community',
           label: 'Chat, Feedback & Cargos',
-          hint: 'Estúdio ao vivo · Moderação',
+          hint: 'Avatar por @ · Moderação',
           icon: MessageSquare,
           badge: activePunishmentsCount + unreadFeedbackCount,
         },
       ],
     },
     {
-      section: 'Central de Configurações',
+      section: 'Sistema',
       items: [
         {
+          id: 'themes',
+          label: 'Estúdio de Temas',
+          hint: 'Criar, excluir · Ajuda IA',
+          icon: Palette,
+          badge: (configDraft.customThemes || []).length,
+        },
+        {
           id: 'settings',
-          label: 'Todas as Configurações',
-          hint: '9 categorias do sistema',
+          label: 'Configurações',
+          hint: 'Identidade · Regulamento',
           icon: Sliders,
           badge: 0,
         },
@@ -1499,126 +1979,8 @@ export function AdminPage({
 
   const flatNavItems = navGroups.flatMap((g) => g.items);
 
-  const quickCommands: Array<{
-    label: string;
-    area: string;
-    tab: AdminTab;
-    sub?: string;
-  }> = [
-    { label: 'Edits das Oitavas (Trocar ou Manter)', area: 'Elenco', tab: 'participants', sub: 'videos_oitavas' },
-    { label: 'Edits da Grande Final', area: 'Elenco', tab: 'participants', sub: 'videos_final' },
-    { label: 'Programar Anúncios com Contagem', area: 'Ao Vivo', tab: 'broadcast' },
-    { label: 'Ocultar Pré-Inscrição (Manter Banco)', area: 'Visão Geral', tab: 'overview' },
-    { label: 'Spoilers Misteriosos & Viagem (Ano Novo)', area: 'Configurações', tab: 'settings', sub: 'inscricoes' },
-    { label: 'Explorar & Ver Votos ao Vivo', area: 'Votações', tab: 'voting', sub: 'votes' },
-    { label: 'Configurar & Agendar Oitavas', area: 'Votações', tab: 'voting', sub: 'oitavas' },
-    { label: 'Executar Testes Gerais & Simulador 5s', area: 'Votações', tab: 'voting', sub: 'tools' },
-    { label: 'Foco de Votação & Rotação Automática', area: 'Configurações', tab: 'settings', sub: 'votacao' },
-    { label: 'Alternar Formato 32 vs 64 Vagas (16-avos)', area: 'Configurações', tab: 'settings', sub: 'estrutura' },
-    { label: 'Link Secreto 64 Vagas · Ano Novo', area: 'Inscrições', tab: 'participants', sub: 'registrations' },
-    { label: 'Criar & Editar Cargos do Chat', area: 'Comunidade', tab: 'community', sub: 'roles' },
-    { label: 'Chat ao Vivo & Modo Lento (Slow Mode)', area: 'Configurações', tab: 'settings', sub: 'comunidade' },
-    { label: 'Nome, Edição, Hero & Rodapé do Site', area: 'Configurações', tab: 'settings', sub: 'identidade' },
-    { label: 'Inscrições, Pré-Inscrição & Limites', area: 'Configurações', tab: 'settings', sub: 'inscricoes' },
-    { label: 'Fases & Cronograma na Home', area: 'Configurações', tab: 'settings', sub: 'timeline' },
-    { label: 'Regulamento Oficial (Capítulos 01–08)', area: 'Configurações', tab: 'settings', sub: 'regulamento' },
-    { label: 'Parceiros YouTube & Sincronizar Fotos', area: 'Configurações', tab: 'settings', sub: 'parceiros' },
-    { label: 'Admins, Exportar JSON & Auditoria', area: 'Configurações', tab: 'settings', sub: 'sistema' },
-    { label: 'Guia Privado: Todos os Easter Eggs & Segredos', area: 'Sistema', tab: 'settings', sub: 'sistema' },
-    { label: 'Sorteio ao Vivo dos Grupos', area: 'Chaveamento', tab: 'bracket', sub: 'draw' },
-    { label: 'Vídeos & Participantes Pendentes', area: 'Elenco', tab: 'participants', sub: 'videos' },
-    { label: 'Kroma IA & Fila de Retenção do Chat', area: 'Kroma', tab: 'ai' },
-    { label: 'Caixa de Feedback da Galera', area: 'Comunidade', tab: 'community', sub: 'feedback' },
-    { label: 'Anúncios Oficiais no Site', area: 'Comunidade', tab: 'community', sub: 'announcements' },
-  ];
-
-  const smartSearchResults = useMemo(() => {
-    const q = commandJumpQuery.trim().toLowerCase();
-    const out: Array<{
-      id: string;
-      label: string;
-      subtitle?: string;
-      area: string;
-      onSelect: () => void;
-    }> = [];
-
-    for (const cmd of quickCommands) {
-      if (!q || cmd.label.toLowerCase().includes(q) || cmd.area.toLowerCase().includes(q)) {
-        out.push({
-          id: `cmd-${cmd.tab}-${cmd.sub || 'root'}-${cmd.label}`,
-          label: cmd.label,
-          area: cmd.area,
-          onSelect: () => handleNavigate(cmd.tab, cmd.sub),
-        });
-      }
-    }
-
-    if (q.length >= 2) {
-      for (const p of safeParticipants) {
-        if (
-          p.name.toLowerCase().includes(q) ||
-          (p.channelName || '').toLowerCase().includes(q) ||
-          (p.editTitle || '').toLowerCase().includes(q)
-        ) {
-          out.push({
-            id: `part-${p.id}`,
-            label: p.name,
-            subtitle: p.channelName || p.editTitle || 'Participante',
-            area: 'Elenco',
-            onSelect: () => handleNavigate('participants', 'roster'),
-          });
-        }
-      }
-      for (const m of safeMatchups) {
-        if (m.label.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)) {
-          out.push({
-            id: `match-${m.id}`,
-            label: m.label,
-            subtitle: `Status: ${m.votingStatus}`,
-            area: 'Mata-Mata',
-            onSelect: () => handleNavigate('bracket', 'knockout'),
-          });
-        }
-      }
-      for (const g of safeGroups) {
-        if (g.name.toLowerCase().includes(q)) {
-          out.push({
-            id: `grp-${g.id}`,
-            label: g.name,
-            subtitle: `Status: ${g.votingStatus}`,
-            area: 'Grupos',
-            onSelect: () => handleNavigate('bracket', 'groups'),
-          });
-        }
-      }
-      for (const r of safeRegistrations) {
-        if (
-          r.name.toLowerCase().includes(q) ||
-          (r.channelHandle || '').toLowerCase().includes(q)
-        ) {
-          out.push({
-            id: `reg-${r.id}`,
-            label: r.name,
-            subtitle: `Inscrição · ${r.status}`,
-            area: 'Inscrições',
-            onSelect: () => handleNavigate('participants', 'registrations'),
-          });
-        }
-      }
-    }
-
-    return out.slice(0, 14);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commandJumpQuery, safeParticipants, safeMatchups, safeGroups, safeRegistrations]);
-
-  const totalVotesCount = useMemo(() => {
-    const dbTotal = dashboard?.dbCounts?.votes;
-    if (typeof dbTotal === 'number') return dbTotal;
-    const map = dashboard?.totalVotesByContest || {};
-    return Object.values(map).reduce<number>((sum, n) => sum + (typeof n === 'number' ? n : 0), 0);
-  }, [dashboard?.dbCounts?.votes, dashboard?.totalVotesByContest]);
-
-  const openMatchupsCount = safeMatchups.filter((m) => m.votingStatus === 'open').length;
+  const activeNavGroup = navGroups.find((g) => g.items.some((i) => i.id === activeTab));
+  const activeNavItem = flatNavItems.find((i) => i.id === activeTab) || flatNavItems[0];
 
   const filteredChannelRegistry = safeChannelRegistry.filter((c) => {
     const q = registrySearch.trim().toLowerCase();
@@ -1638,569 +2000,824 @@ export function AdminPage({
       })
     : null;
 
-  return (
-    <KromaProvider isAiTabVisible={activeTab === 'ai'} onPendingCountChange={setAiPendingCount}>
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 space-y-6"
-    >
-      {/* Top Admin Studio Header — Mobile & Desktop */}
-      <div className="studio-panel-accent p-4 sm:p-6 rounded-2xl space-y-4">
-        {/* Row 1: Brand + Title + Compact Action Buttons */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="shrink-0">
-              <CampJpLogo size={42} />
-            </div>
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-400">
-                <span className="font-mono-tabular text-amber-400 font-semibold tracking-[0.12em] uppercase text-[10px]">
-                  Painel do organizador
-                </span>
-                <span className="text-zinc-600">·</span>
-                <span className="truncate">{configDraft?.edition || 'Edição Oficial'}</span>
-                {actorRole && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-mono-tabular border border-amber-400/40 bg-amber-400/10 text-amber-300 rounded-md uppercase">
-                    {actorRole === 'super_admin' ? 'Organizador' : 'Admin'}
+  const userInitial = (authSession.user.displayName || authSession.user.email || 'J')
+    .trim()
+    .charAt(0)
+    .toUpperCase();
+
+  const renderSidebarBody = (onSelectClose?: () => void) => (
+    <div className="flex flex-col h-full bg-[#090b0f] text-zinc-200 select-none">
+      {/* Brand Lockup */}
+      <div className="h-16 px-4 flex items-center justify-between gap-2 border-b border-white/[0.06] shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('overview');
+            onSelectClose?.();
+          }}
+          className="flex items-center gap-2.5 min-w-0 text-left group"
+        >
+          <CampJpLogo size={32} className="shrink-0" />
+          <div className="min-w-0">
+            <span className="font-display text-sm font-extrabold tracking-tight text-white block truncate leading-tight">
+              {configDraft?.title || 'CAMP JP'}
+            </span>
+            <span className="text-[11px] text-zinc-500 block truncate leading-tight">
+              {actorRole === 'super_admin' ? 'Organizador' : 'Administrador'}
+            </span>
+          </div>
+        </button>
+
+        {onSelectClose ? (
+          <button
+            type="button"
+            onClick={onSelectClose}
+            aria-label="Fechar menu"
+            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            title="Ver site público"
+            aria-label="Ver site público"
+            className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-zinc-500 hover:text-amber-300 hover:bg-white/[0.06] transition-colors shrink-0"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
+      {/* Categorized Navigation */}
+      <nav
+        aria-label="Seções do painel administrativo"
+        className="flex-1 overflow-y-auto px-3 py-4 space-y-5 overscroll-contain"
+      >
+        {navGroups.map((group) => (
+          <div key={group.section} className="space-y-1">
+            <p className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">
+              {group.section}
+            </p>
+            {group.items.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    onSelectClose?.();
+                  }}
+                  className={`relative w-full min-h-[40px] flex items-center justify-between gap-2 px-2.5 py-2 text-[13px] rounded-lg transition-colors text-left ${
+                    active
+                      ? 'bg-white/[0.08] text-white font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] font-medium'
+                  }`}
+                >
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="w-0.5 h-4 rounded-full bg-amber-400 shrink-0 absolute left-0 top-1/2 -translate-y-1/2"
+                    />
+                  )}
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? 'text-amber-400' : 'text-zinc-500'
+                      }`}
+                    />
+                    <span className="truncate">{tab.label}</span>
                   </span>
-                )}
-              </div>
-              <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white truncate">
-                {configDraft?.title || 'CAMP JP'}
-              </h1>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    {tab.id === 'ai' && <KromaNavThinkingDot active={active} />}
+                    {tab.badge > 0 && (
+                      <span
+                        className={`font-mono-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded-md ${
+                          active
+                            ? 'bg-amber-400/20 text-amber-300'
+                            : 'bg-white/[0.06] text-zinc-300'
+                        }`}
+                      >
+                        {tab.badge}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      {/* Bottom Rail: Save Status + Account + Actions */}
+      <div className="p-3 border-t border-white/[0.06] space-y-2.5 shrink-0 bg-[#080a0d]">
+        {/* Persistent Real Auto-Save Indicator */}
+        {!dbConfiguredState ? (
+          <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-amber-500/35 bg-amber-500/10 text-[11px] font-medium text-amber-300">
+            <CloudOff className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Banco pendente</span>
+          </div>
+        ) : autoSave.status === 'saving' ? (
+          <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-white/[0.04] text-[11px] font-medium text-amber-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span className="truncate">Salvando alterações…</span>
+          </div>
+        ) : autoSave.status === 'reconnecting' ? (
+          <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-amber-500/30 bg-amber-500/10 text-[11px] font-medium text-amber-200">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <span className="truncate">Reconectando…</span>
+          </div>
+        ) : autoSave.status === 'error' ? (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-red-500/35 bg-red-950/30 text-[11px] font-medium text-red-200">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+              <span className="truncate">Erro ao salvar</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void autoSave.flushNow(configDraft, true)}
+              className="px-2 py-0.5 rounded bg-red-500 hover:bg-red-400 text-white font-semibold shrink-0"
+            >
+              Tentar
+            </button>
+          </div>
+        ) : autoSave.hasUnsavedChanges ? (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-[11px] font-medium text-amber-200">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <Cloud className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate">Não salvo</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void autoSave.flushNow(configDraft, true)}
+              className="px-2 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold shrink-0"
+            >
+              Salvar
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-zinc-400">
+            <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span className="truncate font-mono-tabular">
+              {autoSave.status === 'saved' && savedTimeFormatted
+                ? `Salvo às ${savedTimeFormatted}`
+                : 'Tudo salvo'}
+            </span>
+          </div>
+        )}
+
+        {/* Organizer Account Row */}
+        <div className="flex items-center justify-between gap-2 px-2 pt-1.5 border-t border-white/[0.05]">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 flex items-center justify-center text-xs font-bold shrink-0">
+              {userInitial}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-zinc-200 truncate">
+                {authSession.user?.displayName || 'Organizador JP'}
+              </p>
               <p className="text-[11px] text-zinc-500 truncate">
-                {authSession.user.email || authSession.user.uid}
+                {authSession.user?.email || authSession.user?.uid || ''}
               </p>
             </div>
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              title="Ver site público"
-              className="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-amber-400/45 rounded-xl transition-colors whitespace-nowrap"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
-              <span>Ver Site</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={loadingAdmin || Boolean(busyAction)}
-              onClick={() => {
-                configDirtyRef.current = false;
-                void Promise.allSettled([onRefreshData(), loadAdminRecords()]);
-              }}
-              title="Atualizar dados"
-              className="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-600 rounded-xl transition-colors whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingAdmin ? 'animate-spin' : ''}`} />
-              <span>Atualizar</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void signOutAdmin()}
-              title="Sair do painel"
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-zinc-400 border border-zinc-800 bg-[#0b0b0e] hover:border-red-500/40 hover:text-red-300 rounded-xl transition-colors whitespace-nowrap"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sair</span>
-            </button>
-          </div>
         </div>
 
-        {/* Row 2: Smart Global Search (Ctrl+K) + Auto-Save Status + Quick Shortcuts */}
-        <div className="pt-3 border-t border-zinc-800/70 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-          <div ref={smartSearchBoxRef} className="relative flex-1 max-w-lg">
-            <div className="relative flex items-center">
-              <Search className="w-3.5 h-3.5 text-amber-400/80 absolute left-3.5 pointer-events-none" />
-              <input
-                ref={smartSearchRef}
-                type="search"
-                value={commandJumpQuery}
-                onFocus={() => setCommandJumpOpen(true)}
-                onChange={(e) => {
-                  setCommandJumpQuery(e.target.value);
-                  setCommandJumpOpen(true);
-                  if (smartAiResult || smartAiError) {
-                    setSmartAiResult(null);
-                    setSmartAiError(null);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && commandJumpQuery.trim().length >= 2) {
-                    e.preventDefault();
-                    void handleSmartSearchAskAi();
-                  }
-                }}
-                placeholder="Buscar no painel ou perguntar à Kroma..."
-                className="w-full min-h-[42px] pl-9 pr-16 py-2 text-xs bg-[#0b0b0e] border border-zinc-800 focus:border-amber-400/70 focus:outline-none rounded-xl text-white placeholder:text-zinc-500"
+        {/* Utility Buttons */}
+        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            title="Abrir site público"
+            className="min-h-[36px] inline-flex items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Site</span>
+          </button>
+          <button
+            type="button"
+            disabled={loadingAdmin || Boolean(busyAction)}
+            onClick={() => {
+              configDirtyRef.current = false;
+              void Promise.allSettled([onRefreshData(), loadAdminRecords()]);
+            }}
+            title="Atualizar dados"
+            className="min-h-[36px] inline-flex items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06] text-[11px] font-medium text-zinc-300 hover:text-white disabled:opacity-45 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingAdmin ? 'animate-spin' : ''}`} />
+            <span>Sync</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void signOutAdmin()}
+            title="Sair do painel"
+            className="min-h-[36px] inline-flex items-center justify-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.02] hover:border-red-500/40 hover:bg-red-950/30 text-[11px] font-medium text-zinc-400 hover:text-red-300 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sair</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <KromaProvider isAiTabVisible={activeTab === 'ai'} onPendingCountChange={setAiPendingCount}>
+      <div className="min-h-dvh w-full flex bg-[#07080b] text-zinc-100">
+        {/* Desktop Persistent Left Rail */}
+        <aside className="hidden lg:flex lg:flex-col lg:w-[252px] xl:w-[264px] shrink-0 border-r border-white/[0.07] bg-[#090b0f] lg:sticky lg:top-0 lg:h-dvh">
+          {renderSidebarBody()}
+        </aside>
+
+        {/* Mobile Slide-Over Navigation Drawer */}
+        <AnimatePresence>
+          {mobileNavOpen && (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                onClick={() => setMobileNavOpen(false)}
+                className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs lg:hidden"
               />
-              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-400 bg-zinc-900 border border-zinc-700 rounded absolute right-2.5 pointer-events-none">
-                Ctrl K
-              </kbd>
+              <motion.aside
+                initial={{ x: -280 }}
+                animate={{ x: 0 }}
+                exit={{ x: -280 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="fixed inset-y-0 left-0 z-50 w-[272px] max-w-[85vw] border-r border-white/[0.08] shadow-2xl lg:hidden"
+              >
+                {renderSidebarBody(() => setMobileNavOpen(false))}
+              </motion.aside>
+            </>
+          )}
+        </AnimatePresence>
+
+        {/* Right Main Console Area */}
+        <div className="flex-1 min-w-0 flex flex-col min-h-dvh">
+          {/* Single-Row Sticky Top Command Bar */}
+          <header
+            className={`sticky top-0 z-30 px-4 sm:px-6 lg:px-8 border-b border-white/[0.07] bg-[#08090c]/90 backdrop-blur-md items-center justify-between gap-3 ${
+              activeTab === 'ai' ? 'hidden lg:flex h-14' : 'flex h-16'
+            }`}
+          >
+            {/* Left: Mobile Drawer Toggle + Breadcrumb */}
+            <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Abrir menu do painel"
+                className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-zinc-200 hover:bg-white/[0.08] transition-colors shrink-0"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <div className="flex items-center gap-1.5 text-sm min-w-0">
+                <span className="hidden sm:inline text-zinc-500 font-medium whitespace-nowrap">
+                  {activeNavGroup?.section || 'Painel'}
+                </span>
+                <ChevronRight className="hidden sm:inline w-3.5 h-3.5 text-zinc-600 shrink-0" />
+                <span className="font-display font-bold text-white truncate whitespace-nowrap">
+                  {activeNavItem.label}
+                </span>
+              </div>
             </div>
 
-            {commandJumpOpen && (
-              <div
-                data-preserve-dark="true"
-                className="absolute right-0 left-0 top-[48px] z-40 border border-zinc-700/90 bg-[#0b0b0f] rounded-2xl shadow-2xl max-h-[min(28rem,70dvh)] overflow-y-auto overscroll-contain divide-y divide-zinc-800/70"
-              >
-                {commandJumpQuery.trim().length >= 2 && (
-                  <div className="p-2.5 bg-amber-400/[0.06] space-y-2.5">
+            {/* Center: Unified Global Search + Kroma Smart Search */}
+            <div ref={smartSearchBoxRef} className="relative flex-1 max-w-md hidden md:block">
+              <div className="relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 pointer-events-none" />
+                <input
+                  ref={smartSearchRef}
+                  type="search"
+                  value={commandJumpQuery}
+                  onFocus={() => setCommandJumpOpen(true)}
+                  onChange={(e) => {
+                    setCommandJumpQuery(e.target.value);
+                    setCommandJumpOpen(true);
+                    if (smartAiResult || smartAiError) {
+                      setSmartAiResult(null);
+                      setSmartAiError(null);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && commandJumpQuery.trim().length >= 2) {
+                      e.preventDefault();
+                      void handleSmartSearchAskAi();
+                    }
+                  }}
+                  placeholder="Buscar ou perguntar à Kroma…"
+                  className="w-full h-9 pl-9 pr-14 text-xs bg-white/[0.04] hover:bg-white/[0.06] border border-white/[0.08] focus:border-amber-400/60 focus:bg-[#0c0e13] focus:outline-none rounded-lg text-white placeholder:text-zinc-500 transition-colors"
+                />
+                <kbd className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono-tabular text-zinc-500 bg-white/[0.04] border border-white/[0.08] rounded absolute right-2 pointer-events-none">
+                  Ctrl K
+                </kbd>
+              </div>
+
+              {commandJumpOpen && (
+                <div
+                  data-preserve-dark="true"
+                  className="absolute right-0 left-0 top-[44px] z-40 border border-white/[0.1] bg-[#0b0d12] rounded-xl shadow-2xl max-h-[min(28rem,70dvh)] overflow-y-auto overscroll-contain divide-y divide-white/[0.06]"
+                >
+                  {commandJumpQuery.trim().length >= 2 && (
+                    <div className="p-2.5 bg-amber-400/[0.05] space-y-2.5">
+                      <button
+                        type="button"
+                        disabled={smartAiLoading}
+                        onClick={() => void handleSmartSearchAskAi()}
+                        className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/15 text-left flex items-center justify-between gap-2 text-xs transition-colors disabled:opacity-70"
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          {smartAiLoading ? (
+                            <KromaMark size={16} spinning />
+                          ) : (
+                            <KromaMark size={16} />
+                          )}
+                          <span className="truncate font-semibold text-amber-100">
+                            {smartAiLoading
+                              ? 'Kroma consultando o campeonato…'
+                              : `Perguntar à Kroma: "${commandJumpQuery.trim()}"`}
+                          </span>
+                        </span>
+                        <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 shrink-0">
+                          Enter
+                        </span>
+                      </button>
+
+                      {smartAiError && (
+                        <p className="px-2.5 py-2 rounded-lg border border-red-500/35 bg-red-950/35 text-[11px] text-red-200">
+                          {smartAiError}
+                        </p>
+                      )}
+
+                      {smartAiResult && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="p-3 rounded-lg border border-amber-400/30 bg-[#101219] space-y-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-300">
+                              <KromaMark size={14} />
+                              Kroma IA
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCommandJumpOpen(false);
+                                handleNavigate('ai');
+                              }}
+                              className="text-[11px] font-medium text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                            >
+                              Abrir chat
+                            </button>
+                          </div>
+                          <p className="text-zinc-200 leading-relaxed whitespace-pre-wrap">
+                            {smartAiResult.reply}
+                          </p>
+                          <div className="flex flex-wrap gap-2 pt-0.5">
+                            {smartAiResult.suggestedChatAction && (
+                              <button
+                                type="button"
+                                disabled={smartActionBusy}
+                                onClick={() =>
+                                  void handleSmartChatAction(smartAiResult.suggestedChatAction!)
+                                }
+                                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold text-[11px] transition-colors disabled:opacity-60 ${
+                                  smartAiResult.suggestedChatAction.action === 'clear'
+                                    ? smartConfirmClear
+                                      ? 'bg-red-500 hover:bg-red-400 text-white'
+                                      : 'border border-red-500/50 bg-red-500/15 hover:bg-red-500/25 text-red-200'
+                                    : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                                }`}
+                              >
+                                {smartAiResult.suggestedChatAction.action === 'clear' ? (
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                ) : smartAiResult.suggestedChatAction.action === 'close' ? (
+                                  <MessageSquareOff className="w-3.5 h-3.5" />
+                                ) : smartAiResult.suggestedChatAction.action === 'lock' ? (
+                                  <Lock className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Unlock className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {smartAiResult.suggestedChatAction.action === 'clear'
+                                    ? smartConfirmClear
+                                      ? 'Confirmar limpeza'
+                                      : 'Limpar chat'
+                                    : smartAiResult.suggestedChatAction.action === 'close'
+                                      ? 'Fechar chat'
+                                      : smartAiResult.suggestedChatAction.action === 'open'
+                                        ? 'Abrir chat'
+                                        : smartAiResult.suggestedChatAction.action === 'lock'
+                                          ? 'Travar chat'
+                                          : 'Destravar chat'}
+                                </span>
+                              </button>
+                            )}
+                            {smartAiResult.suggestedRole && (
+                              <button
+                                type="button"
+                                disabled={smartActionBusy}
+                                onClick={() =>
+                                  void handleSmartCreateRole(smartAiResult.suggestedRole!)
+                                }
+                                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold text-[11px] transition-colors disabled:opacity-60"
+                              >
+                                <Shield className="w-3.5 h-3.5" />
+                                <span>Criar cargo &ldquo;{smartAiResult.suggestedRole.name}&rdquo;</span>
+                              </button>
+                            )}
+                            {smartAiResult.suggestedTheme && (
+                              <button
+                                type="button"
+                                disabled={smartActionBusy}
+                                onClick={() =>
+                                  void handleSmartSaveTheme(smartAiResult.suggestedTheme!)
+                                }
+                                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold text-[11px] transition-colors disabled:opacity-60"
+                              >
+                                <Palette className="w-3.5 h-3.5" />
+                                <span>Salvar tema &ldquo;{smartAiResult.suggestedTheme.name}&rdquo;</span>
+                              </button>
+                            )}
+                            {smartAiResult.suggestedConfigPatch &&
+                              Object.keys(smartAiResult.suggestedConfigPatch).length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const patch = smartAiResult.suggestedConfigPatch!;
+                                    setConfigDraft((prev) => ({ ...prev, ...patch }));
+                                    setFeedback({
+                                      type: 'success',
+                                      text: 'Ajuste sugerido pela Kroma aplicado no rascunho!',
+                                    });
+                                    setCommandJumpOpen(false);
+                                  }}
+                                  className="min-h-[34px] px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold text-[11px] transition-colors"
+                                >
+                                  Aplicar ajuste sugerido
+                                </button>
+                              )}
+                            {smartAiResult.recommendedTab && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const tab =
+                                    smartAiResult.recommendedTab === 'knockout'
+                                      ? 'bracket'
+                                      : smartAiResult.recommendedTab === 'feedback'
+                                        ? 'community'
+                                        : (smartAiResult.recommendedTab as AdminTab);
+                                  const sub =
+                                    smartAiResult.recommendedSub ||
+                                    (smartAiResult.recommendedTab === 'feedback'
+                                      ? 'feedback'
+                                      : smartAiResult.recommendedTab === 'knockout'
+                                        ? 'knockout'
+                                        : undefined);
+                                  handleNavigate(tab, sub);
+                                  setCommandJumpOpen(false);
+                                }}
+                                className="min-h-[34px] px-3 py-1.5 rounded-lg border border-white/[0.12] bg-white/[0.04] hover:border-amber-400/50 text-zinc-100 font-medium text-[11px] transition-colors"
+                              >
+                                Ir para aba recomendada
+                              </button>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </div>
+                  )}
+
+                  {smartSearchResults.length === 0 ? (
+                    <p className="px-3.5 py-4 text-xs text-zinc-500 text-center">
+                      Nenhum atalho exato para &ldquo;{commandJumpQuery}&rdquo;. Use a Kroma acima.
+                    </p>
+                  ) : (
+                    smartSearchResults.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          item.onSelect();
+                          setCommandJumpOpen(false);
+                          setCommandJumpQuery('');
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left hover:bg-white/[0.04] flex items-center justify-between gap-3 text-xs transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-medium text-zinc-100 truncate block">
+                            {item.label}
+                          </span>
+                          {item.subtitle && (
+                            <span className="text-[11px] text-zinc-500 truncate block">
+                              {item.subtitle}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-zinc-500 shrink-0">{item.area}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Right: Contextual Alert Counters + Primary Action */}
+            <div className="flex items-center gap-2 shrink-0">
+              {aiPendingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('ai')}
+                  className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 px-2.5 rounded-lg border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 text-xs font-semibold text-amber-200 whitespace-nowrap transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  <span className="font-mono-tabular">{aiPendingCount}</span>
+                </button>
+              )}
+              {unreadFeedbackCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('community', 'feedback')}
+                  className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 px-2.5 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:border-amber-400/40 text-xs font-semibold text-zinc-200 whitespace-nowrap transition-colors"
+                >
+                  <MessageSquarePlus className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="font-mono-tabular">{unreadFeedbackCount}</span>
+                </button>
+              )}
+              {activeTab !== 'ai' && (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('ai')}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-bold whitespace-nowrap transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Kroma IA</span>
+                </button>
+              )}
+            </div>
+          </header>
+
+          {/* Main Workspace Canvas */}
+          <div
+            className={
+              activeTab === 'ai'
+                ? 'flex-1 w-full min-w-0 flex flex-col'
+                : 'flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 min-w-0'
+            }
+          >
+            {/* Mobile Search Trigger (shown only below md, hidden in Kroma full-screen mode) */}
+            <div className={activeTab === 'ai' ? 'hidden' : 'md:hidden'}>
+              <div className="relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 pointer-events-none" />
+                <input
+                  type="search"
+                  value={commandJumpQuery}
+                  onChange={(e) => {
+                    setCommandJumpQuery(e.target.value);
+                    setCommandJumpOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && commandJumpQuery.trim().length >= 2) {
+                      e.preventDefault();
+                      void handleSmartSearchAskAi();
+                    }
+                  }}
+                  placeholder="Buscar ou perguntar à Kroma…"
+                  className="w-full min-h-[42px] pl-9 pr-3 text-xs bg-[#0c0e13] border border-white/[0.08] focus:border-amber-400/60 focus:outline-none rounded-xl text-white placeholder:text-zinc-500"
+                />
+              </div>
+              {commandJumpOpen && commandJumpQuery.trim().length >= 1 && (
+                <div className="mt-2 border border-white/[0.1] bg-[#0b0d12] rounded-xl divide-y divide-white/[0.06] max-h-72 overflow-y-auto">
+                  {commandJumpQuery.trim().length >= 2 && (
                     <button
                       type="button"
                       disabled={smartAiLoading}
                       onClick={() => void handleSmartSearchAskAi()}
-                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-amber-400/45 bg-amber-400/12 hover:bg-amber-400/20 text-left flex items-center justify-between gap-2 text-xs transition-colors disabled:opacity-70"
+                      className="w-full min-h-[42px] px-3 py-2.5 bg-amber-400/[0.06] text-left flex items-center gap-2 text-xs font-semibold text-amber-200"
                     >
-                      <span className="inline-flex items-center gap-2 min-w-0">
-                        {smartAiLoading ? (
-                          <KromaMark size={18} spinning />
-                        ) : (
-                          <KromaMark size={18} />
-                        )}
-                        <span className="truncate font-semibold text-amber-100">
-                          {smartAiLoading
-                            ? 'Kroma consultando o campeonato...'
-                            : `Perguntar à Kroma: "${commandJumpQuery.trim()}"`}
-                        </span>
-                      </span>
-                      <span className="text-[10px] font-mono-tabular px-2 py-0.5 rounded-md bg-amber-400/20 text-amber-200 shrink-0">
-                        Enter
+                      <KromaMark size={16} spinning={smartAiLoading} />
+                      <span className="truncate">
+                        {smartAiLoading
+                          ? 'Kroma consultando…'
+                          : `Perguntar à Kroma: "${commandJumpQuery.trim()}"`}
                       </span>
                     </button>
-
-                    {smartAiError && (
-                      <p className="px-2.5 py-2 rounded-xl border border-red-500/40 bg-red-950/40 text-[11px] text-red-200">
-                        {smartAiError}
-                      </p>
-                    )}
-
-                    {smartAiResult && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className="p-3 rounded-xl border border-amber-400/35 bg-[#101018] space-y-2.5 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-[10px] font-mono-tabular uppercase tracking-wide text-amber-300">
-                            <KromaMark size={14} />
-                            Kroma · IA
-                          </span>
+                  )}
+                  {smartAiResult && (
+                    <div className="p-3 bg-[#101219] text-xs text-zinc-200 space-y-2">
+                      <p className="leading-relaxed whitespace-pre-wrap">{smartAiResult.reply}</p>
+                      <div className="flex flex-wrap gap-2 pt-0.5">
+                        {smartAiResult.suggestedChatAction && (
+                          <button
+                            type="button"
+                            disabled={smartActionBusy}
+                            onClick={() =>
+                              void handleSmartChatAction(smartAiResult.suggestedChatAction!)
+                            }
+                            className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold text-[11px] ${
+                              smartAiResult.suggestedChatAction.action === 'clear'
+                                ? smartConfirmClear
+                                  ? 'bg-red-500 text-white'
+                                  : 'border border-red-500/50 bg-red-500/15 text-red-200'
+                                : 'bg-amber-400 text-zinc-950'
+                            }`}
+                          >
+                            {smartAiResult.suggestedChatAction.action === 'clear'
+                              ? smartConfirmClear
+                                ? 'Confirmar limpeza'
+                                : 'Limpar chat'
+                              : smartAiResult.suggestedChatAction.action === 'close'
+                                ? 'Fechar chat'
+                                : smartAiResult.suggestedChatAction.action === 'open'
+                                  ? 'Abrir chat'
+                                  : smartAiResult.suggestedChatAction.action === 'lock'
+                                    ? 'Travar chat'
+                                    : 'Destravar chat'}
+                          </button>
+                        )}
+                        {smartAiResult.suggestedRole && (
+                          <button
+                            type="button"
+                            disabled={smartActionBusy}
+                            onClick={() =>
+                              void handleSmartCreateRole(smartAiResult.suggestedRole!)
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-400 text-zinc-950 font-semibold text-[11px]"
+                          >
+                            Criar cargo &ldquo;{smartAiResult.suggestedRole.name}&rdquo;
+                          </button>
+                        )}
+                        {smartAiResult.suggestedTheme && (
+                          <button
+                            type="button"
+                            disabled={smartActionBusy}
+                            onClick={() =>
+                              void handleSmartSaveTheme(smartAiResult.suggestedTheme!)
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-400 text-zinc-950 font-semibold text-[11px]"
+                          >
+                            Salvar tema &ldquo;{smartAiResult.suggestedTheme.name}&rdquo;
+                          </button>
+                        )}
+                        {smartAiResult.recommendedTab && (
                           <button
                             type="button"
                             onClick={() => {
+                              const tab =
+                                smartAiResult.recommendedTab === 'knockout'
+                                  ? 'bracket'
+                                  : smartAiResult.recommendedTab === 'feedback'
+                                    ? 'community'
+                                    : (smartAiResult.recommendedTab as AdminTab);
+                              const sub =
+                                smartAiResult.recommendedSub ||
+                                (smartAiResult.recommendedTab === 'feedback'
+                                  ? 'feedback'
+                                  : smartAiResult.recommendedTab === 'knockout'
+                                    ? 'knockout'
+                                    : undefined);
+                              handleNavigate(tab, sub);
                               setCommandJumpOpen(false);
-                              handleNavigate('ai');
                             }}
-                            className="text-[10px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                            className="min-h-[36px] px-3 py-1.5 rounded-lg border border-white/[0.15] text-zinc-100 font-medium text-[11px]"
                           >
-                            Abrir chat completo
+                            Ir para aba
                           </button>
-                        </div>
-                        <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap">
-                          {smartAiResult.reply}
-                        </p>
-                        <div className="flex flex-wrap gap-2 pt-0.5">
-                          {smartAiResult.suggestedConfigPatch &&
-                            Object.keys(smartAiResult.suggestedConfigPatch).length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const patch = smartAiResult.suggestedConfigPatch!;
-                                  setConfigDraft((prev) => ({ ...prev, ...patch }));
-                                  setFeedback({
-                                    type: 'success',
-                                    text: 'Ajuste sugerido pela Kroma aplicado no rascunho!',
-                                  });
-                                  setCommandJumpOpen(false);
-                                }}
-                                className="min-h-[34px] px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-[11px] transition-colors"
-                              >
-                                Aplicar ajuste sugerido
-                              </button>
-                            )}
-                          {smartAiResult.recommendedTab && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                handleNavigate(smartAiResult.recommendedTab as AdminTab);
-                                setCommandJumpOpen(false);
-                              }}
-                              className="min-h-[34px] px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:border-amber-400/50 text-zinc-100 font-semibold text-[11px] transition-colors"
-                            >
-                              Ir para aba recomendada
-                            </button>
-                          )}
-                        </div>
-                      </motion.div>
-                    )}
-                  </div>
-                )}
-
-                {smartSearchResults.length === 0 ? (
-                  <p className="px-3.5 py-4 text-xs text-zinc-500 text-center">
-                    Nenhum atalho exato para &ldquo;{commandJumpQuery}&rdquo;. Use a IA acima.
-                  </p>
-                ) : (
-                  smartSearchResults.map((item) => (
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCommandJumpOpen(false);
+                            handleNavigate('ai');
+                          }}
+                          className="min-h-[36px] px-2 text-amber-300 font-semibold underline text-[11px]"
+                        >
+                          Abrir chat
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {smartSearchResults.slice(0, 6).map((item) => (
                     <button
-                      key={item.id}
+                      key={`m-${item.id}`}
                       type="button"
                       onClick={() => {
                         item.onSelect();
                         setCommandJumpOpen(false);
                         setCommandJumpQuery('');
                       }}
-                      className="w-full px-3.5 py-2.5 text-left hover:bg-[#14141b] flex items-center justify-between gap-3 text-xs transition-colors"
+                      className="w-full min-h-[42px] px-3 py-2 text-left flex items-center justify-between gap-2 text-xs text-zinc-200"
                     >
-                      <div className="min-w-0">
-                        <span className="font-semibold text-zinc-100 truncate block">
-                          {item.label}
-                        </span>
-                        {item.subtitle && (
-                          <span className="text-[10px] text-zinc-500 truncate block">
-                            {item.subtitle}
-                          </span>
-                        )}
-                      </div>
-                      <span className="font-mono-tabular text-[10px] px-2 py-0.5 rounded-md bg-amber-400/10 text-amber-300 border border-amber-400/25 shrink-0">
-                        {item.area}
-                      </span>
+                      <span className="truncate">{item.label}</span>
+                      <span className="text-[11px] text-zinc-500 shrink-0">{item.area}</span>
                     </button>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {aiPendingCount > 0 && (
-              <button
-                type="button"
-                onClick={() => handleNavigate('ai')}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl border border-amber-400/60 bg-amber-400/15 text-amber-200 hover:bg-amber-400/25 transition-colors whitespace-nowrap"
+            {/* Server Verify Diagnostic Banner */}
+            {authSession.serverVerifyError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl border border-amber-500/40 bg-amber-950/25 text-xs text-amber-100"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>
-                  {aiPendingCount} retida{aiPendingCount === 1 ? '' : 's'} (IA)
-                </span>
-              </button>
-            )}
-            {unreadFeedbackCount > 0 && (
-              <button
-                type="button"
-                onClick={() => handleNavigate('community', 'feedback')}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-amber-400/50 bg-amber-400/12 text-amber-200 hover:bg-amber-400/20 transition-colors whitespace-nowrap"
-              >
-                <MessageSquarePlus className="w-3.5 h-3.5 text-amber-400" />
-                <span>
-                  {unreadFeedbackCount}{' '}
-                  {unreadFeedbackCount === 1 ? 'feedback novo' : 'feedbacks novos'}
-                </span>
-              </button>
-            )}
-
-            {/* Persistent Real Auto-Save Visual Indicator */}
-            {!dbConfiguredState ? (
-              <div className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-300 rounded-xl">
-                <CloudOff className="w-3.5 h-3.5 shrink-0" />
-                <span>Banco Pendente</span>
-              </div>
-            ) : autoSave.status === 'saving' ? (
-              <div className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-zinc-700 bg-[#121216] text-amber-300 rounded-xl">
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                <span>Salvando...</span>
-              </div>
-            ) : autoSave.status === 'reconnecting' ? (
-              <div className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-amber-500/60 bg-amber-500/10 text-amber-200 rounded-xl">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-                <span>Reconectando...</span>
-              </div>
-            ) : autoSave.status === 'error' ? (
-              <div className="min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border border-red-800/70 bg-red-950/30 text-red-200 rounded-xl">
-                <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                <span>Erro ao salvar</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    Aviso na verificação da sessão no servidor: {authSession.serverVerifyError}
+                  </span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => void autoSave.flushNow(configDraft, true)}
-                  className="px-2 py-0.5 bg-red-500 hover:bg-red-400 text-white font-semibold rounded-md"
+                  onClick={() =>
+                    void Promise.allSettled([
+                      revalidateAdminSession(),
+                      onRefreshData(),
+                      loadAdminRecords(),
+                    ])
+                  }
+                  className="min-h-[34px] px-3 border border-amber-500/45 rounded-lg text-amber-200 hover:bg-amber-500/15 font-medium shrink-0 transition-colors"
                 >
-                  Tentar
+                  Revalidar
                 </button>
               </div>
-            ) : (
+            )}
+
+            {/* Feedback Banner */}
+            {feedback && (
               <div
-                className={`min-h-[40px] inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium border rounded-xl ${
-                  autoSave.hasUnsavedChanges
-                    ? 'border-amber-500/55 bg-amber-500/10 text-amber-200'
-                    : 'border-emerald-800/60 bg-emerald-950/20 text-emerald-200'
+                role="status"
+                className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs ${
+                  feedback.type === 'success'
+                    ? 'border-emerald-500/35 bg-emerald-950/25 text-emerald-100'
+                    : 'border-red-500/35 bg-red-950/25 text-red-200'
                 }`}
               >
-                <Cloud
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    autoSave.hasUnsavedChanges ? 'text-amber-400' : 'text-emerald-400'
-                  }`}
-                />
-                <span className="whitespace-nowrap">
-                  {autoSave.hasUnsavedChanges
-                    ? 'Alterações pendentes'
-                    : autoSave.status === 'saved' && savedTimeFormatted
-                      ? `Salvo ${savedTimeFormatted}`
-                      : 'Tudo salvo'}
-                </span>
-                {autoSave.hasUnsavedChanges && (
-                  <button
-                    type="button"
-                    onClick={() => void autoSave.flushNow(configDraft, true)}
-                    className="px-2.5 py-0.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold rounded-md whitespace-nowrap"
-                  >
-                    Salvar
-                  </button>
-                )}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {feedback.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                  )}
+                  <span className="min-w-0">{feedback.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFeedback(null)}
+                  className="text-zinc-400 hover:text-white shrink-0 font-medium"
+                >
+                  Fechar
+                </button>
               </div>
             )}
-          </div>
-        </div>
-      </div>
 
-      {/* 4-KPI Studio Glance Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {[
-          {
-            label: 'Total de Votos',
-            value: totalVotesCount.toLocaleString('pt-BR'),
-            accent: 'text-amber-300',
-            onClick: () => handleNavigate('voting', 'votes'),
-          },
-          {
-            label: 'Duelos Abertos',
-            value: String(openMatchupsCount),
-            accent: 'text-emerald-300',
-            onClick: () => handleNavigate('bracket', 'knockout'),
-          },
-          {
-            label: 'Retidas (IA)',
-            value: String(aiPendingCount),
-            accent: aiPendingCount > 0 ? 'text-amber-300' : 'text-zinc-200',
-            onClick: () => handleNavigate('ai'),
-          },
-          {
-            label: 'Feedbacks Novos',
-            value: String(unreadFeedbackCount),
-            accent: unreadFeedbackCount > 0 ? 'text-amber-300' : 'text-zinc-200',
-            onClick: () => handleNavigate('community', 'feedback'),
-          },
-        ].map((kpi) => (
-          <button
-            key={kpi.label}
-            type="button"
-            onClick={kpi.onClick}
-            className="studio-panel hover:border-amber-400/45 rounded-2xl p-4 text-left transition-colors space-y-1"
-          >
-            <p className="text-[11px] font-medium text-zinc-400 truncate">{kpi.label}</p>
-            <p className={`font-mono-tabular text-2xl font-extrabold tracking-tight ${kpi.accent}`}>
-              {kpi.value}
-            </p>
-          </button>
-        ))}
-      </div>
-
-      {/* Server Verify Diagnostic Banner */}
-      {authSession.serverVerifyError && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 px-4 py-3 rounded-sm border border-amber-600/60 bg-amber-950/30 text-xs text-amber-100"
-        >
-          <div className="flex items-center gap-2.5">
-            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>
-              Aviso na verificação da sessão no servidor: {authSession.serverVerifyError}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              void Promise.allSettled([
-                revalidateAdminSession(),
-                onRefreshData(),
-                loadAdminRecords(),
-              ])
-            }
-            className="px-2.5 py-1 border border-amber-500/50 rounded-sm text-amber-200 hover:bg-amber-500/20 shrink-0"
-          >
-            Revalidar
-          </button>
-        </div>
-      )}
-
-      {/* Feedback Banner */}
-      {feedback && (
-        <div
-          role="status"
-          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-sm border text-xs ${
-            feedback.type === 'success'
-              ? 'border-emerald-700/60 bg-emerald-950/25 text-emerald-100'
-              : 'border-red-900/50 bg-red-950/20 text-red-200'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            {/* First-Run Initialization Prompt */}
+            {isPreviewDemo && dbConfiguredState && (
+              <div className="rounded-xl border border-amber-400/35 bg-amber-400/[0.06] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                    <Database className="w-4 h-4" />
+                    <span>1º Passo · Inicializar campeonato no PostgreSQL</span>
+                  </div>
+                  <p className="text-sm text-zinc-200">
+                    Ative os 8 grupos oficiais no banco ou importe seus dados do Firestore na aba Visão Geral.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() =>
+                    void runAction(
+                      'seed-demo',
+                      () => initializeChampionshipInFirestore(true),
+                      'Campeonato ativado no PostgreSQL!',
+                    )
+                  }
+                  className="min-h-[42px] px-5 py-2.5 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg transition-colors shrink-0"
+                >
+                  {busyAction === 'seed-demo'
+                    ? 'Ativando…'
+                    : 'Ativar Campeonato (8 Grupos)'}
+                </button>
+              </div>
             )}
-            <span>{feedback.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-zinc-400 hover:text-white shrink-0"
-          >
-            Fechar
-          </button>
-        </div>
-      )}
 
-      {/* First-Run Initialization Prompt */}
-      {isPreviewDemo && dbConfiguredState && (
-        <div className="studio-panel-accent p-6 rounded-sm flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-amber-300">
-              <Database className="w-4 h-4" />
-              <span>1º Passo · Inicializar Campeonato no PostgreSQL</span>
-            </div>
-            <p className="text-sm text-zinc-100 font-medium">
-              Ative os 8 grupos oficiais no banco ou importe seus dados do Firestore na aba Visão
-              Geral.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <button
-              type="button"
-              disabled={Boolean(busyAction)}
-              onClick={() =>
-                void runAction(
-                  'seed-demo',
-                  () => initializeChampionshipInFirestore(true),
-                  'Campeonato ativado no PostgreSQL!',
-                )
-              }
-              className="min-h-[44px] px-5 py-3 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors"
+            <KromaQuotaBannerStrip onOpenHq={() => setActiveTab('kroma-hq')} />
+
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="space-y-5 min-w-0"
             >
-              {busyAction === 'seed-demo'
-                ? 'Ativando...'
-                : 'Ativar Campeonato (8 Grupos)'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Main Categorized Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        {/* Mobile Horizontal Category Bar */}
-        <nav
-          aria-label="Seções do painel administrativo"
-          className="flex lg:hidden items-center gap-1.5 overflow-x-auto snap-x snap-mandatory studio-panel p-1.5 rounded-2xl -mx-1 px-2"
-        >
-          {flatNavItems.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`snap-start min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-amber-400 text-zinc-950 font-bold shadow-sm'
-                    : 'text-zinc-300 hover:text-white hover:bg-[#14141b]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{tab.label}</span>
-                {tab.id === 'ai' && <KromaNavThinkingDot active={active} />}
-                {tab.badge > 0 && (
-                  <span
-                    className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-md ${
-                      active ? 'bg-zinc-950 text-amber-400' : 'bg-amber-400/15 text-amber-300'
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Desktop Categorized Studio Sidebar */}
-        <aside className="hidden lg:block lg:col-span-3 studio-panel rounded-sm p-3 space-y-5">
-          {navGroups.map((group) => (
-            <div key={group.section} className="space-y-1">
-              <p className="px-3 pb-1 text-[10px] font-mono-tabular uppercase tracking-wider text-zinc-500">
-                {group.section}
-              </p>
-              {group.items.map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-sm transition-colors text-left ${
-                      active
-                        ? 'bg-zinc-100 text-zinc-950 font-semibold'
-                        : 'text-zinc-300 hover:text-white hover:bg-[#121216]'
-                    }`}
-                  >
-                    <span className="flex items-start gap-2.5 min-w-0">
-                      <Icon
-                        className={`w-4 h-4 shrink-0 mt-0.5 ${
-                          active ? 'text-zinc-950' : 'text-amber-400'
-                        }`}
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate">{tab.label}</span>
-                        {tab.hint && (
-                          <span
-                            className={`block text-[10px] truncate ${
-                              active ? 'text-zinc-700' : 'text-zinc-500'
-                            }`}
-                          >
-                            {tab.hint}
-                          </span>
-                        )}
-                      </span>
-                    </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      {tab.id === 'ai' && <KromaNavThinkingDot active={active} />}
-                      {tab.badge > 0 && (
-                        <span
-                          className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-sm shrink-0 ${
-                            active ? 'bg-zinc-950 text-amber-400' : 'bg-amber-400/15 text-amber-400'
-                          }`}
-                        >
-                          {tab.badge}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </aside>
-
-        {/* Active Tab Workspace */}
-        <div className="lg:col-span-9 space-y-6 min-w-0">
-          {activeTab === 'overview' && (
+              {activeTab === 'overview' && (
             <AdminOverviewTab
               dbConfigured={dbConfiguredState}
               dbCounts={dashboard?.dbCounts}
@@ -2249,6 +2866,27 @@ export function AdminPage({
               runAction={runAction}
               onNavigate={handleNavigate}
               onPendingCountChange={setAiPendingCount}
+              actorEmail={authSession.user?.email || 'JP'}
+              onOpenAdminNav={() => setMobileNavOpen(true)}
+            />
+          )}
+
+          {activeTab === 'kroma-hq' && (
+            <KromaHqView
+              configDraft={configDraft}
+              setConfigDraft={setConfigDraft}
+              busyAction={busyAction}
+              runAction={runAction}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {activeTab === 'themes' && (
+            <AdminThemesTab
+              configDraft={configDraft}
+              setConfigDraft={setConfigDraft}
+              busyAction={busyAction}
+              runAction={runAction}
             />
           )}
 
@@ -2288,8 +2926,8 @@ export function AdminPage({
           )}
 
           {activeTab === 'bracket' && (
-            <div className="space-y-6">
-              <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">
+            <div className="space-y-5">
+              <div className="border-b border-white/[0.08] flex items-center gap-1 overflow-x-auto text-xs">
                 {(
                   [
                     {
@@ -2311,14 +2949,15 @@ export function AdminPage({
                       key={sub.id}
                       type="button"
                       onClick={() => setBracketSubTab(sub.id)}
-                      className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm font-semibold transition-colors ${
-                        active
-                          ? 'bg-zinc-100 text-zinc-950'
-                          : 'text-zinc-400 hover:text-white hover:bg-[#121216]'
+                      className={`relative min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        active ? 'text-white font-semibold' : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5" />
+                      <Icon className={`w-3.5 h-3.5 ${active ? 'text-amber-400' : 'text-zinc-500'}`} />
                       <span>{sub.label}</span>
+                      {active && (
+                        <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-amber-400" />
+                      )}
                     </button>
                   );
                 })}
@@ -2385,8 +3024,8 @@ export function AdminPage({
           )}
 
           {activeTab === 'participants' && (
-            <div className="space-y-6">
-              <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">
+            <div className="space-y-5">
+              <div className="border-b border-white/[0.08] flex items-center gap-1 overflow-x-auto text-xs">
                 {(
                   [
                     {
@@ -2396,7 +3035,7 @@ export function AdminPage({
                     },
                     {
                       id: 'videos',
-                      label: `Edits das Oitavas & Vídeos (${missingVideosCount} pend.)`,
+                      label: `Edits das Oitavas (${missingVideosCount} pend.)`,
                       icon: Film,
                     },
                     {
@@ -2418,14 +3057,15 @@ export function AdminPage({
                       key={sub.id}
                       type="button"
                       onClick={() => setParticipantsSubTab(sub.id)}
-                      className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm font-semibold transition-colors ${
-                        active
-                          ? 'bg-zinc-100 text-zinc-950'
-                          : 'text-zinc-400 hover:text-white hover:bg-[#121216]'
+                      className={`relative min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        active ? 'text-white font-semibold' : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5" />
+                      <Icon className={`w-3.5 h-3.5 ${active ? 'text-amber-400' : 'text-zinc-500'}`} />
                       <span>{sub.label}</span>
+                      {active && (
+                        <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-amber-400" />
+                      )}
                     </button>
                   );
                 })}
@@ -2487,13 +3127,13 @@ export function AdminPage({
               )}
 
               {participantsSubTab === 'registry' && (
-                <div className="studio-panel p-6 rounded-sm space-y-4 text-xs">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-4">
+                <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden text-xs">
+                  <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.07]">
                     <div>
-                      <h2 className="font-display text-lg font-bold text-white">
+                      <h2 className="font-display text-base font-bold text-white">
                         Banco Permanente de Canais
                       </h2>
-                      <p className="text-zinc-400">
+                      <p className="text-zinc-400 mt-0.5">
                         Histórico de canais já inscritos no CAMP JP para validação de veteranos e
                         prioridade.
                       </p>
@@ -2502,8 +3142,8 @@ export function AdminPage({
                       type="search"
                       value={registrySearch}
                       onChange={(e) => setRegistrySearch(e.target.value)}
-                      placeholder="Buscar canal ou @..."
-                      className="w-full sm:w-64 min-h-[40px] px-3 py-2 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                      placeholder="Buscar canal ou @…"
+                      className="w-full sm:w-64 min-h-[38px] px-3 py-1.5 bg-white/[0.04] border border-white/[0.08] focus:border-amber-400/60 focus:outline-none rounded-lg text-white placeholder:text-zinc-500"
                     />
                   </div>
 
@@ -2569,8 +3209,8 @@ export function AdminPage({
           )}
 
           {activeTab === 'community' && (
-            <div className="space-y-6">
-              <div className="studio-panel p-2 rounded-2xl flex items-center gap-1.5 overflow-x-auto text-xs">
+            <div className="space-y-5">
+              <div className="border-b border-white/[0.08] flex items-center gap-1 overflow-x-auto text-xs">
                 {(
                   [
                     {
@@ -2612,24 +3252,19 @@ export function AdminPage({
                       key={sub.id}
                       type="button"
                       onClick={() => setCommunitySubTab(sub.id)}
-                      className={`min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'bg-amber-400 text-zinc-950'
-                          : 'text-zinc-300 hover:text-white hover:bg-[#14141b]'
+                      className={`relative min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        active ? 'text-white font-semibold' : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-amber-400' : 'text-zinc-500'}`} />
                       <span>{sub.label}</span>
                       {sub.badge > 0 && (
-                        <span
-                          className={`font-mono-tabular text-[11px] px-1.5 py-0.5 rounded-md ${
-                            active
-                              ? 'bg-zinc-950 text-amber-400'
-                              : 'bg-amber-400/20 text-amber-300'
-                          }`}
-                        >
+                        <span className="font-mono-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-400/20 text-amber-300">
                           {sub.badge}
                         </span>
+                      )}
+                      {active && (
+                        <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-amber-400" />
                       )}
                     </button>
                   );
@@ -2712,56 +3347,57 @@ export function AdminPage({
               onNavigateTab={handleNavigate}
             />
           )}
+            </motion.div>
+          </div>
         </div>
+
+        {/* Live Broadcast Dramatic Draw Stage */}
+        <DramaticDrawStage
+          open={dramaticDrawOpen}
+          onClose={() => setDramaticDrawOpen(false)}
+          seedLabel={dramaticSeed}
+          sourceLabel={
+            dramaticSourceUsed === 'approved_waiting'
+              ? 'Aprovados Aguardando Grupo'
+              : 'Participantes dos Grupos'
+          }
+          groups={safeGroups}
+          queue={dramaticQueue}
+          staticBuckets={dramaticStaticBuckets}
+          saving={busyAction === 'save-dramatic-draw'}
+          onConfirmSave={handleConfirmDramaticSave}
+          onReshuffle={() => openDramaticDrawStage(dramaticSourceUsed)}
+        />
+
+        {/* Participant & Group Modals */}
+        <ParticipantEditorModal
+          open={isParticipantModalOpen}
+          editingParticipant={editingParticipant}
+          setEditingParticipant={setEditingParticipant}
+          groups={safeGroups}
+          participants={safeParticipants}
+          busyAction={busyAction}
+          slotsPerGroup={configuredSlotsPerGroup}
+          lookupLoading={lookupLoading}
+          lookupError={lookupError}
+          lookupPreview={lookupPreview}
+          onClose={() => setIsParticipantModalOpen(false)}
+          onRunYouTubeLookup={runYouTubeLookup}
+          onSaveParticipant={saveParticipantInternal}
+        />
+
+        <GroupEditorModal
+          open={isGroupModalOpen}
+          editingGroup={editingGroup}
+          setEditingGroup={setEditingGroup}
+          busyAction={busyAction}
+          onClose={() => setIsGroupModalOpen(false)}
+          onSaveGroup={handleSaveGroup}
+        />
+
+        {/* Persistent In-Site Notification when Kroma Replies in Background */}
+        <KromaFloatingAlert onOpenThread={() => handleNavigate('ai')} />
       </div>
-
-      {/* Live Broadcast Dramatic Draw Stage */}
-      <DramaticDrawStage
-        open={dramaticDrawOpen}
-        onClose={() => setDramaticDrawOpen(false)}
-        seedLabel={dramaticSeed}
-        sourceLabel={
-          dramaticSourceUsed === 'approved_waiting'
-            ? 'Aprovados Aguardando Grupo'
-            : 'Participantes dos Grupos'
-        }
-        groups={safeGroups}
-        queue={dramaticQueue}
-        staticBuckets={dramaticStaticBuckets}
-        saving={busyAction === 'save-dramatic-draw'}
-        onConfirmSave={handleConfirmDramaticSave}
-        onReshuffle={() => openDramaticDrawStage(dramaticSourceUsed)}
-      />
-
-      {/* Participant & Group Modals */}
-      <ParticipantEditorModal
-        open={isParticipantModalOpen}
-        editingParticipant={editingParticipant}
-        setEditingParticipant={setEditingParticipant}
-        groups={safeGroups}
-        participants={safeParticipants}
-        busyAction={busyAction}
-        slotsPerGroup={configuredSlotsPerGroup}
-        lookupLoading={lookupLoading}
-        lookupError={lookupError}
-        lookupPreview={lookupPreview}
-        onClose={() => setIsParticipantModalOpen(false)}
-        onRunYouTubeLookup={runYouTubeLookup}
-        onSaveParticipant={saveParticipantInternal}
-      />
-
-      <GroupEditorModal
-        open={isGroupModalOpen}
-        editingGroup={editingGroup}
-        setEditingGroup={setEditingGroup}
-        busyAction={busyAction}
-        onClose={() => setIsGroupModalOpen(false)}
-        onSaveGroup={handleSaveGroup}
-      />
-
-      {/* Persistent In-Site Notification when Kroma Replies in Background */}
-      <KromaFloatingAlert onOpenThread={() => handleNavigate('ai')} />
-    </motion.div>
     </KromaProvider>
   );
 }

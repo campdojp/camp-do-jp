@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 
+import type { CustomSiteTheme } from '../types/championship';
+
 export type SiteThemeId =
   | 'dourado'
   | 'claro'
@@ -20,7 +22,7 @@ export type SiteThemeId =
   | 'menta';
 
 export interface SiteThemeDefinition {
-  id: SiteThemeId;
+  id: SiteThemeId | string;
   name: string;
   subtitle: string;
   badge: string;
@@ -28,6 +30,8 @@ export interface SiteThemeDefinition {
   swatches: [string, string, string];
   featureTitle: string;
   featureDescription: string;
+  isCustom?: boolean;
+  customData?: CustomSiteTheme;
 }
 
 export const SITE_THEMES: SiteThemeDefinition[] = [
@@ -225,9 +229,13 @@ export function playStudioTone(
 }
 
 interface ThemeContextValue {
-  theme: SiteThemeId;
+  theme: string;
   themeMeta: SiteThemeDefinition;
-  setTheme: (next: SiteThemeId, silent?: boolean) => void;
+  availableThemes: SiteThemeDefinition[];
+  customThemes: CustomSiteTheme[];
+  disabledThemeIds: string[];
+  syncDynamicThemes: (customThemes?: CustomSiteTheme[], disabledThemeIds?: string[]) => void;
+  setTheme: (next: string, silent?: boolean) => void;
   soundEnabled: boolean;
   setSoundEnabled: (v: boolean) => void;
   reducedEffects: boolean;
@@ -252,20 +260,134 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function isValidTheme(v: unknown): v is SiteThemeId {
+const CUSTOM_CSS_VAR_KEYS = [
+  '--camp-bg',
+  '--camp-surface',
+  '--camp-surface-alt',
+  '--camp-panel-top',
+  '--camp-panel-bottom',
+  '--camp-accent-bg-1',
+  '--camp-accent-bg-2',
+  '--camp-border',
+  '--camp-border-strong',
+  '--camp-text',
+  '--camp-text-muted',
+  '--camp-accent',
+  '--camp-accent-hover',
+  '--camp-accent-contrast',
+  '--camp-glow-1',
+  '--camp-glow-2',
+  '--camp-grid-line',
+] as const;
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const num = parseInt(full, 16);
+  if (!Number.isFinite(num)) return [20, 20, 26];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function isLightHex(hex: string): boolean {
+  const [r, g, b] = hexToRgbTuple(hex);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 155;
+}
+
+function mixHex(hexA: string, hexB: string, ratio: number): string {
+  const [ar, ag, ab] = hexToRgbTuple(hexA);
+  const [br, bg, bb] = hexToRgbTuple(hexB);
+  const r = Math.round(ar + (br - ar) * ratio);
+  const g = Math.round(ag + (bg - ag) * ratio);
+  const b = Math.round(ab + (bb - ab) * ratio);
+  return `#${[r, g, b].map((c) => Math.max(0, Math.min(255, c)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function customThemeToDefinition(ct: CustomSiteTheme): SiteThemeDefinition {
+  return {
+    id: ct.id,
+    name: ct.name,
+    subtitle: ct.subtitle || 'Paleta criada no Estúdio',
+    badge: ct.badge || 'Custom',
+    mode: ct.mode,
+    swatches: [ct.bg, ct.surface, ct.accent],
+    featureTitle: 'Tema exclusivo',
+    featureDescription: `Criado pela organização do CAMP JP (${ct.mode === 'light' ? 'claro' : 'escuro'}).`,
+    isCustom: true,
+    customData: ct,
+  };
+}
+
+function applyCustomCssVars(root: HTMLElement, ct: CustomSiteTheme) {
+  const [ar, ag, ab] = hexToRgbTuple(ct.accent);
+  const [tr, tg, tb] = hexToRgbTuple(ct.text);
+  const isLight = ct.mode === 'light';
+  const surfaceAlt = ct.surfaceAlt || mixHex(ct.surface, isLight ? '#000000' : '#ffffff', 0.05);
+  const accentContrast = isLightHex(ct.accent) ? '#09090b' : '#ffffff';
+  const vars: Record<(typeof CUSTOM_CSS_VAR_KEYS)[number], string> = {
+    '--camp-bg': ct.bg,
+    '--camp-surface': ct.surface,
+    '--camp-surface-alt': surfaceAlt,
+    '--camp-panel-top': mixHex(ct.surface, isLight ? '#ffffff' : '#ffffff', isLight ? 0.2 : 0.03),
+    '--camp-panel-bottom': mixHex(ct.bg, ct.surface, 0.55),
+    '--camp-accent-bg-1': `rgba(${ar}, ${ag}, ${ab}, ${isLight ? '0.14' : '0.18'})`,
+    '--camp-accent-bg-2': mixHex(ct.surface, ct.bg, 0.55),
+    '--camp-border': `rgba(${tr}, ${tg}, ${tb}, ${isLight ? '0.15' : '0.13'})`,
+    '--camp-border-strong': `rgba(${ar}, ${ag}, ${ab}, 0.55)`,
+    '--camp-text': ct.text,
+    '--camp-text-muted': `rgba(${tr}, ${tg}, ${tb}, ${isLight ? '0.68' : '0.64'})`,
+    '--camp-accent': ct.accent,
+    '--camp-accent-hover': mixHex(ct.accent, '#ffffff', isLight ? 0 : 0.18),
+    '--camp-accent-contrast': accentContrast,
+    '--camp-glow-1': `rgba(${ar}, ${ag}, ${ab}, ${isLight ? '0.12' : '0.16'})`,
+    '--camp-glow-2': `rgba(${ar}, ${ag}, ${ab}, ${isLight ? '0.07' : '0.09'})`,
+    '--camp-grid-line': `rgba(${tr}, ${tg}, ${tb}, ${isLight ? '0.05' : '0.035'})`,
+  };
+  for (const key of CUSTOM_CSS_VAR_KEYS) {
+    root.style.setProperty(key, vars[key]);
+  }
+}
+
+function clearCustomCssVars(root: HTMLElement) {
+  for (const key of CUSTOM_CSS_VAR_KEYS) {
+    root.style.removeProperty(key);
+  }
+}
+
+function isBuiltInTheme(v: unknown): v is SiteThemeId {
   return typeof v === 'string' && SITE_THEMES.some((t) => t.id === v);
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<SiteThemeId>(() => {
+  const [customThemes, setCustomThemes] = useState<CustomSiteTheme[]>([]);
+  const [disabledThemeIds, setDisabledThemeIds] = useState<string[]>([]);
+
+  const [theme, setThemeState] = useState<string>(() => {
     if (typeof window === 'undefined') return 'dourado';
     try {
       const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-      return isValidTheme(saved) ? saved : 'dourado';
+      return saved && saved.trim() ? saved.trim() : 'dourado';
     } catch {
       return 'dourado';
     }
   });
+
+  const syncDynamicThemes = useCallback(
+    (nextCustom?: CustomSiteTheme[], nextDisabled?: string[]) => {
+      if (Array.isArray(nextCustom)) setCustomThemes(nextCustom);
+      if (Array.isArray(nextDisabled)) setDisabledThemeIds(nextDisabled);
+    },
+    [],
+  );
+
+  const availableThemes = useMemo<SiteThemeDefinition[]>(() => {
+    const disabledSet = new Set(disabledThemeIds);
+    const enabledBuiltIns = SITE_THEMES.filter((t) => !disabledSet.has(t.id));
+    const customs = customThemes
+      .filter((ct) => !disabledSet.has(ct.id))
+      .map(customThemeToDefinition);
+    const merged = [...customs, ...enabledBuiltIns];
+    return merged.length > 0 ? merged : [SITE_THEMES[0]];
+  }, [customThemes, disabledThemeIds]);
 
   const [prefs, setPrefs] = useState<UiPrefsState>(() => {
     if (typeof window === 'undefined') return DEFAULT_PREFS;
@@ -292,16 +414,40 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const [activeToast, setActiveToast] = useState<string | null>(null);
 
-  const themeMeta = useMemo(
-    () => SITE_THEMES.find((t) => t.id === theme) || SITE_THEMES[0],
-    [theme],
-  );
+  const themeMeta = useMemo<SiteThemeDefinition>(() => {
+    const foundAvail = availableThemes.find((t) => t.id === theme);
+    if (foundAvail) return foundAvail;
+    if (isBuiltInTheme(theme)) {
+      const built = SITE_THEMES.find((t) => t.id === theme);
+      if (built) return built;
+    }
+    return availableThemes[0] || SITE_THEMES[0];
+  }, [availableThemes, theme]);
+
+  // If active theme was deleted or hidden (and server themes loaded), switch gracefully
+  useEffect(() => {
+    if (customThemes.length === 0 && disabledThemeIds.length === 0) return;
+    if (!availableThemes.some((t) => t.id === theme) && !isBuiltInTheme(theme)) {
+      const fallbackId = availableThemes[0]?.id || 'dourado';
+      setThemeState(fallbackId);
+    } else if (disabledThemeIds.includes(theme)) {
+      const fallbackId = availableThemes[0]?.id || 'dourado';
+      if (fallbackId !== theme) setThemeState(fallbackId);
+    }
+  }, [availableThemes, customThemes.length, disabledThemeIds, theme]);
 
   // Sync HTML attributes & characteristic classes whenever theme or preferences change
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    root.setAttribute('data-theme', theme);
+    if (themeMeta.isCustom && themeMeta.customData) {
+      root.setAttribute('data-theme', themeMeta.mode === 'light' ? 'claro' : 'dourado');
+      applyCustomCssVars(root, themeMeta.customData);
+    } else {
+      clearCustomCssVars(root);
+      root.setAttribute('data-theme', themeMeta.id);
+    }
+
     if (themeMeta.mode === 'light') {
       root.classList.remove('dark');
       root.style.colorScheme = 'light';
@@ -315,25 +461,22 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('camp-compact-cards', prefs.compactCards);
     root.classList.toggle(
       'theme-daylight-expanded',
-      theme === 'claro' || prefs.expandedTitles,
+      themeMeta.mode === 'light' || prefs.expandedTitles,
     );
-    root.classList.toggle('theme-cinema-35mm', theme === 'pb');
-    root.classList.toggle('theme-dim-chrome', theme === 'escuro');
-    root.classList.toggle('theme-finale-tension', theme === 'carmesim');
-    root.classList.toggle('newyear-gold-theme', theme === 'dourado' && !prefs.reducedEffects);
+    root.classList.toggle('theme-cinema-35mm', themeMeta.id === 'pb');
+    root.classList.toggle('theme-dim-chrome', themeMeta.id === 'escuro');
+    root.classList.toggle('theme-finale-tension', themeMeta.id === 'carmesim');
+    root.classList.toggle('newyear-gold-theme', themeMeta.id === 'dourado' && !prefs.reducedEffects);
     root.classList.toggle('camp-large-text', prefs.largeText);
     root.classList.toggle('camp-thumb-mode', prefs.thumbMode);
     root.classList.toggle('camp-high-contrast', prefs.highContrastBorders);
 
-    // Match mobile browser address bar / status bar color to active theme
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', themeMeta.swatches[0]);
     }
   }, [
-    theme,
-    themeMeta.mode,
-    themeMeta.swatches,
+    themeMeta,
     prefs.reducedEffects,
     prefs.studioRecHud,
     prefs.compactCards,
@@ -344,7 +487,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   ]);
 
   const setTheme = useCallback(
-    (next: SiteThemeId, silent = false) => {
+    (next: string, silent = false) => {
       setThemeState(next);
       try {
         window.localStorage.setItem(THEME_STORAGE_KEY, next);
@@ -395,6 +538,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const value: ThemeContextValue = {
     theme,
     themeMeta,
+    availableThemes,
+    customThemes,
+    disabledThemeIds,
+    syncDynamicThemes,
     setTheme,
     soundEnabled: prefs.soundEnabled,
     setSoundEnabled: (v) => updatePrefs({ soundEnabled: v }),

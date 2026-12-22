@@ -259,7 +259,103 @@ export interface ChampionshipConfig {
   maintenanceMessage?: string;
   autoSortOpenGroupsFirst?: boolean;
   minWatchSecondsBeforeVote?: number;
+  customThemes?: CustomSiteTheme[];
+  disabledThemeIds?: string[];
+  chatAutoAvatarByHandle?: boolean;
+  kromaMemories?: KromaMemoryItem[];
+  kromaPermissions?: KromaPermissions;
   updatedAt?: unknown;
+}
+
+export interface CustomSiteTheme {
+  id: string;
+  name: string;
+  subtitle: string;
+  badge: string;
+  mode: 'dark' | 'light';
+  swatches: [string, string, string];
+  bg: string;
+  surface: string;
+  surfaceAlt: string;
+  text: string;
+  textMuted: string;
+  accent: string;
+  accentHover: string;
+  accentContrast: string;
+  border: string;
+  borderStrong: string;
+  featureTitle?: string;
+  featureDescription?: string;
+  createdAtIso?: string;
+  createdByAi?: boolean;
+}
+
+export interface KromaPermissions {
+  readLiveVotes: boolean;
+  suggestConfigPatches: boolean;
+  draftAnnouncements: boolean;
+  createThemes: boolean;
+  autoModerateChat: boolean;
+  editRegulations: boolean;
+}
+
+export interface KromaMemoryItem {
+  id: string;
+  text: string;
+  category: 'preferencia' | 'regra' | 'live' | 'estilo' | 'geral';
+  createdAt: string;
+}
+
+export interface KromaActionLogItem {
+  id: string;
+  kind: 'pergunta' | 'tema' | 'config' | 'anuncio' | 'moderacao' | 'memoria' | 'ping';
+  summary: string;
+  detail?: string;
+  model?: string;
+  elapsedMs?: number;
+  createdAt: string;
+}
+
+export interface KromaErrorLogItem {
+  id: string;
+  model: string;
+  statusCode?: number;
+  code?: string;
+  message: string;
+  isQuotaError?: boolean;
+  createdAt: string;
+}
+
+export interface KromaHqSnapshot {
+  status: 'online' | 'degraded' | 'quota_limited' | 'unconfigured';
+  configured: boolean;
+  localFilterActive: boolean;
+  primaryModel: string;
+  fallbackModel: string;
+  lastModelUsed: string;
+  usage: {
+    dayKey: string;
+    callsToday: number;
+    callsLastMinute: number;
+    softDailyLimit: number;
+    softMinuteLimit: number;
+    succeededCount: number;
+    failedCount: number;
+    rateLimitedCount: number;
+    fallbackCount: number;
+    avgLatencyMs: number;
+    lastLatencyMs: number;
+    quotaPctDay: number;
+    quotaExhausted: boolean;
+    quotaWarning: boolean;
+    lastQuotaErrorAt: string | null;
+  };
+  pendingModerationCount: number;
+  recentModeration: ChatModerationQueueItem[];
+  recentActions: KromaActionLogItem[];
+  recentErrors: KromaErrorLogItem[];
+  memories: KromaMemoryItem[];
+  permissions: KromaPermissions;
 }
 
 export interface Group {
@@ -516,8 +612,13 @@ export interface ChatModerationQueueItem {
 
 export interface AiSystemStatus {
   configured: boolean;
+  localFilterActive?: boolean;
   model: string;
   pendingCount: number;
+  quotaPctDay?: number;
+  quotaExhausted?: boolean;
+  quotaWarning?: boolean;
+  status?: 'online' | 'degraded' | 'quota_limited' | 'unconfigured';
 }
 
 export interface AiConfigPatch {
@@ -527,6 +628,7 @@ export interface AiConfigPatch {
   liveChatOpen?: boolean;
   liveChatLocked?: boolean;
   liveChatSlowModeSeconds?: number;
+  chatAutoAvatarByHandle?: boolean;
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   countdownLabel?: string;
@@ -544,6 +646,25 @@ export interface AiSuggestedAnnouncement {
   pinned?: boolean;
 }
 
+export interface AiSuggestedChatAction {
+  action: 'close' | 'open' | 'lock' | 'unlock' | 'clear';
+  reason?: string;
+}
+
+export interface AiSuggestedRole {
+  name: string;
+  displayTag: string;
+  color: string;
+  priority?: number;
+  permissions?: {
+    canSendWhenLocked?: boolean;
+    canBypassSlowMode?: boolean;
+    canDeleteMessages?: boolean;
+    canMuteUsers?: boolean;
+    highlightMessages?: boolean;
+  };
+}
+
 export interface AiConversationTurn {
   role: 'user' | 'assistant';
   text: string;
@@ -553,11 +674,21 @@ export interface AiAssistResponse {
   reply: string;
   suggestedTitle?: string;
   recommendedTab?: string;
+  recommendedSub?: string;
   suggestedConfigPatch?: AiConfigPatch;
   suggestedAnnouncement?: AiSuggestedAnnouncement;
+  suggestedTheme?: CustomSiteTheme;
+  suggestedChatAction?: AiSuggestedChatAction;
+  suggestedRole?: AiSuggestedRole;
+  newMemory?: string;
   followUps?: string[];
   elapsedMs?: number;
   mode?: 'fast' | 'deep';
+  modelUsed?: string;
+  fallbackUsed?: boolean;
+  quotaPctDay?: number;
+  quotaWarning?: boolean;
+  quotaExhausted?: boolean;
 }
 
 export interface MigrationReport {

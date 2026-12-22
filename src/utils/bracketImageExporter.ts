@@ -261,8 +261,11 @@ function readActiveThemeFromDom(): SiteThemeId {
   return 'dourado';
 }
 
-function getExportPalette(themeId?: SiteThemeId): ExportThemePalette {
-  const resolved = themeId && EXPORT_PALETTES[themeId] ? themeId : readActiveThemeFromDom();
+function getExportPalette(themeId?: string): ExportThemePalette {
+  const resolved =
+    themeId && themeId in EXPORT_PALETTES
+      ? (themeId as SiteThemeId)
+      : readActiveThemeFromDom();
   return EXPORT_PALETTES[resolved] || EXPORT_PALETTES.dourado;
 }
 
@@ -392,7 +395,7 @@ export async function exportFullBracketPng(params: {
   matchups: Matchup[];
   participants: Participant[];
   publishedResults?: PublishedResult[];
-  themeId?: SiteThemeId;
+  themeId?: string;
 }): Promise<void> {
   const { config, matchups, participants, publishedResults = [], themeId } = params;
   const palette = getExportPalette(themeId);
@@ -818,7 +821,7 @@ export async function exportMatchupCardPng(params: {
   participantB?: Participant;
   seedA: string;
   seedB: string;
-  themeId?: SiteThemeId;
+  themeId?: string;
 }): Promise<void> {
   const { config, matchup, participantA, participantB, seedA, seedB, themeId } = params;
   const palette = getExportPalette(themeId);

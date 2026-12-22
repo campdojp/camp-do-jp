@@ -21,6 +21,10 @@ export interface KromaChatEntry {
   response?: AiAssistResponse;
   appliedPatch?: boolean;
   publishedAnn?: boolean;
+  appliedTheme?: boolean;
+  appliedChatAction?: boolean;
+  createdRole?: boolean;
+  savedMemory?: boolean;
   isError?: boolean;
   timestamp: string;
 }
@@ -29,6 +33,7 @@ export interface KromaThread {
   id: string;
   title: string;
   autoTitle?: boolean;
+  pinned?: boolean;
   updatedAt: number;
   messages: KromaChatEntry[];
 }
@@ -43,7 +48,9 @@ export interface KromaNotificationToast {
 }
 
 const THREADS_STORAGE_KEY = 'campjp_kroma_threads_v2';
-const MAX_SAVED_THREADS = 20;
+const ACTIVE_THREAD_STORAGE_KEY = 'campjp_kroma_active_v2';
+const MAX_SAVED_THREADS = 30;
+const MAX_MESSAGES_PER_THREAD = 60;
 
 function nowTimeLabel(): string {
   return new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -86,14 +93,33 @@ function loadSavedThreads(): KromaThread[] {
   }
 }
 
+function loadSavedActiveThreadId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(ACTIVE_THREAD_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
 function persistThreads(threads: KromaThread[]) {
   try {
-    window.localStorage.setItem(
-      THREADS_STORAGE_KEY,
-      JSON.stringify(threads.slice(0, MAX_SAVED_THREADS)),
-    );
+    const slim = threads.slice(0, MAX_SAVED_THREADS).map((t) => ({
+      ...t,
+      messages: t.messages.slice(-MAX_MESSAGES_PER_THREAD),
+    }));
+    window.localStorage.setItem(THREADS_STORAGE_KEY, JSON.stringify(slim));
   } catch {
-    // Ignore storage quota errors
+    // Fallback: save only the most recent 8 threads if storage quota is tight
+    try {
+      const compact = threads.slice(0, 8).map((t) => ({
+        ...t,
+        messages: t.messages.slice(-24),
+      }));
+      window.localStorage.setItem(THREADS_STORAGE_KEY, JSON.stringify(compact));
+    } catch {
+      // Ignore persistent storage quota failure
+    }
   }
 }
 
@@ -134,6 +160,14 @@ interface KromaContextValue {
   animatingMsgId: string | null;
   setAnimatingMsgId: React.Dispatch<React.SetStateAction<string | null>>;
   aiConfigured: boolean | null;
+  aiStatus: 'online' | 'degraded' | 'quota_limited' | 'unconfigured';
+  quotaPctDay: number;
+  quotaWarning: boolean;
+  quotaExhausted: boolean;
+  callsToday: number;
+  softDailyLimit: number;
+  callsLastMinute: number;
+  softMinuteLimit: number;
   localFilterActive: boolean;
   queueItems: ChatModerationQueueItem[];
   pendingCount: number;
@@ -145,6 +179,9 @@ interface KromaContextValue {
   handleStopAsk: () => void;
   handleNewChat: () => void;
   handleDeleteThread: (threadId: string) => void;
+  handleRenameThread: (threadId: string, newTitle: string) => void;
+  handleTogglePinThread: (threadId: string) => void;
+  handleClearAllThreads: () => void;
   updateMessageInThread: (
     threadId: string,
     entryId: string,
@@ -164,11 +201,24 @@ export function KromaProvider({
   onPendingCountChange?: (count: number) => void;
 }) {
   const [threads, setThreads] = useState<KromaThread[]>(() => loadSavedThreads());
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => {
+    const saved = loadSavedActiveThreadId();
+    if (!saved) return null;
+    const initial = loadSavedThreads();
+    return initial.some((t) => t.id === saved) ? saved : null;
+  });
   const [aiMode, setAiMode] = useState<'fast' | 'deep'>('fast');
   const [askingThreadId, setAskingThreadId] = useState<string | null>(null);
   const [animatingMsgId, setAnimatingMsgId] = useState<string | null>(null);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [aiStatus, setAiStatus] = useState<'online' | 'degraded' | 'quota_limited' | 'unconfigured'>('online');
+  const [quotaPctDay, setQuotaPctDay] = useState(0);
+  const [quotaWarning, setQuotaWarning] = useState(false);
+  const [quotaExhausted, setQuotaExhausted] = useState(false);
+  const [callsToday, setCallsToday] = useState(0);
+  const [softDailyLimit, setSoftDailyLimit] = useState(1500);
+  const [callsLastMinute, setCallsLastMinute] = useState(0);
+  const [softMinuteLimit, setSoftMinuteLimit] = useState(15);
   const [localFilterActive, setLocalFilterActive] = useState(true);
   const [queueItems, setQueueItems] = useState<ChatModerationQueueItem[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
@@ -188,6 +238,15 @@ export function KromaProvider({
 
   useEffect(() => {
     activeThreadIdRef.current = activeThreadId;
+    try {
+      if (activeThreadId) {
+        window.localStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, activeThreadId);
+      } else {
+        window.localStorage.removeItem(ACTIVE_THREAD_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }, [activeThreadId]);
 
   useEffect(() => {
@@ -227,12 +286,21 @@ export function KromaProvider({
     try {
       const [status, queue] = await Promise.all([fetchAdminAiStatus(), fetchAdminAiQueue()]);
       setAiConfigured(status.configured);
+      setAiStatus(status.status);
+      setQuotaPctDay(status.quotaPctDay);
+      setQuotaWarning(status.quotaWarning);
+      setQuotaExhausted(status.quotaExhausted);
+      setCallsToday(status.callsToday);
+      setSoftDailyLimit(status.softDailyLimit);
+      setCallsLastMinute(status.callsLastMinute);
+      setSoftMinuteLimit(status.softMinuteLimit);
       setLocalFilterActive(status.localFilterActive);
       setQueueItems(queue.items);
       setPendingCount(queue.pendingCount);
       onPendingCountChange?.(queue.pendingCount);
     } catch {
       setAiConfigured(false);
+      setAiStatus('degraded');
     } finally {
       setLoadingQueue(false);
     }
@@ -249,12 +317,38 @@ export function KromaProvider({
     }
   }, []);
 
+  const handleRenameThread = useCallback((threadId: string, newTitle: string) => {
+    const clean = newTitle.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!clean) return;
+    setThreads((prev) =>
+      prev.map((t) => (t.id === threadId ? { ...t, title: clean, autoTitle: true } : t)),
+    );
+  }, []);
+
+  const handleTogglePinThread = useCallback((threadId: string) => {
+    setThreads((prev) =>
+      prev.map((t) => (t.id === threadId ? { ...t, pinned: !t.pinned } : t)),
+    );
+  }, []);
+
+  const handleClearAllThreads = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setAskingThreadId(null);
+    setActiveThreadId(null);
+    setThreads([]);
+  }, []);
+
   const updateMessageInThread = useCallback(
     (threadId: string, entryId: string, updater: (m: KromaChatEntry) => KromaChatEntry) => {
       setThreads((prev) =>
         prev.map((t) =>
           t.id === threadId
-            ? { ...t, messages: t.messages.map((m) => (m.id === entryId ? updater(m) : m)) }
+            ? {
+                ...t,
+                updatedAt: Date.now(),
+                messages: t.messages.map((m) => (m.id === entryId ? updater(m) : m)),
+              }
             : t,
         ),
       );
@@ -310,7 +404,13 @@ export function KromaProvider({
         initialTitle = existing.title;
         setThreads((prev) => {
           const updated = prev.map((t) =>
-            t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, userMsg] } : t,
+            t.id === tid
+              ? {
+                  ...t,
+                  updatedAt: Date.now(),
+                  messages: [...t.messages, userMsg].slice(-MAX_MESSAGES_PER_THREAD),
+                }
+              : t,
           );
           return updated.sort((a, b) => b.updatedAt - a.updatedAt);
         });
@@ -326,6 +426,12 @@ export function KromaProvider({
           mode: aiMode,
           signal: controller.signal,
         });
+        if (typeof res.quotaPctDay === 'number') setQuotaPctDay(res.quotaPctDay);
+        if (typeof res.quotaWarning === 'boolean') setQuotaWarning(res.quotaWarning);
+        if (typeof res.quotaExhausted === 'boolean') {
+          setQuotaExhausted(res.quotaExhausted);
+          setAiStatus(res.quotaExhausted ? 'quota_limited' : 'online');
+        }
         const replyId = `a_${Date.now()}`;
         const replyEntry: KromaChatEntry = {
           id: replyId,
@@ -373,6 +479,13 @@ export function KromaProvider({
           return;
         }
         const message = err instanceof Error ? err.message : 'Não consegui consultar a Kroma agora.';
+        const errWithStatus = err as { status?: number; details?: { quotaExhausted?: boolean } };
+        if (errWithStatus?.status === 429 || errWithStatus?.details?.quotaExhausted) {
+          setQuotaExhausted(true);
+          setAiStatus('quota_limited');
+        } else {
+          setAiStatus('degraded');
+        }
         const errEntry: KromaChatEntry = {
           id: `e_${Date.now()}`,
           role: 'assistant',
@@ -420,6 +533,14 @@ export function KromaProvider({
         animatingMsgId,
         setAnimatingMsgId,
         aiConfigured,
+        aiStatus,
+        quotaPctDay,
+        quotaWarning,
+        quotaExhausted,
+        callsToday,
+        softDailyLimit,
+        callsLastMinute,
+        softMinuteLimit,
         localFilterActive,
         queueItems,
         pendingCount,
@@ -431,6 +552,9 @@ export function KromaProvider({
         handleStopAsk,
         handleNewChat,
         handleDeleteThread,
+        handleRenameThread,
+        handleTogglePinThread,
+        handleClearAllThreads,
         updateMessageInThread,
       }}
     >

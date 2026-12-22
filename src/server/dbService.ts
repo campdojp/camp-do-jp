@@ -66,8 +66,11 @@ import type {
   ChatRoleBadge,
   ChatRolePermissions,
   ChatUserRecord,
+  CustomSiteTheme,
   Group,
   KnockoutStage,
+  KromaMemoryItem,
+  KromaPermissions,
   LiveAnnouncement,
   LiveChatMessage,
   LiveStageCue,
@@ -90,6 +93,7 @@ import type {
   VoteRecord,
   VoterReceipt,
 } from '../types/championship.js';
+import { DEFAULT_KROMA_PERMISSIONS, sanitizeCustomSiteTheme } from './geminiService.js';
 
 const SERVER_NEXT_MATCHUP_MAP: Record<string, { targetId: string; slot: 'A' | 'B' }> = {
   t1: { targetId: 'o1', slot: 'A' },
@@ -569,6 +573,66 @@ export function mergeWithDefaultConfig(
       Number.isFinite(input['minWatchSecondsBeforeVote'])
         ? Math.max(0, Math.min(120, Math.round(input['minWatchSecondsBeforeVote'])))
         : DEFAULT_CHAMPIONSHIP_CONFIG.minWatchSecondsBeforeVote,
+    customThemes: Array.isArray(input['customThemes'])
+      ? (input['customThemes'] as unknown[])
+          .map((t) => sanitizeCustomSiteTheme(t))
+          .filter((t): t is CustomSiteTheme => Boolean(t))
+          .slice(0, 24)
+      : [],
+    disabledThemeIds: Array.isArray(input['disabledThemeIds'])
+      ? Array.from(
+          new Set(
+            (input['disabledThemeIds'] as unknown[])
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .map((id) => id.trim().slice(0, 64)),
+          ),
+        ).slice(0, 32)
+      : [],
+    chatAutoAvatarByHandle:
+      typeof input['chatAutoAvatarByHandle'] === 'boolean'
+        ? input['chatAutoAvatarByHandle']
+        : true,
+    kromaMemories: Array.isArray(input['kromaMemories'])
+      ? (input['kromaMemories'] as unknown[])
+          .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+          .slice(0, 60)
+          .map((m, idx): KromaMemoryItem | null => {
+            const text = typeof m['text'] === 'string' ? m['text'].trim().slice(0, 240) : '';
+            if (!text) return null;
+            const rawCat = String(m['category'] || 'preferencia');
+            const category: KromaMemoryItem['category'] =
+              rawCat === 'regra' || rawCat === 'live' || rawCat === 'estilo' || rawCat === 'geral'
+                ? rawCat
+                : 'preferencia';
+            return {
+              id:
+                typeof m['id'] === 'string' && m['id'].trim()
+                  ? m['id'].trim().slice(0, 64)
+                  : `mem_${idx + 1}`,
+              text,
+              category,
+              createdAt:
+                typeof m['createdAt'] === 'string' && m['createdAt'].trim()
+                  ? m['createdAt'].trim()
+                  : new Date().toISOString(),
+            };
+          })
+          .filter((m): m is KromaMemoryItem => Boolean(m))
+      : [],
+    kromaPermissions: (() => {
+      const rawPerms =
+        input['kromaPermissions'] && typeof input['kromaPermissions'] === 'object'
+          ? (input['kromaPermissions'] as Partial<KromaPermissions>)
+          : {};
+      return {
+        readLiveVotes: rawPerms.readLiveVotes !== false,
+        suggestConfigPatches: rawPerms.suggestConfigPatches !== false,
+        draftAnnouncements: rawPerms.draftAnnouncements !== false,
+        createThemes: rawPerms.createThemes !== false,
+        autoModerateChat: rawPerms.autoModerateChat !== false,
+        editRegulations: rawPerms.editRegulations !== false,
+      };
+    })(),
   };
 
   return merged;
@@ -578,6 +642,8 @@ export function sanitizePublicConfig(config: ChampionshipConfig): ChampionshipCo
   const is64Active = config.tournamentFormat === '64_8x8';
   return {
     ...config,
+    kromaMemories: undefined,
+    kromaPermissions: undefined,
     secretNewYearRegEnabled: Boolean(
       config.secretNewYearRegEnabled && (config.secretNewYearRegToken || '').trim().length > 0,
     ),
@@ -6893,8 +6959,16 @@ export async function buildAdminAiContextSummary(): Promise<string> {
 
   const lines: string[] = [];
   lines.push(
-    `CONFIG: ${cfg.title} (${cfg.edition}) | formato=${cfg.tournamentFormat} | status=${cfg.status} | mataMataLiberado=${Boolean(cfg.knockoutUnlocked)} | esperaVoto=${cfg.minWatchSecondsBeforeVote ?? 15}s | foco=${Boolean(cfg.votingFocusEnabled || cfg.votingFocusMode) ? cfg.votingFocusScope : 'off'} | chat=${cfg.liveChatOpen !== false ? (cfg.liveChatLocked ? 'travado' : 'aberto') : 'fechado'} | slowMode=${cfg.liveChatSlowModeSeconds ?? 0}s | manut=${Boolean(cfg.maintenanceMode)} | inscr=${Boolean(cfg.registrationOpen)} | preInscr=${Boolean(cfg.preRegistrationOpen)} (oculta=${Boolean(cfg.preRegistrationHidden)})`,
+    `CONFIG: ${cfg.title} (${cfg.edition}) | formato=${cfg.tournamentFormat} | status=${cfg.status} | mataMataLiberado=${Boolean(cfg.knockoutUnlocked)} | esperaVoto=${cfg.minWatchSecondsBeforeVote ?? 15}s | foco=${Boolean(cfg.votingFocusEnabled || cfg.votingFocusMode) ? cfg.votingFocusScope : 'off'} | chat=${cfg.liveChatOpen !== false ? (cfg.liveChatLocked ? 'travado' : 'aberto') : 'fechado'} | slowMode=${cfg.liveChatSlowModeSeconds ?? 0}s | fotoPorArroba=${cfg.chatAutoAvatarByHandle !== false ? 'on' : 'off'} | manut=${Boolean(cfg.maintenanceMode)} | inscr=${Boolean(cfg.registrationOpen)} | preInscr=${Boolean(cfg.preRegistrationOpen)} (oculta=${Boolean(cfg.preRegistrationHidden)}) | temasCustom=${(cfg.customThemes || []).length} | temasOcultos=${(cfg.disabledThemeIds || []).length}`,
   );
+  if ((cfg.customThemes || []).length > 0) {
+    lines.push(
+      `TEMAS CUSTOM: ${(cfg.customThemes || []).map((t) => `${t.name}(${t.id}:${t.accent})`).join(', ')}`,
+    );
+  }
+  if (cfg.regulation?.generalRules) {
+    lines.push(`REGULAMENTO RESUMO: ${cfg.regulation.generalRules.slice(0, 220)}`);
+  }
   lines.push(
     `TOTAIS: votos=${totalVotes} | grupos=${full.state.groups.length} (${openGroupsCount} abertos) | confrontos=${full.state.matchups.length} (${openMatchupsCount} abertos) | participantes=${full.state.participants.length} (${realParticipants.length} reais, ${missingVideoNames.length} sem video) | inscrPendentes=${pendingRegs.length}/${full.registrations.length} | preInscr=${full.preRegistrations.length} | chatMsgs=${full.chatMessages.length} | cargos=${full.chatRoles.length} | retencoesIA=${qRows.pendingCount} | feedbackNaoLido=${fbRows.unreadCount}`,
   );

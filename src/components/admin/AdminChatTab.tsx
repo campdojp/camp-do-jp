@@ -58,6 +58,7 @@ export function AdminChatTab({
   const chatOpen = configDraft.liveChatOpen !== false;
   const chatLocked = Boolean(configDraft.liveChatLocked);
   const slowModeSeconds = Number(configDraft.liveChatSlowModeSeconds ?? 10);
+  const autoAvatarByHandle = configDraft.chatAutoAvatarByHandle !== false;
 
   const filteredMessages = useMemo(() => {
     const q = searchFilter.trim().toLowerCase();
@@ -241,6 +242,36 @@ export function AdminChatTab({
               <option value="300">5 minutos (300s)</option>
             </select>
           </div>
+        </div>
+
+        {/* Foto automática pelo @ do canal */}
+        <div className="rounded-xl border border-zinc-800 bg-[#08080a] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <p className="text-xs font-semibold text-white">Foto de perfil automática pelo @ do canal</p>
+            <p className="text-[11px] text-zinc-400">
+              Quando ativado, quem digitar @canal no chat exibe a foto real do YouTube. Desative para mostrar apenas iniciais.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoAvatarByHandle}
+            disabled={Boolean(busyAction)}
+            onClick={() =>
+              updateChatConfig(
+                { chatAutoAvatarByHandle: !autoAvatarByHandle },
+                !autoAvatarByHandle
+                  ? 'Foto automática pelo @ ativada no chat!'
+                  : 'Foto automática pelo @ desativada no chat.',
+                'chat-toggle-avatar',
+              )
+            }
+            className={`w-12 h-6 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+              autoAvatarByHandle ? 'bg-amber-400 justify-end' : 'bg-zinc-700 justify-start'
+            }`}
+          >
+            <span className="w-5 h-5 rounded-full bg-zinc-950 shadow-sm" />
+          </button>
         </div>
       </div>
 

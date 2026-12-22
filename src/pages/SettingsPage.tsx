@@ -26,7 +26,7 @@ import {
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { useRouter } from '../context/RouterContext';
-import { SITE_THEMES, playStudioTone, useTheme } from '../context/ThemeContext';
+import { playStudioTone, useTheme } from '../context/ThemeContext';
 import { clearAvatarCache } from '../services/youtubeLookupService';
 
 interface SwitchRowProps {
@@ -104,6 +104,7 @@ export function SettingsPage() {
   const {
     theme,
     themeMeta,
+    availableThemes,
     setTheme,
     soundEnabled,
     setSoundEnabled,
@@ -245,7 +246,7 @@ export function SettingsPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-              {SITE_THEMES.map((item) => {
+              {availableThemes.map((item) => {
                 const active = theme === item.id;
                 const [bgHex, cardHex, accentHex] = item.swatches;
                 const isLightCard = item.mode === 'light';

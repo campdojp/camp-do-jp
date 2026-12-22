@@ -392,14 +392,32 @@ export async function fetchAdminAiStatus(): Promise<{
   configured: boolean;
   localFilterActive: boolean;
   model: string;
+  fallbackModel?: string;
   pendingCount: number;
+  status: 'online' | 'degraded' | 'quota_limited' | 'unconfigured';
+  quotaPctDay: number;
+  quotaExhausted: boolean;
+  quotaWarning: boolean;
+  callsToday: number;
+  softDailyLimit: number;
+  callsLastMinute: number;
+  softMinuteLimit: number;
 }> {
   const res = await adminAuthFetch('/api/admin?view=ai-status');
   const { data, rawText } = await safeParseResponseJson<{
     configured?: boolean;
     localFilterActive?: boolean;
     model?: string;
+    fallbackModel?: string;
     pendingCount?: number;
+    status?: 'online' | 'degraded' | 'quota_limited' | 'unconfigured';
+    quotaPctDay?: number;
+    quotaExhausted?: boolean;
+    quotaWarning?: boolean;
+    callsToday?: number;
+    softDailyLimit?: number;
+    callsLastMinute?: number;
+    softMinuteLimit?: number;
   }>(res);
   if (!res.ok) {
     throw new AdminApiError(
@@ -411,8 +429,47 @@ export async function fetchAdminAiStatus(): Promise<{
     configured: Boolean(data?.configured),
     localFilterActive: data?.localFilterActive !== false,
     model: data?.model || 'gemini-helium',
+    fallbackModel: data?.fallbackModel || 'gemini-3.5-flash-lite',
     pendingCount: typeof data?.pendingCount === 'number' ? data.pendingCount : 0,
+    status: data?.status || (data?.configured ? 'online' : 'unconfigured'),
+    quotaPctDay: typeof data?.quotaPctDay === 'number' ? data.quotaPctDay : 0,
+    quotaExhausted: Boolean(data?.quotaExhausted),
+    quotaWarning: Boolean(data?.quotaWarning),
+    callsToday: typeof data?.callsToday === 'number' ? data.callsToday : 0,
+    softDailyLimit: typeof data?.softDailyLimit === 'number' ? data.softDailyLimit : 1500,
+    callsLastMinute: typeof data?.callsLastMinute === 'number' ? data.callsLastMinute : 0,
+    softMinuteLimit: typeof data?.softMinuteLimit === 'number' ? data.softMinuteLimit : 15,
   };
+}
+
+export async function fetchKromaHqSnapshot(): Promise<import('../types/championship').KromaHqSnapshot> {
+  const res = await adminAuthFetch('/api/admin?view=kroma-hq');
+  const { data, rawText } = await safeParseResponseJson<
+    import('../types/championship').KromaHqSnapshot
+  >(res);
+  if (!res.ok) {
+    throw new AdminApiError(
+      res.status,
+      extractErrorMessageFromResponse(res.status, data, rawText, 'Falha ao carregar o Kroma HQ.'),
+    );
+  }
+  return data as import('../types/championship').KromaHqSnapshot;
+}
+
+export async function pingKroma(): Promise<{
+  ok: boolean;
+  model: string;
+  elapsedMs: number;
+  message: string;
+}> {
+  return adminAction<{ ok: boolean; model: string; elapsedMs: number; message: string }>(
+    'kroma-ping',
+    {},
+  );
+}
+
+export async function clearKromaErrors(): Promise<{ ok: true }> {
+  return adminAction<{ ok: true }>('kroma-clear-errors', {});
 }
 
 export async function fetchAdminAiQueue(): Promise<{
@@ -458,7 +515,7 @@ export async function askAdminAiAssistant(
   },
 ): Promise<import('../types/championship').AiAssistResponse> {
   const controller = new AbortController();
-  const clientTimeoutMs = options?.mode === 'deep' ? 32_000 : 28_000;
+  const clientTimeoutMs = options?.mode === 'deep' ? 42_000 : 38_000;
   const timeoutId = window.setTimeout(() => controller.abort('timeout'), clientTimeoutMs);
   const onExternalAbort = () => controller.abort('cancelled');
   if (options?.signal) {
@@ -482,7 +539,7 @@ export async function askAdminAiAssistant(
       }),
     });
     const { data, rawText } = await safeParseResponseJson<
-      import('../types/championship').AiAssistResponse
+      import('../types/championship').AiAssistResponse & { quotaExhausted?: boolean }
     >(res);
     if (!res.ok) {
       throw new AdminApiError(
@@ -491,10 +548,13 @@ export async function askAdminAiAssistant(
           res.status,
           data,
           rawText,
-          res.status === 504
-            ? 'A Kroma demorou demais para responder. Tente novamente no modo Rápida.'
-            : 'Falha ao consultar a Kroma.',
+          res.status === 429
+            ? 'O limite da Kroma foi atingido agora. Confira o Kroma HQ e tente em alguns minutos.'
+            : res.status === 504
+              ? 'A Kroma demorou demais para responder. Tente novamente no modo Rápida.'
+              : 'Falha ao consultar a Kroma.',
         ),
+        data ? { quotaExhausted: Boolean(data.quotaExhausted) } : undefined,
       );
     }
     return data as import('../types/championship').AiAssistResponse;

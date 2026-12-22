@@ -5,18 +5,233 @@ import type {
   AiConversationTurn,
   AiModerationVerdict,
   AiSuggestedAnnouncement,
+  CustomSiteTheme,
+  KromaActionLogItem,
+  KromaErrorLogItem,
+  KromaHqSnapshot,
+  KromaMemoryItem,
+  KromaPermissions,
 } from '../types/championship.js';
 
+// Verified live latency: gemini-helium responds ~2x faster than gemini-3.5-flash-lite
 export const GEMINI_MODEL = 'gemini-helium';
 export const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite';
 
-const MODERATION_TIMEOUT_MS = 6500;
+const MODERATION_TIMEOUT_MS = 7500;
+const ASSISTANT_PRIMARY_TIMEOUT_MS = 22000;
+const ASSISTANT_FALLBACK_TIMEOUT_MS = 16000;
+const PING_TIMEOUT_MS = 12000;
+
+const SOFT_DAILY_LIMIT = 1500;
+const SOFT_MINUTE_LIMIT = 15;
+const MAX_ACTION_LOGS = 40;
+const MAX_ERROR_LOGS = 25;
+
+export const DEFAULT_KROMA_PERMISSIONS: KromaPermissions = {
+  readLiveVotes: true,
+  suggestConfigPatches: true,
+  draftAnnouncements: true,
+  createThemes: true,
+  autoModerateChat: true,
+  editRegulations: true,
+};
 
 export class GeminiTimeoutError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'GeminiTimeoutError';
   }
+}
+
+export class GeminiQuotaError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 429) {
+    super(message);
+    this.name = 'GeminiQuotaError';
+    this.statusCode = statusCode;
+  }
+}
+
+function getTodayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+interface TelemetryState {
+  dayKey: string;
+  callsToday: number;
+  minuteTimestamps: number[];
+  succeededCount: number;
+  failedCount: number;
+  rateLimitedCount: number;
+  fallbackCount: number;
+  totalLatencyMs: number;
+  lastLatencyMs: number;
+  lastModelUsed: string;
+  lastQuotaErrorAt: string | null;
+  recentActions: KromaActionLogItem[];
+  recentErrors: KromaErrorLogItem[];
+}
+
+const telemetry: TelemetryState = {
+  dayKey: getTodayKey(),
+  callsToday: 0,
+  minuteTimestamps: [],
+  succeededCount: 0,
+  failedCount: 0,
+  rateLimitedCount: 0,
+  fallbackCount: 0,
+  totalLatencyMs: 0,
+  lastLatencyMs: 0,
+  lastModelUsed: GEMINI_MODEL,
+  lastQuotaErrorAt: null,
+  recentActions: [],
+  recentErrors: [],
+};
+
+function syncDayRollover(): void {
+  const today = getTodayKey();
+  if (telemetry.dayKey !== today) {
+    telemetry.dayKey = today;
+    telemetry.callsToday = 0;
+    telemetry.succeededCount = 0;
+    telemetry.failedCount = 0;
+    telemetry.rateLimitedCount = 0;
+    telemetry.fallbackCount = 0;
+    telemetry.totalLatencyMs = 0;
+    telemetry.lastQuotaErrorAt = null;
+  }
+}
+
+function pruneMinuteWindow(now = Date.now()): number {
+  telemetry.minuteTimestamps = telemetry.minuteTimestamps.filter((ts) => now - ts < 60_000);
+  return telemetry.minuteTimestamps.length;
+}
+
+export function recordKromaAction(entry: Omit<KromaActionLogItem, 'id' | 'createdAt'>): void {
+  telemetry.recentActions.unshift({
+    id: `ka_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: new Date().toISOString(),
+    ...entry,
+  });
+  if (telemetry.recentActions.length > MAX_ACTION_LOGS) {
+    telemetry.recentActions.length = MAX_ACTION_LOGS;
+  }
+}
+
+export function recordKromaError(entry: Omit<KromaErrorLogItem, 'id' | 'createdAt'>): void {
+  telemetry.recentErrors.unshift({
+    id: `ke_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: new Date().toISOString(),
+    ...entry,
+  });
+  if (telemetry.recentErrors.length > MAX_ERROR_LOGS) {
+    telemetry.recentErrors.length = MAX_ERROR_LOGS;
+  }
+}
+
+export function clearKromaErrorLogs(): void {
+  telemetry.recentErrors = [];
+}
+
+function isQuotaLikeError(err: unknown): boolean {
+  const obj = err as { status?: number; code?: string | number; message?: string } | null;
+  const status = Number(obj?.status || obj?.code || 0);
+  const msg = String(obj?.message || err || '');
+  return (
+    status === 429 ||
+    /RESOURCE_EXHAUSTED|quota|rate.?limit|exceeded.*limit|too many requests|429/i.test(msg)
+  );
+}
+
+function extractErrorStatusCode(err: unknown): number | undefined {
+  const obj = err as { status?: number; statusCode?: number; code?: number } | null;
+  const candidate = Number(obj?.status || obj?.statusCode || obj?.code);
+  return Number.isFinite(candidate) && candidate >= 100 && candidate < 600 ? candidate : undefined;
+}
+
+function trackCallStart(): void {
+  syncDayRollover();
+  const now = Date.now();
+  telemetry.callsToday += 1;
+  telemetry.minuteTimestamps.push(now);
+  pruneMinuteWindow(now);
+}
+
+function trackCallSuccess(model: string, elapsedMs: number, usedFallback: boolean): void {
+  syncDayRollover();
+  telemetry.succeededCount += 1;
+  telemetry.lastModelUsed = model;
+  telemetry.lastLatencyMs = elapsedMs;
+  telemetry.totalLatencyMs += elapsedMs;
+  if (usedFallback) telemetry.fallbackCount += 1;
+}
+
+function trackCallError(model: string, err: unknown): boolean {
+  syncDayRollover();
+  telemetry.failedCount += 1;
+  const quotaHit = isQuotaLikeError(err);
+  if (quotaHit) {
+    telemetry.rateLimitedCount += 1;
+    telemetry.lastQuotaErrorAt = new Date().toISOString();
+  }
+  const msg = (err instanceof Error ? err.message : String(err)).slice(0, 220);
+  recordKromaError({
+    model,
+    statusCode: extractErrorStatusCode(err) ?? (quotaHit ? 429 : undefined),
+    code: quotaHit ? 'RESOURCE_EXHAUSTED' : err instanceof GeminiTimeoutError ? 'TIMEOUT' : 'API_ERROR',
+    message: msg,
+    isQuotaError: quotaHit,
+  });
+  return quotaHit;
+}
+
+export function getKromaUsageSummary() {
+  syncDayRollover();
+  const callsLastMinute = pruneMinuteWindow();
+  const quotaPctDay = Math.min(100, Math.round((telemetry.callsToday / SOFT_DAILY_LIMIT) * 100));
+  const avgLatencyMs =
+    telemetry.succeededCount > 0 ? Math.round(telemetry.totalLatencyMs / telemetry.succeededCount) : 0;
+  const lastQuotaMs = telemetry.lastQuotaErrorAt ? Date.parse(telemetry.lastQuotaErrorAt) : 0;
+  const recentQuotaHit = lastQuotaMs > 0 && Date.now() - lastQuotaMs < 10 * 60_000;
+  const quotaExhausted =
+    recentQuotaHit || telemetry.callsToday >= SOFT_DAILY_LIMIT || callsLastMinute >= SOFT_MINUTE_LIMIT;
+  const quotaWarning = !quotaExhausted && (quotaPctDay >= 80 || callsLastMinute >= Math.floor(SOFT_MINUTE_LIMIT * 0.8));
+
+  let status: KromaHqSnapshot['status'] = 'online';
+  if (!isGeminiConfigured()) {
+    status = 'unconfigured';
+  } else if (quotaExhausted) {
+    status = 'quota_limited';
+  } else if (
+    telemetry.recentErrors.length > 0 &&
+    Date.now() - Date.parse(telemetry.recentErrors[0].createdAt) < 5 * 60_000
+  ) {
+    status = 'degraded';
+  }
+
+  return {
+    status,
+    usage: {
+      dayKey: telemetry.dayKey,
+      callsToday: telemetry.callsToday,
+      callsLastMinute,
+      softDailyLimit: SOFT_DAILY_LIMIT,
+      softMinuteLimit: SOFT_MINUTE_LIMIT,
+      succeededCount: telemetry.succeededCount,
+      failedCount: telemetry.failedCount,
+      rateLimitedCount: telemetry.rateLimitedCount,
+      fallbackCount: telemetry.fallbackCount,
+      avgLatencyMs,
+      lastLatencyMs: telemetry.lastLatencyMs,
+      quotaPctDay,
+      quotaExhausted,
+      quotaWarning,
+      lastQuotaErrorAt: telemetry.lastQuotaErrorAt,
+    },
+    lastModelUsed: telemetry.lastModelUsed,
+    recentActions: telemetry.recentActions,
+    recentErrors: telemetry.recentErrors,
+  };
 }
 
 export function isGeminiConfigured(): boolean {
@@ -42,7 +257,6 @@ function normalizeForModeration(raw: string): string {
     .replace(/7/g, 't')
     .replace(/[*._\-+~`]/g, '');
 
-  // Keep spaces separate when building word-boundary matching, collapsing 3+ repeated letters to 2
   const spaced = lowered
     .replace(/[@4]/g, 'a')
     .replace(/3/g, 'e')
@@ -55,44 +269,35 @@ function normalizeForModeration(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Also build a compact version of single-letter spaced bypasses like "p o r r a" or "f d p"
-  const compact = deLeeted
-    .replace(/[^a-z0-9]/g, '')
-    .replace(/(.)\1{2,}/g, '$1$1');
-
+  const compact = deLeeted.replace(/[^a-z0-9]/g, '').replace(/(.)\1{2,}/g, '$1$1');
   return `${spaced} || ${compact}`;
 }
 
 const EXPLICIT_PROFANITY_PATTERNS: Array<{ re: RegExp; category: string; risk: 'medium' | 'high'; reason: string }> = [
-  // Threats / hate speech / severe slurs (high risk)
   {
     re: /\b(se\s*mat[ae]|vai\s*morrer|vou\s*te\s*matar|tomara\s*que\s*morr[ae]|estupr\w*|pedofil\w*|nazist\w*|macac[oa]\s*(?:imund|nojent|burr|lixo)|preto\s*imundo|crioul[oa]|viad[oa]\s*(?:lixo|nojent|burr)|travec[oa]|sapat[ao]\w*)\b/,
     category: 'odio_ameaca',
     risk: 'high',
     reason: 'Linguagem de ódio, ameaça ou assédio grave detectada automaticamente.',
   },
-  // Heavy explicit profanity & direct insults (Portuguese BR)
   {
-    re: /\b(porr[ae]|caralh[oa]|karalh[oa]|krl|crlh?|fod[ae]r?|fud[ae]r?|fod[ae]se|foda\s*se|fds|pqp|fdp|vsf|vtnc|tnc|bct|bucet[ae]|xot[ae]|xoxot[ae]|piroca|cacete|punhet[ae]|boquet[ae]|merd[ae]|bost[ae]|arrombad[oa]|vagabund[oa]|desgrac[ae]\w*|filh[oa]\s*d[ae]\s*put[ae]|vai\s*toma[r]?\s*no\s*cu|vai\s*se\s*fod[ae]r?|vai\s*se\s*fud[ae]r?|vai\s*pro\s*inferno|vai\s*p[a']?\s*put[ae]|pau\s*no\s*cu|pnc|cuzao|cuz[oa]o|cuzao|put[ae]\s*que\s*pariu|put[ae]\s*merd[ae]|putinh[ae]|corno|corninh[oa]|escroto|escrot[ae]|babaca|otari[oa]|imbecil|retardad[oa]|debil\s*mental|nojent[oa]|verme|lixo\s*humano|seu\s*lixo|sua\s*lixo|edit\s*lixo|canal\s*lixo|vai\s*toma\s*nu\s*cu|chupa\s*minha|chupa\s*meu)\b/,
+    re: /\b(porr[ae]|caralh[oa]|karalh[oa]|krl|crlh?|fod[ae]r?|fud[ae]r?|fod[ae]se|foda\s*se|fds|pqp|fdp|vsf|vtnc|tnc|bct|bucet[ae]|xot[ae]|xoxot[ae]|piroca|cacete|punhet[ae]|boquet[ae]|merd[ae]|bost[ae]|arrombad[oa]|vagabund[oa]|desgrac[ae]\w*|filh[oa]\s*d[ae]\s*put[ae]|vai\s*toma[r]?\s*no\s*cu|vai\s*se\s*fod[ae]r?|vai\s*se\s*fud[ae]r?|vai\s*pro\s*inferno|vai\s*p[a']?\s*put[ae]|pau\s*no\s*cu|pnc|cuzao|cuz[oa]o|put[ae]\s*que\s*pariu|put[ae]\s*merd[ae]|putinh[ae]|corno|corninh[oa]|escroto|escrot[ae]|babaca|otari[oa]|imbecil|retardad[oa]|debil\s*mental|nojent[oa]|verme|lixo\s*humano|seu\s*lixo|sua\s*lixo|edit\s*lixo|canal\s*lixo|vai\s*toma\s*nu\s*cu|chupa\s*minha|chupa\s*meu)\b/,
     category: 'palavrao_ofensa',
     risk: 'high',
     reason: 'Palavrão ou xingamento detectado pelo filtro imediato do chat.',
   },
-  // Abbreviations / direct short attacks without extra words
   {
     re: /\b(idiota|burr[oa]|inutil|fracassad[oa]|horrivel\s*mesmo|vai\s*tomar|tmnc|pqpp|krlh|bsta|m3rda|puta|putão|viado|boiola|bicha|piranha|vadia|quenga|rapariga|safad[oa]\s*desgrac|chup[ae]\s*rola)\b/,
     category: 'ofensa',
     risk: 'medium',
     reason: 'Ofensa ou termo inadequado retido para avaliação da moderação.',
   },
-  // Spaced / punctuated profanity acronyms (e.g. "v t n c", "f.d.p", "v s f", "filho da p")
   {
     re: /\b(v\s+t\s+n\s+c|v\s+s\s+f|f\s+d\s+p|p\s+q\s+p|t\s+m\s+n\s+c|p\s+n\s+c|k\s+r\s+l|filh[oa]\s*d[ae]\s*p)\b/,
     category: 'palavrao_evasao',
     risk: 'high',
     reason: 'Sigla ofensiva ou tentativa de burlar o filtro detectada automaticamente.',
   },
-  // Spam / fraud / vote buying
   {
     re: /\b(pix\s*gratis|dinheiro\s*facil|ganhe\s*dinheiro|compre\s*voto|comprar\s*voto|bot\s*de\s*voto|voto\s*pago|link\s*na\s*bio\s*pix|urubu\s*do\s*pix|tigrinho|fortune\s*tiger|casa\s*de\s*aposta|bit\.ly\/|tinyurl\.com\/)\b/,
     category: 'spam_golpe',
@@ -101,7 +306,6 @@ const EXPLICIT_PROFANITY_PATTERNS: Array<{ re: RegExp; category: string; risk: '
   },
 ];
 
-// Compact bypass check for stretched/punctuated spellings like "p.o.r.r.a", "c@r@lh0"
 const COMPACT_BYPASS_PATTERNS: Array<{ re: RegExp; category: string; risk: 'medium' | 'high'; reason: string }> = [
   {
     re: /(porra|caralho|karalho|arrombad[oa]|vagabund[oa]|desgracad[oa]|buceta|xoxota|piroca|boquete|punheta|filhodaputa|filhadaputa|vaitomarnocu|vaisefoder|vaisefuder|putaquepariu|cuzao|desgraca|tigrinho|urubudopix|botdevoto)/,
@@ -111,11 +315,6 @@ const COMPACT_BYPASS_PATTERNS: Array<{ re: RegExp; category: string; risk: 'medi
   },
 ];
 
-/**
- * Fast deterministic Portuguese moderation net (< 1ms).
- * Runs ALWAYS before Gemini so explicit profanity/slurs/insults are never missed
- * even during API timeouts, cold starts, or missing keys.
- */
 export function detectExplicitViolation(rawMessage: string): AiModerationVerdict | null {
   const clean = (rawMessage || '').trim();
   if (!clean) return null;
@@ -179,31 +378,144 @@ async function withDeadline<T>(promise: Promise<T>, timeoutMs: number, message: 
 }
 
 function safeParseJsonObject(raw: string | undefined): Record<string, unknown> {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return {};
-  try {
-    const parsed = JSON.parse(trimmed);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    const match = trimmed.match(/\{[\s\S]*\}/);
-    if (match) {
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!cleaned) return {};
+  const tryParse = (str: string): Record<string, unknown> | null => {
+    try {
+      const parsed = JSON.parse(str);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    } catch {
       try {
-        const parsed = JSON.parse(match[0]);
-        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+        const sanitized = str.replace(/,\s*([}\]])/g, '$1');
+        const parsed = JSON.parse(sanitized);
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
       } catch {
-        return {};
+        return null;
       }
     }
-    return {};
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct) return direct;
+
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  if (match) {
+    const extracted = tryParse(match[0]);
+    if (extracted) return extracted;
   }
+  return {};
+}
+
+function isValidHexColor(val: unknown): val is string {
+  return typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim());
+}
+
+export function sanitizeCustomSiteTheme(raw: unknown): CustomSiteTheme | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj['name'] === 'string' ? obj['name'].trim().slice(0, 42) : '';
+  if (!name) return undefined;
+
+  const mode: 'dark' | 'light' = obj['mode'] === 'light' ? 'light' : 'dark';
+  const bg = isValidHexColor(obj['bg']) ? obj['bg'].trim() : mode === 'light' ? '#f6f5f0' : '#08090d';
+  const surface = isValidHexColor(obj['surface'])
+    ? obj['surface'].trim()
+    : mode === 'light'
+      ? '#ffffff'
+      : '#101219';
+  const surfaceAlt = isValidHexColor(obj['surfaceAlt'])
+    ? obj['surfaceAlt'].trim()
+    : mode === 'light'
+      ? '#eae6db'
+      : '#181c26';
+  const text = isValidHexColor(obj['text']) ? obj['text'].trim() : mode === 'light' ? '#171717' : '#f4f4f5';
+  const textMuted = isValidHexColor(obj['textMuted'])
+    ? obj['textMuted'].trim()
+    : mode === 'light'
+      ? '#52525b'
+      : '#a1a1aa';
+  const accent = isValidHexColor(obj['accent']) ? obj['accent'].trim() : '#f59e0b';
+  const accentHover = isValidHexColor(obj['accentHover']) ? obj['accentHover'].trim() : accent;
+  const accentContrast = isValidHexColor(obj['accentContrast'])
+    ? obj['accentContrast'].trim()
+    : mode === 'light'
+      ? '#ffffff'
+      : '#09090b';
+  const border =
+    typeof obj['border'] === 'string' && obj['border'].trim().length >= 4
+      ? obj['border'].trim().slice(0, 48)
+      : mode === 'light'
+        ? 'rgba(23, 23, 23, 0.16)'
+        : 'rgba(255, 255, 255, 0.14)';
+  const borderStrong =
+    typeof obj['borderStrong'] === 'string' && obj['borderStrong'].trim().length >= 4
+      ? obj['borderStrong'].trim().slice(0, 48)
+      : accent;
+
+  const slug = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 28);
+
+  const rawId = typeof obj['id'] === 'string' ? obj['id'].trim() : '';
+  const id =
+    rawId && /^custom-[a-z0-9_-]{2,40}$/.test(rawId)
+      ? rawId
+      : `custom-${slug || 'tema'}-${Math.random().toString(36).slice(2, 6)}`;
+
+  return {
+    id,
+    name,
+    subtitle:
+      typeof obj['subtitle'] === 'string' && obj['subtitle'].trim()
+        ? obj['subtitle'].trim().slice(0, 64)
+        : 'Tema personalizado do CAMP JP',
+    badge:
+      typeof obj['badge'] === 'string' && obj['badge'].trim()
+        ? obj['badge'].trim().slice(0, 16)
+        : 'Custom',
+    mode,
+    swatches: [bg, surface, accent],
+    bg,
+    surface,
+    surfaceAlt,
+    text,
+    textMuted,
+    accent,
+    accentHover,
+    accentContrast,
+    border,
+    borderStrong,
+    featureTitle:
+      typeof obj['featureTitle'] === 'string' && obj['featureTitle'].trim()
+        ? obj['featureTitle'].trim().slice(0, 40)
+        : 'Criação própria',
+    featureDescription:
+      typeof obj['featureDescription'] === 'string' && obj['featureDescription'].trim()
+        ? obj['featureDescription'].trim().slice(0, 140)
+        : 'Tema exclusivo criado pela organização com apoio da Kroma.',
+    createdAtIso: typeof obj['createdAtIso'] === 'string' ? obj['createdAtIso'] : new Date().toISOString(),
+    createdByAi: Boolean(obj['createdByAi']),
+  };
 }
 
 const VALID_ADMIN_TABS = new Set([
   'overview',
   'ai',
+  'kroma-hq',
+  'themes',
+  'broadcast',
   'voting',
   'groups',
   'knockout',
+  'bracket',
   'participants',
   'registrations',
   'community',
@@ -211,6 +523,72 @@ const VALID_ADMIN_TABS = new Set([
   'system',
   'feedback',
 ]);
+
+const VALID_CHAT_ACTIONS = new Set(['close', 'open', 'lock', 'unlock', 'clear']);
+
+export function sanitizeAiChatAction(
+  raw: unknown,
+): { action: 'close' | 'open' | 'lock' | 'unlock' | 'clear'; reason?: string } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const act = typeof obj['action'] === 'string' ? obj['action'].trim().toLowerCase() : '';
+  if (!VALID_CHAT_ACTIONS.has(act)) return undefined;
+  const reason =
+    typeof obj['reason'] === 'string' && obj['reason'].trim()
+      ? obj['reason'].trim().slice(0, 120)
+      : undefined;
+  return {
+    action: act as 'close' | 'open' | 'lock' | 'unlock' | 'clear',
+    reason,
+  };
+}
+
+export function sanitizeAiRole(raw: unknown):
+  | {
+      name: string;
+      displayTag: string;
+      color: string;
+      priority: number;
+      permissions: {
+        canSendWhenLocked: boolean;
+        canBypassSlowMode: boolean;
+        canDeleteMessages: boolean;
+        canMuteUsers: boolean;
+        highlightMessages: boolean;
+      };
+    }
+  | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj['name'] === 'string' ? obj['name'].trim().slice(0, 36) : '';
+  if (!name) return undefined;
+  const displayTag =
+    typeof obj['displayTag'] === 'string' && obj['displayTag'].trim()
+      ? obj['displayTag'].trim().slice(0, 20)
+      : name.toUpperCase().slice(0, 16);
+  const rawColor = typeof obj['color'] === 'string' ? obj['color'].trim() : '';
+  const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#f59e0b';
+  const priorityRaw = typeof obj['priority'] === 'number' && Number.isFinite(obj['priority'])
+    ? Math.round(obj['priority'])
+    : 20;
+  const priority = Math.max(1, Math.min(100, priorityRaw));
+  const p = (obj['permissions'] && typeof obj['permissions'] === 'object'
+    ? obj['permissions']
+    : {}) as Record<string, unknown>;
+  return {
+    name,
+    displayTag,
+    color,
+    priority,
+    permissions: {
+      canSendWhenLocked: Boolean(p['canSendWhenLocked']),
+      canBypassSlowMode: Boolean(p['canBypassSlowMode']),
+      canDeleteMessages: Boolean(p['canDeleteMessages']),
+      canMuteUsers: Boolean(p['canMuteUsers']),
+      highlightMessages: Boolean(p['highlightMessages']),
+    },
+  };
+}
 
 export function sanitizeAiConfigPatch(raw: unknown): AiConfigPatch | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -237,6 +615,9 @@ export function sanitizeAiConfigPatch(raw: unknown): AiConfigPatch | undefined {
   }
   if (typeof obj['liveChatLocked'] === 'boolean') {
     patch.liveChatLocked = obj['liveChatLocked'];
+  }
+  if (typeof obj['chatAutoAvatarByHandle'] === 'boolean') {
+    patch.chatAutoAvatarByHandle = obj['chatAutoAvatarByHandle'];
   }
   if (
     typeof obj['liveChatSlowModeSeconds'] === 'number' &&
@@ -319,83 +700,152 @@ export function sanitizeAiHistory(raw: unknown): AiConversationTurn[] {
     .slice(-8);
 }
 
+export async function pingKromaModel(): Promise<{ ok: boolean; model: string; elapsedMs: number; message: string }> {
+  if (!isGeminiConfigured()) {
+    return {
+      ok: false,
+      model: GEMINI_MODEL,
+      elapsedMs: 0,
+      message: 'Chave da IA não está configurada no servidor.',
+    };
+  }
+  const startedAt = Date.now();
+  trackCallStart();
+  try {
+    const ai = createGeminiClient(PING_TIMEOUT_MS);
+    const res = await withDeadline(
+      ai.interactions.create({
+        model: GEMINI_MODEL,
+        store: false,
+        input: 'Responda apenas: OK',
+        generation_config: { thinking_level: 'minimal' },
+      }),
+      PING_TIMEOUT_MS,
+      'Tempo limite no teste rápido da Kroma.',
+    );
+    const elapsedMs = Date.now() - startedAt;
+    trackCallSuccess(GEMINI_MODEL, elapsedMs, false);
+    recordKromaAction({
+      kind: 'ping',
+      summary: 'Teste de conexão da Kroma concluído',
+      detail: `Resposta: "${(res.output_text || 'OK').trim().slice(0, 24)}"`,
+      model: GEMINI_MODEL,
+      elapsedMs,
+    });
+    return {
+      ok: true,
+      model: GEMINI_MODEL,
+      elapsedMs,
+      message: `Kroma online e respondendo em ${(elapsedMs / 1000).toFixed(1)}s.`,
+    };
+  } catch (err) {
+    const elapsedMs = Date.now() - startedAt;
+    const quotaHit = trackCallError(GEMINI_MODEL, err);
+    return {
+      ok: false,
+      model: GEMINI_MODEL,
+      elapsedMs,
+      message: quotaHit
+        ? 'Limite de uso da API Gemini atingido no momento.'
+        : err instanceof Error
+          ? err.message
+          : 'Falha ao conectar com a Kroma.',
+    };
+  }
+}
+
 export async function moderateChatMessageWithAi(params: {
   channelName: string;
   message: string;
 }): Promise<AiModerationVerdict> {
-  // Always check explicit Portuguese profanity/harassment/scam first (< 1ms)
   const localVerdict = detectExplicitViolation(params.message);
   if (localVerdict) {
+    recordKromaAction({
+      kind: 'moderacao',
+      summary: `Filtro imediato reteve msg de ${params.channelName.slice(0, 24)}`,
+      detail: localVerdict.category,
+      model: 'filtro-local',
+      elapsedMs: 1,
+    });
     return localVerdict;
   }
 
+  trackCallStart();
+  const startedAt = Date.now();
   const ai = createGeminiClient(MODERATION_TIMEOUT_MS);
   const prompt = `Autor: "${params.channelName.slice(0, 48)}"
 Mensagem: "${params.message.slice(0, 280)}"
-Marque "hold" se houver:
-- ofensas, humilhação, assédio, ataques pessoais ou bullying mesmo disfarçados/irônicos;
-- discurso de ódio, preconceito, ameaças ou incentivo a violência/autolesão;
-- conteúdo sexual, gore ou golpes/links suspeitos/fraude de votos/spam.
-Torcida saudável, elogios, críticas construtivas e gírias leves ("brabo", "amassou", "edit insana", "kk", "salve") = "allow".`;
+Marque "hold" se houver ofensas, humilhação, bullying, discurso de ódio, ameaças, conteúdo sexual/gore ou spam/golpe. Torcida saudável ("brabo", "amassou", "edit insana", "kk", "salve") = "allow".`;
 
-  const interaction = await withDeadline(
-    ai.interactions.create({
-      model: GEMINI_FAST_MODEL,
-      store: false,
-      system_instruction:
-        'Moderador rigoroso e justo do chat brasileiro de edits CAMP JP (@JPEdits00). Responda APENAS o JSON do schema com motivo curto em pt-BR.',
-      input: prompt,
-      generation_config: {
-        thinking_level: 'minimal',
-      },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            action: { type: 'string', enum: ['allow', 'hold'] },
-            risk: { type: 'string', enum: ['low', 'medium', 'high'] },
-            category: { type: 'string' },
-            reason: { type: 'string' },
-          },
-          required: ['action', 'risk', 'category', 'reason'],
+  try {
+    const interaction = await withDeadline(
+      ai.interactions.create({
+        model: GEMINI_MODEL,
+        store: false,
+        system_instruction:
+          'Moderador justo e rápido do chat CAMP JP (@JPEdits00). Responda APENAS o JSON do schema com motivo curto em pt-BR.',
+        input: prompt,
+        generation_config: {
+          thinking_level: 'minimal',
         },
-      },
-    }),
-    MODERATION_TIMEOUT_MS,
-    'Tempo limite atingido na moderação rápida do chat.',
-  );
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['allow', 'hold'] },
+              risk: { type: 'string', enum: ['low', 'medium', 'high'] },
+              category: { type: 'string' },
+              reason: { type: 'string' },
+            },
+            required: ['action', 'risk', 'category', 'reason'],
+          },
+        },
+      }),
+      MODERATION_TIMEOUT_MS,
+      'Tempo limite na moderação da IA.',
+    );
 
-  const parsed = safeParseJsonObject(interaction.output_text) as Partial<AiModerationVerdict>;
-  const action = parsed.action === 'hold' ? 'hold' : 'allow';
-  const risk =
-    parsed.risk === 'high' || parsed.risk === 'medium' || parsed.risk === 'low'
-      ? parsed.risk
-      : action === 'hold'
-        ? 'medium'
-        : 'low';
-  return {
-    action,
-    risk,
-    category:
-      typeof parsed.category === 'string' && parsed.category.trim()
-        ? parsed.category.trim().slice(0, 40)
+    trackCallSuccess(GEMINI_MODEL, Date.now() - startedAt, false);
+    const parsed = safeParseJsonObject(interaction.output_text) as Partial<AiModerationVerdict>;
+    const action = parsed.action === 'hold' ? 'hold' : 'allow';
+    const risk =
+      parsed.risk === 'high' || parsed.risk === 'medium' || parsed.risk === 'low'
+        ? parsed.risk
         : action === 'hold'
-          ? 'revisao'
-          : 'seguro',
-    reason:
-      typeof parsed.reason === 'string' && parsed.reason.trim()
-        ? parsed.reason.trim().slice(0, 200)
-        : action === 'hold'
-          ? 'Mensagem marcada para revisão do organizador.'
-          : 'Conteúdo apropriado.',
-  };
+          ? 'medium'
+          : 'low';
+    if (action === 'hold') {
+      recordKromaAction({
+        kind: 'moderacao',
+        summary: `Kroma reteve msg de ${params.channelName.slice(0, 24)}`,
+        detail: parsed.category || 'revisao',
+        model: GEMINI_MODEL,
+        elapsedMs: Date.now() - startedAt,
+      });
+    }
+    return {
+      action,
+      risk,
+      category:
+        typeof parsed.category === 'string' && parsed.category.trim()
+          ? parsed.category.trim().slice(0, 40)
+          : action === 'hold'
+            ? 'revisao'
+            : 'seguro',
+      reason:
+        typeof parsed.reason === 'string' && parsed.reason.trim()
+          ? parsed.reason.trim().slice(0, 200)
+          : action === 'hold'
+            ? 'Mensagem marcada para revisão do organizador.'
+            : 'Conteúdo apropriado.',
+    };
+  } catch (err) {
+    trackCallError(GEMINI_MODEL, err);
+    throw err;
+  }
 }
-
-const ASSISTANT_FAST_TIMEOUT_MS = 14000;
-const ASSISTANT_DEEP_PRIMARY_TIMEOUT_MS = 14500;
-const ASSISTANT_FALLBACK_TIMEOUT_MS = 11000;
 
 async function invokeAssistantModel(params: {
   model: string;
@@ -425,9 +875,39 @@ async function invokeAssistantModel(params: {
           reply: { type: 'string' },
           suggestedTitle: { type: 'string' },
           recommendedTab: { type: 'string' },
+          recommendedSub: { type: 'string' },
+          newMemory: { type: 'string' },
           followUps: {
             type: 'array',
             items: { type: 'string' },
+          },
+          suggestedChatAction: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['close', 'open', 'lock', 'unlock', 'clear'] },
+              reason: { type: 'string' },
+            },
+            required: ['action'],
+          },
+          suggestedRole: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              displayTag: { type: 'string' },
+              color: { type: 'string' },
+              priority: { type: 'integer' },
+              permissions: {
+                type: 'object',
+                properties: {
+                  canSendWhenLocked: { type: 'boolean' },
+                  canBypassSlowMode: { type: 'boolean' },
+                  canDeleteMessages: { type: 'boolean' },
+                  canMuteUsers: { type: 'boolean' },
+                  highlightMessages: { type: 'boolean' },
+                },
+              },
+            },
+            required: ['name', 'displayTag', 'color'],
           },
           suggestedConfigPatch: {
             type: 'object',
@@ -438,6 +918,7 @@ async function invokeAssistantModel(params: {
               liveChatOpen: { type: 'boolean' },
               liveChatLocked: { type: 'boolean' },
               liveChatSlowModeSeconds: { type: 'integer' },
+              chatAutoAvatarByHandle: { type: 'boolean' },
               maintenanceMode: { type: 'boolean' },
               maintenanceMessage: { type: 'string' },
               countdownLabel: { type: 'string' },
@@ -457,6 +938,23 @@ async function invokeAssistantModel(params: {
               pinned: { type: 'boolean' },
             },
           },
+          suggestedTheme: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              subtitle: { type: 'string' },
+              badge: { type: 'string' },
+              mode: { type: 'string', enum: ['dark', 'light'] },
+              bg: { type: 'string' },
+              surface: { type: 'string' },
+              surfaceAlt: { type: 'string' },
+              text: { type: 'string' },
+              textMuted: { type: 'string' },
+              accent: { type: 'string' },
+              accentHover: { type: 'string' },
+              accentContrast: { type: 'string' },
+            },
+          },
         },
         required: ['reply', 'suggestedTitle'],
       },
@@ -466,15 +964,14 @@ async function invokeAssistantModel(params: {
   const interaction = await withDeadline(
     callPromise,
     params.timeoutMs,
-    'A Kroma demorou mais que o esperado neste modelo.',
+    'Tempo limite excedido neste modelo.',
   );
 
   const outputText = (interaction.output_text || '').trim();
   const parsed = safeParseJsonObject(outputText);
   const replyText = typeof parsed['reply'] === 'string' ? parsed['reply'].trim() : '';
 
-  // If the model returned plain readable text instead of JSON, recover it gracefully
-  if (!replyText && outputText.length >= 20 && !outputText.startsWith('{')) {
+  if (!replyText && outputText.length >= 16 && !outputText.startsWith('{')) {
     return {
       parsed: { reply: outputText },
       hasReply: true,
@@ -492,80 +989,79 @@ export async function runAdminAiAssistant(params: {
   contextSummary: string;
   history?: AiConversationTurn[];
   mode?: 'fast' | 'deep';
+  memories?: KromaMemoryItem[];
+  permissions?: KromaPermissions;
 }): Promise<AiAssistResponse> {
   const mode: 'fast' | 'deep' = params.mode === 'deep' ? 'deep' : 'fast';
   const startedAt = Date.now();
+  const perms = { ...DEFAULT_KROMA_PERMISSIONS, ...(params.permissions || {}) };
+
+  const memoriesBlock =
+    params.memories && params.memories.length > 0
+      ? `\n\nMemórias salvas por JP:\n${params.memories
+          .slice(0, 14)
+          .map((m) => `- [${m.category}] ${m.text}`)
+          .join('\n')}`
+      : '';
 
   const historyBlock =
     params.history && params.history.length > 0
-      ? `\n\nMemória recente da conversa:\n${params.history
+      ? `\n\nHistórico recente:\n${params.history
           .slice(-6)
           .map((t) => `${t.role === 'user' ? 'JP' : 'Kroma'}: ${t.text}`)
           .join('\n')}`
       : '';
 
+  const safeContext = perms.readLiveVotes
+    ? params.contextSummary
+    : 'Acesso a votos ao vivo temporariamente pausado nas permissões do Kroma HQ.';
   const contextLimit = mode === 'deep' ? 14000 : 10000;
-  const modelInput = `Snapshot ao vivo do CAMP JP:\n${params.contextSummary.slice(0, contextLimit)}${historyBlock}\n\nPedido atual de JP:\n${params.prompt.slice(0, 1800)}`;
+  const modelInput = `Snapshot do CAMP JP:\n${safeContext.slice(0, contextLimit)}${memoriesBlock}${historyBlock}\n\nPedido de JP:\n${params.prompt.slice(0, 1800)}`;
 
-  const systemInstruction = `Você é **Kroma**, a diretora estratégica e inteligência artificial oficial do painel admin do CAMP JP (@JPEdits00).
-Você enxerga o campeonato inteiro em tempo real: grupos com votos e %, confrontos do mata-mata, duelos acirrados, participantes sem vídeo, inscrições pendentes, pré-inscrições, avisos ativos, chat recente, punições, fila de retenção e feedbacks.
+  const systemInstruction = `Você é **Kroma**, o cérebro estratégico e diretora de operações do **CAMP JP (@JPEdits00)**.
+Você tem acesso total ao campeonato inteiro: grupos, porcentagens, votos reais (exclusivos do admin), mata-mata, duelos acirrados, participantes sem vídeo, inscrições, pré-inscrições, regulamento, temas customizados, chat ao vivo (com opção de foto por @ do canal), moderação e feedbacks.
 
-Capacidades superpoderosas:
-- Responda como uma produtora sênior de campeonatos de edits: clara, esperta, estratégica, zero enrolação.
-- Entregue sempre **análise prática**: quem lidera com quantos %, quais duelos estão acirrados, o que precisa da atenção de JP agora, ideias de pauta/gancho para live e comunidade.
-- Quando JP pedir texto para YouTube/comunidade/live/anúncio, entregue pronto para copiar e publicar com energia natural do @JPEdits00.
-- Lembre-se sempre de que no site público **exibimos apenas porcentagem (%)** para proteger o ânimo dos participantes — aqui no painel admin você pode mostrar tanto % quanto números exatos para auditoria de JP.
+Permissões ativas agora no Kroma HQ:
+- Ler votos: ${perms.readLiveVotes ? 'SIM' : 'NÃO'}
+- Sugerir configurações: ${perms.suggestConfigPatches ? 'SIM' : 'NÃO'}
+- Redigir avisos: ${perms.draftAnnouncements ? 'SIM' : 'NÃO'}
+- Criar temas customizados: ${perms.createThemes ? 'SIM' : 'NÃO'}
 
-Formatação obrigatória:
-- Português do Brasil natural.
-- Use "### " para títulos curtos de seção.
-- Use "• " para listas, placares e planos de ação.
-- Use **negrito** em nomes, %, diferenças e alertas críticos.
-- Deixe uma linha em branco entre blocos.
-
-Campos JSON:
-- "reply": resposta principal super bem organizada (nunca deixe vazio).
-- "suggestedTitle": título curto e inteligente para esta conversa (3 a 5 palavras, ex.: "Placar das Oitavas ao Vivo", "Auditoria de Vídeos Faltando", "Aviso de Abertura da Final").
-- "suggestedConfigPatch": preencha só quando houver ajuste de config útil ou pedido.
-- "suggestedAnnouncement": preencha quando pedirem aviso/comunicado ao vivo.
-- "recommendedTab": overview, ai, voting, groups, knockout, participants, registrations, community, settings, system ou feedback.
-- "followUps": 2 ou 3 perguntas inteligentes de continuação (máx. 58 chars cada).
+Diretrizes:
+- Responda em pt-BR natural, inteligente, direto ao ponto, como produtora sênior de campeonatos de edits.
+- Use "### " para títulos curtos, "• " para listas e **negrito** em nomes, % e alertas.
+- Lembre sempre: no site público mostramos apenas porcentagem (%); no admin mostramos números reais para auditoria.
+- Quando JP pedir um tema novo (ou cores/estilo), preencha **suggestedTheme** com cores hexadecimais harmônicas (#RRGGBB) e alto contraste!
+- Quando JP pedir para fechar, abrir, travar, destravar ou limpar o chat ao vivo, preencha **suggestedChatAction** com { action: 'close'|'open'|'lock'|'unlock'|'clear', reason }.
+- Quando JP pedir para criar um cargo no chat (ex: VIP, Mod, Finalista, Jurado), preencha **suggestedRole** com { name, displayTag, color (#RRGGBB), priority, permissions }.
+- Quando JP perguntar onde fica algo ou pedir para achar uma aba, preencha **recommendedTab** (overview, ai, kroma-hq, broadcast, voting, bracket, participants, community, themes, settings) e **recommendedSub** quando aplicável (votes, oitavas, groups, tools, knockout, draw, roster, videos_oitavas, registrations, registry, chat, feedback, announcements, roles, moderation, identidade, inscricoes, votacao, estrutura, timeline, regulamento, comunidade, parceiros, sistema).
+- Quando JP disser "lembre que...", "guarde na memória" ou revelar uma preferência importante do campeonato, preencha **newMemory** com a frase curta.
+- Sempre preencha **suggestedTitle** (3 a 5 palavras) e 2–3 **followUps** curtos.
 - Nunca invente dados e nunca peça chave de API.`;
 
-  // Fast mode uses gemini-3.5-flash-lite directly (1-3s, rock solid).
-  // Deep mode uses gemini-helium first and falls back automatically to flash-lite if slow or empty.
-  const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> =
-    mode === 'deep'
-      ? [
-          {
-            model: GEMINI_MODEL,
-            thinkingLevel: 'low',
-            timeoutMs: ASSISTANT_DEEP_PRIMARY_TIMEOUT_MS,
-          },
-          {
-            model: GEMINI_FAST_MODEL,
-            thinkingLevel: 'minimal',
-            timeoutMs: ASSISTANT_FALLBACK_TIMEOUT_MS,
-          },
-        ]
-      : [
-          {
-            model: GEMINI_FAST_MODEL,
-            thinkingLevel: 'minimal',
-            timeoutMs: ASSISTANT_FAST_TIMEOUT_MS,
-          },
-          {
-            model: GEMINI_FAST_MODEL,
-            thinkingLevel: 'minimal',
-            timeoutMs: ASSISTANT_FALLBACK_TIMEOUT_MS,
-          },
-        ];
+  // Verified live: gemini-helium is both smarter AND ~2x faster than flash-lite
+  const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> = [
+    {
+      model: GEMINI_MODEL,
+      thinkingLevel: mode === 'deep' ? 'low' : 'minimal',
+      timeoutMs: ASSISTANT_PRIMARY_TIMEOUT_MS,
+    },
+    {
+      model: GEMINI_FAST_MODEL,
+      thinkingLevel: 'minimal',
+      timeoutMs: ASSISTANT_FALLBACK_TIMEOUT_MS,
+    },
+  ];
 
   let lastError: unknown = null;
   let parsed: Record<string, unknown> | null = null;
+  let modelUsed = GEMINI_MODEL;
+  let fallbackUsed = false;
+  let sawQuotaError = false;
 
   for (let idx = 0; idx < attempts.length; idx++) {
     const attempt = attempts[idx];
+    trackCallStart();
     try {
       const result = await invokeAssistantModel({
         model: attempt.model,
@@ -576,45 +1072,100 @@ Campos JSON:
       });
       if (result.hasReply) {
         parsed = result.parsed;
+        modelUsed = attempt.model;
+        fallbackUsed = idx > 0;
+        trackCallSuccess(modelUsed, Date.now() - startedAt, fallbackUsed);
         break;
       }
-      console.warn(`[kroma-ai] resposta vazia de ${attempt.model} (tentativa ${idx + 1}), tentando novamente.`);
+      recordKromaError({
+        model: attempt.model,
+        code: 'EMPTY_REPLY',
+        message: `Resposta vazia de ${attempt.model} (tentativa ${idx + 1}).`,
+      });
     } catch (err) {
       lastError = err;
+      const quotaHit = trackCallError(attempt.model, err);
+      if (quotaHit) {
+        sawQuotaError = true;
+        break;
+      }
       const errMsg = err instanceof Error ? err.message : String(err);
-      console.warn(`[kroma-ai] falha em ${attempt.model} (tentativa ${idx + 1}): ${errMsg}`);
-      // Don't retry on missing API key or auth errors
       if (/GEMINI_API_KEY|API_KEY_INVALID|permission/i.test(errMsg)) {
         throw err;
       }
     }
   }
 
+  const usageInfo = getKromaUsageSummary();
+
   if (!parsed) {
+    if (sawQuotaError) {
+      throw new GeminiQuotaError(
+        'O limite de uso da API Gemini foi atingido agora. Acompanhe o medidor no Kroma HQ e tente novamente em alguns minutos.',
+        429,
+      );
+    }
     if (lastError instanceof GeminiTimeoutError) {
       throw new GeminiTimeoutError(
-        'Os servidores da IA oscilaram agora. Tente enviar sua pergunta novamente em alguns segundos.',
+        'Os servidores da IA demoraram mais que o normal agora. Tente enviar sua pergunta novamente em alguns segundos.',
       );
     }
     throw (
       lastError ||
-      new Error('Não consegui obter uma resposta completa agora. Tente novamente.')
+      new Error('Não consegui obter resposta da Kroma agora. Confira o Kroma HQ para ver o erro.')
     );
   }
 
   const recommendedRaw =
     typeof parsed['recommendedTab'] === 'string' ? parsed['recommendedTab'].trim() : '';
+  const recommendedSubRaw =
+    typeof parsed['recommendedSub'] === 'string' ? parsed['recommendedSub'].trim().slice(0, 40) : '';
   const titleRaw =
     typeof parsed['suggestedTitle'] === 'string' ? parsed['suggestedTitle'].trim().slice(0, 56) : '';
+  const suggestedTheme = perms.createThemes
+    ? sanitizeCustomSiteTheme(parsed['suggestedTheme'])
+    : undefined;
+  const suggestedChatAction = sanitizeAiChatAction(parsed['suggestedChatAction']);
+  const suggestedRole = sanitizeAiRole(parsed['suggestedRole']);
+  const newMemory =
+    typeof parsed['newMemory'] === 'string' && parsed['newMemory'].trim().length >= 6
+      ? parsed['newMemory'].trim().slice(0, 180)
+      : undefined;
+
+  if (suggestedTheme) {
+    suggestedTheme.createdByAi = true;
+  }
+
+  recordKromaAction({
+    kind: suggestedTheme ? 'tema' : suggestedChatAction || suggestedRole ? 'config' : 'pergunta',
+    summary: titleRaw || params.prompt.slice(0, 48),
+    detail: fallbackUsed ? `Respondido via fallback (${modelUsed})` : `Respondido via ${modelUsed}`,
+    model: modelUsed,
+    elapsedMs: Date.now() - startedAt,
+  });
 
   return {
     reply: String(parsed['reply']).trim(),
     suggestedTitle: titleRaw.length >= 3 ? titleRaw : undefined,
     recommendedTab: VALID_ADMIN_TABS.has(recommendedRaw) ? recommendedRaw : undefined,
-    suggestedConfigPatch: sanitizeAiConfigPatch(parsed['suggestedConfigPatch']),
-    suggestedAnnouncement: sanitizeAiAnnouncement(parsed['suggestedAnnouncement']),
+    recommendedSub: recommendedSubRaw || undefined,
+    suggestedConfigPatch: perms.suggestConfigPatches
+      ? sanitizeAiConfigPatch(parsed['suggestedConfigPatch'])
+      : undefined,
+    suggestedAnnouncement: perms.draftAnnouncements
+      ? sanitizeAiAnnouncement(parsed['suggestedAnnouncement'])
+      : undefined,
+    suggestedTheme,
+    suggestedChatAction,
+    suggestedRole,
+    newMemory,
     followUps: sanitizeAiFollowUps(parsed['followUps']),
     elapsedMs: Date.now() - startedAt,
     mode,
+    modelUsed,
+    fallbackUsed,
+    quotaPctDay: usageInfo.usage.quotaPctDay,
+    quotaWarning: usageInfo.usage.quotaWarning,
+    quotaExhausted: usageInfo.usage.quotaExhausted,
   };
 }

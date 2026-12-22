@@ -46,6 +46,7 @@ import {
   detectExplicitViolation,
   sanitizeAiAnnouncement,
   sanitizeAiConfigPatch,
+  sanitizeCustomSiteTheme,
 } from '../src/server/geminiService.js';
 import {
   buildVoteReminderEmailContent,
@@ -1066,5 +1067,44 @@ test('detectExplicitViolation: holds Portuguese profanity & leet-speak bypasses 
     const verdict = detectExplicitViolation(msg);
     assert.equal(verdict, null, `Não deveria reter mensagem segura: "${msg}"`);
   }
+});
+
+test('sanitizeCustomSiteTheme: validates hex colors, fills safe defaults, and rejects malformed themes', () => {
+  assert.equal(sanitizeCustomSiteTheme(null), undefined);
+  assert.equal(sanitizeCustomSiteTheme({}), undefined);
+
+  const fallback = sanitizeCustomSiteTheme({ name: 'Fallback', bg: 'not-a-hex' });
+  assert.ok(fallback);
+  assert.equal(fallback?.bg, '#08090d');
+  assert.equal(fallback?.mode, 'dark');
+
+  const valid = sanitizeCustomSiteTheme({
+    id: 'custom_neon_blue',
+    name: 'Azul Neon Live',
+    subtitle: 'Paleta escura vibrante',
+    badge: 'Live',
+    mode: 'dark',
+    bg: '#050a14',
+    surface: '#0e1729',
+    accent: '#38bdf8',
+    text: '#f8fafc',
+  });
+  assert.ok(valid);
+  assert.equal(valid?.name, 'Azul Neon Live');
+  assert.equal(valid?.accent, '#38bdf8');
+  assert.equal(valid?.mode, 'dark');
+  assert.ok(valid?.surfaceAlt?.startsWith('#'));
+
+  const withShortHex = sanitizeCustomSiteTheme({
+    name: 'Solar',
+    mode: 'light',
+    bg: '#fff',
+    surface: '#eee',
+    accent: '#f50',
+    text: '#111',
+  });
+  assert.ok(withShortHex);
+  assert.equal(withShortHex?.mode, 'light');
+  assert.ok(withShortHex?.bg?.startsWith('#'));
 });
 

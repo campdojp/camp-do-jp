@@ -1,5 +1,6 @@
 import { ArrowRight, Award, Lock, Trophy } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useState } from 'react';
 import { SkeletonGrid } from '../components/SkeletonGrid';
 import { useRouter } from '../context/RouterContext';
 import type { ChampionshipConfig, Group, Matchup, PublishedResult } from '../types/championship';
@@ -22,6 +23,7 @@ export function ResultsPage({
 }: ResultsPageProps) {
   const { navigate } = useRouter();
   const nowMs = useNowTick(1000);
+  const [viewFilter, setViewFilter] = useState<'all' | 'knockout' | 'groups'>('all');
 
   const publishedGroups = groups.filter((g) => {
     const res = publishedResults.find((r) => r.groupId === g.id);
@@ -122,9 +124,33 @@ export function ResultsPage({
       {loading ? (
         <SkeletonGrid count={4} />
       ) : (
-        <div className="space-y-12">
+        <div className="space-y-10">
+          {/* Clean Filter Switcher */}
+          <div className="inline-flex items-center p-1 rounded-xl border border-zinc-800/90 bg-[#0b0b0f] text-xs">
+            {(
+              [
+                ['all', 'Todos'],
+                ['knockout', `Mata-Mata (${publishedMatchups.length})`],
+                ['groups', `Grupos (${publishedGroups.length})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setViewFilter(key)}
+                className={`min-h-[34px] px-3.5 rounded-lg font-semibold transition-colors whitespace-nowrap ${
+                  viewFilter === key
+                    ? 'bg-amber-400 text-zinc-950'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           {/* Knockout Published Matchups (Prioritized when available) */}
-          {publishedMatchups.length > 0 && (
+          {publishedMatchups.length > 0 && viewFilter !== 'groups' && (
             <section className="space-y-5">
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
@@ -219,6 +245,7 @@ export function ResultsPage({
           )}
 
           {/* Group Phase Standings */}
+          {viewFilter !== 'knockout' && (
           <section className="space-y-5">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
@@ -348,6 +375,7 @@ export function ResultsPage({
               })}
             </div>
           </section>
+          )}
         </div>
       )}
 

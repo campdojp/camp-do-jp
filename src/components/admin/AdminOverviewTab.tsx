@@ -8,7 +8,6 @@ import {
   Clapperboard,
   Database,
   Download,
-  ExternalLink,
   Eye,
   EyeOff,
   Film,
@@ -20,12 +19,10 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Trophy,
   UploadCloud,
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useRouter } from '../../context/RouterContext';
 import { resolveFocusScope } from '../../server/votingFocusRotation';
 import { getVotingStatusInfo } from '../../utils/votingRules';
 import type {
@@ -99,7 +96,6 @@ export function AdminOverviewTab({
   onNavigateTab,
   onDataMigrated,
 }: AdminOverviewTabProps) {
-  const { navigate } = useRouter();
   const realCount = participants.filter((p) => !p.isDemo).length;
   const missingVideosCount = participants.filter((p) => !p.isDemo && !p.youtubeUrl?.trim()).length;
   const publishedGroupsCount = groups.filter((g) => g.resultsPublished).length;
@@ -390,403 +386,418 @@ export function AdminOverviewTab({
   };
 
   return (
-    <div className="space-y-5">
-      {/* 1. Executive Header + Fast Live Actions */}
-      <section className="studio-panel-accent rounded-2xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-              <BarChart2 className="w-4 h-4 text-amber-400 shrink-0" />
-              <span className="font-medium text-amber-400">Visão geral</span>
-              {stageCueLive && (
-                <>
-                  <span aria-hidden="true" className="text-zinc-600">·</span>
-                  <span className="text-emerald-400 font-semibold">Telão no ar</span>
-                </>
-              )}
-            </div>
-            <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white">
-              {config.tournamentFormat === '64_8x8'
-                ? 'Modo 64 vagas · 16-avos até a Final'
-                : 'Oitavas de Final & Temporada em andamento'}
-            </h2>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Foco na Home:{' '}
-              <strong className="text-zinc-200">
-                {focusActive
-                  ? `${focusScope === 'round_of_16' ? 'Oitavas' : focusScope === 'groups' ? 'Grupos' : focusScope} (${(config.votingFocusGroupId || 'a').toUpperCase()})`
-                  : 'Todos os grupos'}
-              </strong>{' '}
-              · Oitavas:{' '}
-              <strong className="text-zinc-200 font-mono-tabular">
-                {r16FilledCount}/8 preenchidos ({r16OpenCount} abertos)
-              </strong>
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigateTab('ai')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-xl whitespace-nowrap transition-colors"
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Abrir Kroma IA</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateTab('participants', 'videos_oitavas')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-xl whitespace-nowrap transition-colors"
-            >
-              <Film className="w-3.5 h-3.5 shrink-0" />
-              <span>Edits Oitavas</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigateTab('broadcast')}
-              className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-semibold rounded-xl border whitespace-nowrap transition-colors ${
-                stageCueLive
-                  ? 'border-emerald-400/50 bg-emerald-400/12 text-emerald-200 hover:bg-emerald-400/20'
-                  : 'border-zinc-700 bg-[#121216] text-zinc-200 hover:border-amber-400/50'
-              }`}
-            >
-              <Clapperboard className="w-3.5 h-3.5 shrink-0" />
-              <span>Telão ({scheduledCuesCount})</span>
-            </button>
-
-            {onFocusOitavas && (
-              <button
-                type="button"
-                disabled={Boolean(busyAction)}
-                onClick={onFocusOitavas}
-                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 font-medium text-zinc-200 border border-zinc-700 hover:border-amber-400/50 bg-[#121216] rounded-xl whitespace-nowrap disabled:opacity-45 transition-colors"
-              >
-                <GitBranch className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {focusActive && focusScope === 'round_of_16'
-                    ? 'Foco Oitavas ativo'
-                    : 'Focar Oitavas'}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Clean Actionable Priority Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-zinc-800/80 text-xs">
-          <button
-            type="button"
-            onClick={() => onNavigateTab('participants', 'registrations')}
-            className="p-3.5 rounded-lg border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
-          >
-            <div className="min-w-0">
-              <p className="text-[11px] text-zinc-400">Inscrições Pendentes</p>
-              <p className="font-mono-tabular font-bold text-white mt-0.5">
-                {pendingRegistrationsCount} pendentes · {registrationsCount} totais
-              </p>
-            </div>
-            <Users className="w-4 h-4 text-amber-400 shrink-0" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('participants', 'videos_oitavas')}
-            className="p-3 rounded-sm border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
-          >
-            <div className="min-w-0">
-              <p className="text-[11px] text-zinc-400">Vídeos &amp; Edits das Oitavas</p>
-              <p className="font-mono-tabular font-bold text-white mt-0.5">
-                {missingVideosCount === 0
-                  ? 'Revisar trocar / manter'
-                  : `${missingVideosCount} sem vídeo base`}
-              </p>
-            </div>
-            <Film className="w-4 h-4 text-amber-400 shrink-0" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('voting', 'tools')}
-            className="p-3 rounded-sm border border-zinc-800/90 bg-[#0b0b0e] hover:border-amber-400/50 text-left flex items-center justify-between gap-2 transition-colors"
-          >
-            <div className="min-w-0">
-              <p className="text-[11px] text-zinc-400">Simulador &amp; Testes</p>
-              <p className="font-semibold text-amber-300 mt-0.5 truncate">
-                Testar votação 5s &amp; conferir
-              </p>
-            </div>
-            <FlaskConical className="w-4 h-4 text-amber-400 shrink-0" />
-          </button>
-        </div>
-      </section>
-
-      {/* 2. Prominent 1-Click Pre-Registration Visibility Guard (Preserves DB) */}
-      <section
-        className={`rounded-xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
-          isPreRegHidden
-            ? 'border-emerald-500/40 bg-emerald-500/[0.06]'
-            : 'border-amber-500/45 bg-amber-500/[0.08] shadow-[0_0_26px_-16px_rgba(251,191,36,0.5)]'
-        }`}
-      >
+    <div className="space-y-6">
+      {/* 1. Clean Typographic Briefing & Primary Live Actions */}
+      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-1">
         <div className="space-y-1 min-w-0">
-          <div className="flex items-center gap-2 font-semibold text-white">
-            {isPreRegHidden ? (
-              <EyeOff className="w-4 h-4 text-emerald-400 shrink-0" />
-            ) : (
-              <Eye className="w-4 h-4 text-amber-400 shrink-0" />
-            )}
-            <span>
-              {isPreRegHidden
-                ? 'Pré-Inscrição de Ano Novo oculta do público'
-                : 'Pré-Inscrição de Ano Novo visível no site público'}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+            <span className="font-medium text-zinc-400">
+              {config.edition || 'Edição Oficial'}
             </span>
-          </div>
-          <p className="text-zinc-300 leading-relaxed">
-            <strong className="font-mono-tabular text-white">{preRegistrationsCount}</strong>{' '}
-            pessoa(s) pré-inscrita(s) seguem salvas com segurança no PostgreSQL — ocultar apenas remove os botões e abas públicas.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={Boolean(busyAction)}
-            onClick={() => void handleTogglePreRegistrationVisibility()}
-            className={`min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 rounded-sm font-bold whitespace-nowrap transition-colors disabled:opacity-45 ${
-              isPreRegHidden
-                ? 'border border-zinc-700 bg-[#121216] hover:border-amber-400/60 text-zinc-100'
-                : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-            }`}
-          >
-            {isPreRegHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            <span>
-              {busyAction === 'toggle-pre-reg-hidden'
-                ? 'Salvando...'
-                : isPreRegHidden
-                  ? 'Exibir no Site Público'
-                  : 'Ocultar do Site Público'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-3 py-2 rounded-sm border border-zinc-700 bg-[#0b0b0e] hover:border-zinc-500 text-zinc-200 whitespace-nowrap"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Ver Site</span>
-          </button>
-        </div>
-      </section>
-
-      {/* 3. Primary KPI Table Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 studio-panel rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 overflow-hidden">
-        <div className="p-4 sm:p-5">
-          <p className="text-xs text-zinc-400">Votos Auditados</p>
-          <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
-            {stats.totalVotes}
-          </p>
-          <p className="text-[11px] text-zinc-500 mt-1">
-            {publishedGroupsCount}/{groups.length} chaves publicadas
-          </p>
-        </div>
-        <div className="p-4 sm:p-5">
-          <p className="text-xs text-zinc-400">Competidores Ativos</p>
-          <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
-            {realCount}
-          </p>
-          <p className="text-[11px] text-zinc-500 mt-1">
-            {participants.length} totais ({Math.max(0, participants.length - realCount)} demos)
-          </p>
-        </div>
-        <div className="p-4 sm:p-5">
-          <p className="text-xs text-zinc-400">Mais Votado</p>
-          <p className="text-sm sm:text-base font-bold text-white mt-2 truncate">
-            {stats.topParticipant && stats.topParticipant.votes > 0
-              ? stats.topParticipant.participant.name
-              : 'Sem votos ainda'}
-          </p>
-          <p className="font-mono-tabular text-xs text-amber-400 mt-0.5">
-            {stats.topParticipant ? `${stats.topParticipant.votes} votos` : '0 votos'}
-          </p>
-        </div>
-        <div className="p-4 sm:p-5">
-          <p className="text-xs text-zinc-400">Fila Ano Novo / Secreta</p>
-          <p className="font-mono-tabular text-2xl sm:text-3xl font-bold text-white mt-1.5">
-            {preRegistrationsCount}
-          </p>
-          <p className="text-[11px] text-zinc-500 mt-1">
-            {secretNewYearCount}/{secretLimit} convites secretos
-          </p>
-        </div>
-      </div>
-
-      {/* 3.5. Estatísticas Reais por Fase (100% ao vivo do PostgreSQL) */}
-      <section className="studio-panel rounded-xl p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-zinc-800/80 pb-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-mono-tabular text-amber-400">
-              <Trophy className="w-4 h-4 shrink-0" />
-              <span>DESEMPENHO DO CAMPEONATO</span>
-            </div>
-            <h3 className="font-display text-lg sm:text-xl font-bold text-white">
-              Estatísticas por Fase
-            </h3>
-            <p className="text-xs text-zinc-400">
-              Totais de votos, médias por disputa, status ao vivo e destaque de cada etapa — direto do banco.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-tabular shrink-0">
-            <span className="text-zinc-300">
-              <strong className="text-amber-400">{phaseStats.totalOpen}</strong> abertas
-            </span>
-            <span className="text-zinc-600">·</span>
-            <span className="text-zinc-300">
-              <strong className="text-emerald-400">{phaseStats.totalPublished}</strong>/{phaseStats.totalContests} publicadas
-            </span>
-            {phaseStats.peakStage && (
+            {stageCueLive && (
               <>
-                <span className="text-zinc-600">·</span>
-                <span className="text-amber-300">
-                  Pico: {phaseStats.peakStage.shortLabel} ({phaseStats.peakStage.votesCount})
+                <span aria-hidden="true" className="text-zinc-700">·</span>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  Telão no ar
                 </span>
               </>
             )}
           </div>
+          <h1 className="font-display text-2xl sm:text-[28px] font-extrabold tracking-tight text-white leading-tight">
+            {config.tournamentFormat === '64_8x8'
+              ? 'Operação 64 vagas'
+              : 'Central do campeonato'}
+          </h1>
+          <p className="text-xs sm:text-[13px] text-zinc-400">
+            Foco na Home:{' '}
+            <span className="text-zinc-200 font-medium">
+              {focusActive
+                ? `${focusScope === 'round_of_16' ? 'Oitavas' : focusScope === 'groups' ? 'Grupos' : focusScope} (${(config.votingFocusGroupId || 'a').toUpperCase()})`
+                : 'Todos os grupos'}
+            </span>
+            <span aria-hidden="true" className="mx-2 text-zinc-700">·</span>
+            Oitavas:{' '}
+            <span className="font-mono-tabular text-zinc-200 font-medium">
+              {r16FilledCount}/8 preenchidas
+            </span>
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-          {phaseStats.rows.map((row) => {
-            const isPeak = phaseStats.peakStage?.key === row.key;
-            return (
-              <div
-                key={row.key}
-                className={`rounded-lg border p-4 flex flex-col justify-between gap-3 transition-colors ${
-                  isPeak
-                    ? 'border-amber-400/50 bg-amber-400/[0.06] shadow-[0_0_24px_-14px_rgba(251,191,36,0.55)]'
-                    : row.openCount > 0
-                      ? 'border-emerald-500/35 bg-emerald-500/[0.04]'
-                      : 'border-zinc-800/85 bg-[#0b0b0e]/90'
-                }`}
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-display text-sm font-bold text-white truncate">
-                        {row.label}
-                      </p>
-                      <p className="text-[11px] font-mono-tabular text-zinc-400 mt-0.5">
-                        {row.filledCount}/{row.contestsTotal} preenchida{row.contestsTotal === 1 ? '' : 's'} ·{' '}
-                        {row.openCount > 0 ? (
-                          <span className="text-emerald-400 font-semibold">{row.openCount} aberta{row.openCount === 1 ? '' : 's'}</span>
-                        ) : row.scheduledCount > 0 ? (
-                          <span className="text-amber-300">{row.scheduledCount} agendada{row.scheduledCount === 1 ? '' : 's'}</span>
-                        ) : (
-                          <span>{row.closedCount} encerrada{row.closedCount === 1 ? '' : 's'}</span>
-                        )}
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p className="font-mono-tabular text-xl font-extrabold text-white leading-none">
-                        {row.votesCount}
-                      </p>
-                      <p className="font-mono-tabular text-[10px] text-amber-400 mt-1">
-                        {row.votesCount > 0 ? `${row.sharePct.toFixed(0)}% do total` : 'sem votos'}
-                      </p>
-                    </div>
-                  </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('participants', 'videos_oitavas')}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100 font-medium whitespace-nowrap transition-colors"
+          >
+            <Film className="w-3.5 h-3.5 text-zinc-400" />
+            <span>Edits Oitavas</span>
+          </button>
 
-                  {/* Proportional Glowing Bar */}
-                  <div className="h-2 w-full bg-zinc-900 rounded-full overflow-hidden">
-                    <div
-                      style={{
-                        transform: `scaleX(${row.votesCount > 0 ? Math.max(0.03, row.barRatio) : 0})`,
-                        transformOrigin: 'left',
-                      }}
-                      className={`h-full w-full rounded-full transition-transform duration-500 ${
-                        isPeak
-                          ? 'bg-gradient-to-r from-amber-500 to-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.6)]'
-                          : 'bg-amber-400/85'
-                      }`}
-                    />
-                  </div>
-                </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('broadcast')}
+            className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-lg border font-medium whitespace-nowrap transition-colors ${
+              stageCueLive
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15'
+                : 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100'
+            }`}
+          >
+            <Clapperboard className="w-3.5 h-3.5" />
+            <span>Telão ({scheduledCuesCount})</span>
+          </button>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/70 text-[11px]">
-                  <div className="min-w-0">
-                    <p className="text-zinc-400 truncate">
-                      Média:{' '}
-                      <strong className="font-mono-tabular text-zinc-200">
-                        {row.avgVotes.toFixed(1)}
-                      </strong>{' '}
-                      votos/disputa
-                    </p>
-                    <p className="text-zinc-500 truncate">
-                      {row.leader ? (
-                        <>
-                          Líder: <span className="text-amber-300 font-semibold">{row.leader.label}</span> ({row.leader.votes})
-                        </>
-                      ) : (
-                        `${row.publishedCount}/${row.contestsTotal} publicada${row.contestsTotal === 1 ? '' : 's'}`
-                      )}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab(row.targetTab, row.targetSub)}
-                    className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-zinc-700/80 hover:border-amber-400/60 bg-[#121216] text-zinc-200 hover:text-amber-300 font-medium shrink-0 transition-colors"
-                  >
-                    <span>Abrir</span>
-                    <ArrowRight className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+          {onFocusOitavas && (
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={onFocusOitavas}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold whitespace-nowrap disabled:opacity-45 transition-colors"
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              <span>
+                {focusActive && focusScope === 'round_of_16'
+                  ? 'Foco Oitavas ativo'
+                  : 'Focar Oitavas'}
+              </span>
+            </button>
+          )}
         </div>
       </section>
 
-      {/* 4. Balanced 2-Column Executive Grid: Group Activity + Travel & Secret New Year Prep */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Participation by Group */}
-        <section className="lg:col-span-7 studio-panel rounded-xl p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+      {/* 2. Unified Single-Elevation 4-Column KPI Ledger */}
+      <section
+        aria-label="Indicadores principais"
+        className="rounded-xl border border-white/[0.07] bg-[#0c0e13] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.07] overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => onNavigateTab('voting', 'votes')}
+          className="p-4 sm:p-5 text-left hover:bg-white/[0.02] transition-colors space-y-1.5"
+        >
+          <p className="text-xs font-medium text-zinc-400">Votos auditados</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+            {stats.totalVotes.toLocaleString('pt-BR')}
+          </p>
+          <p className="text-[11px] font-mono-tabular text-zinc-500">
+            {publishedGroupsCount}/{groups.length} chaves publicadas
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('bracket', 'knockout')}
+          className="p-4 sm:p-5 text-left hover:bg-white/[0.02] transition-colors space-y-1.5 border-l border-white/[0.07] lg:border-l-0"
+        >
+          <p className="text-xs font-medium text-zinc-400">Duelos abertos</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-400">
+            {phaseStats.totalOpen}
+          </p>
+          <p className="text-[11px] font-mono-tabular text-zinc-500">
+            {r16OpenCount} nas Oitavas · {r16FilledCount}/8 montadas
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('participants', 'registrations')}
+          className="p-4 sm:p-5 text-left hover:bg-white/[0.02] transition-colors space-y-1.5"
+        >
+          <p className="text-xs font-medium text-zinc-400">Pendências</p>
+          <p
+            className={`font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight ${
+              pendingRegistrationsCount + missingVideosCount > 0 ? 'text-amber-400' : 'text-white'
+            }`}
+          >
+            {pendingRegistrationsCount + missingVideosCount}
+          </p>
+          <p className="text-[11px] font-mono-tabular text-zinc-500">
+            {pendingRegistrationsCount} inscr. · {missingVideosCount} sem vídeo
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('voting', 'votes')}
+          className="p-4 sm:p-5 text-left hover:bg-white/[0.02] transition-colors space-y-1.5 border-l border-white/[0.07] lg:border-l-0"
+        >
+          <p className="text-xs font-medium text-zinc-400">Líder geral</p>
+          <p className="font-display text-lg sm:text-xl font-bold text-white truncate pt-0.5">
+            {stats.topParticipant && stats.topParticipant.votes > 0
+              ? stats.topParticipant.participant.name
+              : 'Sem votos ainda'}
+          </p>
+          <p className="text-[11px] font-mono-tabular text-amber-400">
+            {stats.topParticipant ? `${stats.topParticipant.votes} votos` : `${realCount} competidores`}
+          </p>
+        </button>
+      </section>
+
+      {/* 3. Main Asymmetric Bento Workspace (8 / 4) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        {/* Left: High-Density Phase Ledger Table */}
+        <section className="xl:col-span-8 rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden">
+          <div className="px-5 py-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-display text-base sm:text-lg font-bold text-white">
-                Movimento de Votos por Grupo
-              </h3>
-              <p className="text-xs text-zinc-400">
-                Apuração em tempo real direto do banco PostgreSQL
+              <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                Desempenho por fase
+              </h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Participação real por etapa direta do banco PostgreSQL
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-xs font-mono-tabular text-zinc-400">
+              <span>
+                <strong className="text-zinc-200">{phaseStats.totalPublished}</strong>/{phaseStats.totalContests} publicadas
+              </span>
+              {phaseStats.peakStage && (
+                <span className="text-amber-400 hidden sm:inline">
+                  Pico: {phaseStats.peakStage.shortLabel}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs min-w-[540px]">
+              <thead className="border-b border-white/[0.06] text-[11px] text-zinc-500 bg-white/[0.015]">
+                <tr>
+                  <th className="px-5 py-2.5 font-medium">Etapa</th>
+                  <th className="px-3 py-2.5 font-medium">Status</th>
+                  <th className="px-3 py-2.5 font-medium">Volume</th>
+                  <th className="px-3 py-2.5 font-medium text-right">Votos</th>
+                  <th className="px-3 py-2.5 font-medium text-right">Média</th>
+                  <th className="px-5 py-2.5 font-medium text-right">Ação</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05]">
+                {phaseStats.rows.map((row) => {
+                  const isPeak = phaseStats.peakStage?.key === row.key;
+                  return (
+                    <tr
+                      key={row.key}
+                      className="hover:bg-white/[0.025] transition-colors"
+                    >
+                      <td className="px-5 py-3">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-zinc-100 block truncate">
+                            {row.label}
+                          </span>
+                          <span className="text-[11px] text-zinc-500 block truncate">
+                            {row.leader
+                              ? `Líder: ${row.leader.label}`
+                              : `${row.filledCount}/${row.contestsTotal} preenchida${row.contestsTotal === 1 ? '' : 's'}`}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        {row.openCount > 0 ? (
+                          <span className="text-emerald-400 font-medium font-mono-tabular">
+                            {row.openCount} aberta{row.openCount === 1 ? '' : 's'}
+                          </span>
+                        ) : row.scheduledCount > 0 ? (
+                          <span className="text-amber-300 font-medium font-mono-tabular">
+                            {row.scheduledCount} agend.
+                          </span>
+                        ) : (
+                          <span className="text-zinc-500 font-mono-tabular">
+                            {row.closedCount} encerr.
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 w-36">
+                        <div className="h-1.5 w-full bg-white/[0.06] rounded-full overflow-hidden">
+                          <div
+                            style={{
+                              transform: `scaleX(${row.votesCount > 0 ? Math.max(0.04, row.barRatio) : 0})`,
+                              transformOrigin: 'left',
+                            }}
+                            className={`h-full w-full rounded-full transition-transform duration-300 ${
+                              isPeak ? 'bg-amber-400' : 'bg-zinc-400/80'
+                            }`}
+                          />
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono-tabular font-semibold text-white whitespace-nowrap">
+                        {row.votesCount}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono-tabular text-zinc-400 whitespace-nowrap">
+                        {row.avgVotes.toFixed(1)}
+                      </td>
+                      <td className="px-5 py-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateTab(row.targetTab, row.targetSub)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-amber-300 transition-colors"
+                        >
+                          <span>Abrir</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Right: Quick Controls & Priorities Rail */}
+        <section className="xl:col-span-4 rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden text-xs">
+          <div className="px-5 py-4 border-b border-white/[0.07]">
+            <h2 className="font-display text-sm sm:text-base font-bold text-white">
+              Prioridades e atalhos
+            </h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Ações frequentes do organizador
+            </p>
+          </div>
+
+          <div className="divide-y divide-white/[0.06]">
+            {/* 1-Click Pre-Registration Visibility Toggle */}
+            <div className="px-5 py-3.5 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-semibold text-zinc-100">Pré-inscrição Ano Novo</p>
+                  <p className="text-[11px] text-zinc-500 mt-0.5">
+                    {preRegistrationsCount} salva(s) ·{' '}
+                    <span className={isPreRegHidden ? 'text-emerald-400' : 'text-amber-300'}>
+                      {isPreRegHidden ? 'Oculta no site' : 'Visível no site'}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void handleTogglePreRegistrationVisibility()}
+                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 rounded-lg font-semibold shrink-0 transition-colors disabled:opacity-45 ${
+                    isPreRegHidden
+                      ? 'border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200'
+                      : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                  }`}
+                >
+                  {isPreRegHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  <span>
+                    {busyAction === 'toggle-pre-reg-hidden'
+                      ? 'Salvando…'
+                      : isPreRegHidden
+                        ? 'Exibir'
+                        : 'Ocultar'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('participants', 'registrations')}
+              className="w-full px-5 py-3.5 hover:bg-white/[0.03] flex items-center justify-between gap-3 text-left transition-colors"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Users className="w-4 h-4 text-zinc-400 shrink-0" />
+                <span className="min-w-0">
+                  <span className="font-medium text-zinc-100 block truncate">Inscrições</span>
+                  <span className="text-[11px] font-mono-tabular text-zinc-500 block">
+                    {pendingRegistrationsCount} pendentes · {registrationsCount} totais
+                  </span>
+                </span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('voting', 'tools')}
+              className="w-full px-5 py-3.5 hover:bg-white/[0.03] flex items-center justify-between gap-3 text-left transition-colors"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <FlaskConical className="w-4 h-4 text-zinc-400 shrink-0" />
+                <span className="min-w-0">
+                  <span className="font-medium text-zinc-100 block truncate">Simulador 5s</span>
+                  <span className="text-[11px] text-zinc-500 block">
+                    Testar votação e cronômetro
+                  </span>
+                </span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('kroma-hq')}
+              className="w-full px-5 py-3.5 hover:bg-white/[0.03] flex items-center justify-between gap-3 text-left transition-colors"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="min-w-0">
+                  <span className="font-medium text-zinc-100 block truncate">Kroma HQ</span>
+                  <span className="text-[11px] text-zinc-500 block">
+                    Cota, memórias, logs e permissões
+                  </span>
+                </span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('themes')}
+              className="w-full px-5 py-3.5 hover:bg-white/[0.03] flex items-center justify-between gap-3 text-left transition-colors"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <BarChart2 className="w-4 h-4 text-zinc-400 shrink-0" />
+                <span className="min-w-0">
+                  <span className="font-medium text-zinc-100 block truncate">Estúdio de Temas</span>
+                  <span className="text-[11px] text-zinc-500 block">
+                    Criar e gerenciar temas do site
+                  </span>
+                </span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {/* 4. Secondary 2-Column Operational Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left: Group Vote Distribution */}
+        <section className="lg:col-span-7 rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden">
+          <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                Votos por grupo
+              </h2>
+              <p className="text-xs text-zinc-500 mt-0.5">
+                Distribuição acumulada na fase de grupos
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigateTab('voting', 'votes')}
-              className="text-xs font-medium text-amber-400 hover:text-amber-300 inline-flex items-center gap-1 whitespace-nowrap"
+              className="text-xs font-medium text-zinc-400 hover:text-amber-300 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
             >
-              <span>Ver Votos</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <span>Ver votos</span>
+              <ArrowRight className="w-3 h-3" />
             </button>
           </div>
 
-          <div className="space-y-3">
+          <div className="p-5 space-y-3">
             {groups.map((g) => {
               const count = stats.votesByGroup.get(g.id) || 0;
               const ratio = count / Math.max(1, stats.maxGroupVotes);
               return (
                 <div key={g.id} className="grid grid-cols-12 items-center gap-3 text-xs">
-                  <span className="col-span-3 sm:col-span-2 font-medium text-zinc-200 truncate">
+                  <span className="col-span-3 sm:col-span-2 font-medium text-zinc-300 truncate">
                     {g.name}
                   </span>
-                  <div className="col-span-7 sm:col-span-8 h-2 bg-zinc-900 rounded-full overflow-hidden">
+                  <div className="col-span-7 sm:col-span-8 h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
                     <div
                       style={{
                         transform: `scaleX(${count > 0 ? Math.max(0.03, ratio) : 0})`,
                         transformOrigin: 'left',
                       }}
-                      className="h-full w-full rounded-full bg-gradient-to-r from-amber-500 to-amber-300 shadow-[0_0_10px_rgba(251,191,36,0.45)] transition-transform duration-300"
+                      className="h-full w-full rounded-full bg-amber-400/90 transition-transform duration-300"
                     />
                   </div>
                   <span className="col-span-2 text-right font-mono-tabular font-semibold text-zinc-200">
@@ -798,103 +809,99 @@ export function AdminOverviewTab({
           </div>
         </section>
 
-        {/* Right: Travel & Secret New Year Preparedness Checklist */}
-        <section className="lg:col-span-5 studio-panel rounded-xl p-5 sm:p-6 space-y-4 text-xs">
-          <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+        {/* Right: Travel & Secret New Year Readiness */}
+        <section className="lg:col-span-5 rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden text-xs">
+          <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <CalendarClock className="w-4 h-4 text-amber-400 shrink-0" />
-              <h3 className="font-display text-base font-bold text-white truncate">
-                Preparação Viagem &amp; Ano Novo
-              </h3>
+              <CalendarClock className="w-4 h-4 text-zinc-400 shrink-0" />
+              <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
+                Ano Novo &amp; Sigilo
+              </h2>
             </div>
-            <span className="inline-flex items-center gap-1 text-[11px] font-mono-tabular text-emerald-400 shrink-0">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 shrink-0">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>SIGILO OK</span>
+              Protegido
             </span>
           </div>
 
-          <div className="space-y-2.5">
-            <div className="p-3 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-3">
-              <div>
-                <p className="font-semibold text-zinc-100">Estrutura Secreta 64 Vagas (8×8)</p>
-                <p className="text-[11px] text-zinc-400">
-                  16-avos → Oitavas → Quartas → Semis → Final oculta até você ativar
-                </p>
+          <div className="divide-y divide-white/[0.06]">
+            <div className="px-5 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-medium text-zinc-100">Estrutura 64 vagas (8×8)</p>
+                <p className="text-[11px] text-zinc-500">Oculta até ativação manual</p>
               </div>
-              <span className="font-mono-tabular text-[11px] font-semibold text-amber-300 shrink-0">
-                {config.tournamentFormat === '64_8x8' ? 'ATIVA' : 'PRONTA'}
+              <span className="text-[11px] font-medium text-amber-300 shrink-0">
+                {config.tournamentFormat === '64_8x8' ? 'Ativa' : 'Pronta'}
               </span>
             </div>
 
-            <div className="p-3 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-3">
-              <div>
-                <p className="font-semibold text-zinc-100">Spoilers Misteriosos na Home</p>
-                <p className="text-[11px] text-zinc-400">
-                  Gera hype público sem citar 64 vagas ou 16-avos
-                </p>
+            <div className="px-5 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-medium text-zinc-100">Spoilers na página inicial</p>
+                <p className="text-[11px] text-zinc-500">Sem vazar 64 vagas ou 16-avos</p>
               </div>
               <span
-                className={`font-mono-tabular text-[11px] font-semibold shrink-0 ${
+                className={`text-[11px] font-medium shrink-0 ${
                   teaserOn ? 'text-emerald-400' : 'text-zinc-500'
                 }`}
               >
-                {teaserOn ? 'ATIVO' : 'PAUSADO'}
+                {teaserOn ? 'Ativo' : 'Pausado'}
               </span>
             </div>
 
-            <div className="p-3 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-3">
-              <div>
-                <p className="font-semibold text-zinc-100">Convite Privado (?convite=...)</p>
-                <p className="text-[11px] text-zinc-400 font-mono-tabular">
+            <div className="px-5 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-medium text-zinc-100">Convite privado</p>
+                <p className="text-[11px] font-mono-tabular text-zinc-500">
                   {secretNewYearCount}/{secretLimit} vagas usadas
                 </p>
               </div>
               <span
-                className={`font-mono-tabular text-[11px] font-semibold shrink-0 ${
+                className={`text-[11px] font-medium shrink-0 ${
                   config.secretNewYearRegEnabled ? 'text-emerald-400' : 'text-zinc-400'
                 }`}
               >
-                {config.secretNewYearRegEnabled ? 'ABERTO' : 'SEGURO'}
+                {config.secretNewYearRegEnabled ? 'Aberto' : 'Seguro'}
               </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+          <div className="p-4 border-t border-white/[0.06] grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => onNavigateTab('settings', 'inscricoes')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm whitespace-nowrap"
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold whitespace-nowrap transition-colors"
             >
               <Radio className="w-3.5 h-3.5" />
-              <span>Spoilers &amp; Datas</span>
+              <span>Spoilers</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigateTab('participants', 'registrations')}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm whitespace-nowrap"
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100 font-medium whitespace-nowrap transition-colors"
             >
               <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-              <span>Link Secreto 64</span>
+              <span>Link 64</span>
             </button>
           </div>
         </section>
       </div>
 
-      {/* 5. Collapsible Recent Votes Audit Log */}
-      <details className="studio-panel rounded-xl group overflow-hidden text-xs">
-        <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-[#111116] transition-colors">
+      {/* 5. Collapsible Recent Votes Log */}
+      <details className="rounded-xl border border-white/[0.07] bg-[#0c0e13] group overflow-hidden text-xs">
+        <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-white/[0.025] transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <Lock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             <span className="font-display text-sm font-semibold text-white">
-              Registro Recente de Votações
+              Registro recente de votações
             </span>
             <span className="font-mono-tabular text-[11px] text-zinc-500">
-              · {stats.totalVotes} {stats.totalVotes === 1 ? 'voto' : 'votos'} no banco
+              {stats.totalVotes} {stats.totalVotes === 1 ? 'voto' : 'votos'}
             </span>
           </div>
-          <ChevronDown className="w-4 h-4 text-zinc-400 transition-transform group-open:rotate-180 shrink-0" />
+          <ChevronDown className="w-4 h-4 text-zinc-500 transition-transform group-open:rotate-180 shrink-0" />
         </summary>
-        <div className="border-t border-zinc-800/80">
+        <div className="border-t border-white/[0.07]">
           {votes.length === 0 ? (
             <div className="p-6 text-center text-xs text-zinc-500">
               Nenhum voto registrado no banco até o momento.
@@ -902,21 +909,21 @@ export function AdminOverviewTab({
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-zinc-800/80 text-zinc-500 bg-[#08080a]">
+                <thead className="border-b border-white/[0.06] text-[11px] text-zinc-500 bg-white/[0.015]">
                   <tr>
-                    <th className="px-5 py-3 font-medium">Grupo / Confronto</th>
-                    <th className="px-5 py-3 font-medium">Participante</th>
-                    <th className="px-5 py-3 font-medium">Identificador</th>
-                    <th className="px-5 py-3 font-medium text-right">Data / Hora</th>
+                    <th className="px-5 py-2.5 font-medium">Grupo / Confronto</th>
+                    <th className="px-5 py-2.5 font-medium">Participante</th>
+                    <th className="px-5 py-2.5 font-medium">Identificador</th>
+                    <th className="px-5 py-2.5 font-medium text-right">Data / Hora</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-800/70">
+                <tbody className="divide-y divide-white/[0.05]">
                   {votes.slice(0, 15).map((v) => {
                     const part = participants.find((p) => p.id === v.participantId);
                     const grp = groups.find((g) => g.id === v.groupId);
                     const mat = matchups.find((m) => m.id === v.groupId);
                     return (
-                      <tr key={v.id} className="hover:bg-[#121216]">
+                      <tr key={v.id} className="hover:bg-white/[0.02]">
                         <td className="px-5 py-3 text-zinc-200">
                           {grp?.name || mat?.label || v.groupId.toUpperCase()}
                         </td>
@@ -937,44 +944,42 @@ export function AdminOverviewTab({
         </div>
       </details>
 
-      {/* 6. Collapsible Technical Diagnostics, Backup & Migration Panel */}
+      {/* 6. Collapsible Diagnostics, Backup & Migration */}
       <details
         open={!dbConfigured}
-        className="studio-panel rounded-xl group overflow-hidden text-xs"
+        className="rounded-xl border border-white/[0.07] bg-[#0c0e13] group overflow-hidden text-xs"
       >
-        <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-[#111116] transition-colors">
+        <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-white/[0.025] transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">
             <Database className="w-4 h-4 text-zinc-400 shrink-0" />
             <span className="font-display text-sm font-semibold text-white">
-              Diagnóstico Neon, Backup (.json) &amp; Migração
+              Banco de dados, backup e migração
             </span>
-            {dbConfigured ? (
-              <span className="font-mono-tabular text-[11px] text-emerald-400">
-                · PostgreSQL OK
-              </span>
-            ) : (
-              <span className="font-mono-tabular text-[11px] text-amber-300">
-                · Configure DATABASE_URL
-              </span>
-            )}
+            <span
+              className={`font-mono-tabular text-[11px] ${
+                dbConfigured ? 'text-emerald-400' : 'text-amber-300'
+              }`}
+            >
+              {dbConfigured ? 'PostgreSQL ativo' : 'DATABASE_URL pendente'}
+            </span>
           </div>
-          <ChevronDown className="w-4 h-4 text-zinc-400 transition-transform group-open:rotate-180 shrink-0" />
+          <ChevronDown className="w-4 h-4 text-zinc-500 transition-transform group-open:rotate-180 shrink-0" />
         </summary>
 
-        <div className="p-5 pt-2 border-t border-zinc-800/80 space-y-5">
+        <div className="p-5 border-t border-white/[0.07] space-y-5">
           {!dbConfigured ? (
-            <div className="border border-amber-500/60 bg-[#15120a] p-4 rounded-sm space-y-2">
+            <div className="border border-amber-500/40 bg-amber-950/20 p-4 rounded-lg space-y-1.5">
               <div className="flex items-center gap-2 text-amber-300 font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>PostgreSQL Externo Pendente (Configure DATABASE_URL)</span>
+                <span>PostgreSQL pendente (DATABASE_URL)</span>
               </div>
               <p className="text-zinc-300 leading-relaxed">
-                Adicione <code className="px-1 bg-zinc-900 text-amber-300">DATABASE_URL</code>{' '}
-                nas variáveis da Vercel para habilitar salvamento completo.
+                Adicione <code className="px-1 bg-zinc-900 rounded text-amber-300">DATABASE_URL</code>{' '}
+                nas variáveis de ambiente para habilitar salvamento completo.
               </p>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3 border border-emerald-800/50 bg-emerald-950/15 px-4 py-3 rounded-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-emerald-500/30 bg-emerald-950/15 px-4 py-3 rounded-lg">
               <div className="flex items-center gap-2 text-emerald-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 <span>PostgreSQL operacional e pronto para produção.</span>
@@ -983,10 +988,10 @@ export function AdminOverviewTab({
                 type="button"
                 disabled={exportingPg}
                 onClick={() => void handleExportPostgresBackup()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-emerald-700/60 hover:border-emerald-500 text-emerald-200 rounded-sm shrink-0 disabled:opacity-50"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 border border-emerald-500/40 hover:border-emerald-400 text-emerald-200 rounded-lg shrink-0 disabled:opacity-50 transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{exportingPg ? 'Gerando...' : 'Baixar Backup PostgreSQL (.json)'}</span>
+                <span>{exportingPg ? 'Gerando…' : 'Baixar backup (.json)'}</span>
               </button>
             </div>
           )}
@@ -1011,7 +1016,7 @@ export function AdminOverviewTab({
                   ok: systemStatus.hmacSecretConfigured,
                   detail: systemStatus.hmacSecretConfigured
                     ? 'VOTING_HMAC_SECRET configurada'
-                    : 'Chave efêmera (defina na Vercel)',
+                    : 'Chave efêmera (defina no ambiente)',
                 },
                 {
                   label: 'Domínio & E-mail',
@@ -1025,23 +1030,19 @@ export function AdminOverviewTab({
               ].map((item) => (
                 <div
                   key={item.label}
-                  className={`px-3 py-2 rounded-sm border ${
-                    item.ok
-                      ? 'border-emerald-800/50 bg-emerald-950/10'
-                      : 'border-amber-700/60 bg-amber-950/15'
-                  }`}
+                  className="px-3.5 py-2.5 rounded-lg border border-white/[0.07] bg-white/[0.02]"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-zinc-200">{item.label}</span>
                     <span
-                      className={`font-mono-tabular text-[10px] font-semibold ${
+                      className={`text-[11px] font-medium ${
                         item.ok ? 'text-emerald-400' : 'text-amber-300'
                       }`}
                     >
-                      {item.ok ? 'PRONTO' : 'ATENÇÃO'}
+                      {item.ok ? 'Pronto' : 'Atenção'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-zinc-400 mt-1 truncate" title={item.detail}>
+                  <p className="text-[11px] text-zinc-500 mt-1 truncate" title={item.detail}>
                     {item.detail}
                   </p>
                 </div>
@@ -1067,22 +1068,22 @@ export function AdminOverviewTab({
               ].map((entry) => (
                 <div
                   key={entry.label}
-                  className="px-2.5 py-1.5 rounded-sm border border-zinc-800/80 bg-[#0b0b0e] flex items-center justify-between gap-2"
+                  className="px-3 py-2 rounded-lg border border-white/[0.06] bg-white/[0.02] flex items-center justify-between gap-2"
                 >
-                  <span className="text-zinc-400 truncate">{entry.label}</span>
-                  <span className="text-amber-300 font-semibold">{entry.value}</span>
+                  <span className="text-zinc-500 truncate">{entry.label}</span>
+                  <span className="text-zinc-100 font-semibold">{entry.value}</span>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="border-t border-zinc-800/80 pt-4 space-y-3">
+          <div className="border-t border-white/[0.07] pt-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h4 className="font-semibold text-white">
-                  Migração Verificada (Firestore → PostgreSQL)
+                  Migração verificada (Firestore → PostgreSQL)
                 </h4>
-                <p className="text-zinc-400">
+                <p className="text-zinc-500 mt-0.5">
                   Leia coleções antigas do Firestore com segurança ou baixe um snapshot completo.
                 </p>
               </div>
@@ -1091,17 +1092,17 @@ export function AdminOverviewTab({
                   type="button"
                   disabled={scanningFirestore}
                   onClick={() => void handleScanFirestore()}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-sm disabled:opacity-45"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 font-semibold bg-zinc-100 hover:bg-white text-zinc-950 rounded-lg disabled:opacity-45 transition-colors"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${scanningFirestore ? 'animate-spin' : ''}`} />
-                  <span>{scanningFirestore ? 'Lendo Firestore...' : '1. Ler Firestore'}</span>
+                  <span>{scanningFirestore ? 'Lendo…' : '1. Ler Firestore'}</span>
                 </button>
                 {snapshotSummary && (
                   <>
                     <button
                       type="button"
                       onClick={() => downloadJsonBackup('campjp-firestore-backup', snapshotSummary)}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 border border-zinc-700 text-zinc-200 rounded-sm"
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3 border border-white/[0.12] text-zinc-200 rounded-lg hover:bg-white/[0.05] transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>2. Backup JSON</span>
@@ -1112,10 +1113,10 @@ export function AdminOverviewTab({
                         !dbConfigured || migratingPg || snapshotSummary.collectionErrors.length > 0
                       }
                       onClick={() => void handleRunMigration()}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm disabled:opacity-45"
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3 font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg disabled:opacity-45 transition-colors"
                     >
                       <UploadCloud className="w-3.5 h-3.5" />
-                      <span>{migratingPg ? 'Migrando...' : '3. Migrar p/ PostgreSQL'}</span>
+                      <span>{migratingPg ? 'Migrando…' : '3. Migrar'}</span>
                     </button>
                   </>
                 )}
@@ -1123,13 +1124,13 @@ export function AdminOverviewTab({
             </div>
 
             {migrationError && (
-              <div className="border border-red-900/60 bg-red-950/25 px-3 py-2 rounded-sm text-red-200">
+              <div className="border border-red-500/40 bg-red-950/25 px-3 py-2 rounded-lg text-red-200">
                 {migrationError}
               </div>
             )}
 
             {snapshotSummary && (
-              <div className="bg-[#08080a] border border-zinc-800/80 p-3 rounded-sm text-[11px] font-mono-tabular text-amber-300">
+              <div className="bg-white/[0.02] border border-white/[0.08] p-3 rounded-lg text-[11px] font-mono-tabular text-amber-300">
                 Snapshot ({formatTimestamp(snapshotSummary.exportedAt)}):{' '}
                 {snapshotSummary.counts.participants} participantes · {snapshotSummary.counts.votes}{' '}
                 votos · {snapshotSummary.counts.registrations} inscrições ·{' '}
@@ -1138,7 +1139,7 @@ export function AdminOverviewTab({
             )}
 
             {migrationReport && (
-              <div className="bg-emerald-950/20 border border-emerald-700/50 p-3 rounded-sm text-emerald-100 text-[11px] font-mono-tabular">
+              <div className="bg-emerald-950/20 border border-emerald-500/35 p-3 rounded-lg text-emerald-100 text-[11px] font-mono-tabular">
                 Migração concluída: {migrationReport.counts.participants} participantes ·{' '}
                 {migrationReport.counts.votesInserted} votos inseridos ·{' '}
                 {migrationReport.counts.votesExistingSkipped} preservados.

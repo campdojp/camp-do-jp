@@ -55,7 +55,7 @@ import type {
 
 function AppShell() {
   const { pathname, navigate } = useRouter();
-  const { setTheme, soundEnabled, activeToast, dismissToast } = useTheme();
+  const { setTheme, syncDynamicThemes, soundEnabled, activeToast, dismissToast } = useTheme();
 
   const [authSession, setAuthSession] = useState<AuthSessionState>({
     ready: false,
@@ -97,6 +97,10 @@ function AppShell() {
   const [liveSyncedCue, setLiveSyncedCue] = useState<ChampionshipConfig['liveStageCue']>(
     () => cachedBoot?.config.liveStageCue,
   );
+
+  useEffect(() => {
+    syncDynamicThemes(config.customThemes, config.disabledThemeIds);
+  }, [config.customThemes, config.disabledThemeIds, syncDynamicThemes]);
 
   useEffect(() => {
     const onOpenArcade = () => {
@@ -530,7 +534,9 @@ function AppShell() {
     <div className="min-h-screen flex flex-col studio-backdrop text-zinc-100">
       <AppLoadingScreen visible={isBootLoading} />
 
-      <Navbar onSecretTrigger={() => openEggModal('claquete')} />
+      {cleanPath !== '/admin' && (
+        <Navbar onSecretTrigger={() => openEggModal('claquete')} />
+      )}
 
       {cleanPath !== '/admin' && config.maintenanceMode && (
         <div
@@ -574,7 +580,7 @@ function AppShell() {
         />
       )}
 
-      <main className="flex-1 pb-28 md:pb-14">
+      <main className={cleanPath === '/admin' ? 'flex-1 min-w-0' : 'flex-1 pb-28 md:pb-14'}>
         {renderPage()}
       </main>
 
@@ -588,13 +594,15 @@ function AppShell() {
           />
         )}
 
-      <Footer
-        customFooterNote={config.customFooterNote}
-        onSecretTrigger={() => setFrameRushOpen(true)}
-        onOpenArcade={() => openEggModal('beatsync')}
-      />
+      {cleanPath !== '/admin' && (
+        <Footer
+          customFooterNote={config.customFooterNote}
+          onSecretTrigger={() => setFrameRushOpen(true)}
+          onOpenArcade={() => openEggModal('beatsync')}
+        />
+      )}
 
-      <MobileBottomNav />
+      {cleanPath !== '/admin' && <MobileBottomNav />}
 
       <JpEditsEasterEgg
         open={easterEggOpen}

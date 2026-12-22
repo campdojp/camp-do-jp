@@ -1,7 +1,42 @@
-import { ArrowUpRight, X } from 'lucide-react';
+import { AlertOctagon, ArrowUpRight, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { KromaMark } from './AdminAiAssistantTab';
+import { KromaMark } from './KromaMark';
 import { useKroma } from './KromaContext';
+
+export function KromaQuotaBannerStrip({ onOpenHq }: { onOpenHq: () => void }) {
+  const { quotaExhausted, quotaWarning, quotaPctDay, callsToday, softDailyLimit } = useKroma();
+  if (!quotaExhausted && !quotaWarning) return null;
+
+  return (
+    <div
+      role="alert"
+      className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+        quotaExhausted
+          ? 'border-red-500/45 bg-red-950/35 text-red-100'
+          : 'border-amber-400/45 bg-amber-950/25 text-amber-100'
+      }`}
+    >
+      <span className="inline-flex items-center gap-2.5 min-w-0">
+        <AlertOctagon
+          className={`w-4 h-4 shrink-0 ${quotaExhausted ? 'text-red-400' : 'text-amber-400'}`}
+        />
+        <span className="leading-snug">
+          {quotaExhausted
+            ? 'Limite da Kroma atingido agora. O filtro local segue ativo no chat — aguarde alguns minutos ou acompanhe no Kroma HQ.'
+            : `Uso da Kroma em ${quotaPctDay}% da cota diária (${callsToday}/${softDailyLimit} chamadas).`}
+        </span>
+      </span>
+      <button
+        type="button"
+        onClick={onOpenHq}
+        className="min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
+      >
+        <span>Abrir Kroma HQ</span>
+        <ArrowUpRight className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+}
 
 export function KromaNavThinkingDot({ active }: { active: boolean }) {
   const { isAsking } = useKroma();
@@ -41,7 +76,7 @@ export function KromaFloatingAlert({ onOpenThread }: { onOpenThread: (threadId: 
           role="status"
           aria-live="polite"
           data-preserve-dark="true"
-          className="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-[360px] z-50 rounded-2xl border border-amber-400/45 bg-[#0e0e14]/98 shadow-[0_20px_48px_-12px_rgba(0,0,0,0.85)] p-4 space-y-2.5"
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 left-4 sm:left-auto sm:w-[360px] z-50 rounded-2xl border border-amber-400/45 bg-[#0e0e14]/98 shadow-[0_20px_48px_-12px_rgba(0,0,0,0.85)] p-4 space-y-2.5"
         >
           <div className="flex items-start gap-3">
             <div className="pt-0.5 shrink-0">

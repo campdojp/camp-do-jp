@@ -2,11 +2,14 @@ import {
   BarChart3,
   CheckCircle2,
   Clock,
+  Download,
   Eye,
   EyeOff,
   FlaskConical,
   GitBranch,
   Layers,
+  LayoutGrid,
+  LayoutList,
   Lock,
   RefreshCw,
   Save,
@@ -114,6 +117,7 @@ export function AdminVotingTab({
   >('all');
   const [koVoteStageFilter, setKoVoteStageFilter] = useState<'all' | KnockoutStage>('all');
   const [voteSearch, setVoteSearch] = useState('');
+  const [voteViewMode, setVoteViewMode] = useState<'detailed' | 'compact'>('detailed');
   const [recentContestFilter, setRecentContestFilter] = useState('all');
 
   useEffect(() => {
@@ -297,11 +301,97 @@ export function AdminVotingTab({
   const qualifiersCount =
     configDraft.qualifiedPerGroup || (configDraft.tournamentFormat === '64_8x8' ? 4 : 2);
 
+  const executiveInsights = useMemo(() => {
+    let topLeader: { name: string; votes: number; contest: string } | null = null;
+    let closestDuel: { label: string; marginPct: number; votes: number } | null = null;
+
+    for (const g of groups) {
+      const { standings } = computeGroupStandings(g, participants, votesByContest);
+      const first = standings[0];
+      if (first && first.votes > 0 && (!topLeader || first.votes > topLeader.votes)) {
+        topLeader = { name: first.participantName, votes: first.votes, contest: g.name };
+      }
+    }
+
+    for (const m of matchups) {
+      const { totalVotes, standings } = computeMatchupStandings(m, participants, votesByContest);
+      if (totalVotes <= 0 || standings.length < 2) continue;
+      const a = standings[0]?.votes || 0;
+      const b = standings[1]?.votes || 0;
+      const marginPct = Math.round((Math.abs(a - b) / totalVotes) * 100);
+      if (!closestDuel || marginPct < closestDuel.marginPct) {
+        closestDuel = { label: m.label, marginPct, votes: totalVotes };
+      }
+    }
+
+    const groupsShare =
+      totalServerVotes > 0 ? Math.round((groupServerVotes / totalServerVotes) * 100) : 0;
+    const koShare = totalServerVotes > 0 ? 100 - groupsShare : 0;
+
+    return { topLeader, closestDuel, groupsShare, koShare };
+  }, [groups, matchups, participants, votesByContest, totalServerVotes, groupServerVotes]);
+
+  const handleExportCsv = () => {
+    const escapeCsv = (val: string | number) => {
+      const s = String(val ?? '');
+      return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows: string[] = ['Fase;Disputa;Participante;Posicao;Votos;Percentual;Status'];
+    for (const g of groups) {
+      const stInfo = getVotingStatusInfo(g, nowMs);
+      const { standings } = computeGroupStandings(g, participants, votesByContest);
+      for (const s of standings) {
+        rows.push(
+          [
+            'Grupos',
+            g.name,
+            s.participantName,
+            `${s.rank}º`,
+            s.votes,
+            `${s.percentage.toFixed(1)}%`,
+            stInfo.label,
+          ]
+            .map(escapeCsv)
+            .join(';'),
+        );
+      }
+    }
+    for (const m of matchups) {
+      const stInfo = getVotingStatusInfo(m, nowMs);
+      const { standings } = computeMatchupStandings(m, participants, votesByContest);
+      for (const s of standings) {
+        if (!s.participantId) continue;
+        rows.push(
+          [
+            getKnockoutStageLabel(m.stage),
+            m.label,
+            s.participantName,
+            `${s.rank}º`,
+            s.votes,
+            `${s.percentage.toFixed(1)}%`,
+            stInfo.label,
+          ]
+            .map(escapeCsv)
+            .join(';'),
+        );
+      }
+    }
+    const blob = new Blob([`\uFEFF${rows.join('\n')}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'campjp-placar.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       {/* Global Voting KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-        <div className="studio-panel-accent p-4 rounded-sm flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-amber-400/25 bg-[#0e0f14] p-4 flex items-center justify-between gap-2">
           <div>
             <p className="text-zinc-400">Total Geral de Votos</p>
             <p className="font-mono-tabular text-2xl font-extrabold text-amber-400 mt-0.5">
@@ -310,7 +400,7 @@ export function AdminVotingTab({
           </div>
           <Vote className="w-5 h-5 text-amber-400 shrink-0" />
         </div>
-        <div className="studio-panel p-4 rounded-sm flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] p-4 flex items-center justify-between gap-2">
           <div>
             <p className="text-zinc-400">Votos nos Grupos</p>
             <p className="font-mono-tabular text-2xl font-bold text-white mt-0.5">
@@ -319,7 +409,7 @@ export function AdminVotingTab({
           </div>
           <Layers className="w-5 h-5 text-zinc-400 shrink-0" />
         </div>
-        <div className="studio-panel p-4 rounded-sm flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] p-4 flex items-center justify-between gap-2">
           <div>
             <p className="text-zinc-400">Votos no Mata-Mata</p>
             <p className="font-mono-tabular text-2xl font-bold text-white mt-0.5">
@@ -328,7 +418,7 @@ export function AdminVotingTab({
           </div>
           <GitBranch className="w-5 h-5 text-zinc-400 shrink-0" />
         </div>
-        <div className="studio-panel p-4 rounded-sm flex items-center justify-between gap-2">
+        <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] p-4 flex items-center justify-between gap-2">
           <div>
             <p className="text-zinc-400">Disputas Abertas Agora</p>
             <p className="font-mono-tabular text-2xl font-bold text-emerald-400 mt-0.5">
@@ -364,7 +454,7 @@ export function AdminVotingTab({
       />
 
       {/* Watch-Before-Vote Editable Timer Card */}
-      <div className="studio-panel p-4 sm:p-5 rounded-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs">
+      <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 font-semibold text-amber-400">
             <Clock className="w-4 h-4 shrink-0" />
@@ -429,11 +519,11 @@ export function AdminVotingTab({
         </div>
       </div>
 
-      {/* 4 Clean Sub-Tabs */}
-      <div className="studio-panel p-2 rounded-sm flex flex-wrap items-center gap-1.5 text-xs">
+      {/* 4 Clean Underline Sub-Tabs */}
+      <div className="border-b border-white/[0.08] flex items-center gap-1 overflow-x-auto text-xs -mb-2">
         {(
           [
-            { id: 'votes', label: `Ver Votos ao Vivo (${totalServerVotes})`, icon: BarChart3 },
+            { id: 'votes', label: `Votos ao Vivo (${totalServerVotes})`, icon: BarChart3 },
             { id: 'oitavas', label: `Oitavas & Mata-Mata (${r16Filled}/8)`, icon: GitBranch },
             { id: 'groups', label: `Configurar Grupos (${groups.length})`, icon: Layers },
             { id: 'tools', label: 'Testes & Simulador 5s', icon: FlaskConical },
@@ -446,13 +536,13 @@ export function AdminVotingTab({
               key={sub.id}
               type="button"
               onClick={() => setVotingSubTab(sub.id)}
-              className={`min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-sm font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2.5 border-b-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 active
-                  ? 'bg-zinc-100 text-zinc-950'
-                  : 'text-zinc-400 hover:text-white hover:bg-[#121216]'
+                  ? 'border-amber-400 text-white'
+                  : 'border-transparent text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-amber-400' : ''}`} />
               <span>{sub.label}</span>
             </button>
           );
@@ -461,13 +551,69 @@ export function AdminVotingTab({
 
       {/* SUB-TAB 1: VER VOTOS AO VIVO (DEDICATED APURAÇÃO VIEW) */}
       {votingSubTab === 'votes' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
+          {/* Executive Insights Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] text-zinc-500">Líder Geral (Grupos)</p>
+                <p className="font-semibold text-white truncate mt-0.5">
+                  {executiveInsights.topLeader ? executiveInsights.topLeader.name : 'Sem votos'}
+                </p>
+                {executiveInsights.topLeader && (
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {executiveInsights.topLeader.contest}
+                  </p>
+                )}
+              </div>
+              <span className="font-mono-tabular text-sm font-bold text-amber-400 shrink-0">
+                {executiveInsights.topLeader ? `${executiveInsights.topLeader.votes}` : '0'}
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] text-zinc-500">Duelo Mais Acirrado</p>
+                <p className="font-semibold text-white truncate mt-0.5">
+                  {executiveInsights.closestDuel ? executiveInsights.closestDuel.label : 'Aguardando votos'}
+                </p>
+                {executiveInsights.closestDuel && (
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {executiveInsights.closestDuel.votes} voto(s) no confronto
+                  </p>
+                )}
+              </div>
+              <span className="font-mono-tabular text-sm font-bold text-emerald-400 shrink-0">
+                {executiveInsights.closestDuel ? `Δ ${executiveInsights.closestDuel.marginPct}%` : '—'}
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] px-4 py-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-zinc-500">Grupos vs Mata-Mata</span>
+                <span className="font-mono-tabular text-zinc-300">
+                  {executiveInsights.groupsShare}% / {executiveInsights.koShare}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden flex">
+                <div
+                  style={{ width: `${executiveInsights.groupsShare}%` }}
+                  className="h-full bg-amber-400 transition-all duration-300"
+                />
+                <div
+                  style={{ width: `${executiveInsights.koShare}%` }}
+                  className="h-full bg-sky-400/80 transition-all duration-300"
+                />
+              </div>
+            </div>
+          </div>
+
           {/* Toolbar */}
-          <div className="studio-panel p-4 rounded-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+          <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] p-3.5 flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'all', label: 'Todos os Placares' },
+                  { id: 'all', label: 'Todos' },
                   { id: 'groups', label: `Grupos (${groups.length})` },
                   { id: 'knockout', label: 'Mata-Mata' },
                   { id: 'with_votes', label: 'Só Com Votos' },
@@ -477,10 +623,10 @@ export function AdminVotingTab({
                   key={f.id}
                   type="button"
                   onClick={() => setVoteScopeFilter(f.id)}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-sm border font-medium transition-colors whitespace-nowrap ${
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg border font-medium transition-colors whitespace-nowrap ${
                     voteScopeFilter === f.id
-                      ? 'border-amber-400 bg-amber-400/15 text-amber-300 font-semibold'
-                      : 'border-zinc-800 bg-[#0b0b0e] text-zinc-400 hover:text-white'
+                      ? 'border-amber-400/60 bg-amber-400/12 text-amber-300 font-semibold'
+                      : 'border-white/[0.08] bg-transparent text-zinc-400 hover:text-white'
                   }`}
                 >
                   {f.label}
@@ -496,13 +642,52 @@ export function AdminVotingTab({
                   value={voteSearch}
                   onChange={(e) => setVoteSearch(e.target.value)}
                   placeholder="Filtrar editor, grupo ou duelo..."
-                  className="w-full sm:w-64 min-h-[38px] pl-8 pr-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                  className="w-full sm:w-56 min-h-[38px] pl-8 pr-3 py-1.5 bg-[#08090c] border border-white/[0.09] focus:border-amber-400/60 focus:outline-none rounded-lg text-white placeholder:text-zinc-500"
                 />
               </div>
+
+              <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#08090c] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setVoteViewMode('detailed')}
+                  aria-label="Visualização detalhada"
+                  className={`min-h-[32px] px-2.5 rounded-md inline-flex items-center gap-1.5 font-medium transition-colors ${
+                    voteViewMode === 'detailed'
+                      ? 'bg-white/[0.12] text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Detalhado</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVoteViewMode('compact')}
+                  aria-label="Visualização compacta"
+                  className={`min-h-[32px] px-2.5 rounded-md inline-flex items-center gap-1.5 font-medium transition-colors ${
+                    voteViewMode === 'compact'
+                      ? 'bg-white/[0.12] text-white'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <LayoutList className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Compacto</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 border border-white/[0.1] bg-[#08090c] hover:border-amber-400/50 text-zinc-200 rounded-lg font-medium whitespace-nowrap transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 text-zinc-300" />
+                <span>CSV</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => onRefreshDue?.()}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 border border-zinc-700 bg-[#121216] hover:border-amber-400/60 text-zinc-200 rounded-sm font-medium whitespace-nowrap"
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 border border-white/[0.1] bg-[#08090c] hover:border-amber-400/50 text-zinc-200 rounded-lg font-medium whitespace-nowrap transition-colors"
               >
                 <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
                 <span>Atualizar</span>
@@ -510,12 +695,11 @@ export function AdminVotingTab({
             </div>
           </div>
 
-          <div className="studio-panel px-4 py-3 rounded-sm flex items-center gap-2.5 text-xs text-zinc-300">
-            <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+          <div className="rounded-xl border border-white/[0.06] bg-[#0c0e13]/70 px-4 py-2.5 flex items-center gap-2.5 text-xs text-zinc-300">
+            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>
-              <strong className="text-white">Apuração Privada:</strong> o público não vê esses
-              números até você clicar em <strong className="text-amber-300">Publicar</strong> em cada
-              grupo ou confronto.
+              <strong className="text-white">Apuração Privada:</strong> o público vê apenas
+              porcentagens após você clicar em <strong className="text-amber-300">Publicar</strong>.
             </span>
           </div>
 
@@ -737,7 +921,7 @@ export function AdminVotingTab({
                   return (
                     <div
                       key={g.id}
-                      className="studio-panel p-5 rounded-sm space-y-4 text-xs"
+                      className="rounded-xl border border-white/[0.07] bg-[#0c0e13] p-4 sm:p-5 space-y-4 text-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
                         <div>
@@ -856,16 +1040,18 @@ export function AdminVotingTab({
                             return (
                               <div
                                 key={s.participantId}
-                                className={`p-3 rounded-sm border space-y-2 ${
+                                className={`rounded-lg border ${
+                                  voteViewMode === 'compact' ? 'px-3 py-2 space-y-1' : 'p-3 space-y-2'
+                                } ${
                                   inQualifyingZone
-                                    ? 'border-amber-400/35 bg-amber-400/[0.04]'
-                                    : 'border-zinc-800/80 bg-[#08080a]'
+                                    ? 'border-amber-400/30 bg-amber-400/[0.04]'
+                                    : 'border-white/[0.06] bg-[#08090c]'
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex items-center gap-2.5 min-w-0">
                                     <span
-                                      className={`w-6 h-6 rounded-sm font-mono-tabular text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                                      className={`w-6 h-6 rounded-md font-mono-tabular text-[11px] font-bold flex items-center justify-center shrink-0 ${
                                         s.rank === 1
                                           ? 'bg-amber-400 text-zinc-950'
                                           : inQualifyingZone
@@ -875,24 +1061,28 @@ export function AdminVotingTab({
                                     >
                                       {s.rank}º
                                     </span>
-                                    <ParticipantAvatar
-                                      name={s.participantName}
-                                      channelName={member?.channelName}
-                                      avatarUrl={member?.avatarUrl}
-                                      channelUrl={member?.channelUrl}
-                                      sizeClass="w-7 h-7"
-                                    />
+                                    {voteViewMode === 'detailed' && (
+                                      <ParticipantAvatar
+                                        name={s.participantName}
+                                        channelName={member?.channelName}
+                                        avatarUrl={member?.avatarUrl}
+                                        channelUrl={member?.channelUrl}
+                                        sizeClass="w-7 h-7"
+                                      />
+                                    )}
                                     <div className="min-w-0">
                                       <p className="font-semibold text-white truncate">
                                         {s.participantName}
                                       </p>
-                                      <p className="text-[11px] text-zinc-400 truncate">
-                                        {inQualifyingZone
-                                          ? 'Na zona de classificação'
-                                          : cutoffVotes > s.votes
-                                            ? `Faltam ${cutoffVotes - s.votes + 1} voto(s) p/ classificar`
-                                            : 'Empate no corte'}
-                                      </p>
+                                      {voteViewMode === 'detailed' && (
+                                        <p className="text-[11px] text-zinc-400 truncate">
+                                          {inQualifyingZone
+                                            ? 'Na zona de classificação'
+                                            : cutoffVotes > s.votes
+                                              ? `Faltam ${cutoffVotes - s.votes + 1} voto(s) p/ classificar`
+                                              : 'Empate no corte'}
+                                        </p>
+                                      )}
                                     </div>
                                   </div>
 
@@ -903,7 +1093,7 @@ export function AdminVotingTab({
                                         ({s.percentage.toFixed(1)}%)
                                       </span>
                                     </p>
-                                    {s.rank > 1 && leaderVotes > 0 && (
+                                    {voteViewMode === 'detailed' && s.rank > 1 && leaderVotes > 0 && (
                                       <p className="text-[10px] text-zinc-500">
                                         -{diffToLeader} do 1º
                                       </p>
@@ -911,7 +1101,7 @@ export function AdminVotingTab({
                                   </div>
                                 </div>
 
-                                <div className="h-1.5 w-full bg-zinc-900 rounded-sm overflow-hidden">
+                                <div className="h-1.5 w-full bg-zinc-900 rounded-full overflow-hidden">
                                   <div
                                     style={{ width: `${barWidth}%` }}
                                     className={`h-full transition-all ${

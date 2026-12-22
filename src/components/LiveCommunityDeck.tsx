@@ -52,6 +52,70 @@ interface LiveCommunityDeckProps {
   authSession: AuthSessionState;
 }
 
+function extractHandleFromChannelName(name: string): string | null {
+  const match = name.match(/@([a-zA-Z0-9._-]{2,40})/);
+  if (match && match[1]) return match[1];
+  return null;
+}
+
+function getInitials(name: string): string {
+  const clean = name.replace(/@/g, '').replace(/[()]/g, '').trim();
+  if (!clean) return '?';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
+
+function ChatHandleAvatar({
+  channelName,
+  autoEnabled,
+  isAdminBadge,
+  size = 28,
+}: {
+  channelName: string;
+  autoEnabled: boolean;
+  isAdminBadge?: boolean;
+  size?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  const handle = autoEnabled ? extractHandleFromChannelName(channelName) : null;
+  const avatarUrl =
+    handle && !failed
+      ? `https://unavatar.io/youtube/${encodeURIComponent(handle)}?fallback=false`
+      : null;
+
+  useEffect(() => {
+    setFailed(false);
+  }, [handle]);
+
+  return (
+    <span
+      style={{ width: size, height: size }}
+      className={`shrink-0 rounded-full overflow-hidden inline-flex items-center justify-center font-mono-tabular text-[10px] font-bold select-none border ${
+        isAdminBadge
+          ? 'border-amber-400/70 bg-amber-400/20 text-amber-200'
+          : 'border-zinc-700/80 bg-zinc-900 text-zinc-300'
+      }`}
+      aria-hidden="true"
+    >
+      {avatarUrl ? (
+        <img
+          src={avatarUrl}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <span>{getInitials(channelName)}</span>
+      )}
+    </span>
+  );
+}
+
 function formatMessageTime(ts: unknown): string {
   if (!ts) return 'agora';
   const ms = typeof ts === 'string' ? Date.parse(ts) : 0;
@@ -537,12 +601,20 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                      className={`flex ${isMine ? 'justify-end' : 'justify-start'} ${
+                      className={`flex items-end gap-2 ${isMine ? 'justify-end' : 'justify-start'} ${
                         isOptimistic ? 'opacity-70' : ''
                       }`}
                     >
+                      {!isMine && (
+                        <ChatHandleAvatar
+                          channelName={msg.channelName}
+                          autoEnabled={config.chatAutoAvatarByHandle !== false}
+                          isAdminBadge={msg.isAdminBadge}
+                          size={28}
+                        />
+                      )}
                       <div
-                        className={`max-w-[90%] sm:max-w-[82%] rounded-2xl px-3.5 py-2.5 space-y-0.5 transition-shadow ${
+                        className={`max-w-[85%] sm:max-w-[78%] rounded-2xl px-3.5 py-2.5 space-y-0.5 transition-shadow ${
                           msg.isAdminBadge
                             ? 'bg-gradient-to-br from-amber-400/18 to-amber-500/8 border border-amber-400/55 shadow-[0_6px_24px_-12px_rgba(251,191,36,0.55)]'
                             : isMine
@@ -679,6 +751,12 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                 <>
                   {/* Clear, Persistent & Editable Channel Name Field (Organizer included!) */}
                   <div className="flex items-center gap-2">
+                    <ChatHandleAvatar
+                      channelName={channelName || (authSession.isAdmin ? 'JP' : '?')}
+                      autoEnabled={config.chatAutoAvatarByHandle !== false}
+                      isAdminBadge={authSession.isAdmin}
+                      size={32}
+                    />
                     <label
                       htmlFor="chat-channel-name-input"
                       className="text-[11px] font-semibold text-zinc-400 inline-flex items-center gap-1 shrink-0"
@@ -704,9 +782,11 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                           saveChatChannelProfile({ channelName: val });
                         }}
                         placeholder={
-                          authSession.isAdmin
-                            ? 'Escolha seu nome exibido (ex: JP Edits)'
-                            : 'Digite seu nome ou @canal'
+                          config.chatAutoAvatarByHandle !== false
+                            ? 'Seu nome ou @canal (carrega foto)'
+                            : authSession.isAdmin
+                              ? 'Escolha seu nome exibido (ex: JP Edits)'
+                              : 'Digite seu nome ou @canal'
                         }
                         className="w-full min-h-[38px] pl-3 pr-8 py-1.5 bg-[#16161d] border border-zinc-700/80 focus:border-amber-400 rounded-lg text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors"
                       />
