@@ -20,6 +20,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
   Search,
@@ -46,6 +47,7 @@ import type {
   AiSuggestedAnnouncement,
   AiSuggestedChatAction,
   AiSuggestedRole,
+  AiSuggestedStageCue,
   ChampionshipConfig,
   ChatModerationQueueItem,
   CustomSiteTheme,
@@ -88,25 +90,86 @@ const STARTER_SUGGESTIONS = [
   },
 ];
 
-const PATCH_LABELS: Record<keyof AiConfigPatch, string> = {
+const PATCH_LABELS: Partial<Record<keyof AiConfigPatch, string>> = {
+  title: 'Nome do campeonato',
   championshipName: 'Nome do campeonato',
   edition: 'Edição',
+  description: 'Descrição do campeonato',
+  heroBadgeLabel: 'Selo do topo',
+  heroTagline: 'Frase de destaque',
+  publicVoteBannerText: 'Faixa de votação',
   minWatchSecondsBeforeVote: 'Espera antes de votar (s)',
+  liveChatEnabled: 'Chat ativado',
   liveChatOpen: 'Chat aberto',
   liveChatLocked: 'Chat somente leitura',
   liveChatSlowModeSeconds: 'Modo lento (s)',
+  chatAutoAvatarByHandle: 'Foto automática pelo @ no chat',
   maintenanceMode: 'Modo manutenção',
   maintenanceMessage: 'Aviso de manutenção',
   countdownLabel: 'Texto do cronômetro',
+  countdownEndsAt: 'Fim do cronômetro',
   registrationOpen: 'Inscrições abertas',
+  registrationStatus: 'Status das inscrições',
+  preRegistrationOpen: 'Pré-inscrição aberta',
+  preRegistrationHidden: 'Ocultar pré-inscrição',
+  preRegistrationLimit: 'Limite da pré-inscrição',
+  preRegistrationTitle: 'Título da pré-inscrição',
+  preRegistrationDescription: 'Texto da pré-inscrição',
+  votingFocusMode: 'Modo foco de votação',
+  votingFocusEnabled: 'Foco de votação ativo',
+  votingFocusScope: 'Etapa em foco',
+  knockoutUnlocked: 'Mata-mata liberado',
+  autoSortOpenGroupsFirst: 'Grupos abertos primeiro',
+  hideHomeVideosShowcase: 'Ocultar vitrine de vídeos',
+  shuffleHomeVideosShowcase: 'Embaralhar vitrine de vídeos',
   showPartnersCorner: 'Mostrar parceiros',
   customFooterNote: 'Nota do rodapé',
-  chatAutoAvatarByHandle: 'Foto automática pelo @ no chat',
+  regulation: 'Regulamento',
 };
 
-function formatPatchValue(val: unknown): string {
+const REG_STATUS_LABELS: Record<string, string> = {
+  open: 'Abertas',
+  paused: 'Pausadas',
+  finished: 'Encerradas',
+};
+
+function formatPatchValue(key: keyof AiConfigPatch, val: unknown): string {
   if (typeof val === 'boolean') return val ? 'Ativado' : 'Desativado';
-  return String(val);
+  if (key === 'registrationStatus' && typeof val === 'string') {
+    return REG_STATUS_LABELS[val] || val;
+  }
+  if (key === 'regulation' && val && typeof val === 'object') {
+    const count = Object.keys(val as Record<string, unknown>).length;
+    return `${count} seç${count === 1 ? 'ão' : 'ões'}`;
+  }
+  if (key === 'countdownEndsAt' && typeof val === 'string') {
+    const ms = Date.parse(val);
+    if (!Number.isNaN(ms)) {
+      return new Intl.DateTimeFormat('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(ms));
+    }
+  }
+  const str = String(val ?? '');
+  return str.length > 42 ? `${str.slice(0, 40)}…` : str;
+}
+
+function normalizeConfigPatchForSave(
+  current: ChampionshipConfig,
+  patch: AiConfigPatch,
+): Partial<ChampionshipConfig> {
+  const { championshipName, regulation, ...rest } = patch;
+  const out: Partial<ChampionshipConfig> = { ...rest };
+  if (typeof championshipName === 'string' && championshipName.trim() && !out.title) {
+    out.title = championshipName.trim();
+  }
+  if (regulation && typeof regulation === 'object') {
+    out.regulation = { ...current.regulation, ...regulation };
+  }
+  return out;
 }
 
 function groupThreadsByRecency(threads: KromaThread[]): Array<{ label: string; items: KromaThread[] }> {
@@ -518,16 +581,40 @@ export function AdminAiAssistantTab({
   };
 
   const handleApplyPatch = async (threadId: string, entryId: string, patch: AiConfigPatch) => {
+    const normalized = normalizeConfigPatchForSave(configDraft, patch);
     const ok = await runAction(
       `ai-patch-${entryId}`,
       async () => {
-        await adminAction('save-config', { config: patch });
-        setConfigDraft((prev) => ({ ...prev, ...patch }));
+        await adminAction('save-config', { config: normalized });
+        setConfigDraft((prev) => ({
+          ...prev,
+          ...normalized,
+          regulation: normalized.regulation
+            ? { ...prev.regulation, ...normalized.regulation }
+            : prev.regulation,
+        }));
       },
       'Configuração aplicada ao vivo pela Kroma!',
     );
     if (ok) {
       updateMessageInThread(threadId, entryId, (m) => ({ ...m, appliedPatch: true }));
+    }
+  };
+
+  const handleTriggerStageCue = async (
+    threadId: string,
+    entryId: string,
+    cue: AiSuggestedStageCue,
+  ) => {
+    const ok = await runAction(
+      `ai-cue-${entryId}`,
+      async () => {
+        await adminAction('trigger-stage-cue', { cue });
+      },
+      `Telão "${cue.title}" disparado ao vivo!`,
+    );
+    if (ok) {
+      updateMessageInThread(threadId, entryId, (m) => ({ ...m, triggeredStageCue: true }));
     }
   };
 
@@ -1503,8 +1590,8 @@ export function AdminAiAssistantTab({
                                         <dt className="text-zinc-400 truncate">
                                           {PATCH_LABELS[k] || k}
                                         </dt>
-                                        <dd className="font-mono-tabular text-zinc-100 shrink-0">
-                                          {formatPatchValue(v)}
+                                        <dd className="font-mono-tabular text-zinc-100 shrink-0 text-right max-w-[55%] truncate">
+                                          {formatPatchValue(k, v)}
                                         </dd>
                                       </div>
                                     ))}
@@ -1557,6 +1644,48 @@ export function AdminAiAssistantTab({
                                   className="w-full min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
                                 >
                                   {msg.publishedAnn ? 'Publicado ao vivo' : 'Publicar aviso agora'}
+                                </button>
+                              </div>
+                            )}
+
+                            {/* 1-Click Live Stage Cue Action */}
+                            {msg.response?.suggestedStageCue && activeThreadId && (
+                              <div className="rounded-xl border border-white/[0.1] bg-[#101218] p-3.5 space-y-2.5 max-w-md">
+                                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-300">
+                                  <span className="inline-flex items-center gap-2">
+                                    <Radio className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Telão ao vivo pronto</span>
+                                  </span>
+                                  <span className="font-mono-tabular text-[11px] font-normal text-zinc-400">
+                                    {msg.response.suggestedStageCue.durationSec ?? 16}s
+                                  </span>
+                                </div>
+                                <div className="space-y-1 text-xs">
+                                  <p className="text-zinc-400">
+                                    {msg.response.suggestedStageCue.badge}
+                                  </p>
+                                  <p className="font-display text-sm font-bold text-white">
+                                    {msg.response.suggestedStageCue.title}
+                                  </p>
+                                  <p className="text-zinc-300 leading-relaxed">
+                                    {msg.response.suggestedStageCue.subtitle}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(msg.triggeredStageCue) || Boolean(busyAction)}
+                                  onClick={() =>
+                                    void handleTriggerStageCue(
+                                      activeThreadId,
+                                      msg.id,
+                                      msg.response!.suggestedStageCue!,
+                                    )
+                                  }
+                                  className="w-full min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
+                                >
+                                  {msg.triggeredStageCue
+                                    ? 'Telão disparado ao vivo'
+                                    : 'Disparar no telão agora'}
                                 </button>
                               </div>
                             )}

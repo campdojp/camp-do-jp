@@ -25,6 +25,7 @@ export interface KromaChatEntry {
   appliedChatAction?: boolean;
   createdRole?: boolean;
   savedMemory?: boolean;
+  triggeredStageCue?: boolean;
   isError?: boolean;
   timestamp: string;
 }

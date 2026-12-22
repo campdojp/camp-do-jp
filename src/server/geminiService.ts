@@ -5,12 +5,17 @@ import type {
   AiConversationTurn,
   AiModerationVerdict,
   AiSuggestedAnnouncement,
+  AiSuggestedStageCue,
   CustomSiteTheme,
   KromaActionLogItem,
   KromaErrorLogItem,
   KromaHqSnapshot,
   KromaMemoryItem,
   KromaPermissions,
+  RegulationSections,
+  StageCuePreset,
+  StageCueTheme,
+  VotingFocusScope,
 } from '../types/championship.js';
 
 // Verified live latency: gemini-helium responds ~2x faster than gemini-3.5-flash-lite
@@ -590,16 +595,55 @@ export function sanitizeAiRole(raw: unknown):
   };
 }
 
+const VALID_REG_MODES = new Set(['open', 'paused', 'finished']);
+const VALID_VOTING_SCOPES = new Set<VotingFocusScope>([
+  'groups',
+  'round_of_32',
+  'round_of_16',
+  'quarterfinals',
+  'semifinals',
+  'final',
+  'knockout',
+]);
+const REGULATION_KEYS: Array<keyof RegulationSections> = [
+  'generalRules',
+  'participationRules',
+  'evaluationCriteria',
+  'groupFormat',
+  'votingFormat',
+  'tiebreakers',
+  'schedule',
+  'disqualificationRules',
+];
+
 export function sanitizeAiConfigPatch(raw: unknown): AiConfigPatch | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
   const patch: AiConfigPatch = {};
 
-  if (typeof obj['championshipName'] === 'string' && obj['championshipName'].trim()) {
-    patch.championshipName = obj['championshipName'].trim().slice(0, 80);
+  const rawTitle =
+    typeof obj['title'] === 'string' && obj['title'].trim()
+      ? obj['title'].trim()
+      : typeof obj['championshipName'] === 'string' && obj['championshipName'].trim()
+        ? obj['championshipName'].trim()
+        : '';
+  if (rawTitle) {
+    patch.title = rawTitle.slice(0, 80);
   }
   if (typeof obj['edition'] === 'string' && obj['edition'].trim()) {
     patch.edition = obj['edition'].trim().slice(0, 32);
+  }
+  if (typeof obj['description'] === 'string' && obj['description'].trim()) {
+    patch.description = obj['description'].trim().slice(0, 320);
+  }
+  if (typeof obj['heroBadgeLabel'] === 'string') {
+    patch.heroBadgeLabel = obj['heroBadgeLabel'].trim().slice(0, 64);
+  }
+  if (typeof obj['heroTagline'] === 'string') {
+    patch.heroTagline = obj['heroTagline'].trim().slice(0, 180);
+  }
+  if (typeof obj['publicVoteBannerText'] === 'string') {
+    patch.publicVoteBannerText = obj['publicVoteBannerText'].trim().slice(0, 200);
   }
   if (
     typeof obj['minWatchSecondsBeforeVote'] === 'number' &&
@@ -609,6 +653,9 @@ export function sanitizeAiConfigPatch(raw: unknown): AiConfigPatch | undefined {
       0,
       Math.min(120, Math.round(obj['minWatchSecondsBeforeVote'])),
     );
+  }
+  if (typeof obj['liveChatEnabled'] === 'boolean') {
+    patch.liveChatEnabled = obj['liveChatEnabled'];
   }
   if (typeof obj['liveChatOpen'] === 'boolean') {
     patch.liveChatOpen = obj['liveChatOpen'];
@@ -637,8 +684,56 @@ export function sanitizeAiConfigPatch(raw: unknown): AiConfigPatch | undefined {
   if (typeof obj['countdownLabel'] === 'string' && obj['countdownLabel'].trim()) {
     patch.countdownLabel = obj['countdownLabel'].trim().slice(0, 120);
   }
+  if (typeof obj['countdownEndsAt'] === 'string' && obj['countdownEndsAt'].trim()) {
+    const ms = Date.parse(obj['countdownEndsAt'].trim());
+    if (Number.isFinite(ms)) {
+      patch.countdownEndsAt = new Date(ms).toISOString();
+    }
+  }
   if (typeof obj['registrationOpen'] === 'boolean') {
     patch.registrationOpen = obj['registrationOpen'];
+  }
+  if (typeof obj['registrationStatus'] === 'string' && VALID_REG_MODES.has(obj['registrationStatus'])) {
+    patch.registrationStatus = obj['registrationStatus'] as 'open' | 'paused' | 'finished';
+  }
+  if (typeof obj['preRegistrationOpen'] === 'boolean') {
+    patch.preRegistrationOpen = obj['preRegistrationOpen'];
+  }
+  if (typeof obj['preRegistrationHidden'] === 'boolean') {
+    patch.preRegistrationHidden = obj['preRegistrationHidden'];
+  }
+  if (typeof obj['preRegistrationLimit'] === 'number' && Number.isFinite(obj['preRegistrationLimit'])) {
+    patch.preRegistrationLimit = Math.max(0, Math.min(500, Math.round(obj['preRegistrationLimit'])));
+  }
+  if (typeof obj['preRegistrationTitle'] === 'string' && obj['preRegistrationTitle'].trim()) {
+    patch.preRegistrationTitle = obj['preRegistrationTitle'].trim().slice(0, 100);
+  }
+  if (typeof obj['preRegistrationDescription'] === 'string') {
+    patch.preRegistrationDescription = obj['preRegistrationDescription'].trim().slice(0, 260);
+  }
+  if (typeof obj['votingFocusMode'] === 'boolean') {
+    patch.votingFocusMode = obj['votingFocusMode'];
+  }
+  if (typeof obj['votingFocusEnabled'] === 'boolean') {
+    patch.votingFocusEnabled = obj['votingFocusEnabled'];
+  }
+  if (
+    typeof obj['votingFocusScope'] === 'string' &&
+    VALID_VOTING_SCOPES.has(obj['votingFocusScope'] as VotingFocusScope)
+  ) {
+    patch.votingFocusScope = obj['votingFocusScope'] as VotingFocusScope;
+  }
+  if (typeof obj['knockoutUnlocked'] === 'boolean') {
+    patch.knockoutUnlocked = obj['knockoutUnlocked'];
+  }
+  if (typeof obj['autoSortOpenGroupsFirst'] === 'boolean') {
+    patch.autoSortOpenGroupsFirst = obj['autoSortOpenGroupsFirst'];
+  }
+  if (typeof obj['hideHomeVideosShowcase'] === 'boolean') {
+    patch.hideHomeVideosShowcase = obj['hideHomeVideosShowcase'];
+  }
+  if (typeof obj['shuffleHomeVideosShowcase'] === 'boolean') {
+    patch.shuffleHomeVideosShowcase = obj['shuffleHomeVideosShowcase'];
   }
   if (typeof obj['showPartnersCorner'] === 'boolean') {
     patch.showPartnersCorner = obj['showPartnersCorner'];
@@ -646,8 +741,77 @@ export function sanitizeAiConfigPatch(raw: unknown): AiConfigPatch | undefined {
   if (typeof obj['customFooterNote'] === 'string') {
     patch.customFooterNote = obj['customFooterNote'].trim().slice(0, 160);
   }
+  if (obj['regulation'] && typeof obj['regulation'] === 'object') {
+    const rawReg = obj['regulation'] as Record<string, unknown>;
+    const cleanReg: Partial<RegulationSections> = {};
+    for (const key of REGULATION_KEYS) {
+      if (typeof rawReg[key] === 'string' && rawReg[key].trim()) {
+        cleanReg[key] = (rawReg[key] as string).trim().slice(0, 1800);
+      }
+    }
+    if (Object.keys(cleanReg).length > 0) {
+      patch.regulation = cleanReg;
+    }
+  }
 
   return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+const VALID_STAGE_CUE_PRESETS = new Set<StageCuePreset>([
+  'oitavas_start',
+  'oitavas_end',
+  'voting_open',
+  'quartas_start',
+  'semis_start',
+  'final_start',
+  'ny_teaser',
+  'custom',
+]);
+const VALID_STAGE_CUE_THEMES = new Set<StageCueTheme>([
+  'gold',
+  'crimson',
+  'emerald',
+  'cinema',
+  'newyear',
+]);
+
+export function sanitizeAiStageCue(raw: unknown): AiSuggestedStageCue | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const title = typeof obj['title'] === 'string' ? obj['title'].trim().slice(0, 90) : '';
+  if (!title) return undefined;
+  const presetRaw = typeof obj['preset'] === 'string' ? obj['preset'].trim() : 'custom';
+  const preset: StageCuePreset = VALID_STAGE_CUE_PRESETS.has(presetRaw as StageCuePreset)
+    ? (presetRaw as StageCuePreset)
+    : 'custom';
+  const themeRaw = typeof obj['theme'] === 'string' ? obj['theme'].trim() : 'gold';
+  const theme: StageCueTheme = VALID_STAGE_CUE_THEMES.has(themeRaw as StageCueTheme)
+    ? (themeRaw as StageCueTheme)
+    : 'gold';
+  const rawRoute = typeof obj['ctaRoute'] === 'string' ? obj['ctaRoute'].trim() : '';
+  const ctaRoute = rawRoute && rawRoute.startsWith('/') ? rawRoute.slice(0, 80) : undefined;
+  const durationRaw =
+    typeof obj['durationSec'] === 'number' && Number.isFinite(obj['durationSec'])
+      ? Math.round(obj['durationSec'])
+      : 14;
+  return {
+    preset,
+    badge:
+      typeof obj['badge'] === 'string' && obj['badge'].trim()
+        ? obj['badge'].trim().slice(0, 28)
+        : 'AO VIVO',
+    title,
+    subtitle:
+      typeof obj['subtitle'] === 'string' ? obj['subtitle'].trim().slice(0, 180) : '',
+    theme,
+    durationSec: Math.max(5, Math.min(60, durationRaw)),
+    ctaLabel:
+      typeof obj['ctaLabel'] === 'string' && obj['ctaLabel'].trim()
+        ? obj['ctaLabel'].trim().slice(0, 32)
+        : undefined,
+    ctaRoute,
+    pinned: Boolean(obj['pinned']),
+  };
 }
 
 export function sanitizeAiAnnouncement(raw: unknown): AiSuggestedAnnouncement | undefined {
@@ -912,9 +1076,14 @@ async function invokeAssistantModel(params: {
           suggestedConfigPatch: {
             type: 'object',
             properties: {
-              championshipName: { type: 'string' },
+              title: { type: 'string' },
               edition: { type: 'string' },
+              description: { type: 'string' },
+              heroBadgeLabel: { type: 'string' },
+              heroTagline: { type: 'string' },
+              publicVoteBannerText: { type: 'string' },
               minWatchSecondsBeforeVote: { type: 'integer' },
+              liveChatEnabled: { type: 'boolean' },
               liveChatOpen: { type: 'boolean' },
               liveChatLocked: { type: 'boolean' },
               liveChatSlowModeSeconds: { type: 'integer' },
@@ -922,9 +1091,73 @@ async function invokeAssistantModel(params: {
               maintenanceMode: { type: 'boolean' },
               maintenanceMessage: { type: 'string' },
               countdownLabel: { type: 'string' },
+              countdownEndsAt: { type: 'string' },
               registrationOpen: { type: 'boolean' },
+              registrationStatus: { type: 'string', enum: ['open', 'paused', 'finished'] },
+              preRegistrationOpen: { type: 'boolean' },
+              preRegistrationHidden: { type: 'boolean' },
+              preRegistrationLimit: { type: 'integer' },
+              preRegistrationTitle: { type: 'string' },
+              preRegistrationDescription: { type: 'string' },
+              votingFocusMode: { type: 'boolean' },
+              votingFocusEnabled: { type: 'boolean' },
+              votingFocusScope: {
+                type: 'string',
+                enum: [
+                  'groups',
+                  'round_of_32',
+                  'round_of_16',
+                  'quarterfinals',
+                  'semifinals',
+                  'final',
+                  'knockout',
+                ],
+              },
+              knockoutUnlocked: { type: 'boolean' },
+              autoSortOpenGroupsFirst: { type: 'boolean' },
+              hideHomeVideosShowcase: { type: 'boolean' },
+              shuffleHomeVideosShowcase: { type: 'boolean' },
               showPartnersCorner: { type: 'boolean' },
               customFooterNote: { type: 'string' },
+              regulation: {
+                type: 'object',
+                properties: {
+                  generalRules: { type: 'string' },
+                  participationRules: { type: 'string' },
+                  evaluationCriteria: { type: 'string' },
+                  groupFormat: { type: 'string' },
+                  votingFormat: { type: 'string' },
+                  tiebreakers: { type: 'string' },
+                  schedule: { type: 'string' },
+                  disqualificationRules: { type: 'string' },
+                },
+              },
+            },
+          },
+          suggestedStageCue: {
+            type: 'object',
+            properties: {
+              preset: {
+                type: 'string',
+                enum: [
+                  'oitavas_start',
+                  'oitavas_end',
+                  'voting_open',
+                  'quartas_start',
+                  'semis_start',
+                  'final_start',
+                  'ny_teaser',
+                  'custom',
+                ],
+              },
+              badge: { type: 'string' },
+              title: { type: 'string' },
+              subtitle: { type: 'string' },
+              theme: { type: 'string', enum: ['gold', 'crimson', 'emerald', 'cinema', 'newyear'] },
+              durationSec: { type: 'integer' },
+              ctaLabel: { type: 'string' },
+              ctaRoute: { type: 'string' },
+              pinned: { type: 'boolean' },
             },
           },
           suggestedAnnouncement: {
@@ -1039,7 +1272,10 @@ Regras de ouro (MUITO IMPORTANTE):
 2. **CONVERSA NATURAL**: Responda proporcionalmente ao pedido. Para cumprimentos ("oi", "e aí", "valeu", "ok") ou perguntas curtas, responda de forma leve, direta e humana em 1–3 frases, SEM despejar placares nem relatórios que não foram pedidos.
 3. **USE MARKDOWN LIMPO**: Use títulos "### " apenas em respostas longas/estruturadas, tabelas Markdown quando listar rankings/grupos, "• " para listas e **negrito** para destaques. Em respostas curtas, escreva texto natural.
 4. **PRIVACIDADE PÚBLICA**: No site público só mostramos porcentagem (%); no painel admin mostramos números reais para auditoria.
-5. **AÇÕES (preencha apenas quando JP pedir ou fizer sentido claro)**:
+5. **PODER TOTAL DE EDIÇÃO (JP autorizou você a mudar tudo o que ele pedir via cartões de 1 clique)**:
+   - Qualquer alteração de site, título, edição, hero, banner, rodapé, cronômetro, chat, avatar por @, modo lento, manutenção, inscrições, pré-inscrição, foco de votação, mata-mata, vitrine de vídeos, parceiros ou texto do **regulamento** -> preencha **suggestedConfigPatch**!
+   - Banner/telão dramático ao vivo -> **suggestedStageCue** ({ preset, badge, title, subtitle, theme, durationSec, ctaLabel, ctaRoute }).
+   - Aviso oficial no chat/site -> **suggestedAnnouncement**.
    - Tema novo/cores -> **suggestedTheme** com hexadecimais harmônicos (#RRGGBB) e bom contraste.
    - Fechar, abrir, travar, destravar ou limpar chat -> **suggestedChatAction** ({ action: 'close'|'open'|'lock'|'unlock'|'clear', reason }).
    - Criar cargo no chat -> **suggestedRole** ({ name, displayTag, color, priority, permissions }).
@@ -1163,6 +1399,9 @@ Regras de ouro (MUITO IMPORTANTE):
       : undefined,
     suggestedAnnouncement: perms.draftAnnouncements
       ? sanitizeAiAnnouncement(parsed['suggestedAnnouncement'])
+      : undefined,
+    suggestedStageCue: perms.draftAnnouncements
+      ? sanitizeAiStageCue(parsed['suggestedStageCue'])
       : undefined,
     suggestedTheme,
     suggestedChatAction,

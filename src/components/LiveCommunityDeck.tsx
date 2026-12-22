@@ -19,6 +19,7 @@ import {
   Trash2,
   User,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -58,6 +59,40 @@ function extractHandleFromChannelName(name: string): string | null {
   return null;
 }
 
+function extractHandleFromUrl(url?: string): string | null {
+  if (!url) return null;
+  const match = url.match(/youtube\.com\/@([a-zA-Z0-9._-]{2,40})/i);
+  if (match && match[1]) return match[1];
+  return null;
+}
+
+function normalizeHandleInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const fromUrl = extractHandleFromUrl(trimmed);
+  if (fromUrl) return fromUrl.slice(0, 40);
+  return trimmed
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '')
+    .slice(0, 40);
+}
+
+function buildYouTubeChannelUrl(handle: string): string {
+  const clean = normalizeHandleInput(handle);
+  return clean.length >= 2 ? `https://www.youtube.com/@${clean}` : '';
+}
+
+function buildYouTubeAvatarUrl(handle: string, autoEnabled: boolean): string {
+  const clean = normalizeHandleInput(handle);
+  if (!autoEnabled || clean.length < 2) return '';
+  return `https://unavatar.io/youtube/${encodeURIComponent(clean)}?fallback=false`;
+}
+
+function isSafeHttpUrl(url?: string): boolean {
+  if (!url) return false;
+  return /^https?:\/\//i.test(url.trim());
+}
+
 function getInitials(name: string): string {
   const clean = name.replace(/@/g, '').replace(/[()]/g, '').trim();
   if (!clean) return '?';
@@ -70,25 +105,35 @@ function getInitials(name: string): string {
 
 function ChatHandleAvatar({
   channelName,
+  channelUrl,
+  avatarUrl: explicitAvatarUrl,
   autoEnabled,
   isAdminBadge,
   size = 28,
 }: {
   channelName: string;
+  channelUrl?: string;
+  avatarUrl?: string;
   autoEnabled: boolean;
   isAdminBadge?: boolean;
   size?: number;
 }) {
   const [failed, setFailed] = useState(false);
-  const handle = autoEnabled ? extractHandleFromChannelName(channelName) : null;
-  const avatarUrl =
-    handle && !failed
-      ? `https://unavatar.io/youtube/${encodeURIComponent(handle)}?fallback=false`
+  const handle = autoEnabled
+    ? extractHandleFromUrl(channelUrl) || extractHandleFromChannelName(channelName)
+    : null;
+  const resolvedSrc =
+    autoEnabled && !failed
+      ? isSafeHttpUrl(explicitAvatarUrl)
+        ? explicitAvatarUrl!.trim()
+        : handle
+          ? `https://unavatar.io/youtube/${encodeURIComponent(handle)}?fallback=false`
+          : null
       : null;
 
   useEffect(() => {
     setFailed(false);
-  }, [handle]);
+  }, [explicitAvatarUrl, handle]);
 
   return (
     <span
@@ -100,9 +145,9 @@ function ChatHandleAvatar({
       }`}
       aria-hidden="true"
     >
-      {avatarUrl ? (
+      {resolvedSrc ? (
         <img
-          src={avatarUrl}
+          src={resolvedSrc}
           alt=""
           loading="lazy"
           referrerPolicy="no-referrer"
@@ -235,9 +280,20 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   const [clearingChat, setClearingChat] = useState(false);
 
   const [channelName, setChannelName] = useState<string>(() => {
-    const saved = getSavedChatChannelProfile().channelName.trim();
-    if (saved) return saved;
-    return authSession.isAdmin ? 'JP Edits (@JPEdits00)' : '';
+    const saved = getSavedChatChannelProfile();
+    const cleanSaved = saved.channelName.trim();
+    if (cleanSaved) {
+      return cleanSaved.replace(/\s*\(@[a-zA-Z0-9._-]+\)\s*$/, '').trim() || cleanSaved;
+    }
+    return authSession.isAdmin ? 'JP Edits' : '';
+  });
+  const [channelHandle, setChannelHandle] = useState<string>(() => {
+    const saved = getSavedChatChannelProfile();
+    const fromUrl = extractHandleFromUrl(saved.channelUrl);
+    if (fromUrl) return fromUrl;
+    const fromName = extractHandleFromChannelName(saved.channelName);
+    if (fromName) return fromName;
+    return authSession.isAdmin ? 'JPEdits00' : '';
   });
   const [messageInput, setMessageInput] = useState('');
   const [chatError, setChatError] = useState<string | null>(null);
@@ -265,11 +321,14 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
   useEffect(() => {
     if (!authSession.isAdmin || adminDefaultAppliedRef.current) return;
     adminDefaultAppliedRef.current = true;
-    const saved = getSavedChatChannelProfile().channelName.trim();
-    if (!saved && !channelName.trim()) {
-      setChannelName('JP Edits (@JPEdits00)');
+    const saved = getSavedChatChannelProfile();
+    if (!saved.channelName.trim() && !channelName.trim()) {
+      setChannelName('JP Edits');
     }
-  }, [authSession.isAdmin, channelName]);
+    if (!saved.channelUrl?.trim() && !channelHandle.trim()) {
+      setChannelHandle('JPEdits00');
+    }
+  }, [authSession.isAdmin, channelName, channelHandle]);
 
   useEffect(() => {
     return subscribeCommunityFeed((snap) => {
@@ -335,10 +394,19 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
     e.preventDefault();
     const draft = messageInput;
     if (!draft.trim()) return;
-    if (channelName.trim().length < 2) {
-      setChatError('Digite o nome do seu canal (mínimo 2 letras) acima antes de enviar.');
+    const cleanName = channelName.trim();
+    const cleanHandle = normalizeHandleInput(channelHandle);
+    if (cleanName.length < 2) {
+      setChatError('Digite seu nome (mínimo 2 letras) acima antes de enviar.');
       return;
     }
+    const channelUrl = buildYouTubeChannelUrl(cleanHandle);
+    const avatarUrl = buildYouTubeAvatarUrl(
+      cleanHandle,
+      config.chatAutoAvatarByHandle !== false,
+    );
+    saveChatChannelProfile({ channelName: cleanName, channelUrl });
+
     setChatError(null);
     setChatNotice(null);
     setMessageInput('');
@@ -347,7 +415,9 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
     setCooldownSec(canBypassSlowMode ? 0 : effectiveSlowModeSeconds);
     try {
       const res = await sendLiveChatMessage({
-        channelName,
+        channelName: cleanName,
+        channelUrl,
+        avatarUrl,
         message: draft,
         isAdmin: authSession.isAdmin,
         config,
@@ -452,32 +522,37 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
         )}
       </div>
 
-      {/* Mobile Tab Switcher */}
-      <div className="grid grid-cols-2 gap-1 p-1 border border-zinc-800 bg-[#08080a] rounded-xl lg:hidden">
-        <button
-          type="button"
-          onClick={() => setMobilePane('chat')}
-          className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-bold rounded-lg transition-colors touch-manipulation ${
-            mobilePane === 'chat'
-              ? 'bg-amber-400 text-zinc-950'
-              : 'text-zinc-400 hover:text-white'
-          }`}
-        >
-          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>Chat ao Vivo</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobilePane('announcements')}
-          className={`min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-bold rounded-lg transition-colors touch-manipulation ${
-            mobilePane === 'announcements'
-              ? 'bg-amber-400 text-zinc-950'
-              : 'text-zinc-400 hover:text-white'
-          }`}
-        >
-          <Megaphone className="w-3.5 h-3.5 shrink-0" />
-          <span>Avisos ({feed.announcements.length})</span>
-        </button>
+      {/* Mobile Tab Switcher with Smooth Sliding Pill */}
+      <div className="grid grid-cols-2 gap-1 p-1 border border-zinc-800 bg-[#08080a] rounded-xl lg:hidden relative">
+        {(
+          [
+            { id: 'chat', label: 'Chat ao Vivo', icon: MessageCircle },
+            { id: 'announcements', label: `Avisos (${feed.announcements.length})`, icon: Megaphone },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = mobilePane === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMobilePane(tab.id)}
+              className={`relative min-h-[42px] inline-flex items-center justify-center gap-1.5 text-xs font-bold rounded-lg transition-colors touch-manipulation ${
+                active ? 'text-zinc-950' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="community-mobile-pane"
+                  transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                  className="absolute inset-0 rounded-lg bg-amber-400"
+                />
+              )}
+              <Icon className="w-3.5 h-3.5 shrink-0 relative z-10" />
+              <span className="relative z-10">{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -608,6 +683,8 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                       {!isMine && (
                         <ChatHandleAvatar
                           channelName={msg.channelName}
+                          channelUrl={msg.channelUrl}
+                          avatarUrl={msg.avatarUrl}
                           autoEnabled={config.chatAutoAvatarByHandle !== false}
                           isAdminBadge={msg.isAdminBadge}
                           size={28}
@@ -637,6 +714,27 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                           >
                             {msg.channelName}
                           </span>
+                          {(() => {
+                            const msgHandle = extractHandleFromUrl(msg.channelUrl);
+                            if (!msgHandle || msg.channelName.includes(`@${msgHandle}`)) return null;
+                            const safeHref = isSafeHttpUrl(msg.channelUrl)
+                              ? msg.channelUrl!
+                              : buildYouTubeChannelUrl(msgHandle);
+                            return (
+                              <a
+                                href={safeHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`font-mono-tabular text-[10px] hover:underline truncate max-w-[120px] ${
+                                  isMine && !msg.isAdminBadge
+                                    ? 'text-zinc-600 hover:text-zinc-900'
+                                    : 'text-zinc-400 hover:text-amber-300'
+                                }`}
+                              >
+                                @{msgHandle}
+                              </a>
+                            );
+                          })()}
                           {msg.isAdminBadge && (
                             <span className="font-mono-tabular text-[10px] text-amber-300/90 font-semibold">
                               · Organizador
@@ -749,53 +847,94 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                 </div>
               ) : (
                 <>
-                  {/* Clear, Persistent & Editable Channel Name Field (Organizer included!) */}
+                  {/* Clear Two-Field Profile Row: Nome + @canal (live YouTube photo preview) */}
                   <div className="flex items-center gap-2">
                     <ChatHandleAvatar
                       channelName={channelName || (authSession.isAdmin ? 'JP' : '?')}
+                      channelUrl={buildYouTubeChannelUrl(channelHandle)}
                       autoEnabled={config.chatAutoAvatarByHandle !== false}
                       isAdminBadge={authSession.isAdmin}
-                      size={32}
+                      size={36}
                     />
-                    <label
-                      htmlFor="chat-channel-name-input"
-                      className="text-[11px] font-semibold text-zinc-400 inline-flex items-center gap-1 shrink-0"
-                    >
-                      {authSession.isAdmin ? (
-                        <Pencil className="w-3.5 h-3.5 text-amber-400" />
-                      ) : (
-                        <User className="w-3.5 h-3.5 text-amber-400" />
-                      )}
-                      <span className="hidden sm:inline">
-                        {authSession.isAdmin ? 'Nome (ORG):' : 'Seu nome:'}
-                      </span>
-                    </label>
-                    <div className="relative flex-1 min-w-0">
-                      <input
-                        id="chat-channel-name-input"
-                        type="text"
-                        maxLength={48}
-                        value={channelName}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setChannelName(val);
-                          saveChatChannelProfile({ channelName: val });
-                        }}
-                        placeholder={
-                          config.chatAutoAvatarByHandle !== false
-                            ? 'Seu nome ou @canal (carrega foto)'
-                            : authSession.isAdmin
-                              ? 'Escolha seu nome exibido (ex: JP Edits)'
-                              : 'Digite seu nome ou @canal'
-                        }
-                        className="w-full min-h-[38px] pl-3 pr-8 py-1.5 bg-[#16161d] border border-zinc-700/80 focus:border-amber-400 rounded-lg text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors"
-                      />
-                      {nameReady && (
-                        <Check
-                          aria-label="Nome salvo"
-                          className="w-3.5 h-3.5 text-emerald-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 flex-1 min-w-0">
+                      <div className="relative min-w-0">
+                        <label htmlFor="chat-channel-name-input" className="sr-only">
+                          {authSession.isAdmin ? 'Nome (ORG)' : 'Seu nome'}
+                        </label>
+                        {authSession.isAdmin ? (
+                          <Pencil className="w-3.5 h-3.5 text-amber-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        ) : (
+                          <User className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        )}
+                        <input
+                          id="chat-channel-name-input"
+                          type="text"
+                          maxLength={48}
+                          value={channelName}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setChannelName(val);
+                            saveChatChannelProfile({
+                              channelName: val,
+                              channelUrl: buildYouTubeChannelUrl(channelHandle),
+                            });
+                          }}
+                          placeholder={authSession.isAdmin ? 'Nome (ex: JP Edits)' : 'Seu nome'}
+                          className="w-full min-h-[38px] pl-8 pr-7 py-1.5 bg-[#16161d] border border-zinc-700/80 focus:border-amber-400 rounded-lg text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors"
                         />
-                      )}
+                        {nameReady && (
+                          <Check
+                            aria-label="Nome salvo"
+                            className="w-3.5 h-3.5 text-emerald-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
+                          />
+                        )}
+                      </div>
+
+                      <div className="relative min-w-0">
+                        <label htmlFor="chat-channel-handle-input" className="sr-only">
+                          @ do canal no YouTube para carregar sua foto
+                        </label>
+                        <span
+                          aria-hidden="true"
+                          className="font-mono-tabular text-xs font-bold text-amber-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        >
+                          @
+                        </span>
+                        <input
+                          id="chat-channel-handle-input"
+                          type="text"
+                          maxLength={80}
+                          value={channelHandle}
+                          onChange={(e) => {
+                            const nextHandle = normalizeHandleInput(e.target.value);
+                            setChannelHandle(nextHandle);
+                            saveChatChannelProfile({
+                              channelName,
+                              channelUrl: buildYouTubeChannelUrl(nextHandle),
+                            });
+                          }}
+                          placeholder="seuCanal (foto do YT)"
+                          title={
+                            config.chatAutoAvatarByHandle === false
+                              ? 'Foto automática desativada pelo organizador no momento'
+                              : 'Coloque o @ do seu canal no YouTube para puxar sua foto automaticamente'
+                          }
+                          className="w-full min-h-[38px] pl-7 pr-8 py-1.5 bg-[#16161d] border border-zinc-700/80 focus:border-amber-400 rounded-lg text-base sm:text-xs text-white placeholder:text-zinc-500 focus:outline-none transition-colors font-mono-tabular"
+                        />
+                        {channelHandle && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setChannelHandle('');
+                              saveChatChannelProfile({ channelName, channelUrl: '' });
+                            }}
+                            aria-label="Limpar @ do canal"
+                            className="w-6 h-6 rounded-md text-zinc-500 hover:text-white inline-flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 transition-colors"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -807,6 +946,11 @@ export function LiveCommunityDeck({ config, authSession }: LiveCommunityDeckProp
                       disabled={!canPost}
                       value={messageInput}
                       onChange={(e) => setMessageInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                        }
+                      }}
                       placeholder={
                         cooldownSec > 0
                           ? `Aguarde ${cooldownSec}s para enviar...`

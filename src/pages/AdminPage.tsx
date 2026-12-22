@@ -2449,8 +2449,20 @@ export function AdminPage({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const patch = smartAiResult.suggestedConfigPatch!;
-                                    setConfigDraft((prev) => ({ ...prev, ...patch }));
+                                    const { championshipName, regulation, ...rest } =
+                                      smartAiResult.suggestedConfigPatch!;
+                                    setConfigDraft((prev) => ({
+                                      ...prev,
+                                      ...rest,
+                                      ...(typeof championshipName === 'string' &&
+                                      championshipName.trim() &&
+                                      !rest.title
+                                        ? { title: championshipName.trim() }
+                                        : {}),
+                                      ...(regulation && typeof regulation === 'object'
+                                        ? { regulation: { ...prev.regulation, ...regulation } }
+                                        : {}),
+                                    }));
                                     setFeedback({
                                       type: 'success',
                                       text: 'Ajuste sugerido pela Kroma aplicado no rascunho!',

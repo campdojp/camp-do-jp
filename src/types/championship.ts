@@ -622,9 +622,15 @@ export interface AiSystemStatus {
 }
 
 export interface AiConfigPatch {
+  title?: string;
   championshipName?: string;
   edition?: string;
+  description?: string;
+  heroBadgeLabel?: string;
+  heroTagline?: string;
+  publicVoteBannerText?: string;
   minWatchSecondsBeforeVote?: number;
+  liveChatEnabled?: boolean;
   liveChatOpen?: boolean;
   liveChatLocked?: boolean;
   liveChatSlowModeSeconds?: number;
@@ -632,9 +638,24 @@ export interface AiConfigPatch {
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   countdownLabel?: string;
+  countdownEndsAt?: string;
   registrationOpen?: boolean;
+  registrationStatus?: RegistrationMode;
+  preRegistrationOpen?: boolean;
+  preRegistrationHidden?: boolean;
+  preRegistrationLimit?: number;
+  preRegistrationTitle?: string;
+  preRegistrationDescription?: string;
+  votingFocusMode?: boolean;
+  votingFocusEnabled?: boolean;
+  votingFocusScope?: VotingFocusScope;
+  knockoutUnlocked?: boolean;
+  autoSortOpenGroupsFirst?: boolean;
+  hideHomeVideosShowcase?: boolean;
+  shuffleHomeVideosShowcase?: boolean;
   showPartnersCorner?: boolean;
   customFooterNote?: string;
+  regulation?: Partial<RegulationSections>;
 }
 
 export interface AiSuggestedAnnouncement {
@@ -643,6 +664,18 @@ export interface AiSuggestedAnnouncement {
   message: string;
   ctaLabel: string;
   ctaRoute: string;
+  pinned?: boolean;
+}
+
+export interface AiSuggestedStageCue {
+  preset: StageCuePreset;
+  badge: string;
+  title: string;
+  subtitle: string;
+  theme: StageCueTheme;
+  durationSec?: number;
+  ctaLabel?: string;
+  ctaRoute?: string;
   pinned?: boolean;
 }
 
@@ -677,6 +710,7 @@ export interface AiAssistResponse {
   recommendedSub?: string;
   suggestedConfigPatch?: AiConfigPatch;
   suggestedAnnouncement?: AiSuggestedAnnouncement;
+  suggestedStageCue?: AiSuggestedStageCue;
   suggestedTheme?: CustomSiteTheme;
   suggestedChatAction?: AiSuggestedChatAction;
   suggestedRole?: AiSuggestedRole;
