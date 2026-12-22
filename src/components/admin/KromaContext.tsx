@@ -175,7 +175,10 @@ interface KromaContextValue {
   toastNotification: KromaNotificationToast | null;
   dismissToast: () => void;
   loadAiData: () => Promise<void>;
-  handleAsk: (rawText: string, options?: { targetThreadId?: string | null; forceNew?: boolean }) => Promise<void>;
+  handleAsk: (
+    rawText: string,
+    options?: { targetThreadId?: string | null; forceNew?: boolean; retryFromMsgId?: string },
+  ) => Promise<void>;
   handleStopAsk: () => void;
   handleNewChat: () => void;
   handleDeleteThread: (threadId: string) => void;
@@ -226,6 +229,7 @@ export function KromaProvider({
   const [toastNotification, setToastNotification] = useState<KromaNotificationToast | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef<string | null>(null);
   const threadsRef = useRef<KromaThread[]>(threads);
   const activeThreadIdRef = useRef<string | null>(activeThreadId);
   const isAiTabVisibleRef = useRef(isAiTabVisible);
@@ -334,7 +338,9 @@ export function KromaProvider({
   const handleClearAllThreads = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    inFlightRef.current = null;
     setAskingThreadId(null);
+    setAnimatingMsgId(null);
     setActiveThreadId(null);
     setThreads([]);
   }, []);
@@ -359,27 +365,47 @@ export function KromaProvider({
   const handleStopAsk = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    inFlightRef.current = null;
     setAskingThreadId(null);
   }, []);
 
   const handleAsk = useCallback(
-    async (rawText: string, options?: { targetThreadId?: string | null; forceNew?: boolean }) => {
+    async (
+      rawText: string,
+      options?: { targetThreadId?: string | null; forceNew?: boolean; retryFromMsgId?: string },
+    ) => {
       const prompt = rawText.trim();
-      if (!prompt || askingThreadId !== null) return;
+      if (!prompt || inFlightRef.current !== null) return;
 
       const desiredId = options?.forceNew ? null : (options?.targetThreadId ?? activeThreadIdRef.current);
       const existing = desiredId ? threadsRef.current.find((t) => t.id === desiredId) || null : null;
-      const priorMessages = existing ? existing.messages : [];
-      const historyPayload = priorMessages
+      const retryIdx =
+        existing && options?.retryFromMsgId
+          ? existing.messages.findIndex((m) => m.id === options.retryFromMsgId)
+          : -1;
+      const isRetry = Boolean(existing && retryIdx >= 0);
+
+      const priorBase = existing
+        ? isRetry
+          ? existing.messages.slice(0, retryIdx)
+          : existing.messages
+        : [];
+
+      // Exclude the prompt itself when retrying (it's already the last user message in priorBase)
+      const historySource = isRetry
+        ? priorBase.filter((m, idx) => !(idx === priorBase.length - 1 && m.role === 'user'))
+        : priorBase;
+
+      const historyPayload = historySource
         .filter((m) => !m.isError)
-        .slice(-6)
+        .slice(-10)
         .map((m) => ({
           role: m.role,
-          text: m.text.slice(0, 500),
+          text: m.text.slice(0, 1200),
         }));
 
       const userMsg: KromaChatEntry = {
-        id: `u_${Date.now()}`,
+        id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         role: 'user',
         text: prompt,
         timestamp: nowTimeLabel(),
@@ -388,7 +414,7 @@ export function KromaProvider({
       let tid: string;
       let initialTitle: string;
       if (!existing) {
-        tid = `kr_${Date.now()}`;
+        tid = `kr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
         initialTitle = makeFallbackTitle(prompt);
         const newThread: KromaThread = {
           id: tid,
@@ -402,13 +428,16 @@ export function KromaProvider({
       } else {
         tid = existing.id;
         initialTitle = existing.title;
+        const nextMessages = isRetry
+          ? priorBase
+          : [...existing.messages, userMsg].slice(-MAX_MESSAGES_PER_THREAD);
         setThreads((prev) => {
           const updated = prev.map((t) =>
             t.id === tid
               ? {
                   ...t,
                   updatedAt: Date.now(),
-                  messages: [...t.messages, userMsg].slice(-MAX_MESSAGES_PER_THREAD),
+                  messages: nextMessages,
                 }
               : t,
           );
@@ -418,6 +447,7 @@ export function KromaProvider({
 
       const controller = new AbortController();
       abortRef.current = controller;
+      inFlightRef.current = tid;
       setAskingThreadId(tid);
 
       try {
@@ -432,7 +462,7 @@ export function KromaProvider({
           setQuotaExhausted(res.quotaExhausted);
           setAiStatus(res.quotaExhausted ? 'quota_limited' : 'online');
         }
-        const replyId = `a_${Date.now()}`;
+        const replyId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const replyEntry: KromaChatEntry = {
           id: replyId,
           role: 'assistant',
@@ -511,10 +541,13 @@ export function KromaProvider({
         if (abortRef.current === controller) {
           abortRef.current = null;
         }
+        if (inFlightRef.current === tid) {
+          inFlightRef.current = null;
+        }
         setAskingThreadId((prev) => (prev === tid ? null : prev));
       }
     },
-    [aiMode, askingThreadId, showToast],
+    [aiMode, showToast],
   );
 
   const activeThread = activeThreadId ? threads.find((t) => t.id === activeThreadId) || null : null;

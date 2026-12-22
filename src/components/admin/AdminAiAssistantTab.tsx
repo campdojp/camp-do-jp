@@ -34,7 +34,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { adminAction, resolveAdminAiQueue } from '../../services/adminApiClient';
 import {
@@ -146,48 +146,61 @@ const THINKING_STAGES = [
   'Preparando resposta…',
 ];
 
+const SILKY_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
 function KromaThinkingIndicator({ mode }: { mode: 'fast' | 'deep' }) {
   const [stageIdx, setStageIdx] = useState(0);
 
   useEffect(() => {
     const id = window.setInterval(() => {
       setStageIdx((prev) => Math.min(prev + 1, THINKING_STAGES.length - 1));
-    }, mode === 'deep' ? 2100 : 1200);
+    }, mode === 'deep' ? 2100 : 1250);
     return () => window.clearInterval(id);
   }, [mode]);
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -4 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      exit={{ opacity: 0, y: -6, transition: { duration: 0.16, ease: SILKY_EASE } }}
+      transition={{ duration: 0.28, ease: SILKY_EASE }}
       className="flex items-start gap-3 sm:gap-3.5"
     >
       <div className="pt-0.5 shrink-0">
         <KromaMark size={24} spinning />
       </div>
-      <div className="flex-1 min-w-0 space-y-2 pt-0.5">
-        <div className="text-[13px] font-medium text-zinc-300">
-          {THINKING_STAGES[stageIdx]}
+      <div className="flex-1 min-w-0 space-y-2.5 pt-0.5">
+        <div className="h-5 flex items-center overflow-hidden">
+          <AnimatePresence mode="wait">
+            <motion.span
+              key={stageIdx}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22, ease: SILKY_EASE }}
+              className="text-[13px] font-medium text-zinc-300"
+            >
+              {THINKING_STAGES[stageIdx]}
+            </motion.span>
+          </AnimatePresence>
         </div>
         <div className="space-y-2 max-w-sm" aria-hidden="true">
-          {[88, 66, 44].map((w, i) => (
+          {[90, 68, 46].map((w, i) => (
             <div
               key={i}
               style={{ width: `${w}%` }}
               className="h-2 rounded-full bg-white/[0.06] overflow-hidden relative"
             >
               <motion.span
-                initial={{ x: '-100%' }}
-                animate={{ x: '200%' }}
+                initial={{ x: '-120%' }}
+                animate={{ x: '220%' }}
                 transition={{
-                  duration: 1.35,
+                  duration: 1.5,
                   repeat: Infinity,
-                  delay: i * 0.12,
-                  ease: 'easeInOut',
+                  delay: i * 0.14,
+                  ease: [0.4, 0, 0.2, 1],
                 }}
-                className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-amber-400/30 to-transparent"
+                className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-amber-400/35 to-transparent"
               />
             </div>
           ))}
@@ -197,57 +210,100 @@ function KromaThinkingIndicator({ mode }: { mode: 'fast' | 'deep' }) {
   );
 }
 
+/**
+ * Single-pass, flicker-free word-boundary reveal.
+ * - Uses refs for callbacks so parent re-renders NEVER restart the animation.
+ * - Calls onRevealComplete outside setState to avoid React render warnings.
+ * - Stops requestAnimationFrame cleanly as soon as the full text is shown.
+ */
 const StreamingAssistantText = memo(function StreamingAssistantText({
+  messageId,
   text,
   shouldAnimate,
   onRevealComplete,
 }: {
+  messageId: string;
   text: string;
   shouldAnimate: boolean;
-  onRevealComplete?: () => void;
+  onRevealComplete?: (id: string) => void;
 }) {
+  const onCompleteRef = useRef(onRevealComplete);
+  onCompleteRef.current = onRevealComplete;
+
+  const doneForIdRef = useRef<string | null>(shouldAnimate ? null : messageId);
   const [visibleLen, setVisibleLen] = useState(shouldAnimate ? 0 : text.length);
 
   useEffect(() => {
-    if (!shouldAnimate) {
+    if (!shouldAnimate || doneForIdRef.current === messageId) {
       setVisibleLen(text.length);
       return;
     }
-    setVisibleLen(0);
+
+    // For short replies or markdown tables/code blocks, reveal smoothly in one calm motion
+    // to prevent broken table pipes or flashing code fences mid-stream.
+    const hasHeavyMarkdown = text.includes('```') || (text.includes('|') && text.includes('---'));
+    if (hasHeavyMarkdown || text.length <= 28) {
+      doneForIdRef.current = messageId;
+      setVisibleLen(text.length);
+      onCompleteRef.current?.(messageId);
+      return;
+    }
+
     let rafId = 0;
     let lastTime = 0;
-    const step = Math.max(10, Math.ceil(text.length / 48));
+    let current = 0;
+    let cancelled = false;
+    const chunkBase = Math.max(8, Math.ceil(text.length / 42));
+
+    setVisibleLen(0);
 
     const tick = (now: number) => {
-      if (now - lastTime >= 24) {
+      if (cancelled) return;
+      if (now - lastTime >= 22) {
         lastTime = now;
-        setVisibleLen((prev) => {
-          const next = Math.min(text.length, prev + step);
-          if (next >= text.length) {
-            onRevealComplete?.();
-            return text.length;
+        let next = Math.min(text.length, current + chunkBase);
+        // Snap forward to next whitespace so words & markdown markers stay intact
+        if (next < text.length) {
+          const nextSpace = text.indexOf(' ', next);
+          if (nextSpace !== -1 && nextSpace - next < 16) {
+            next = nextSpace + 1;
           }
-          return next;
-        });
+        }
+        current = next;
+        setVisibleLen(current);
+
+        if (current >= text.length) {
+          doneForIdRef.current = messageId;
+          onCompleteRef.current?.(messageId);
+          return;
+        }
       }
       rafId = window.requestAnimationFrame(tick);
     };
 
     rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [text, shouldAnimate, onRevealComplete]);
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [messageId, text, shouldAnimate]);
 
   const isStreaming = visibleLen < text.length;
   const shown = isStreaming ? text.slice(0, visibleLen) : text;
 
+  const handleSkip = () => {
+    if (!isStreaming) return;
+    doneForIdRef.current = messageId;
+    setVisibleLen(text.length);
+    onCompleteRef.current?.(messageId);
+  };
+
   return (
-    <div
-      onClick={() => {
-        if (isStreaming) {
-          setVisibleLen(text.length);
-          onRevealComplete?.();
-        }
-      }}
+    <motion.div
+      initial={shouldAnimate ? { opacity: 0.72 } : false}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.35, ease: SILKY_EASE }}
+      onClick={handleSkip}
       title={isStreaming ? 'Toque para mostrar tudo agora' : undefined}
       className={isStreaming ? 'cursor-pointer min-w-0 max-w-full' : 'min-w-0 max-w-full'}
     >
@@ -255,10 +311,10 @@ const StreamingAssistantText = memo(function StreamingAssistantText({
       {isStreaming && (
         <span
           aria-hidden="true"
-          className="inline-block w-1.5 h-4 ml-1 align-middle bg-amber-400 rounded-[1px] animate-pulse"
+          className="inline-block w-[6px] h-[16px] ml-1 align-middle bg-amber-400/90 rounded-[2px] animate-pulse"
         />
       )}
-    </div>
+    </motion.div>
   );
 });
 
@@ -429,14 +485,25 @@ export function AdminAiAssistantTab({
     await askKroma(prompt, { targetThreadId: activeThreadId });
   };
 
+  const handleRevealComplete = useCallback(
+    (msgId: string) => {
+      setAnimatingMsgId((prev) => (prev === msgId ? null : prev));
+    },
+    [setAnimatingMsgId],
+  );
+
   const handleRetryLast = async (entryIndex: number) => {
     if (askingThreadId !== null) return;
+    const targetMsg = messages[entryIndex];
     const prevUser = [...messages.slice(0, entryIndex)]
       .reverse()
       .find((m) => m.role === 'user');
-    if (prevUser) {
+    if (prevUser && targetMsg) {
       stickToBottomRef.current = true;
-      await askKroma(prevUser.text, { targetThreadId: activeThreadId });
+      await askKroma(prevUser.text, {
+        targetThreadId: activeThreadId,
+        retryFromMsgId: targetMsg.id,
+      });
     }
   };
 
@@ -848,81 +915,89 @@ export function AdminAiAssistantTab({
 
       {/* Bottom: Settings + Kroma HQ + Profile */}
       <div className="border-t border-white/[0.06] p-3 space-y-1.5 shrink-0">
-        {settingsOpen && (
-          <div className="mb-2 rounded-xl border border-white/[0.08] bg-[#101218] p-3 space-y-3 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-zinc-200">Modo de resposta</span>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(false)}
-                aria-label="Fechar configurações"
-                className="text-zinc-500 hover:text-white p-1"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-black/40">
-              <button
-                type="button"
-                onClick={() => setAiMode('fast')}
-                className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
-                  aiMode === 'fast'
-                    ? 'bg-white text-zinc-950 font-semibold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Rápida
-              </button>
-              <button
-                type="button"
-                onClick={() => setAiMode('deep')}
-                className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
-                  aiMode === 'deep'
-                    ? 'bg-white text-zinc-950 font-semibold'
-                    : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                Análise
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsOpen(false);
-                setMobileDrawerOpen(false);
-                onNavigate('kroma-hq');
-              }}
-              className="w-full min-h-[34px] px-2.5 rounded-lg border border-white/[0.08] hover:border-amber-400/40 text-zinc-200 inline-flex items-center justify-between transition-colors"
+        <AnimatePresence initial={false}>
+          {settingsOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 8, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.97 }}
+              transition={{ duration: 0.18, ease: SILKY_EASE }}
+              className="mb-2 rounded-xl border border-white/[0.09] bg-[#101218] p-3 space-y-3 text-xs shadow-xl"
             >
-              <span className="inline-flex items-center gap-2">
-                <Activity className="w-3.5 h-3.5 text-amber-400" />
-                <span>Abrir Kroma HQ</span>
-              </span>
-              <ArrowUpRight className="w-3.5 h-3.5 text-zinc-500" />
-            </button>
-            {threads.length > 0 && (
+              <div className="flex items-center justify-between">
+                <span className="font-medium text-zinc-200">Modo de resposta</span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  aria-label="Fechar configurações"
+                  className="text-zinc-500 hover:text-white p-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-black/40">
+                <button
+                  type="button"
+                  onClick={() => setAiMode('fast')}
+                  className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
+                    aiMode === 'fast'
+                      ? 'bg-white text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Rápida
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiMode('deep')}
+                  className={`min-h-[34px] rounded-md text-xs font-medium transition-colors ${
+                    aiMode === 'deep'
+                      ? 'bg-white text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Análise
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => {
-                  if (!confirmClearHistory) {
-                    setConfirmClearHistory(true);
-                    return;
-                  }
-                  handleClearAllThreads();
-                  setConfirmClearHistory(false);
                   setSettingsOpen(false);
+                  setMobileDrawerOpen(false);
+                  onNavigate('kroma-hq');
                 }}
-                className={`w-full min-h-[34px] px-2.5 rounded-lg text-xs font-medium transition-colors ${
-                  confirmClearHistory
-                    ? 'bg-red-500/20 text-red-200 border border-red-500/40'
-                    : 'text-zinc-400 hover:text-red-300 hover:bg-white/[0.04]'
-                }`}
+                className="w-full min-h-[34px] px-2.5 rounded-lg border border-white/[0.08] hover:border-amber-400/40 text-zinc-200 inline-flex items-center justify-between transition-colors"
               >
-                {confirmClearHistory ? 'Confirmar limpeza do histórico' : 'Limpar histórico local'}
+                <span className="inline-flex items-center gap-2">
+                  <Activity className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Abrir Kroma HQ</span>
+                </span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-zinc-500" />
               </button>
-            )}
-          </div>
-        )}
+              {threads.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!confirmClearHistory) {
+                      setConfirmClearHistory(true);
+                      return;
+                    }
+                    handleClearAllThreads();
+                    setConfirmClearHistory(false);
+                    setSettingsOpen(false);
+                  }}
+                  className={`w-full min-h-[34px] px-2.5 rounded-lg text-xs font-medium transition-colors ${
+                    confirmClearHistory
+                      ? 'bg-red-500/20 text-red-200 border border-red-500/40'
+                      : 'text-zinc-400 hover:text-red-300 hover:bg-white/[0.04]'
+                  }`}
+                >
+                  {confirmClearHistory ? 'Confirmar limpeza do histórico' : 'Limpar histórico local'}
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <button
           type="button"
@@ -986,6 +1061,7 @@ export function AdminAiAssistantTab({
   const containerStyle = viewportHeight ? { height: `${viewportHeight}px` } : undefined;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div
       style={containerStyle}
       className="flex h-[100dvh] lg:h-[calc(100dvh-56px)] w-full bg-[#090a0d] text-zinc-100 overflow-hidden relative"
@@ -997,7 +1073,7 @@ export function AdminAiAssistantTab({
             initial={{ opacity: 0, width: 0 }}
             animate={{ opacity: 1, width: 264 }}
             exit={{ opacity: 0, width: 0 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.24, ease: SILKY_EASE }}
             className="hidden lg:flex shrink-0 flex-col border-r border-white/[0.06] overflow-hidden"
           >
             <div className="w-[264px] h-full">{renderSidebarContent(false)}</div>
@@ -1068,30 +1144,35 @@ export function AdminAiAssistantTab({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {/* Discreet Mode Segmented Switch */}
-            <div className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-white/[0.05] text-xs mr-1">
-              <button
-                type="button"
-                onClick={() => setAiMode('fast')}
-                className={`min-h-[30px] px-2.5 rounded-md font-medium transition-colors whitespace-nowrap ${
-                  aiMode === 'fast'
-                    ? 'bg-white/[0.12] text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                Rápida
-              </button>
-              <button
-                type="button"
-                onClick={() => setAiMode('deep')}
-                className={`min-h-[30px] px-2.5 rounded-md font-medium transition-colors whitespace-nowrap ${
-                  aiMode === 'deep'
-                    ? 'bg-white/[0.12] text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                Análise
-              </button>
+            {/* Discreet Sliding Mode Segmented Switch */}
+            <div className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-white/[0.05] text-xs mr-1 relative">
+              {(
+                [
+                  { id: 'fast', label: 'Rápida' },
+                  { id: 'deep', label: 'Análise' },
+                ] as const
+              ).map((opt) => {
+                const active = aiMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setAiMode(opt.id)}
+                    className={`relative min-h-[30px] px-3 rounded-md font-medium transition-colors whitespace-nowrap ${
+                      active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="kroma-mode-pill"
+                        transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                        className="absolute inset-0 rounded-md bg-white/[0.14]"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             <button
@@ -1160,29 +1241,34 @@ export function AdminAiAssistantTab({
                     Mensagens seguras aguardando revisão antes de ir ao chat público.
                   </p>
                 </div>
-                <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.04] text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setQueueFilter('pending')}
-                    className={`min-h-[34px] px-3 rounded-lg font-medium transition-colors ${
-                      queueFilter === 'pending'
-                        ? 'bg-white text-zinc-950 font-semibold'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Pendentes ({pendingCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQueueFilter('all')}
-                    className={`min-h-[34px] px-3 rounded-lg font-medium transition-colors ${
-                      queueFilter === 'all'
-                        ? 'bg-white text-zinc-950 font-semibold'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    Histórico ({queueItems.length})
-                  </button>
+                <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.04] text-xs relative">
+                  {(
+                    [
+                      { id: 'pending', label: `Pendentes (${pendingCount})` },
+                      { id: 'all', label: `Histórico (${queueItems.length})` },
+                    ] as const
+                  ).map((opt) => {
+                    const active = queueFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setQueueFilter(opt.id)}
+                        className={`relative min-h-[34px] px-3 rounded-lg font-medium transition-colors whitespace-nowrap ${
+                          active ? 'text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="kroma-queue-pill"
+                            transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                            className="absolute inset-0 rounded-lg bg-white"
+                          />
+                        )}
+                        <span className="relative z-10">{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1278,18 +1364,30 @@ export function AdminAiAssistantTab({
               className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6"
             >
               <div className="max-w-[760px] mx-auto min-h-full flex flex-col">
+                <AnimatePresence mode="wait" initial={false}>
                 {messages.length === 0 && !asking ? (
                   /* Minimalist Centered Greeting */
-                  <div className="flex-1 flex flex-col items-center justify-center text-center py-8 sm:py-12 space-y-8 my-auto">
+                  <motion.div
+                    key="kroma-empty"
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={{ duration: 0.28, ease: SILKY_EASE }}
+                    className="flex-1 flex flex-col items-center justify-center text-center py-8 sm:py-12 space-y-8 my-auto"
+                  >
                     <motion.div
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                      initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={{ duration: 0.36, ease: SILKY_EASE }}
                       className="space-y-3 max-w-md px-2"
                     >
-                      <div className="flex justify-center pb-1">
-                        <KromaMark size={40} />
-                      </div>
+                      <motion.div
+                        animate={{ y: [0, -3, 0] }}
+                        transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
+                        className="flex justify-center pb-1"
+                      >
+                        <KromaMark size={42} />
+                      </motion.div>
                       <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white text-balance">
                         Kroma
                       </h1>
@@ -1300,31 +1398,44 @@ export function AdminAiAssistantTab({
                       </p>
                     </motion.div>
 
-                    <div className="w-full max-w-[600px] grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {STARTER_SUGGESTIONS.map((item) => (
-                        <button
+                    <div className="w-full max-w-[600px] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {STARTER_SUGGESTIONS.map((item, idx) => (
+                        <motion.button
                           key={item.label}
                           type="button"
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.28, delay: 0.06 + idx * 0.045, ease: SILKY_EASE }}
+                          whileHover={{ y: -1 }}
+                          whileTap={{ scale: 0.985 }}
                           onClick={() => void handleAsk(item.prompt)}
                           className="min-h-[48px] px-4 py-3 rounded-xl border border-white/[0.08] hover:border-white/[0.2] hover:bg-white/[0.04] text-left text-[13.5px] font-medium text-zinc-300 hover:text-white flex items-center justify-between gap-2 transition-colors"
                         >
                           <span className="truncate">{item.label}</span>
                           <ArrowUpRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                        </button>
+                        </motion.button>
                       ))}
                     </div>
-                  </div>
+                  </motion.div>
                 ) : (
                   /* Chronological Natural Conversation Stream */
-                  <div className="py-6 sm:py-8 space-y-7">
+                  <motion.div
+                    key={activeThreadId || 'active-stream'}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.2, ease: SILKY_EASE }}
+                    className="py-6 sm:py-8 space-y-7"
+                  >
                     {messages.map((msg, msgIdx) => {
                       if (msg.role === 'user') {
                         return (
                           <motion.div
                             key={msg.id}
-                            initial={{ opacity: 0, y: 6 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                            layout="position"
+                            initial={{ opacity: 0, y: 10, scale: 0.985 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            transition={{ duration: 0.24, ease: SILKY_EASE }}
                             className="flex justify-end"
                           >
                             <div className="max-w-[88%] sm:max-w-[78%] rounded-2xl bg-[#1c1f27] px-4 py-3 text-[15px] leading-[1.6] text-zinc-100 whitespace-pre-wrap break-words">
@@ -1337,9 +1448,10 @@ export function AdminAiAssistantTab({
                       return (
                         <motion.div
                           key={msg.id}
-                          initial={{ opacity: 0, y: 6 }}
+                          layout="position"
+                          initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                          transition={{ duration: 0.28, ease: SILKY_EASE }}
                           className="flex items-start gap-3 sm:gap-3.5 min-w-0"
                         >
                           <div className="pt-1 shrink-0">
@@ -1362,11 +1474,10 @@ export function AdminAiAssistantTab({
                               </div>
                             ) : (
                               <StreamingAssistantText
+                                messageId={msg.id}
                                 text={msg.text}
                                 shouldAnimate={animatingMsgId === msg.id}
-                                onRevealComplete={() =>
-                                  setAnimatingMsgId((prev) => (prev === msg.id ? null : prev))
-                                }
+                                onRevealComplete={handleRevealComplete}
                               />
                             )}
 
@@ -1776,8 +1887,9 @@ export function AdminAiAssistantTab({
                     </AnimatePresence>
 
                     <div className="h-4" />
-                  </div>
+                  </motion.div>
                 )}
+                </AnimatePresence>
               </div>
             </div>
 
@@ -1815,7 +1927,7 @@ export function AdminAiAssistantTab({
                     value={promptInput}
                     onChange={(e) => setPromptInput(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault();
                         void handleAsk(promptInput);
                       }
@@ -1835,27 +1947,41 @@ export function AdminAiAssistantTab({
                       <Zap className={`w-4 h-4 ${aiMode === 'deep' ? 'text-amber-400' : ''}`} />
                     </button>
 
-                    {asking ? (
-                      <button
-                        type="button"
-                        onClick={handleStopAsk}
-                        aria-label="Interromper resposta"
-                        title="Interromper resposta"
-                        className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 inline-flex items-center justify-center transition-colors shrink-0"
-                      >
-                        <Square className="w-3.5 h-3.5 fill-current" />
-                      </button>
-                    ) : (
-                      <button
-                        type="submit"
-                        disabled={!promptInput.trim() || askingThreadId !== null}
-                        aria-label="Enviar mensagem"
-                        title="Enviar mensagem"
-                        className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-white/[0.08] disabled:text-zinc-600 text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
-                      >
-                        <ArrowUp className="w-4.5 h-4.5 stroke-[2.25]" />
-                      </button>
-                    )}
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      {asking ? (
+                        <motion.button
+                          key="stop-btn"
+                          type="button"
+                          initial={{ scale: 0.78, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.78, opacity: 0 }}
+                          whileTap={{ scale: 0.9 }}
+                          transition={{ duration: 0.16, ease: SILKY_EASE }}
+                          onClick={handleStopAsk}
+                          aria-label="Interromper resposta"
+                          title="Interromper resposta"
+                          className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 inline-flex items-center justify-center transition-colors shrink-0"
+                        >
+                          <Square className="w-3.5 h-3.5 fill-current" />
+                        </motion.button>
+                      ) : (
+                        <motion.button
+                          key="send-btn"
+                          type="submit"
+                          initial={{ scale: 0.78, opacity: 0 }}
+                          animate={{ scale: 1, opacity: 1 }}
+                          exit={{ scale: 0.78, opacity: 0 }}
+                          whileTap={{ scale: 0.9 }}
+                          transition={{ duration: 0.16, ease: SILKY_EASE }}
+                          disabled={!promptInput.trim() || askingThreadId !== null}
+                          aria-label="Enviar mensagem"
+                          title="Enviar mensagem"
+                          className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-white/[0.08] disabled:text-zinc-600 text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
+                        >
+                          <ArrowUp className="w-4.5 h-4.5 stroke-[2.25]" />
+                        </motion.button>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </div>
               </form>
@@ -1867,5 +1993,6 @@ export function AdminAiAssistantTab({
         )}
       </div>
     </div>
+    </MotionConfig>
   );
 }

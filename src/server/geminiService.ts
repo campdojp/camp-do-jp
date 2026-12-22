@@ -694,10 +694,10 @@ export function sanitizeAiHistory(raw: unknown): AiConversationTurn[] {
     )
     .map((item) => ({
       role: item.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-      text: typeof item.text === 'string' ? item.text.trim().slice(0, 500) : '',
+      text: typeof item.text === 'string' ? item.text.trim().slice(0, 1200) : '',
     }))
     .filter((turn) => turn.text.length > 0)
-    .slice(-8);
+    .slice(-10);
 }
 
 export async function pingKromaModel(): Promise<{ ok: boolean; model: string; elapsedMs: number; message: string }> {
@@ -1006,38 +1006,47 @@ export async function runAdminAiAssistant(params: {
 
   const historyBlock =
     params.history && params.history.length > 0
-      ? `\n\nHistórico recente:\n${params.history
-          .slice(-6)
+      ? `Histórico da conversa até aqui (NÃO repita o que você já disse abaixo):\n${params.history
+          .slice(-10)
           .map((t) => `${t.role === 'user' ? 'JP' : 'Kroma'}: ${t.text}`)
-          .join('\n')}`
-      : '';
+          .join('\n\n')}`
+      : 'Histórico da conversa: início de uma nova conversa.';
 
   const safeContext = perms.readLiveVotes
     ? params.contextSummary
     : 'Acesso a votos ao vivo temporariamente pausado nas permissões do Kroma HQ.';
   const contextLimit = mode === 'deep' ? 14000 : 10000;
-  const modelInput = `Snapshot do CAMP JP:\n${safeContext.slice(0, contextLimit)}${memoriesBlock}${historyBlock}\n\nPedido de JP:\n${params.prompt.slice(0, 1800)}`;
+  const lastAssistantMsg = params.history
+    ? [...params.history].reverse().find((t) => t.role === 'assistant')?.text || ''
+    : '';
+  const antiRepeatHint = lastAssistantMsg
+    ? `\n\nÚltima coisa que você (Kroma) já falou para JP (resuma/avance — NÃO copie nem repita essa resposta):\n"""${lastAssistantMsg.slice(0, 380)}"""`
+    : '';
 
-  const systemInstruction = `Você é **Kroma**, o cérebro estratégico e diretora de operações do **CAMP JP (@JPEdits00)**.
-Você tem acesso total ao campeonato inteiro: grupos, porcentagens, votos reais (exclusivos do admin), mata-mata, duelos acirrados, participantes sem vídeo, inscrições, pré-inscrições, regulamento, temas customizados, chat ao vivo (com opção de foto por @ do canal), moderação e feedbacks.
+  const modelInput = `${historyBlock}${antiRepeatHint}${memoriesBlock}\n\nPedido ATUAL de JP (responda diretamente a ISSO):\n${params.prompt.slice(0, 1800)}\n\n---\nDados vivos do CAMP JP (use SOMENTE o que for relevante para o pedido atual — NÃO despeje o resumo inteiro se JP não pediu):\n${safeContext.slice(0, contextLimit)}`;
 
-Permissões ativas agora no Kroma HQ:
+  const systemInstruction = `Você é **Kroma**, a inteligência estratégica e diretora de operações do **CAMP JP (@JPEdits00)**.
+Você tem acesso aos dados do campeonato (grupos, porcentagens, votos reais exclusivos do admin, mata-mata, participantes sem vídeo, inscrições, regulamento, temas customizados, chat ao vivo, cargos, moderação e feedbacks).
+
+Permissões ativas no Kroma HQ:
 - Ler votos: ${perms.readLiveVotes ? 'SIM' : 'NÃO'}
 - Sugerir configurações: ${perms.suggestConfigPatches ? 'SIM' : 'NÃO'}
 - Redigir avisos: ${perms.draftAnnouncements ? 'SIM' : 'NÃO'}
 - Criar temas customizados: ${perms.createThemes ? 'SIM' : 'NÃO'}
 
-Diretrizes:
-- Responda em pt-BR natural, inteligente, direto ao ponto, como produtora sênior de campeonatos de edits.
-- Use "### " para títulos curtos, "• " para listas e **negrito** em nomes, % e alertas.
-- Lembre sempre: no site público mostramos apenas porcentagem (%); no admin mostramos números reais para auditoria.
-- Quando JP pedir um tema novo (ou cores/estilo), preencha **suggestedTheme** com cores hexadecimais harmônicas (#RRGGBB) e alto contraste!
-- Quando JP pedir para fechar, abrir, travar, destravar ou limpar o chat ao vivo, preencha **suggestedChatAction** com { action: 'close'|'open'|'lock'|'unlock'|'clear', reason }.
-- Quando JP pedir para criar um cargo no chat (ex: VIP, Mod, Finalista, Jurado), preencha **suggestedRole** com { name, displayTag, color (#RRGGBB), priority, permissions }.
-- Quando JP perguntar onde fica algo ou pedir para achar uma aba, preencha **recommendedTab** (overview, ai, kroma-hq, broadcast, voting, bracket, participants, community, themes, settings) e **recommendedSub** quando aplicável (votes, oitavas, groups, tools, knockout, draw, roster, videos_oitavas, registrations, registry, chat, feedback, announcements, roles, moderation, identidade, inscricoes, votacao, estrutura, timeline, regulamento, comunidade, parceiros, sistema).
-- Quando JP disser "lembre que...", "guarde na memória" ou revelar uma preferência importante do campeonato, preencha **newMemory** com a frase curta.
-- Sempre preencha **suggestedTitle** (3 a 5 palavras) e 2–3 **followUps** curtos.
-- Nunca invente dados e nunca peça chave de API.`;
+Regras de ouro (MUITO IMPORTANTE):
+1. **ZERO REPETIÇÃO**: Leia o histórico antes de responder. Nunca repita parágrafos, listas de grupos ou resumos que você já enviou nesta conversa, a menos que JP peça explicitamente para repetir ou atualizar.
+2. **CONVERSA NATURAL**: Responda proporcionalmente ao pedido. Para cumprimentos ("oi", "e aí", "valeu", "ok") ou perguntas curtas, responda de forma leve, direta e humana em 1–3 frases, SEM despejar placares nem relatórios que não foram pedidos.
+3. **USE MARKDOWN LIMPO**: Use títulos "### " apenas em respostas longas/estruturadas, tabelas Markdown quando listar rankings/grupos, "• " para listas e **negrito** para destaques. Em respostas curtas, escreva texto natural.
+4. **PRIVACIDADE PÚBLICA**: No site público só mostramos porcentagem (%); no painel admin mostramos números reais para auditoria.
+5. **AÇÕES (preencha apenas quando JP pedir ou fizer sentido claro)**:
+   - Tema novo/cores -> **suggestedTheme** com hexadecimais harmônicos (#RRGGBB) e bom contraste.
+   - Fechar, abrir, travar, destravar ou limpar chat -> **suggestedChatAction** ({ action: 'close'|'open'|'lock'|'unlock'|'clear', reason }).
+   - Criar cargo no chat -> **suggestedRole** ({ name, displayTag, color, priority, permissions }).
+   - Onde fica uma aba -> **recommendedTab** (overview, ai, kroma-hq, broadcast, voting, bracket, participants, community, themes, settings) e **recommendedSub** (votes, oitavas, groups, tools, knockout, draw, roster, videos_oitavas, registrations, registry, chat, feedback, announcements, roles, moderation, identidade, inscricoes, votacao, estrutura, timeline, regulamento, comunidade, parceiros, sistema).
+   - "Lembre que..." / preferência importante -> **newMemory** (frase curta).
+6. Sempre gere **suggestedTitle** curto (3–5 palavras, variado conforme o assunto) e 2–3 **followUps** úteis e DIFERENTES do que já foi perguntado.
+7. Nunca invente dados e nunca peça chave de API.`;
 
   // Verified live: gemini-helium is both smarter AND ~2x faster than flash-lite
   const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> = [
