@@ -63,6 +63,25 @@ export function resolveActiveCountdown(
 ): ActiveCountdownInfo {
   const now = nowMs;
 
+  // Priority 0: An active lightning tiebreaker always takes over the official broadcast clock
+  const activeTiebreaker = matchups
+    .filter((m) => {
+      if (m.stage !== 'tiebreaker' || m.votingStatus !== 'open' || !m.votingClosesAt) return false;
+      const ms = Date.parse(m.votingClosesAt);
+      return !Number.isNaN(ms) && ms > now;
+    })
+    .sort((a, b) => Date.parse(a.votingClosesAt) - Date.parse(b.votingClosesAt))[0];
+
+  if (activeTiebreaker) {
+    return {
+      targetIso: activeTiebreaker.votingClosesAt,
+      startsAtIso: activeTiebreaker.votingOpensAt || undefined,
+      label: activeTiebreaker.label || 'Desempate Oficial',
+      phase: 'until_end',
+      isDefaultCycle: false,
+    };
+  }
+
   if (config.countdownEndsAt && !Number.isNaN(Date.parse(config.countdownEndsAt))) {
     const manualMs = Date.parse(config.countdownEndsAt);
     if (manualMs > now || (groups.length === 0 && matchups.length === 0)) {

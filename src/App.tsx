@@ -405,6 +405,7 @@ function AppShell() {
           groups={groups}
           matchups={matchups}
           participants={participants}
+          publishedResults={publishedResults}
           isPreviewDemo={isPreviewDemo}
           serverClockOffsetMs={serverClockOffsetMs}
           onRefreshData={() => refreshData({ silent: true })}

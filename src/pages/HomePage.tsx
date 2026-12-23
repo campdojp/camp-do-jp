@@ -27,7 +27,9 @@ import { LiveCommunityDeck } from '../components/LiveCommunityDeck';
 import { NewYearSpoilerBanner } from '../components/NewYearSpoilerBanner';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { PartnerCornerWidget } from '../components/PartnerCornerWidget';
+import { TiebreakerSpotlight } from '../components/TiebreakerSpotlight';
 import { VideoThumbnail } from '../components/VideoThumbnail';
+import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { applyParticipantStageVideo, getMatchupSeedLabels } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
@@ -35,13 +37,20 @@ import { useTheme } from '../context/ThemeContext';
 import { triggerFireworksBurst } from '../components/SeasonalAtmosphere';
 import { resolveFocusCandidateIds, resolveFocusScope } from '../server/votingFocusRotation';
 import { saveChampionshipConfig } from '../services/championshipService';
-import { fetchAllVoterReceipts } from '../services/votingService';
+import {
+  fetchAllVoterReceipts,
+  getOrInitVoterSession,
+  type VoterSession,
+} from '../services/votingService';
 import type {
   AuthSessionState,
   ChampionshipConfig,
+  ContestTarget,
   Group,
   Matchup,
   Participant,
+  PublishedResult,
+  VoterReceipt,
 } from '../types/championship';
 import {
   getChampionshipStatusLabel,
@@ -60,6 +69,7 @@ interface HomePageProps {
   groups: Group[];
   matchups: Matchup[];
   participants: Participant[];
+  publishedResults?: PublishedResult[];
   isPreviewDemo: boolean;
   serverClockOffsetMs?: number;
   onRefreshData?: () => Promise<void> | void;
@@ -81,6 +91,7 @@ export function HomePage({
   groups,
   matchups,
   participants,
+  publishedResults = [],
   isPreviewDemo,
   serverClockOffsetMs = 0,
   onRefreshData,
@@ -90,6 +101,11 @@ export function HomePage({
   const { theme, setTheme, availableThemes } = useTheme();
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [votedGroupIds, setVotedGroupIds] = useState<Record<string, boolean>>({});
+  const [tbReceipts, setTbReceipts] = useState<Record<string, VoterReceipt | null>>({});
+  const [tbSession, setTbSession] = useState<VoterSession | null>(null);
+  const [tbContest, setTbContest] = useState<ContestTarget | null>(null);
+  const [tbParticipant, setTbParticipant] = useState<Participant | null>(null);
+  const [tbModalOpen, setTbModalOpen] = useState(false);
   const [groupFilterTab, setGroupFilterTab] = useState<'all' | 'open' | 'pending'>('all');
   const [showAllVideos, setShowAllVideos] = useState(false);
   const [seasonalBannerDismissed, setSeasonalBannerDismissed] = useState<boolean>(() => {
@@ -888,6 +904,38 @@ export function HomePage({
         </div>
       </section>
 
+      {/* 1.25 Active / Published Tiebreaker Spotlight */}
+      {matchups.some((m) => m.stage === 'tiebreaker') && (
+        <section className="max-w-6xl mx-auto px-4 sm:px-6">
+          <TiebreakerSpotlight
+            matchups={matchups}
+            participants={participants}
+            publishedResults={publishedResults}
+            receiptsByContest={tbReceipts}
+            votedContestIds={votedGroupIds}
+            nowMs={syncedNowMs}
+            onWatch={(p) => setTheaterParticipant(p)}
+            onVote={(matchup, participant) => {
+              setTbContest({
+                id: matchup.id,
+                name: matchup.label,
+                votingStatus: matchup.votingStatus,
+                votingOpensAt: matchup.votingOpensAt,
+                votingClosesAt: matchup.votingClosesAt,
+                votingOpensAtMs: matchup.votingOpensAtMs,
+                votingClosesAtMs: matchup.votingClosesAtMs,
+                allowVoteChange: matchup.allowVoteChange,
+              });
+              setTbParticipant(participant);
+              setTbModalOpen(true);
+              void getOrInitVoterSession()
+                .then((s) => setTbSession(s))
+                .catch(() => {});
+            }}
+          />
+        </section>
+      )}
+
       {/* 1.5 Independent Foco da Votação Spotlight (Groups OR Knockout Matchup / Oitavas) */}
       {focusGroup && (
         <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
@@ -1547,6 +1595,23 @@ export function HomePage({
           </div>,
           document.body,
         )}
+
+      {tbContest && (
+        <VotingConfirmationModal
+          open={tbModalOpen}
+          contest={tbContest}
+          participant={tbParticipant}
+          session={tbSession}
+          existingReceipt={tbReceipts[tbContest.id] || null}
+          onClose={() => setTbModalOpen(false)}
+          onSuccess={(receipt) => {
+            setTbModalOpen(false);
+            setTbReceipts((prev) => ({ ...prev, [tbContest.id]: receipt }));
+            setVotedGroupIds((prev) => ({ ...prev, [tbContest.id]: true }));
+            void onRefreshData?.();
+          }}
+        />
+      )}
 
       <FinalCountdownCelebration
         targetIso={countdown.targetIso}

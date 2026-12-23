@@ -5,7 +5,8 @@ export type KnockoutStage =
   | 'round_of_16'
   | 'quarterfinals'
   | 'semifinals'
-  | 'final';
+  | 'final'
+  | 'tiebreaker';
 export type TournamentFormat = '32_8x4' | '64_8x8';
 export type VotingFocusScope =
   | 'groups'

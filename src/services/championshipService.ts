@@ -496,6 +496,27 @@ export async function upsertMatchup(matchup: Matchup): Promise<void> {
   await adminAction('save-matchup', { matchup });
 }
 
+export async function createTiebreakerMatchup(params: {
+  participantAId: string;
+  participantBId: string;
+  durationMinutes: number;
+  label?: string;
+  allowVoteChange?: boolean;
+}): Promise<{ ok: true; matchup: Matchup }> {
+  return adminAction<{ ok: true; matchup: Matchup }>('create-tiebreaker', params);
+}
+
+export async function deleteTiebreakerMatchup(matchupId: string): Promise<void> {
+  await adminAction('delete-tiebreaker', { matchupId });
+}
+
+export async function publishAllMatchupResults(params: {
+  stage: KnockoutStage | 'all';
+  publish: boolean;
+}): Promise<{ ok: true; affected: number }> {
+  return adminAction<{ ok: true; affected: number }>('publish-all-matchups', params);
+}
+
 export async function initializeMatchupsInFirestore(): Promise<void> {
   await adminAction('init-matchups', {});
 }

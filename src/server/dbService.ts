@@ -1059,7 +1059,16 @@ export async function getPublicChampionshipState(
     const participants =
       dbParticipants.length > 0 ? dbParticipants : buildDemoParticipants(config.slotsPerGroup || 4);
 
-    const publishedResults = resultRows.map(mapPublishedResultRow);
+    const publishedResults = resultRows.map((row) => {
+      const mapped = mapPublishedResultRow(row);
+      if (includeUnpublishedResults) return mapped;
+      // Public site strictly exposes percentages (%) — never raw vote counts
+      return {
+        ...mapped,
+        totalVotes: 0,
+        standings: mapped.standings.map((s) => ({ ...s, votes: 0 })),
+      };
+    });
 
     const result: PublicChampionshipStateResult = {
       config,
@@ -3191,6 +3200,259 @@ export async function executeAdminAction(
       return { ok: true };
     }
 
+    case 'create-tiebreaker': {
+      const participantAId = String(payload['participantAId'] || '').trim();
+      const participantBId = String(payload['participantBId'] || '').trim();
+      const rawDuration = Number(payload['durationMinutes']);
+      const durationMinutes = Number.isFinite(rawDuration)
+        ? Math.max(1, Math.min(120, Math.round(rawDuration)))
+        : 5;
+      const allowVoteChange = Boolean(payload['allowVoteChange']);
+      const customLabel = String(payload['label'] || '').trim().slice(0, 80);
+
+      if (!participantAId || !participantBId) {
+        throw new HttpError(400, 'Selecione os 2 competidores para criar o desempate.');
+      }
+      if (participantAId === participantBId) {
+        throw new HttpError(400, 'Escolha 2 competidores diferentes para o desempate.');
+      }
+
+      const [partRows, existingTb] = await Promise.all([
+        db
+          .select()
+          .from(participantsTable)
+          .where(inArray(participantsTable.id, [participantAId, participantBId])),
+        db
+          .select({ id: matchupsTable.id })
+          .from(matchupsTable)
+          .where(eq(matchupsTable.stage, 'tiebreaker')),
+      ]);
+
+      const partA = partRows.find((p) => p.id === participantAId);
+      const partB = partRows.find((p) => p.id === participantBId);
+      if (!partA || !partB || partA.isDemo || partB.isDemo) {
+        throw new HttpError(400, 'Os dois competidores precisam estar cadastrados oficialmente.');
+      }
+
+      const nowMs = Date.now();
+      const closesMs = nowMs + durationMinutes * 60_000;
+      const opensIso = new Date(nowMs).toISOString();
+      const closesIso = new Date(closesMs).toISOString();
+      const id = `tb-${nowMs.toString(36)}`;
+      const label = customLabel || `Desempate · ${partA.name} × ${partB.name}`;
+      const matchOrder = 900 + existingTb.length + 1;
+
+      const created: Matchup = {
+        id,
+        stage: 'tiebreaker',
+        matchOrder,
+        label,
+        participantAId,
+        participantBId,
+        votingStatus: 'open',
+        votingOpensAt: opensIso,
+        votingClosesAt: closesIso,
+        votingOpensAtMs: nowMs,
+        votingClosesAtMs: closesMs,
+        allowVoteChange,
+        resultsPublished: false,
+        winnerId: '',
+      };
+
+      await db.insert(matchupsTable).values({
+        id: created.id,
+        stage: created.stage,
+        matchOrder: created.matchOrder,
+        label: created.label,
+        participantAId: created.participantAId,
+        participantBId: created.participantBId,
+        votingStatus: created.votingStatus,
+        votingOpensAt: created.votingOpensAt,
+        votingClosesAt: created.votingClosesAt,
+        votingOpensAtMs: nowMs,
+        votingClosesAtMs: closesMs,
+        allowVoteChange: created.allowVoteChange,
+        resultsPublished: false,
+        winnerId: '',
+        updatedAt: new Date(nowMs),
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        'create_tiebreaker',
+        'matchup',
+        created.id,
+        `Desempate aberto (${durationMinutes} min): ${partA.name} × ${partB.name}.`,
+      );
+      return { ok: true, matchup: created };
+    }
+
+    case 'delete-tiebreaker': {
+      const matchupId = String(payload['matchupId'] || '').trim();
+      if (!matchupId) throw new HttpError(400, 'ID do desempate ausente.');
+      const rows = await db
+        .select()
+        .from(matchupsTable)
+        .where(eq(matchupsTable.id, matchupId))
+        .limit(1);
+      const target = rows[0];
+      if (!target || target.stage !== 'tiebreaker') {
+        throw new HttpError(404, 'Desempate não encontrado.');
+      }
+
+      await db.transaction(async (tx) => {
+        await tx.delete(votesTable).where(eq(votesTable.groupId, matchupId));
+        await tx.delete(voterReceiptsTable).where(eq(voterReceiptsTable.groupId, matchupId));
+        await tx.delete(publishedResultsTable).where(eq(publishedResultsTable.groupId, matchupId));
+        await tx.delete(matchupsTable).where(eq(matchupsTable.id, matchupId));
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        'delete_tiebreaker',
+        'matchup',
+        matchupId,
+        `Desempate ${target.label} excluído.`,
+      );
+      return { ok: true };
+    }
+
+    case 'publish-all-matchups': {
+      const stage = String(payload['stage'] || 'all');
+      const publish = payload['publish'] !== false;
+      const validStages = new Set([
+        'all',
+        'round_of_32',
+        'round_of_16',
+        'quarterfinals',
+        'semifinals',
+        'final',
+        'tiebreaker',
+      ]);
+      if (!validStages.has(stage)) {
+        throw new HttpError(400, 'Fase do mata-mata inválida.');
+      }
+
+      const [allMatchups, allParticipants, allVotes] = await Promise.all([
+        db.select().from(matchupsTable),
+        db.select().from(participantsTable),
+        db.select().from(votesTable),
+      ]);
+
+      const targets = allMatchups.filter((m) => {
+        if (stage === 'all') {
+          if (m.stage === 'tiebreaker') return false;
+        } else if (m.stage !== stage) {
+          return false;
+        }
+        return Boolean(m.participantAId && m.participantBId);
+      });
+
+      const participantById = new Map(allParticipants.map((p) => [p.id, p]));
+      const votesByMatchup = new Map<string, Map<string, number>>();
+      for (const v of allVotes) {
+        let bucket = votesByMatchup.get(v.groupId);
+        if (!bucket) {
+          bucket = new Map<string, number>();
+          votesByMatchup.set(v.groupId, bucket);
+        }
+        bucket.set(v.participantId, (bucket.get(v.participantId) || 0) + 1);
+      }
+
+      const now = new Date();
+      let affected = 0;
+      await db.transaction(async (tx) => {
+        for (const m of targets) {
+          if (!publish) {
+            await tx
+              .update(publishedResultsTable)
+              .set({ published: false })
+              .where(eq(publishedResultsTable.groupId, m.id));
+            await tx
+              .update(matchupsTable)
+              .set({ resultsPublished: false, updatedAt: now })
+              .where(eq(matchupsTable.id, m.id));
+            affected++;
+            continue;
+          }
+
+          const pA = participantById.get(m.participantAId);
+          const pB = participantById.get(m.participantBId);
+          const contestants = [pA, pB].filter((p): p is NonNullable<typeof p> => Boolean(p));
+          if (contestants.length === 0) continue;
+
+          const voteCounts = votesByMatchup.get(m.id) || new Map<string, number>();
+          const totalVotes = contestants.reduce((acc, p) => acc + (voteCounts.get(p.id) || 0), 0);
+          const sorted = [...contestants].sort((a, b) => {
+            const va = voteCounts.get(a.id) || 0;
+            const vb = voteCounts.get(b.id) || 0;
+            if (vb !== va) return vb - va;
+            return a.slotOrder - b.slotOrder;
+          });
+          const isExactTie =
+            sorted.length >= 2 &&
+            (voteCounts.get(sorted[0].id) || 0) === (voteCounts.get(sorted[1].id) || 0);
+
+          const standings: StandingEntry[] = sorted.map((p, idx) => {
+            const v = voteCounts.get(p.id) || 0;
+            return {
+              participantId: p.id,
+              participantName: p.name,
+              editTitle: p.editTitle,
+              votes: v,
+              percentage: totalVotes > 0 ? Number(((v / totalVotes) * 100).toFixed(1)) : 0,
+              qualified: !isExactTie && totalVotes > 0 && idx === 0,
+              rank: idx + 1,
+            };
+          });
+
+          const winnerId = !isExactTie && totalVotes > 0 ? sorted[0].id : m.winnerId || '';
+
+          await tx
+            .insert(publishedResultsTable)
+            .values({
+              id: m.id,
+              groupId: m.id,
+              published: true,
+              totalVotes,
+              standings: standings as unknown as Array<Record<string, unknown>>,
+              publishedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: publishedResultsTable.id,
+              set: {
+                published: true,
+                totalVotes,
+                standings: standings as unknown as Array<Record<string, unknown>>,
+                publishedAt: now,
+              },
+            });
+
+          await tx
+            .update(matchupsTable)
+            .set({
+              resultsPublished: true,
+              votingStatus: 'closed',
+              winnerId,
+              updatedAt: now,
+            })
+            .where(eq(matchupsTable.id, m.id));
+          affected++;
+        }
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        publish ? 'publish_all_matchups' : 'unpublish_all_matchups',
+        'matchup',
+        stage,
+        publish
+          ? `${affected} confrontos do mata-mata publicados ao público (somente %).`
+          : `${affected} confrontos do mata-mata ocultados novamente.`,
+      );
+      return { ok: true, affected };
+    }
+
     case 'save-participant': {
       const p = payload['participant'] as Participant;
       if (!p || !p.id || !p.groupId) throw new HttpError(400, 'Dados do participante inválidos.');
@@ -3408,7 +3670,10 @@ export async function executeAdminAction(
             }
           }
         } else if (matchupRow) {
-          const winnerId = standings[0]?.participantId || '';
+          const isExactTie =
+            standings.length >= 2 && standings[0].votes === standings[1].votes;
+          const winnerId =
+            !isExactTie && totalVotes > 0 ? standings[0]?.participantId || '' : matchupRow.winnerId || '';
           await tx
             .update(matchupsTable)
             .set({ resultsPublished: true, votingStatus: 'closed', winnerId, updatedAt: now })
@@ -4247,7 +4512,10 @@ export async function executeAdminAction(
         updatedAt: new Date(),
       };
       if (stage === 'all') {
-        await db.update(matchupsTable).set(setObj);
+        await db
+          .update(matchupsTable)
+          .set(setObj)
+          .where(sql`${matchupsTable.stage} != 'tiebreaker'`);
       } else {
         await db.update(matchupsTable).set(setObj).where(eq(matchupsTable.stage, stage));
       }

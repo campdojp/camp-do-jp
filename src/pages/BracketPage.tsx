@@ -15,6 +15,7 @@ import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownT
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { KnockoutMatchupCard } from '../components/KnockoutMatchupCard';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
+import { TiebreakerSpotlight } from '../components/TiebreakerSpotlight';
 import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import {
@@ -189,6 +190,11 @@ export function BracketPage({
           const next = { ...prev };
           for (const m of stageMatchups) {
             next[m.id] = allReceipts[m.id] || null;
+          }
+          for (const m of matchups) {
+            if (m.stage === 'tiebreaker') {
+              next[m.id] = allReceipts[m.id] || null;
+            }
           }
           return next;
         });
@@ -1063,6 +1069,16 @@ export function BracketPage({
           </button>
         </div>
       )}
+
+      <TiebreakerSpotlight
+        matchups={matchups}
+        participants={participants}
+        publishedResults={publishedResults}
+        receiptsByContest={receiptsByContest}
+        nowMs={nowMs}
+        onWatch={(p) => setTheaterParticipant(p)}
+        onVote={openVoteForMatchup}
+      />
 
       {/* Stage Filter Tabs + Detailed Confrontations */}
       <div className="space-y-6">

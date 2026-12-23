@@ -15,6 +15,7 @@ import {
   initializeMatchupsInFirestore,
   populateRoundOf16FromGroups,
   populateRoundOf32FromGroups,
+  publishAllMatchupResults,
   publishMatchupResults,
   saveChampionshipConfig,
   upsertMatchup,
@@ -30,6 +31,7 @@ import type {
 } from '../../types/championship';
 import { exportFullBracketPng, exportMatchupCardPng } from '../../utils/bracketImageExporter';
 import { isKnockoutStageUnlocked } from '../../utils/votingRules';
+import { AdminTiebreakerPanel } from './AdminTiebreakerPanel';
 import {
   type AdminActionRunner,
   parseDatetimeLocalInput,
@@ -76,6 +78,7 @@ export function AdminKnockoutTab({
   const [exportingBracketId, setExportingBracketId] = useState<string | null>(null);
   const [confirmVoteResetScope, setConfirmVoteResetScope] = useState<string | null>(null);
   const [confirmFormatSwitch, setConfirmFormatSwitch] = useState<'32_8x4' | '64_8x8' | null>(null);
+  const [confirmBulkPublish, setConfirmBulkPublish] = useState<'publish' | 'unpublish' | null>(null);
 
   useEffect(() => {
     if (!stages.some((s) => s.id === stageFilter)) {
@@ -285,6 +288,64 @@ export function AdminKnockoutTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            {confirmBulkPublish ? (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-amber-400/55 bg-amber-400/12">
+                <span className="text-amber-200 font-medium">
+                  {confirmBulkPublish === 'publish'
+                    ? 'Publicar % de TODO o mata-mata?'
+                    : 'Ocultar todos os resultados do mata-mata?'}
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => {
+                    const publish = confirmBulkPublish === 'publish';
+                    setConfirmBulkPublish(null);
+                    void runAction(
+                      'ko-bulk-publish-all',
+                      async () => {
+                        await publishAllMatchupResults({ stage: 'all', publish });
+                      },
+                      publish
+                        ? 'Todos os resultados do mata-mata foram publicados (somente %)!'
+                        : 'Resultados do mata-mata ocultados novamente.',
+                    );
+                  }}
+                  className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold rounded-sm"
+                >
+                  Confirmar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkPublish(null)}
+                  className="px-2 py-1 text-zinc-400 hover:text-white"
+                >
+                  Cancelar
+                </button>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => setConfirmBulkPublish('publish')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold border border-amber-400/55 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 rounded-sm whitespace-nowrap"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Publicar Todos (%)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => setConfirmBulkPublish('unpublish')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-zinc-300 border border-zinc-700 hover:border-zinc-500 rounded-sm whitespace-nowrap"
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span>Ocultar Todos</span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               disabled={exportingBracketId === 'full'}
@@ -311,6 +372,16 @@ export function AdminKnockoutTab({
           </div>
         </div>
       </div>
+
+      <AdminTiebreakerPanel
+        groups={groups}
+        matchups={matchups}
+        participants={participants}
+        votesByContest={votesByContest}
+        busyAction={busyAction}
+        nowMs={nowMs}
+        runAction={runAction}
+      />
 
       {/* Stage Filter */}
       <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm">

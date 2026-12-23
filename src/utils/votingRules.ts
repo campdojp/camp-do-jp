@@ -158,6 +158,8 @@ export function getKnockoutStageLabel(stage: KnockoutStage): string {
       return 'Semifinais';
     case 'final':
       return 'Grande Final';
+    case 'tiebreaker':
+      return 'Desempate';
     default:
       return stage;
   }

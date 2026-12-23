@@ -36,6 +36,7 @@ import {
   populateRoundOf16FromGroups,
   populateRoundOf32FromGroups,
   publishAllGroupsAndSyncBracket,
+  publishAllMatchupResults,
   publishGroupResults,
   saveChampionshipConfig,
   unpublishAllGroupResults,
@@ -62,6 +63,7 @@ import { CountdownTimer, resolveActiveCountdown } from '../CountdownTimer';
 import { FinalCountdownCelebration } from '../FinalCountdownCelebration';
 import { ParticipantAvatar } from '../ParticipantAvatar';
 import { AdminTestSuitePanel } from './AdminTestSuitePanel';
+import { AdminTiebreakerPanel } from './AdminTiebreakerPanel';
 import {
   type AdminActionRunner,
   formatTimestamp,
@@ -170,6 +172,7 @@ export function AdminVotingTab({
   }, [koBatchStage, matchups.length]);
 
   const [confirmVoteResetScope, setConfirmVoteResetScope] = useState<string | null>(null);
+  const [confirmBulkKoPublish, setConfirmBulkKoPublish] = useState<'publish' | 'unpublish' | null>(null);
   const [testFinalTenKey, setTestFinalTenKey] = useState<number>(0);
   const [watchWaitDraft, setWatchWaitDraft] = useState<number>(() =>
     typeof configDraft.minWatchSecondsBeforeVote === 'number'
@@ -703,13 +706,90 @@ export function AdminVotingTab({
             </span>
           </div>
 
+          <AdminTiebreakerPanel
+            groups={groups}
+            matchups={matchups}
+            participants={participants}
+            votesByContest={votesByContest}
+            busyAction={busyAction}
+            nowMs={nowMs}
+            runAction={runAction}
+          />
+
           {/* Knockout Live Scoreboards */}
           {voteScopeFilter !== 'groups' && (
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 pb-2.5">
-                <h3 className="font-display text-base font-bold text-white">
-                  Mata-Mata ({filteredMatchupsForVotes.length})
-                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-display text-base font-bold text-white">
+                    Mata-Mata ({filteredMatchupsForVotes.length})
+                  </h3>
+
+                  {confirmBulkKoPublish ? (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-400/50 bg-amber-400/10 text-[11px]">
+                      <span className="text-amber-200 font-medium">
+                        {confirmBulkKoPublish === 'publish'
+                          ? `Publicar % de ${koVoteStageFilter === 'all' ? 'TODO o mata-mata' : getKnockoutStageLabel(koVoteStageFilter)}?`
+                          : `Ocultar ${koVoteStageFilter === 'all' ? 'TODO o mata-mata' : getKnockoutStageLabel(koVoteStageFilter)}?`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => {
+                          const publish = confirmBulkKoPublish === 'publish';
+                          setConfirmBulkKoPublish(null);
+                          void runAction(
+                            'bulk-ko-publish',
+                            async () => {
+                              await publishAllMatchupResults({
+                                stage: koVoteStageFilter,
+                                publish,
+                              });
+                            },
+                            publish
+                              ? 'Todos os votos do mata-mata foram publicados (somente %)!'
+                              : 'Resultados do mata-mata colocados em sigilo novamente.',
+                          );
+                        }}
+                        className="px-2 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold"
+                      >
+                        Confirmar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBulkKoPublish(null)}
+                        className="px-1.5 py-0.5 text-zinc-400 hover:text-white"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="inline-flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => setConfirmBulkKoPublish('publish')}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-amber-400/50 bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>
+                          {koVoteStageFilter === 'all'
+                            ? 'Publicar Todos (%)'
+                            : `Publicar ${getKnockoutStageLabel(koVoteStageFilter)} (%)`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => setConfirmBulkKoPublish('unpublish')}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:border-zinc-500 text-zinc-300 font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Ocultar Todos</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   <button
                     type="button"
