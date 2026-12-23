@@ -704,6 +704,12 @@ export interface AiConversationTurn {
   text: string;
 }
 
+export interface AiSuggestedTournamentAction {
+  action: 'auto_advance' | 'publish_knockout' | 'sync_focus';
+  stage?: KnockoutStage | 'all';
+  reason?: string;
+}
+
 export interface AiAssistResponse {
   reply: string;
   suggestedTitle?: string;
@@ -715,6 +721,7 @@ export interface AiAssistResponse {
   suggestedTheme?: CustomSiteTheme;
   suggestedChatAction?: AiSuggestedChatAction;
   suggestedRole?: AiSuggestedRole;
+  suggestedTournamentAction?: AiSuggestedTournamentAction;
   newMemory?: string;
   followUps?: string[];
   elapsedMs?: number;

@@ -6,7 +6,9 @@ import type {
   AiModerationVerdict,
   AiSuggestedAnnouncement,
   AiSuggestedStageCue,
+  AiSuggestedTournamentAction,
   CustomSiteTheme,
+  KnockoutStage,
   KromaActionLogItem,
   KromaErrorLogItem,
   KromaHqSnapshot,
@@ -549,6 +551,39 @@ export function sanitizeAiChatAction(
   };
 }
 
+const VALID_TOURNAMENT_ACTIONS = new Set(['auto_advance', 'publish_knockout', 'sync_focus']);
+const VALID_TOURNAMENT_STAGES = new Set([
+  'round_of_32',
+  'round_of_16',
+  'quarterfinals',
+  'semifinals',
+  'final',
+  'tiebreaker',
+  'all',
+]);
+
+export function sanitizeAiTournamentAction(
+  raw: unknown,
+): AiSuggestedTournamentAction | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const act = typeof obj['action'] === 'string' ? obj['action'].trim().toLowerCase() : '';
+  if (!VALID_TOURNAMENT_ACTIONS.has(act)) return undefined;
+  const stageRaw = typeof obj['stage'] === 'string' ? obj['stage'].trim().toLowerCase() : '';
+  const stage = VALID_TOURNAMENT_STAGES.has(stageRaw)
+    ? (stageRaw as KnockoutStage | 'all')
+    : undefined;
+  const reason =
+    typeof obj['reason'] === 'string' && obj['reason'].trim()
+      ? obj['reason'].trim().slice(0, 140)
+      : undefined;
+  return {
+    action: act as AiSuggestedTournamentAction['action'],
+    stage,
+    reason,
+  };
+}
+
 export function sanitizeAiRole(raw: unknown):
   | {
       name: string;
@@ -1054,6 +1089,29 @@ async function invokeAssistantModel(params: {
             },
             required: ['action'],
           },
+          suggestedTournamentAction: {
+            type: 'object',
+            properties: {
+              action: {
+                type: 'string',
+                enum: ['auto_advance', 'publish_knockout', 'sync_focus'],
+              },
+              stage: {
+                type: 'string',
+                enum: [
+                  'round_of_32',
+                  'round_of_16',
+                  'quarterfinals',
+                  'semifinals',
+                  'final',
+                  'tiebreaker',
+                  'all',
+                ],
+              },
+              reason: { type: 'string' },
+            },
+            required: ['action'],
+          },
           suggestedRole: {
             type: 'object',
             properties: {
@@ -1326,6 +1384,10 @@ Regras de ouro (MUITO IMPORTANTE):
    - Banner/telão dramático ao vivo -> **suggestedStageCue** ({ preset, badge, title, subtitle, theme, durationSec, ctaLabel, ctaRoute }).
    - Aviso oficial no chat/site -> **suggestedAnnouncement**.
    - Tema novo/cores -> **suggestedTheme** com hexadecimais harmônicos (#RRGGBB) e bom contraste.
+   - Use o bloco **ESTADO INTELIGENTE** do contexto para responder imediatamente o que já avançou, o que falta completar, empates exatos e desempates relâmpago!
+   - Auto-completar fases / avançar vencedores prontos -> **suggestedTournamentAction** ({ action: 'auto_advance', reason }).
+   - Sincronizar o foco da Home com a fase ativa atual -> **suggestedTournamentAction** ({ action: 'sync_focus', reason }).
+   - Publicar todos os resultados do mata-mata (somente % no site público) -> **suggestedTournamentAction** ({ action: 'publish_knockout', stage: 'all'|'round_of_16'|..., reason }).
    - Fechar, abrir, travar, destravar ou limpar chat -> **suggestedChatAction** ({ action: 'close'|'open'|'lock'|'unlock'|'clear', reason }).
    - Criar cargo no chat -> **suggestedRole** ({ name, displayTag, color, priority, permissions }).
    - Onde fica uma aba -> **recommendedTab** (overview, ai, kroma-hq, broadcast, voting, bracket, participants, community, themes, settings) e **recommendedSub** (votes, oitavas, groups, tools, knockout, draw, roster, videos_oitavas, registrations, registry, chat, feedback, announcements, roles, moderation, identidade, inscricoes, votacao, estrutura, timeline, regulamento, comunidade, parceiros, sistema).
@@ -1401,6 +1463,14 @@ Regras de ouro (MUITO IMPORTANTE):
           code: 'EMPTY_REPLY',
           message: `Resposta vazia de ${attempt.model} (tentativa ${idx + 1}).`,
         });
+      } else {
+        recordKromaAction({
+          kind: 'config',
+          summary: `Fallback automático ativado (tentativa ${idx + 1})`,
+          detail: `${attempt.model}${attempt.lean ? ' lean' : ' JSON'} retornou vazio; alternando rota.`,
+          model: attempt.model,
+          elapsedMs: Date.now() - startedAt,
+        });
       }
     } catch (err) {
       lastError = err;
@@ -1419,6 +1489,14 @@ Regras de ouro (MUITO IMPORTANTE):
       }
       if (isFinalAttempt) {
         trackCallError(attempt.model, err);
+      } else {
+        recordKromaAction({
+          kind: 'config',
+          summary: `Rota ${idx + 1} demorou/falhou — usando fallback`,
+          detail: errMsg.slice(0, 90),
+          model: attempt.model,
+          elapsedMs: Date.now() - startedAt,
+        });
       }
     }
   }
@@ -1453,6 +1531,7 @@ Regras de ouro (MUITO IMPORTANTE):
     ? sanitizeCustomSiteTheme(parsed['suggestedTheme'])
     : undefined;
   const suggestedChatAction = sanitizeAiChatAction(parsed['suggestedChatAction']);
+  const suggestedTournamentAction = sanitizeAiTournamentAction(parsed['suggestedTournamentAction']);
   const suggestedRole = sanitizeAiRole(parsed['suggestedRole']);
   const newMemory =
     typeof parsed['newMemory'] === 'string' && parsed['newMemory'].trim().length >= 6
@@ -1464,7 +1543,11 @@ Regras de ouro (MUITO IMPORTANTE):
   }
 
   recordKromaAction({
-    kind: suggestedTheme ? 'tema' : suggestedChatAction || suggestedRole ? 'config' : 'pergunta',
+    kind: suggestedTheme
+      ? 'tema'
+      : suggestedChatAction || suggestedRole || suggestedTournamentAction
+        ? 'config'
+        : 'pergunta',
     summary: titleRaw || params.prompt.slice(0, 48),
     detail: fallbackUsed ? `Respondido via fallback (${modelUsed})` : `Respondido via ${modelUsed}`,
     model: modelUsed,
@@ -1487,6 +1570,7 @@ Regras de ouro (MUITO IMPORTANTE):
       : undefined,
     suggestedTheme,
     suggestedChatAction,
+    suggestedTournamentAction,
     suggestedRole,
     newMemory,
     followUps: sanitizeAiFollowUps(parsed['followUps']),

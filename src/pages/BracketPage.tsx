@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
@@ -42,6 +42,7 @@ import type {
   VoterReceipt,
 } from '../types/championship';
 import { exportFullBracketPng, exportMatchupCardPng } from '../utils/bracketImageExporter';
+import { pickSmartBracketStage } from '../utils/smartTournament';
 import {
   getGroupPublicState,
   getKnockoutStageLabel,
@@ -116,17 +117,19 @@ export function BracketPage({
       const target = matchups.find((m) => m.id.toLowerCase() === dueloQueryId);
       if (target) return target.stage;
     }
-    const openKnockout = matchups.find(
-      (m) => getVotingStatusInfo(m).effectiveStatus === 'open' && (m.participantAId || m.participantBId),
-    );
-    if (openKnockout) return openKnockout.stage;
-    const populatedStage = matchups.find((m) => m.participantAId || m.participantBId);
-    if (populatedStage) return populatedStage.stage;
-    return hasRoundOf32 ? 'round_of_32' : 'round_of_16';
+    return pickSmartBracketStage({ matchups, hasRoundOf32 });
   })();
 
   const [selectedStage, setSelectedStage] = useState<KnockoutStage>(defaultStage);
+  const userPickedStageRef = useRef(Boolean(dueloQueryId));
   const [focusedMatchId, setFocusedMatchId] = useState<string | null>(dueloQueryId || null);
+
+  useEffect(() => {
+    if (userPickedStageRef.current || dueloQueryId || matchups.length === 0) return;
+    const smart = pickSmartBracketStage({ matchups, hasRoundOf32 });
+    setSelectedStage(smart);
+    userPickedStageRef.current = true;
+  }, [matchups, hasRoundOf32, dueloQueryId]);
   const [hoveredMatchId, setHoveredMatchId] = useState<string | null>(null);
   const [exportingImage, setExportingImage] = useState<string | null>(null);
   const [voterSession, setVoterSession] = useState<VoterSession | null>(null);

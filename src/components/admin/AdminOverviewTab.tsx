@@ -17,18 +17,28 @@ import {
   Lock,
   Radio,
   RefreshCw,
+  Scale,
   ShieldCheck,
   Sparkles,
+  Trophy,
   UploadCloud,
   Users,
+  Wand2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { resolveFocusScope } from '../../server/votingFocusRotation';
-import { getVotingStatusInfo } from '../../utils/votingRules';
 import type {
   AdminDbCounts,
   AdminSystemStatus,
 } from '../../services/adminApiClient';
+import {
+  applyTiebreakerWinner,
+  autoAdvanceBracket,
+  createTiebreakerMatchup,
+  publishAllMatchupResults,
+  saveChampionshipConfig,
+  updateVotingFocusConfig,
+} from '../../services/championshipService';
 import {
   type FirestoreSnapshotSummary,
   downloadJsonBackup,
@@ -39,19 +49,24 @@ import {
 import type {
   ChampionshipConfig,
   Group,
+  KnockoutStage,
   Matchup,
   MigrationReport,
   Participant,
   VoteRecord,
 } from '../../types/championship';
-import { saveChampionshipConfig } from '../../services/championshipService';
+import {
+  type SmartNextAction,
+  analyzeTournamentState,
+} from '../../utils/smartTournament';
+import { getKnockoutStageLabel, getVotingStatusInfo } from '../../utils/votingRules';
+import { AdminReminderCard } from './AdminReminderCard';
 import {
   type AdminActionRunner,
   type AdminNavigateFn,
   type AdminStatsSummary,
   formatTimestamp,
 } from './adminUtils';
-import { AdminReminderCard } from './AdminReminderCard';
 
 interface AdminOverviewTabProps {
   dbConfigured: boolean;
@@ -59,10 +74,12 @@ interface AdminOverviewTabProps {
   systemStatus?: AdminSystemStatus;
   config: ChampionshipConfig;
   setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
+  onConfigConfirmed?: (cfg: ChampionshipConfig) => void;
   groups: Group[];
   matchups: Matchup[];
   participants: Participant[];
   votes: VoteRecord[];
+  votesByContest?: Record<string, Record<string, number>>;
   stats: AdminStatsSummary;
   registrationsCount: number;
   pendingRegistrationsCount: number;
@@ -81,10 +98,12 @@ export function AdminOverviewTab({
   systemStatus,
   config,
   setConfigDraft,
+  onConfigConfirmed,
   groups,
   matchups,
   participants,
   votes,
+  votesByContest,
   stats,
   registrationsCount,
   pendingRegistrationsCount,
@@ -97,15 +116,7 @@ export function AdminOverviewTab({
   onDataMigrated,
 }: AdminOverviewTabProps) {
   const realCount = participants.filter((p) => !p.isDemo).length;
-  const missingVideosCount = participants.filter((p) => !p.isDemo && !p.youtubeUrl?.trim()).length;
   const publishedGroupsCount = groups.filter((g) => g.resultsPublished).length;
-
-  const r16Matchups = matchups.filter((m) => m.stage === 'round_of_16');
-  const r16FilledCount = r16Matchups.filter(
-    (m) => Boolean(m.participantAId && m.participantBId),
-  ).length;
-  const r16OpenCount = r16Matchups.filter((m) => m.votingStatus === 'open').length;
-
   const focusActive = Boolean(config.votingFocusEnabled ?? config.votingFocusMode);
   const focusScope = resolveFocusScope(config);
   const secretLimit = Math.max(1, Number(config.secretNewYearRegLimit) || 64);
@@ -114,29 +125,49 @@ export function AdminOverviewTab({
   const scheduledCuesCount = (config.scheduledStageCues || []).filter((c) => c.enabled).length;
   const isPreRegHidden = Boolean(config.preRegistrationHidden);
 
+  // Merge exact server vote map with recentVotes fallback
+  const effectiveVotesByContest = useMemo(() => {
+    if (votesByContest && Object.keys(votesByContest).length > 0) return votesByContest;
+    const map: Record<string, Record<string, number>> = {};
+    for (const v of votes) {
+      const cid = String(v.groupId || '');
+      if (!cid) continue;
+      if (!map[cid]) map[cid] = {};
+      map[cid][v.participantId] = (map[cid][v.participantId] || 0) + 1;
+    }
+    return map;
+  }, [votes, votesByContest]);
+
+  const smart = useMemo(
+    () =>
+      analyzeTournamentState({
+        config,
+        groups,
+        matchups,
+        participants,
+        votesByContest: effectiveVotesByContest,
+        pendingRegistrationsCount,
+      }),
+    [config, groups, matchups, participants, effectiveVotesByContest, pendingRegistrationsCount],
+  );
+
   const phaseStats = useMemo(() => {
     const nowMs = Date.now();
     const participantById = new Map(participants.map((p) => [p.id, p]));
     const votesByContestId = new Map<string, number>();
-    const votesByContestAndParticipant = new Map<string, Map<string, number>>();
 
-    for (const v of votes) {
-      const cid = String(v.groupId || '');
-      votesByContestId.set(cid, (votesByContestId.get(cid) || 0) + 1);
-      if (!votesByContestAndParticipant.has(cid)) {
-        votesByContestAndParticipant.set(cid, new Map());
-      }
-      const pMap = votesByContestAndParticipant.get(cid)!;
-      pMap.set(v.participantId, (pMap.get(v.participantId) || 0) + 1);
+    for (const [cid, counts] of Object.entries(effectiveVotesByContest)) {
+      const sum = Object.values(counts).reduce((acc, n) => acc + (Number(n) || 0), 0);
+      votesByContestId.set(cid, sum);
     }
 
     const findLeader = (contestIds: string[]): { label: string; votes: number } | null => {
       const totals = new Map<string, number>();
       for (const cid of contestIds) {
-        const pMap = votesByContestAndParticipant.get(cid);
+        const pMap = effectiveVotesByContest[cid];
         if (!pMap) continue;
-        for (const [pid, count] of pMap.entries()) {
-          totals.set(pid, (totals.get(pid) || 0) + count);
+        for (const [pid, count] of Object.entries(pMap)) {
+          totals.set(pid, (totals.get(pid) || 0) + (Number(count) || 0));
         }
       }
       let bestPid = '';
@@ -154,137 +185,40 @@ export function AdminOverviewTab({
       };
     };
 
-    const groupIds = groups.map((g) => g.id);
-    const groupVotes = groupIds.reduce((sum, id) => sum + (votesByContestId.get(id) || 0), 0);
-    const groupStatuses = groups.map((g) => getVotingStatusInfo(g, nowMs).effectiveStatus);
+    const rows = smart.stages.map((st) => {
+      const contestIds =
+        st.key === 'groups'
+          ? groups.map((g) => g.id)
+          : matchups.filter((m) => m.stage === st.key).map((m) => m.id);
+      const votesCount = contestIds.reduce((sum, id) => sum + (votesByContestId.get(id) || 0), 0);
+      const targetTab: 'voting' | 'bracket' =
+        st.key === 'groups' || st.key === 'round_of_16' ? 'voting' : 'bracket';
+      const targetSub =
+        st.key === 'groups' ? 'groups' : st.key === 'round_of_16' ? 'oitavas' : 'knockout';
+      const openReal =
+        st.key === 'groups'
+          ? groups.filter((g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'open').length
+          : matchups.filter(
+              (m) =>
+                m.stage === st.key &&
+                getVotingStatusInfo(m, nowMs).effectiveStatus === 'open',
+            ).length;
 
-    const buildStageRow = (
-      key: 'groups' | 'round_of_32' | 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final',
-      label: string,
-      shortLabel: string,
-      contestsTotal: number,
-      votesCount: number,
-      openCount: number,
-      scheduledCount: number,
-      closedCount: number,
-      publishedCount: number,
-      filledCount: number,
-      leader: { label: string; votes: number } | null,
-      targetTab: 'voting' | 'bracket',
-      targetSub: string,
-    ) => ({
-      key,
-      label,
-      shortLabel,
-      contestsTotal,
-      votesCount,
-      openCount,
-      scheduledCount,
-      closedCount,
-      publishedCount,
-      filledCount,
-      avgVotes: contestsTotal > 0 ? votesCount / contestsTotal : 0,
-      leader,
-      targetTab,
-      targetSub,
+      return {
+        ...st,
+        open: openReal,
+        votesCount,
+        avgVotes: st.total > 0 ? votesCount / st.total : 0,
+        leader: findLeader(contestIds),
+        targetTab,
+        targetSub,
+      };
     });
 
-    const rows = [
-      buildStageRow(
-        'groups',
-        'Fase de Grupos',
-        'Grupos',
-        groups.length,
-        groupVotes,
-        groupStatuses.filter((s) => s === 'open').length,
-        groupStatuses.filter((s) => s === 'scheduled').length,
-        groupStatuses.filter((s) => s === 'closed').length,
-        groups.filter((g) => g.resultsPublished).length,
-        groups.filter((g) => participants.some((p) => p.groupId === g.id && !p.isDemo)).length,
-        findLeader(groupIds),
-        'voting',
-        'groups',
-      ),
-    ];
-
-    const stageDefs: Array<{
-      stage: 'round_of_32' | 'round_of_16' | 'quarterfinals' | 'semifinals' | 'final';
-      label: string;
-      shortLabel: string;
-      targetTab: 'voting' | 'bracket';
-      targetSub: string;
-    }> = [
-      {
-        stage: 'round_of_32',
-        label: '16-avos de Final',
-        shortLabel: '16-avos',
-        targetTab: 'bracket',
-        targetSub: 'knockout',
-      },
-      {
-        stage: 'round_of_16',
-        label: 'Oitavas de Final',
-        shortLabel: 'Oitavas',
-        targetTab: 'voting',
-        targetSub: 'oitavas',
-      },
-      {
-        stage: 'quarterfinals',
-        label: 'Quartas de Final',
-        shortLabel: 'Quartas',
-        targetTab: 'bracket',
-        targetSub: 'knockout',
-      },
-      {
-        stage: 'semifinals',
-        label: 'Semifinais',
-        shortLabel: 'Semis',
-        targetTab: 'bracket',
-        targetSub: 'knockout',
-      },
-      {
-        stage: 'final',
-        label: 'Grande Final',
-        shortLabel: 'Final',
-        targetTab: 'bracket',
-        targetSub: 'knockout',
-      },
-    ];
-
-    for (const def of stageDefs) {
-      const stageMatchups = matchups.filter((m) => m.stage === def.stage);
-      if (def.stage === 'round_of_32' && config.tournamentFormat !== '64_8x8' && stageMatchups.length === 0) {
-        continue;
-      }
-      const ids = stageMatchups.map((m) => m.id);
-      const stageVotes = ids.reduce((sum, id) => sum + (votesByContestId.get(id) || 0), 0);
-      const statuses = stageMatchups.map((m) => getVotingStatusInfo(m, nowMs).effectiveStatus);
-      const filled = stageMatchups.filter((m) => Boolean(m.participantAId && m.participantBId)).length;
-
-      rows.push(
-        buildStageRow(
-          def.stage,
-          def.label,
-          def.shortLabel,
-          stageMatchups.length,
-          stageVotes,
-          statuses.filter((s) => s === 'open').length,
-          statuses.filter((s) => s === 'scheduled').length,
-          statuses.filter((s) => s === 'closed').length,
-          stageMatchups.filter((m) => m.resultsPublished).length,
-          filled,
-          findLeader(ids),
-          def.targetTab,
-          def.targetSub,
-        ),
-      );
-    }
-
-    const totalPhaseVotes = rows.reduce((sum, r) => sum + r.votesCount, 0);
     const maxPhaseVotes = Math.max(1, ...rows.map((r) => r.votesCount));
-    const totalOpen = rows.reduce((sum, r) => sum + r.openCount, 0);
-    const totalPublished = rows.reduce((sum, r) => sum + r.publishedCount, 0);
-    const totalContests = rows.reduce((sum, r) => sum + r.contestsTotal, 0);
+    const totalOpen = rows.reduce((sum, r) => sum + r.open, 0);
+    const totalPublished = rows.reduce((sum, r) => sum + r.published, 0);
+    const totalContests = rows.reduce((sum, r) => sum + r.total, 0);
     const peakStage = rows.reduce<(typeof rows)[number] | null>(
       (best, cur) => (!best || cur.votesCount > best.votesCount ? cur : best),
       null,
@@ -293,16 +227,14 @@ export function AdminOverviewTab({
     return {
       rows: rows.map((r) => ({
         ...r,
-        sharePct: totalPhaseVotes > 0 ? (r.votesCount / totalPhaseVotes) * 100 : 0,
         barRatio: r.votesCount / maxPhaseVotes,
       })),
-      totalPhaseVotes,
       totalOpen,
       totalPublished,
       totalContests,
       peakStage: peakStage && peakStage.votesCount > 0 ? peakStage : null,
     };
-  }, [config.tournamentFormat, groups, matchups, participants, votes]);
+  }, [effectiveVotesByContest, groups, matchups, participants, smart.stages]);
 
   const [scanningFirestore, setScanningFirestore] = useState(false);
   const [migratingPg, setMigratingPg] = useState(false);
@@ -310,6 +242,96 @@ export function AdminOverviewTab({
   const [snapshotSummary, setSnapshotSummary] = useState<FirestoreSnapshotSummary | null>(null);
   const [migrationReport, setMigrationReport] = useState<MigrationReport | null>(null);
   const [migrationError, setMigrationError] = useState<string | null>(null);
+
+  const handleAutoAdvanceAll = (syncFocus = true) => {
+    void runAction(
+      'smart-auto-advance',
+      async () => {
+        const res = await autoAdvanceBracket({ syncFocus });
+        if (res.config) {
+          if (onConfigConfirmed) onConfigConfirmed(res.config);
+          else setConfigDraft(res.config);
+        }
+      },
+      'Chaveamento, histórico de etapas e foco atualizados automaticamente!',
+    );
+  };
+
+  const handleSyncFocusToActive = () => {
+    void runAction(
+      'smart-sync-focus',
+      async () => {
+        const saved = await updateVotingFocusConfig({
+          votingFocusEnabled: true,
+          votingFocusMode: true,
+          votingFocusScope: smart.recommendedFocusScope,
+          votingFocusGroupId: smart.recommendedFocusTargetId,
+        });
+        if (onConfigConfirmed) onConfigConfirmed(saved);
+        else setConfigDraft(saved);
+      },
+      `Foco da Home sincronizado para ${smart.activePhaseLabel}!`,
+    );
+  };
+
+  const handleExecuteSmartAction = (act: SmartNextAction) => {
+    if (act.kind === 'auto_advance') {
+      handleAutoAdvanceAll(true);
+      return;
+    }
+    if (
+      act.kind === 'apply_tiebreaker' &&
+      act.tiebreakerId &&
+      act.matchupId &&
+      act.winnerId
+    ) {
+      void runAction(
+        act.id,
+        async () => {
+          await applyTiebreakerWinner({
+            tiebreakerId: act.tiebreakerId!,
+            sourceMatchupId: act.matchupId!,
+            winnerId: act.winnerId!,
+          });
+        },
+        `Vencedor do desempate aplicado e avançado automaticamente!`,
+      );
+      return;
+    }
+    if (act.kind === 'create_tiebreaker' && act.participantAId && act.participantBId) {
+      void runAction(
+        act.id,
+        async () => {
+          await createTiebreakerMatchup({
+            participantAId: act.participantAId!,
+            participantBId: act.participantBId!,
+            durationMinutes: 5,
+            label: act.label,
+          });
+        },
+        `Desempate relâmpago (5 min) criado e aberto no site!`,
+      );
+      return;
+    }
+    if (act.kind === 'publish_stage' && act.stage) {
+      const targetStage: KnockoutStage = act.stage;
+      void runAction(
+        act.id,
+        async () => {
+          await publishAllMatchupResults({ stage: targetStage, publish: true });
+        },
+        `${getKnockoutStageLabel(targetStage)} publicada (%) com avanço automático!`,
+      );
+      return;
+    }
+    if (act.kind === 'sync_focus') {
+      handleSyncFocusToActive();
+      return;
+    }
+    if (act.targetTab) {
+      onNavigateTab(act.targetTab, act.targetSub);
+    }
+  };
 
   const handleScanFirestore = async () => {
     setScanningFirestore(true);
@@ -385,59 +407,134 @@ export function AdminOverviewTab({
     );
   };
 
+  const readyToAdvanceTotal =
+    smart.pendingAutoAdvances.length + smart.pendingWinnerInferences.length;
+  const topSmartActions = smart.recommendedActions.slice(0, 4);
+
   return (
     <div className="space-y-6">
-      {/* 1. Clean Typographic Briefing & Primary Live Actions */}
+      {/* 1. Smart Executive Briefing & Primary Context-Aware Action */}
       <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-1">
-        <div className="space-y-1 min-w-0">
+        <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-            <span className="font-medium text-zinc-400">
+            <span className="font-medium text-zinc-300">
               {config.edition || 'Edição Oficial'}
+            </span>
+            <span aria-hidden="true" className="text-zinc-700">·</span>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  smart.activePhase === 'completed'
+                    ? 'bg-amber-400'
+                    : smart.exactTies.length > 0
+                      ? 'bg-rose-400 animate-pulse'
+                      : 'bg-emerald-400 animate-pulse'
+                }`}
+              />
+              Fase atual: {smart.activePhaseLabel}
             </span>
             {stageCueLive && (
               <>
                 <span aria-hidden="true" className="text-zinc-700">·</span>
                 <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   Telão no ar
                 </span>
               </>
             )}
           </div>
           <h1 className="font-display text-2xl sm:text-[28px] font-extrabold tracking-tight text-white leading-tight">
-            {config.tournamentFormat === '64_8x8'
-              ? 'Operação 64 vagas'
-              : 'Central do campeonato'}
+            {smart.champion
+              ? `Campeão: ${smart.champion.name}`
+              : config.tournamentFormat === '64_8x8'
+                ? 'Operação 64 vagas'
+                : 'Central inteligente'}
           </h1>
           <p className="text-xs sm:text-[13px] text-zinc-400">
             Foco na Home:{' '}
-            <span className="text-zinc-200 font-medium">
+            <span
+              className={`font-medium ${smart.focusOutOfSync ? 'text-amber-300' : 'text-zinc-200'}`}
+            >
               {focusActive
-                ? `${focusScope === 'round_of_16' ? 'Oitavas' : focusScope === 'groups' ? 'Grupos' : focusScope} (${(config.votingFocusGroupId || 'a').toUpperCase()})`
+                ? focusScope === 'groups'
+                  ? 'Fase de Grupos'
+                  : getKnockoutStageLabel(focusScope as KnockoutStage)
                 : 'Todos os grupos'}
+              {smart.focusOutOfSync ? ' (fora de sincronia)' : ''}
             </span>
-            <span aria-hidden="true" className="mx-2 text-zinc-700">·</span>
-            Oitavas:{' '}
-            <span className="font-mono-tabular text-zinc-200 font-medium">
-              {r16FilledCount}/8 preenchidas
-            </span>
+            {smart.exactTies.length > 0 && (
+              <>
+                <span aria-hidden="true" className="mx-2 text-zinc-700">·</span>
+                <span className="text-rose-300 font-semibold">
+                  {smart.exactTies.length} empate{smart.exactTies.length === 1 ? '' : 's'} pendente
+                  {smart.exactTies.length === 1 ? '' : 's'}
+                </span>
+              </>
+            )}
+            {smart.activeTiebreakersCount > 0 && (
+              <>
+                <span aria-hidden="true" className="mx-2 text-zinc-700">·</span>
+                <span className="text-emerald-300 font-semibold">
+                  {smart.activeTiebreakersCount} desempate
+                  {smart.activeTiebreakersCount === 1 ? '' : 's'} ao vivo
+                </span>
+              </>
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigateTab('participants', 'videos_oitavas')}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100 font-medium whitespace-nowrap transition-colors"
-          >
-            <Film className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Edits Oitavas</span>
-          </button>
+          {readyToAdvanceTotal > 0 ? (
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => handleAutoAdvanceAll(true)}
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold whitespace-nowrap disabled:opacity-45 transition-colors shadow-[0_0_24px_-8px_rgba(251,191,36,0.65)]"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>
+                {busyAction === 'smart-auto-advance'
+                  ? 'Completando…'
+                  : `Auto-completar (${readyToAdvanceTotal})`}
+              </span>
+            </button>
+          ) : smart.focusOutOfSync ? (
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={handleSyncFocusToActive}
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold whitespace-nowrap disabled:opacity-45 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Focar {smart.activePhaseLabel}</span>
+            </button>
+          ) : onFocusOitavas && smart.activePhase === 'round_of_16' ? (
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={onFocusOitavas}
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold whitespace-nowrap disabled:opacity-45 transition-colors"
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              <span>Focar Oitavas</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={Boolean(busyAction)}
+              onClick={() => handleAutoAdvanceAll(false)}
+              className="min-h-[40px] inline-flex items-center gap-2 px-3.5 rounded-xl border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100 font-semibold whitespace-nowrap disabled:opacity-45 transition-colors"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-amber-400" />
+              <span>
+                {busyAction === 'smart-auto-advance' ? 'Sincronizando…' : 'Sincronizar fases'}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => onNavigateTab('broadcast')}
-            className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-lg border font-medium whitespace-nowrap transition-colors ${
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border font-medium whitespace-nowrap transition-colors ${
               stageCueLive
                 ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15'
                 : 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100'
@@ -447,96 +544,334 @@ export function AdminOverviewTab({
             <span>Telão ({scheduledCuesCount})</span>
           </button>
 
-          {onFocusOitavas && (
-            <button
-              type="button"
-              disabled={Boolean(busyAction)}
-              onClick={onFocusOitavas}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold whitespace-nowrap disabled:opacity-45 transition-colors"
-            >
-              <GitBranch className="w-3.5 h-3.5" />
-              <span>
-                {focusActive && focusScope === 'round_of_16'
-                  ? 'Foco Oitavas ativo'
-                  : 'Focar Oitavas'}
-              </span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => onNavigateTab('ai')}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:border-amber-400/40 hover:bg-amber-400/[0.08] text-zinc-100 font-medium whitespace-nowrap transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>Kroma</span>
+          </button>
         </div>
       </section>
 
-      {/* 2. Unified Single-Elevation 4-Column KPI Ledger */}
+      {/* 2. Interactive Visual Tournament Pipeline */}
       <section
-        aria-label="Indicadores principais"
-        className="rounded-xl border border-white/[0.07] bg-[#0c0e13] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-white/[0.07] overflow-hidden"
+        aria-label="Linha de progresso inteligente das fases"
+        className="rounded-2xl border border-white/[0.08] bg-[#0c0e13] p-4 sm:p-5 space-y-3"
       >
-        <button
-          type="button"
-          onClick={() => onNavigateTab('voting', 'votes')}
-          className="p-4 sm:p-5 text-left hover:bg-white/[0.02] transition-colors space-y-1.5"
-        >
-          <p className="text-xs font-medium text-zinc-400">Votos auditados</p>
-          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-            {stats.totalVotes.toLocaleString('pt-BR')}
-          </p>
-          <p className="text-[11px] font-mono-tabular text-zinc-500">
-            {publishedGroupsCount}/{groups.length} chaves publicadas
-          </p>
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <GitBranch className="w-3.5 h-3.5 text-amber-400" />
+            <span className="font-display font-bold text-white">Progresso das Fases</span>
+          </div>
+          <span className="text-[11px] font-mono-tabular text-zinc-500">
+            Clique em uma etapa para abrir direto
+          </span>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => onNavigateTab('bracket', 'knockout')}
-          className="p-4 sm:p-5 text-left hover:bg-white/[0.02] transition-colors space-y-1.5 border-l border-white/[0.07] lg:border-l-0"
-        >
-          <p className="text-xs font-medium text-zinc-400">Duelos abertos</p>
-          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-400">
-            {phaseStats.totalOpen}
-          </p>
-          <p className="text-[11px] font-mono-tabular text-zinc-500">
-            {r16OpenCount} nas Oitavas · {r16FilledCount}/8 montadas
-          </p>
-        </button>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
+          {smart.stages.map((st) => {
+            const isActive = smart.activePhase === st.key;
+            const targetTab: 'voting' | 'bracket' =
+              st.key === 'groups' || st.key === 'round_of_16' ? 'voting' : 'bracket';
+            const targetSub =
+              st.key === 'groups' ? 'groups' : st.key === 'round_of_16' ? 'oitavas' : 'knockout';
+            const statusText =
+              st.status === 'tie'
+                ? `${st.tied} empate${st.tied === 1 ? '' : 's'}`
+                : st.status === 'live'
+                  ? `${st.open} aberta${st.open === 1 ? '' : 's'}`
+                  : st.status === 'completed'
+                    ? 'Concluída'
+                    : st.status === 'ready'
+                      ? `${st.filled}/${st.total} prontos`
+                      : 'Aguardando';
+            const barColor =
+              st.status === 'tie'
+                ? 'bg-rose-400'
+                : st.status === 'live'
+                  ? 'bg-emerald-400'
+                  : st.status === 'completed'
+                    ? 'bg-amber-400'
+                    : 'bg-zinc-600';
 
-        <button
-          type="button"
-          onClick={() => onNavigateTab('participants', 'registrations')}
-          className="p-4 sm:p-5 text-left hover:bg-white/[0.02] transition-colors space-y-1.5"
-        >
-          <p className="text-xs font-medium text-zinc-400">Pendências</p>
-          <p
-            className={`font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight ${
-              pendingRegistrationsCount + missingVideosCount > 0 ? 'text-amber-400' : 'text-white'
+            return (
+              <button
+                key={st.key}
+                type="button"
+                onClick={() => onNavigateTab(targetTab, targetSub)}
+                className={`text-left rounded-xl border p-3 transition-all space-y-2 hover:bg-white/[0.04] ${
+                  isActive
+                    ? 'border-amber-400/55 bg-amber-400/[0.06]'
+                    : st.status === 'tie'
+                      ? 'border-rose-500/45 bg-rose-500/[0.05]'
+                      : 'border-white/[0.07] bg-white/[0.015]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display text-xs font-bold text-white truncate">
+                    {st.shortLabel}
+                  </span>
+                  <span className="font-mono-tabular text-[11px] font-bold text-zinc-300 shrink-0">
+                    {st.decided}/{st.total}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-white/[0.07] overflow-hidden">
+                  <div
+                    style={{
+                      transform: `scaleX(${
+                        st.completionPct > 0
+                          ? Math.max(0.06, st.completionPct / 100)
+                          : st.filled > 0
+                            ? 0.08
+                            : 0
+                      })`,
+                      transformOrigin: 'left',
+                    }}
+                    className={`h-full w-full rounded-full transition-transform duration-300 ${barColor}`}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-1 text-[10.5px]">
+                  <span
+                    className={`truncate font-medium ${
+                      st.status === 'tie'
+                        ? 'text-rose-300'
+                        : st.status === 'live'
+                          ? 'text-emerald-300'
+                          : st.status === 'completed'
+                            ? 'text-amber-300'
+                            : 'text-zinc-500'
+                    }`}
+                  >
+                    {statusText}
+                  </span>
+                  {st.published > 0 && st.published < st.total && (
+                    <span className="font-mono-tabular text-zinc-500 shrink-0">
+                      {st.published} pub
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+
+          {/* Champion Slot */}
+          <button
+            type="button"
+            onClick={() => onNavigateTab('bracket', 'knockout')}
+            className={`text-left rounded-xl border p-3 transition-all space-y-2 hover:bg-white/[0.04] ${
+              smart.champion
+                ? 'border-amber-400/65 bg-amber-400/[0.1]'
+                : 'border-white/[0.07] bg-white/[0.015]'
             }`}
           >
-            {pendingRegistrationsCount + missingVideosCount}
-          </p>
-          <p className="text-[11px] font-mono-tabular text-zinc-500">
-            {pendingRegistrationsCount} inscr. · {missingVideosCount} sem vídeo
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigateTab('voting', 'votes')}
-          className="p-4 sm:p-5 text-left hover:bg-white/[0.02] transition-colors space-y-1.5 border-l border-white/[0.07] lg:border-l-0"
-        >
-          <p className="text-xs font-medium text-zinc-400">Líder geral</p>
-          <p className="font-display text-lg sm:text-xl font-bold text-white truncate pt-0.5">
-            {stats.topParticipant && stats.topParticipant.votes > 0
-              ? stats.topParticipant.participant.name
-              : 'Sem votos ainda'}
-          </p>
-          <p className="text-[11px] font-mono-tabular text-amber-400">
-            {stats.topParticipant ? `${stats.topParticipant.votes} votos` : `${realCount} competidores`}
-          </p>
-        </button>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-display text-xs font-bold text-white truncate">Campeão</span>
+              <Trophy
+                className={`w-3.5 h-3.5 shrink-0 ${smart.champion ? 'text-amber-400' : 'text-zinc-600'}`}
+              />
+            </div>
+            <p
+              className={`text-xs font-bold truncate ${smart.champion ? 'text-amber-200' : 'text-zinc-500'}`}
+            >
+              {smart.champion ? smart.champion.name : 'A definir'}
+            </p>
+            <p className="text-[10.5px] text-zinc-500">
+              {smart.champion ? 'Coroado na Final' : 'Aguardando Grande Final'}
+            </p>
+          </button>
+        </div>
       </section>
 
-      {/* 3. Main Asymmetric Bento Workspace (8 / 4) */}
+      {/* 3. Smart "O que fazer agora" + KPI Strip */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Left: High-Density Phase Ledger Table */}
-        <section className="xl:col-span-8 rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden">
+        {/* Smart Next Actions */}
+        <section className="xl:col-span-7 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden">
+          <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Wand2 className="w-4 h-4 text-amber-400 shrink-0" />
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                  O que fazer agora
+                </h2>
+                <p className="text-[11px] text-zinc-500">
+                  Sugestões automáticas calculadas sobre os votos e duelos reais
+                </p>
+              </div>
+            </div>
+            {smart.recommendedActions.length > 0 && (
+              <span className="font-mono-tabular text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300 shrink-0">
+                {smart.recommendedActions.length}
+              </span>
+            )}
+          </div>
+
+          {topSmartActions.length === 0 ? (
+            <div className="p-8 text-center space-y-2">
+              <CheckCircle2 className="w-8 h-8 text-emerald-400/85 mx-auto" />
+              <p className="font-display text-sm font-bold text-white">
+                Tudo sincronizado e em dia!
+              </p>
+              <p className="text-xs text-zinc-500 max-w-sm mx-auto">
+                Nenhuma vaga travada, nenhum empate pendente e todas as etapas encerradas estão
+                organizadas.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.06]">
+              {topSmartActions.map((act) => {
+                const iconClass =
+                  act.tone === 'rose'
+                    ? 'text-rose-400 bg-rose-500/12 border-rose-500/30'
+                    : act.tone === 'emerald'
+                      ? 'text-emerald-400 bg-emerald-500/12 border-emerald-500/30'
+                      : act.tone === 'amber'
+                        ? 'text-amber-300 bg-amber-400/12 border-amber-400/30'
+                        : 'text-zinc-300 bg-white/[0.05] border-white/[0.1]';
+                const btnClass =
+                  act.tone === 'rose'
+                    ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                    : act.tone === 'emerald'
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                      : act.tone === 'amber'
+                        ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                        : 'border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] text-zinc-100';
+
+                return (
+                  <div
+                    key={act.id}
+                    className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center shrink-0 mt-0.5 ${iconClass}`}
+                      >
+                        {act.kind === 'create_tiebreaker' || act.kind === 'apply_tiebreaker' ? (
+                          <Scale className="w-4 h-4" />
+                        ) : act.kind === 'auto_advance' ? (
+                          <Wand2 className="w-4 h-4" />
+                        ) : act.kind === 'publish_stage' ? (
+                          <Eye className="w-4 h-4" />
+                        ) : (
+                          <ArrowRight className="w-4 h-4" />
+                        )}
+                      </span>
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs sm:text-[13px] font-bold text-white leading-snug">
+                          {act.title}
+                        </p>
+                        <p className="text-[11.5px] text-zinc-400 leading-relaxed">
+                          {act.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => handleExecuteSmartAction(act)}
+                      className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 ${btnClass}`}
+                    >
+                      {busyAction === act.id ||
+                      (act.kind === 'auto_advance' && busyAction === 'smart-auto-advance')
+                        ? 'Executando…'
+                        : act.ctaLabel}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Compact 2x2 KPI Ledger */}
+        <section
+          aria-label="Indicadores principais"
+          className="xl:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0c0e13] grid grid-cols-2 divide-x divide-y divide-white/[0.07] overflow-hidden"
+        >
+          <button
+            type="button"
+            onClick={() => onNavigateTab('voting', 'votes')}
+            className="p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
+          >
+            <p className="text-xs font-medium text-zinc-400">Votos auditados</p>
+            <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+              {stats.totalVotes.toLocaleString('pt-BR')}
+            </p>
+            <p className="text-[11px] font-mono-tabular text-zinc-500">
+              {publishedGroupsCount}/{groups.length} grupos pub.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('bracket', 'knockout')}
+            className="p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
+          >
+            <p className="text-xs font-medium text-zinc-400">Duelos abertos</p>
+            <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-400">
+              {phaseStats.totalOpen}
+            </p>
+            <p className="text-[11px] font-mono-tabular text-zinc-500">
+              {readyToAdvanceTotal} prontos p/ avançar
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onNavigateTab(
+                smart.exactTies.length > 0 ? 'voting' : 'participants',
+                smart.exactTies.length > 0 ? 'oitavas' : 'registrations',
+              )
+            }
+            className="p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
+          >
+            <p className="text-xs font-medium text-zinc-400">
+              {smart.exactTies.length > 0 ? 'Empates pendentes' : 'Pendências'}
+            </p>
+            <p
+              className={`font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight ${
+                smart.exactTies.length > 0
+                  ? 'text-rose-400'
+                  : pendingRegistrationsCount + smart.missingVideoCount > 0
+                    ? 'text-amber-400'
+                    : 'text-white'
+              }`}
+            >
+              {smart.exactTies.length > 0
+                ? smart.exactTies.length
+                : pendingRegistrationsCount + smart.missingVideoCount}
+            </p>
+            <p className="text-[11px] font-mono-tabular text-zinc-500">
+              {pendingRegistrationsCount} inscr. · {smart.missingVideoCount} sem vídeo
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateTab('voting', 'votes')}
+            className="p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
+          >
+            <p className="text-xs font-medium text-zinc-400">Líder geral</p>
+            <p className="font-display text-lg sm:text-xl font-bold text-white truncate pt-0.5">
+              {stats.topParticipant && stats.topParticipant.votes > 0
+                ? stats.topParticipant.participant.name
+                : 'Sem votos ainda'}
+            </p>
+            <p className="text-[11px] font-mono-tabular text-amber-400">
+              {stats.topParticipant
+                ? `${stats.topParticipant.votes} votos`
+                : `${realCount} competidores`}
+            </p>
+          </button>
+        </section>
+      </div>
+
+      {/* 4. Asymmetric Operational Grid: Phase Ledger + Quick Shortcuts */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <section className="xl:col-span-8 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden">
           <div className="px-5 py-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-sm sm:text-base font-bold text-white">
@@ -548,7 +883,8 @@ export function AdminOverviewTab({
             </div>
             <div className="flex items-center gap-3 text-xs font-mono-tabular text-zinc-400">
               <span>
-                <strong className="text-zinc-200">{phaseStats.totalPublished}</strong>/{phaseStats.totalContests} publicadas
+                <strong className="text-zinc-200">{phaseStats.totalPublished}</strong>/
+                {phaseStats.totalContests} publicadas
               </span>
               {phaseStats.peakStage && (
                 <span className="text-amber-400 hidden sm:inline">
@@ -574,10 +910,7 @@ export function AdminOverviewTab({
                 {phaseStats.rows.map((row) => {
                   const isPeak = phaseStats.peakStage?.key === row.key;
                   return (
-                    <tr
-                      key={row.key}
-                      className="hover:bg-white/[0.025] transition-colors"
-                    >
+                    <tr key={row.key} className="hover:bg-white/[0.025] transition-colors">
                       <td className="px-5 py-3">
                         <div className="min-w-0">
                           <span className="font-semibold text-zinc-100 block truncate">
@@ -586,22 +919,26 @@ export function AdminOverviewTab({
                           <span className="text-[11px] text-zinc-500 block truncate">
                             {row.leader
                               ? `Líder: ${row.leader.label}`
-                              : `${row.filledCount}/${row.contestsTotal} preenchida${row.contestsTotal === 1 ? '' : 's'}`}
+                              : `${row.filled}/${row.total} preenchida${row.total === 1 ? '' : 's'}`}
                           </span>
                         </div>
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap">
-                        {row.openCount > 0 ? (
-                          <span className="text-emerald-400 font-medium font-mono-tabular">
-                            {row.openCount} aberta{row.openCount === 1 ? '' : 's'}
+                        {row.tied > 0 ? (
+                          <span className="text-rose-300 font-semibold font-mono-tabular">
+                            {row.tied} empate{row.tied === 1 ? '' : 's'}
                           </span>
-                        ) : row.scheduledCount > 0 ? (
+                        ) : row.open > 0 ? (
+                          <span className="text-emerald-400 font-medium font-mono-tabular">
+                            {row.open} aberta{row.open === 1 ? '' : 's'}
+                          </span>
+                        ) : row.scheduled > 0 ? (
                           <span className="text-amber-300 font-medium font-mono-tabular">
-                            {row.scheduledCount} agend.
+                            {row.scheduled} agend.
                           </span>
                         ) : (
                           <span className="text-zinc-500 font-mono-tabular">
-                            {row.closedCount} encerr.
+                            {row.decided}/{row.total} dec.
                           </span>
                         )}
                       </td>
@@ -642,51 +979,64 @@ export function AdminOverviewTab({
           </div>
         </section>
 
-        {/* Right: Quick Controls & Priorities Rail */}
-        <section className="xl:col-span-4 rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden text-xs">
+        <section className="xl:col-span-4 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden text-xs">
           <div className="px-5 py-4 border-b border-white/[0.07]">
             <h2 className="font-display text-sm sm:text-base font-bold text-white">
-              Prioridades e atalhos
+              Atalhos rápidos
             </h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Ações frequentes do organizador
-            </p>
+            <p className="text-xs text-zinc-500 mt-0.5">Ações frequentes do organizador</p>
           </div>
 
           <div className="divide-y divide-white/[0.06]">
-            {/* 1-Click Pre-Registration Visibility Toggle */}
-            <div className="px-5 py-3.5 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-semibold text-zinc-100">Pré-inscrição Ano Novo</p>
-                  <p className="text-[11px] text-zinc-500 mt-0.5">
-                    {preRegistrationsCount} salva(s) ·{' '}
-                    <span className={isPreRegHidden ? 'text-emerald-400' : 'text-amber-300'}>
-                      {isPreRegHidden ? 'Oculta no site' : 'Visível no site'}
-                    </span>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={Boolean(busyAction)}
-                  onClick={() => void handleTogglePreRegistrationVisibility()}
-                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 rounded-lg font-semibold shrink-0 transition-colors disabled:opacity-45 ${
-                    isPreRegHidden
-                      ? 'border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200'
-                      : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-                  }`}
-                >
-                  {isPreRegHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                  <span>
-                    {busyAction === 'toggle-pre-reg-hidden'
-                      ? 'Salvando…'
-                      : isPreRegHidden
-                        ? 'Exibir'
-                        : 'Ocultar'}
+            <div className="px-5 py-3.5 flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-semibold text-zinc-100">Pré-inscrição Ano Novo</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5">
+                  {preRegistrationsCount} salva(s) ·{' '}
+                  <span className={isPreRegHidden ? 'text-emerald-400' : 'text-amber-300'}>
+                    {isPreRegHidden ? 'Oculta no site' : 'Visível no site'}
                   </span>
-                </button>
+                </p>
               </div>
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={() => void handleTogglePreRegistrationVisibility()}
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 rounded-lg font-semibold shrink-0 transition-colors disabled:opacity-45 ${
+                  isPreRegHidden
+                    ? 'border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200'
+                    : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                }`}
+              >
+                {isPreRegHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                <span>
+                  {busyAction === 'toggle-pre-reg-hidden'
+                    ? 'Salvando…'
+                    : isPreRegHidden
+                      ? 'Exibir'
+                      : 'Ocultar'}
+                </span>
+              </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('participants', 'videos_oitavas')}
+              className="w-full px-5 py-3.5 hover:bg-white/[0.03] flex items-center justify-between gap-3 text-left transition-colors"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Film className="w-4 h-4 text-zinc-400 shrink-0" />
+                <span className="min-w-0">
+                  <span className="font-medium text-zinc-100 block truncate">
+                    Edits por Fase
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-zinc-500 block">
+                    {smart.missingVideoCount} sem vídeo
+                  </span>
+                </span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+            </button>
 
             <button
               type="button"
@@ -759,10 +1109,9 @@ export function AdminOverviewTab({
         </section>
       </div>
 
-      {/* 4. Secondary 2-Column Operational Split */}
+      {/* 5. Secondary 2-Column Operational Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Group Vote Distribution */}
-        <section className="lg:col-span-7 rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden">
+        <section className="lg:col-span-7 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden">
           <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-sm sm:text-base font-bold text-white">
@@ -809,8 +1158,7 @@ export function AdminOverviewTab({
           </div>
         </section>
 
-        {/* Right: Travel & Secret New Year Readiness */}
-        <section className="lg:col-span-5 rounded-xl border border-white/[0.07] bg-[#0c0e13] overflow-hidden text-xs">
+        <section className="lg:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden text-xs">
           <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <CalendarClock className="w-4 h-4 text-zinc-400 shrink-0" />
@@ -887,8 +1235,8 @@ export function AdminOverviewTab({
         </section>
       </div>
 
-      {/* 5. Collapsible Recent Votes Log */}
-      <details className="rounded-xl border border-white/[0.07] bg-[#0c0e13] group overflow-hidden text-xs">
+      {/* 6. Collapsible Recent Votes Log */}
+      <details className="rounded-2xl border border-white/[0.08] bg-[#0c0e13] group overflow-hidden text-xs">
         <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-white/[0.025] transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">
             <Lock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
@@ -944,10 +1292,10 @@ export function AdminOverviewTab({
         </div>
       </details>
 
-      {/* 6. Collapsible Diagnostics, Backup & Migration */}
+      {/* 7. Collapsible Diagnostics, Backup & Migration */}
       <details
         open={!dbConfigured}
-        className="rounded-xl border border-white/[0.07] bg-[#0c0e13] group overflow-hidden text-xs"
+        className="rounded-2xl border border-white/[0.08] bg-[#0c0e13] group overflow-hidden text-xs"
       >
         <summary className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-white/[0.025] transition-colors">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -974,8 +1322,9 @@ export function AdminOverviewTab({
                 <span>PostgreSQL pendente (DATABASE_URL)</span>
               </div>
               <p className="text-zinc-300 leading-relaxed">
-                Adicione <code className="px-1 bg-zinc-900 rounded text-amber-300">DATABASE_URL</code>{' '}
-                nas variáveis de ambiente para habilitar salvamento completo.
+                Adicione{' '}
+                <code className="px-1 bg-zinc-900 rounded text-amber-300">DATABASE_URL</code> nas
+                variáveis de ambiente para habilitar salvamento completo.
               </p>
             </div>
           ) : (
@@ -1002,7 +1351,9 @@ export function AdminOverviewTab({
                 {
                   label: 'Neon PostgreSQL',
                   ok: systemStatus.dbConfigured,
-                  detail: systemStatus.dbConfigured ? 'Conectado via DATABASE_URL' : 'DATABASE_URL ausente',
+                  detail: systemStatus.dbConfigured
+                    ? 'Conectado via DATABASE_URL'
+                    : 'DATABASE_URL ausente',
                 },
                 {
                   label: 'Firebase Admin / Auth',

@@ -1,10 +1,18 @@
-import { ArrowRight, Award, Lock, Trophy } from 'lucide-react';
+import { ArrowRight, Award, Flame, Lock, Trophy } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { SkeletonGrid } from '../components/SkeletonGrid';
 import { useRouter } from '../context/RouterContext';
 import type { ChampionshipConfig, Group, Matchup, PublishedResult } from '../types/championship';
 import { getGroupPublicState, getKnockoutStageLabel, useNowTick } from '../utils/votingRules';
+
+const KNOCKOUT_RESULTS_ORDER: Record<string, number> = {
+  final: 0,
+  semifinals: 1,
+  quarterfinals: 2,
+  round_of_16: 3,
+  round_of_32: 4,
+};
 
 interface ResultsPageProps {
   config: ChampionshipConfig;
@@ -30,10 +38,28 @@ export function ResultsPage({
     return getGroupPublicState(g, false, nowMs).kind === 'published' && Boolean(res?.published);
   });
 
-  const publishedMatchups = matchups.filter((m) => {
-    const res = publishedResults.find((r) => r.groupId === m.id);
-    return m.resultsPublished && Boolean(res?.published);
-  });
+  const publishedMatchups = matchups
+    .filter((m) => {
+      if (m.stage === 'tiebreaker') return false;
+      const res = publishedResults.find((r) => r.groupId === m.id);
+      return m.resultsPublished && Boolean(res?.published);
+    })
+    .sort((a, b) => {
+      const rankA = KNOCKOUT_RESULTS_ORDER[a.stage] ?? 9;
+      const rankB = KNOCKOUT_RESULTS_ORDER[b.stage] ?? 9;
+      if (rankA !== rankB) return rankA - rankB;
+      return a.id.localeCompare(b.id, undefined, { numeric: true });
+    });
+
+  const publishedTiebreakers = matchups
+    .filter((m) => {
+      if (m.stage !== 'tiebreaker') return false;
+      const res = publishedResults.find((r) => r.groupId === m.id);
+      return m.resultsPublished && Boolean(res?.published);
+    })
+    .sort((a, b) => (b.votingOpensAtMs || 0) - (a.votingOpensAtMs || 0));
+
+  const mainMatchupsCount = matchups.filter((m) => m.stage !== 'tiebreaker').length;
 
   const totalQualified = publishedResults
     .filter((r) => r.published)
@@ -85,7 +111,7 @@ export function ResultsPage({
             <p className="font-mono-tabular text-xl sm:text-3xl font-extrabold text-amber-400 mt-1">
               {publishedMatchups.length}
               <span className="text-zinc-500 text-base sm:text-xl font-semibold">
-                /{matchups.length}
+                /{mainMatchupsCount}
               </span>
             </p>
           </div>
@@ -212,6 +238,92 @@ export function ResultsPage({
                                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 shrink-0">
                                     <Award className="w-3.5 h-3.5" />
                                     <span className="hidden sm:inline">Avança</span>
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`font-mono-tabular text-sm font-bold shrink-0 ${
+                                  row.qualified ? 'text-amber-300' : 'text-zinc-300'
+                                }`}
+                              >
+                                {row.percentage.toFixed(1)}%
+                              </span>
+                            </div>
+                            <div className="h-2 w-full bg-zinc-900 rounded-full overflow-hidden">
+                              <motion.div
+                                initial={{ scaleX: 0 }}
+                                animate={{ scaleX: Math.max(0.02, row.percentage / 100) }}
+                                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                                style={{ transformOrigin: 'left' }}
+                                className={`h-full w-full ${
+                                  row.qualified ? 'bg-amber-400' : 'bg-zinc-600'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Published Flash Tiebreakers (%-only) */}
+          {publishedTiebreakers.length > 0 && viewFilter !== 'groups' && (
+            <section className="space-y-5">
+              <div>
+                <p className="text-xs font-mono-tabular text-amber-400 inline-flex items-center gap-1.5">
+                  <Flame className="w-3.5 h-3.5" />
+                  <span>Desempates Relâmpago</span>
+                </p>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
+                  Desempates Decididos
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+                {publishedTiebreakers.map((tb) => {
+                  const res = publishedResults.find((r) => r.groupId === tb.id && r.published);
+                  if (!res) return null;
+                  return (
+                    <article
+                      key={tb.id}
+                      className="rounded-2xl border border-amber-400/25 bg-[#0e0c0a] p-5 sm:p-6 space-y-4"
+                    >
+                      <div className="flex items-start justify-between gap-3 border-b border-amber-400/15 pb-3.5">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-mono-tabular text-amber-400">
+                            Desempate Oficial
+                          </p>
+                          <h3 className="font-display text-lg font-bold text-white truncate">
+                            {tb.label}
+                          </h3>
+                        </div>
+                        <span className="text-[11px] font-mono-tabular text-zinc-500 shrink-0 pt-0.5">
+                          Encerrado (%)
+                        </span>
+                      </div>
+
+                      <div className="space-y-3.5">
+                        {res.standings.map((row) => (
+                          <div key={row.participantId} className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-3 text-sm">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`truncate ${
+                                    row.qualified
+                                      ? 'font-bold text-white'
+                                      : 'font-medium text-zinc-300'
+                                  }`}
+                                >
+                                  {row.participantName}
+                                </span>
+                                {row.qualified && (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 shrink-0">
+                                    <Award className="w-3.5 h-3.5" />
+                                    <span className="hidden sm:inline">Venceu</span>
                                   </span>
                                 )}
                               </div>

@@ -8,7 +8,7 @@ import type {
   Matchup,
   RegistrationMode,
   VotingStatus,
-} from '../types/championship';
+} from '../types/championship.js';
 
 export function useNowTick(intervalMs = 1000): number {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());

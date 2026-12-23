@@ -94,6 +94,7 @@ import type {
   VoterReceipt,
 } from '../types/championship.js';
 import { DEFAULT_KROMA_PERMISSIONS, sanitizeCustomSiteTheme } from './geminiService.js';
+import { analyzeTournamentState } from '../utils/smartTournament.js';
 
 const SERVER_NEXT_MATCHUP_MAP: Record<string, { targetId: string; slot: 'A' | 'B' }> = {
   t1: { targetId: 'o1', slot: 'A' },
@@ -3437,6 +3438,34 @@ export async function executeAdminAction(
               updatedAt: now,
             })
             .where(eq(matchupsTable.id, m.id));
+
+          // Automatically push clear winner to next round slot (never clobbering unrelated manual picks)
+          if (winnerId && !isExactTie) {
+            const next = SERVER_NEXT_MATCHUP_MAP[m.id];
+            if (next) {
+              const targetMatch = allMatchups.find((row) => row.id === next.targetId);
+              if (targetMatch) {
+                const currentVal =
+                  next.slot === 'A' ? targetMatch.participantAId : targetMatch.participantBId;
+                const canFill =
+                  !currentVal ||
+                  currentVal === m.participantAId ||
+                  currentVal === m.participantBId;
+                if (canFill && currentVal !== winnerId) {
+                  await tx
+                    .update(matchupsTable)
+                    .set(
+                      next.slot === 'A'
+                        ? { participantAId: winnerId, updatedAt: now }
+                        : { participantBId: winnerId, updatedAt: now },
+                    )
+                    .where(eq(matchupsTable.id, next.targetId));
+                  if (next.slot === 'A') targetMatch.participantAId = winnerId;
+                  else targetMatch.participantBId = winnerId;
+                }
+              }
+            }
+          }
           affected++;
         }
       });
@@ -3447,10 +3476,282 @@ export async function executeAdminAction(
         'matchup',
         stage,
         publish
-          ? `${affected} confrontos do mata-mata publicados ao público (somente %).`
+          ? `${affected} confrontos do mata-mata publicados ao público (somente %) com avanço automático.`
           : `${affected} confrontos do mata-mata ocultados novamente.`,
       );
       return { ok: true, affected };
+    }
+
+    case 'auto-advance-bracket': {
+      const syncFocus = Boolean(payload['syncFocus']);
+      const [cfgRows, allGroups, allMatchups, allParticipants, allVotes] = await Promise.all([
+        db
+          .select()
+          .from(championshipConfigTable)
+          .where(eq(championshipConfigTable.id, 'main'))
+          .limit(1),
+        db.select().from(groupsTable),
+        db.select().from(matchupsTable),
+        db.select().from(participantsTable),
+        db.select().from(votesTable),
+      ]);
+
+      const cfgRow = cfgRows[0];
+      const currentCfg = mergeWithDefaultConfig(cfgRow?.data, cfgRow?.version ?? 1);
+      const votesByContest: Record<string, Record<string, number>> = {};
+      for (const v of allVotes) {
+        if (!votesByContest[v.groupId]) votesByContest[v.groupId] = {};
+        votesByContest[v.groupId][v.participantId] =
+          (votesByContest[v.groupId][v.participantId] || 0) + 1;
+      }
+
+      const nowMs = Date.now();
+      const now = new Date(nowMs);
+      const workingMatchups = allMatchups.map((m) => ({
+        id: m.id,
+        stage: m.stage as KnockoutStage,
+        matchOrder: Number(m.matchOrder || 0),
+        label: m.label,
+        participantAId: m.participantAId || '',
+        participantBId: m.participantBId || '',
+        votingStatus: (m.votingStatus || 'waiting') as Matchup['votingStatus'],
+        votingOpensAt: m.votingOpensAt || '',
+        votingClosesAt: m.votingClosesAt || '',
+        votingOpensAtMs: m.votingOpensAtMs ? Number(m.votingOpensAtMs) : undefined,
+        votingClosesAtMs: m.votingClosesAtMs ? Number(m.votingClosesAtMs) : undefined,
+        allowVoteChange: Boolean(m.allowVoteChange),
+        resultsPublished: Boolean(m.resultsPublished),
+        winnerId: m.winnerId || '',
+      }));
+
+      const mappedGroups: Group[] = allGroups.map((g) => ({
+        id: g.id,
+        letter: g.letter,
+        name: g.name,
+        order: Number(g.sortOrder || 0),
+        votingStatus: (g.votingStatus || 'waiting') as Group['votingStatus'],
+        votingOpensAt: g.votingOpensAt || '',
+        votingClosesAt: g.votingClosesAt || '',
+        votingOpensAtMs: g.votingOpensAtMs ? Number(g.votingOpensAtMs) : undefined,
+        votingClosesAtMs: g.votingClosesAtMs ? Number(g.votingClosesAtMs) : undefined,
+        allowVoteChange: Boolean(g.allowVoteChange),
+        resultsPublished: Boolean(g.resultsPublished),
+        qualifiedCount: Number(g.qualifiedCount || 2),
+      }));
+
+      const mappedParticipants: Participant[] = allParticipants.map((p) => ({
+        id: p.id,
+        name: p.name,
+        channelName: p.channelName || '',
+        channelUrl: p.channelUrl || '',
+        groupId: p.groupId,
+        slotOrder: Number(p.slotOrder || 0),
+        avatarUrl: p.avatarUrl || '',
+        youtubeUrl: p.youtubeUrl || '',
+        editTitle: p.editTitle || '',
+        description: p.description || '',
+        isDemo: Boolean(p.isDemo),
+        qualified: Boolean(p.qualified),
+      }));
+
+      const beforeAnalysis = analyzeTournamentState({
+        config: currentCfg,
+        groups: mappedGroups,
+        matchups: workingMatchups,
+        participants: mappedParticipants,
+        votesByContest,
+        nowMs,
+      });
+
+      const inferredUpdates: Array<{ matchupId: string; winnerId: string }> = [];
+      const advanceUpdates: Array<{ targetId: string; slot: 'A' | 'B'; winnerId: string }> = [];
+
+      for (const inf of beforeAnalysis.pendingWinnerInferences) {
+        inferredUpdates.push({ matchupId: inf.matchupId, winnerId: inf.winnerId });
+        const row = workingMatchups.find((m) => m.id === inf.matchupId);
+        if (row) row.winnerId = inf.winnerId;
+      }
+
+      const afterInference = analyzeTournamentState({
+        config: currentCfg,
+        groups: mappedGroups,
+        matchups: workingMatchups,
+        participants: mappedParticipants,
+        votesByContest,
+        nowMs,
+      });
+
+      for (const adv of afterInference.pendingAutoAdvances) {
+        advanceUpdates.push({
+          targetId: adv.toMatchupId,
+          slot: adv.slot,
+          winnerId: adv.winnerId,
+        });
+        const target = workingMatchups.find((m) => m.id === adv.toMatchupId);
+        if (target) {
+          if (adv.slot === 'A') target.participantAId = adv.winnerId;
+          else target.participantBId = adv.winnerId;
+        }
+      }
+
+      const finalAnalysis = analyzeTournamentState({
+        config: currentCfg,
+        groups: mappedGroups,
+        matchups: workingMatchups,
+        participants: mappedParticipants,
+        votesByContest,
+        nowMs,
+      });
+
+      // Keep stageHistory synchronized automatically
+      const phaseRankMap: Record<string, number> = {
+        groups: 0,
+        round_of_32: 1,
+        round_of_16: 2,
+        quarterfinals: 3,
+        semifinals: 4,
+        final: 5,
+        completed: 6,
+      };
+      const currentRank = phaseRankMap[finalAnalysis.activePhase] ?? 0;
+      const detectStageRank = (name: string): number | null => {
+        const lower = name.toLowerCase();
+        if (lower.includes('grupo')) return 0;
+        if (lower.includes('16-avos') || lower.includes('32')) return 1;
+        if (lower.includes('oitava')) return 2;
+        if (lower.includes('quarta')) return 3;
+        if (lower.includes('semi')) return 4;
+        if (lower.includes('final')) return 5;
+        return null;
+      };
+      const nextStageHistory = (currentCfg.stageHistory || []).map((st) => {
+        const r = detectStageRank(st.name);
+        if (r === null) return st;
+        const nextStatus: 'upcoming' | 'active' | 'completed' =
+          finalAnalysis.activePhase === 'completed' || r < currentRank
+            ? 'completed'
+            : r === currentRank
+              ? 'active'
+              : 'upcoming';
+        return { ...st, status: nextStatus };
+      });
+
+      const nextCfg: ChampionshipConfig = {
+        ...currentCfg,
+        stageHistory: nextStageHistory,
+        ...(finalAnalysis.activePhase !== 'groups' ? { knockoutUnlocked: true } : {}),
+        ...(syncFocus && finalAnalysis.activePhase !== 'completed'
+          ? {
+              votingFocusEnabled: true,
+              votingFocusMode: true,
+              votingFocusScope: finalAnalysis.recommendedFocusScope,
+              votingFocusGroupId: finalAnalysis.recommendedFocusTargetId,
+            }
+          : {}),
+      };
+
+      await db.transaction(async (tx) => {
+        for (const upd of inferredUpdates) {
+          await tx
+            .update(matchupsTable)
+            .set({ winnerId: upd.winnerId, updatedAt: now })
+            .where(eq(matchupsTable.id, upd.matchupId));
+        }
+        for (const adv of advanceUpdates) {
+          await tx
+            .update(matchupsTable)
+            .set(
+              adv.slot === 'A'
+                ? { participantAId: adv.winnerId, updatedAt: now }
+                : { participantBId: adv.winnerId, updatedAt: now },
+            )
+            .where(eq(matchupsTable.id, adv.targetId));
+        }
+        await tx
+          .update(championshipConfigTable)
+          .set({
+            data: nextCfg as unknown as Record<string, unknown>,
+            version: (cfgRow?.version ?? 1) + 1,
+            updatedAt: now,
+          })
+          .where(eq(championshipConfigTable.id, 'main'));
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        'auto_advance_bracket',
+        'matchup',
+        finalAnalysis.activePhase,
+        `Auto-completar: ${inferredUpdates.length} vencedor(es) confirmados, ${advanceUpdates.length} vaga(s) preenchidas na próxima fase. Etapa atual: ${finalAnalysis.activePhaseLabel}.`,
+      );
+
+      return {
+        ok: true,
+        inferredCount: inferredUpdates.length,
+        advancedCount: advanceUpdates.length,
+        activePhase: finalAnalysis.activePhase,
+        activePhaseLabel: finalAnalysis.activePhaseLabel,
+        config: { ...nextCfg, version: (cfgRow?.version ?? 1) + 1, updatedAt: now.toISOString() },
+      };
+    }
+
+    case 'apply-tiebreaker-winner': {
+      const tiebreakerId = String(payload['tiebreakerId'] || '').trim();
+      const sourceMatchupId = String(payload['sourceMatchupId'] || '').trim();
+      const winnerId = String(payload['winnerId'] || '').trim();
+      if (!tiebreakerId || !sourceMatchupId || !winnerId) {
+        throw new HttpError(400, 'Desempate, confronto de origem e vencedor são obrigatórios.');
+      }
+
+      const [tbRows, srcRows] = await Promise.all([
+        db.select().from(matchupsTable).where(eq(matchupsTable.id, tiebreakerId)).limit(1),
+        db.select().from(matchupsTable).where(eq(matchupsTable.id, sourceMatchupId)).limit(1),
+      ]);
+      const tb = tbRows[0];
+      const src = srcRows[0];
+      if (!tb || tb.stage !== 'tiebreaker') {
+        throw new HttpError(404, 'Desempate não encontrado.');
+      }
+      if (!src) {
+        throw new HttpError(404, 'Confronto de origem não encontrado.');
+      }
+      if (winnerId !== src.participantAId && winnerId !== src.participantBId) {
+        throw new HttpError(400, 'O vencedor escolhido não faz parte do confronto de origem.');
+      }
+
+      const now = new Date();
+      let advancedToId = '';
+      await db.transaction(async (tx) => {
+        await tx
+          .update(matchupsTable)
+          .set({ winnerId, votingStatus: 'closed', updatedAt: now })
+          .where(eq(matchupsTable.id, tiebreakerId));
+        await tx
+          .update(matchupsTable)
+          .set({ winnerId, votingStatus: 'closed', updatedAt: now })
+          .where(eq(matchupsTable.id, sourceMatchupId));
+        const next = SERVER_NEXT_MATCHUP_MAP[sourceMatchupId];
+        if (next) {
+          await tx
+            .update(matchupsTable)
+            .set(
+              next.slot === 'A'
+                ? { participantAId: winnerId, updatedAt: now }
+                : { participantBId: winnerId, updatedAt: now },
+            )
+            .where(eq(matchupsTable.id, next.targetId));
+          advancedToId = next.targetId;
+        }
+      });
+
+      await writeAuditLog(
+        actorEmail,
+        'apply_tiebreaker_winner',
+        'matchup',
+        sourceMatchupId,
+        `Vencedor do desempate ${tb.label} aplicado em ${src.label}${advancedToId ? ` e avançado para ${advancedToId.toUpperCase()}` : ''}.`,
+      );
+      return { ok: true, advancedToId };
     }
 
     case 'save-participant': {
@@ -3678,6 +3979,36 @@ export async function executeAdminAction(
             .update(matchupsTable)
             .set({ resultsPublished: true, votingStatus: 'closed', winnerId, updatedAt: now })
             .where(eq(matchupsTable.id, matchupRow.id));
+
+          if (winnerId && !isExactTie) {
+            const next = SERVER_NEXT_MATCHUP_MAP[matchupRow.id];
+            if (next) {
+              const targetRows = await tx
+                .select()
+                .from(matchupsTable)
+                .where(eq(matchupsTable.id, next.targetId))
+                .limit(1);
+              const targetMatch = targetRows[0];
+              if (targetMatch) {
+                const currentVal =
+                  next.slot === 'A' ? targetMatch.participantAId : targetMatch.participantBId;
+                const canFill =
+                  !currentVal ||
+                  currentVal === matchupRow.participantAId ||
+                  currentVal === matchupRow.participantBId;
+                if (canFill && currentVal !== winnerId) {
+                  await tx
+                    .update(matchupsTable)
+                    .set(
+                      next.slot === 'A'
+                        ? { participantAId: winnerId, updatedAt: now }
+                        : { participantBId: winnerId, updatedAt: now },
+                    )
+                    .where(eq(matchupsTable.id, next.targetId));
+                }
+              }
+            }
+          }
         }
       });
 
@@ -7225,7 +7556,51 @@ export async function buildAdminAiContextSummary(): Promise<string> {
   const openMatchupsCount = full.state.matchups.filter((m) => m.votingStatus === 'open').length;
   const pendingRegs = full.registrations.filter((r) => r.status === 'pending');
 
+  const smart = analyzeTournamentState({
+    config: cfg,
+    groups: full.state.groups,
+    matchups: full.state.matchups,
+    participants: full.state.participants,
+    votesByContest: full.votesByContest,
+    pendingRegistrationsCount: pendingRegs.length,
+    nowMs: now,
+  });
+
   const lines: string[] = [];
+  lines.push(
+    `ESTADO INTELIGENTE: faseAtual=${smart.activePhaseLabel} | focoHome=${cfg.votingFocusScope || 'groups'}${smart.focusOutOfSync ? ` (DESATUALIZADO, sugerido=${smart.recommendedFocusScope})` : ''} | vagasProntasAvancar=${smart.pendingAutoAdvances.length} | vencedoresInferir=${smart.pendingWinnerInferences.length} | empatesExatos=${smart.exactTies.length} | desempatesAtivos=${smart.activeTiebreakersCount} | desempatesResolviveis=${smart.resolvableTiebreakers.length} | naoPublicadosFechados=${smart.unpublishedClosedMatchups.length}${smart.champion ? ` | CAMPEAO=${smart.champion.name}` : ''}`,
+  );
+  if (smart.pendingAutoAdvances.length > 0) {
+    lines.push(
+      `AVANCOS PRONTOS: ${smart.pendingAutoAdvances
+        .slice(0, 8)
+        .map((a) => `${a.winnerName}(${a.fromMatchupId.toUpperCase()}→${a.toMatchupId.toUpperCase()})`)
+        .join(', ')}`,
+    );
+  }
+  if (smart.exactTies.length > 0) {
+    lines.push(
+      `EMPATES EXATOS: ${smart.exactTies
+        .slice(0, 6)
+        .map((t) => `${t.contestLabel}(${t.participantAName} ${t.votesEach}x${t.votesEach} ${t.participantBName}${t.hasActiveTiebreaker ? ', com desempate' : ''})`)
+        .join(' | ')}`,
+    );
+  }
+  if (smart.resolvableTiebreakers.length > 0) {
+    lines.push(
+      `DESEMPATES PRONTOS APLICAR: ${smart.resolvableTiebreakers
+        .map((r) => `${r.tiebreakerLabel} -> vencer=${r.winnerName} em ${r.sourceMatchupLabel}`)
+        .join(' | ')}`,
+    );
+  }
+  if (smart.recommendedActions.length > 0) {
+    lines.push(
+      `PROXIMA ACAO SUGERIDA: ${smart.recommendedActions
+        .slice(0, 3)
+        .map((a) => a.title)
+        .join(' / ')}`,
+    );
+  }
   lines.push(
     `CONFIG: ${cfg.title} (${cfg.edition}) | formato=${cfg.tournamentFormat} | status=${cfg.status} | mataMataLiberado=${Boolean(cfg.knockoutUnlocked)} | esperaVoto=${cfg.minWatchSecondsBeforeVote ?? 15}s | foco=${Boolean(cfg.votingFocusEnabled || cfg.votingFocusMode) ? cfg.votingFocusScope : 'off'} | chat=${cfg.liveChatOpen !== false ? (cfg.liveChatLocked ? 'travado' : 'aberto') : 'fechado'} | slowMode=${cfg.liveChatSlowModeSeconds ?? 0}s | fotoPorArroba=${cfg.chatAutoAvatarByHandle !== false ? 'on' : 'off'} | manut=${Boolean(cfg.maintenanceMode)} | inscr=${Boolean(cfg.registrationOpen)} | preInscr=${Boolean(cfg.preRegistrationOpen)} (oculta=${Boolean(cfg.preRegistrationHidden)}) | temasCustom=${(cfg.customThemes || []).length} | temasOcultos=${(cfg.disabledThemeIds || []).length}`,
   );

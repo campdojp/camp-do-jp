@@ -9,6 +9,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Eye,
   Lock,
   Megaphone,
   Menu,
@@ -32,12 +33,17 @@ import {
   Trash2,
   Unlock,
   VolumeX,
+  Wand2,
   X,
   Zap,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { adminAction, resolveAdminAiQueue } from '../../services/adminApiClient';
+import {
+  autoAdvanceBracket,
+  publishAllMatchupResults,
+} from '../../services/championshipService';
 import {
   clearAllLiveChatMessages,
   createLiveAnnouncement,
@@ -48,6 +54,7 @@ import type {
   AiSuggestedChatAction,
   AiSuggestedRole,
   AiSuggestedStageCue,
+  AiSuggestedTournamentAction,
   ChampionshipConfig,
   ChatModerationQueueItem,
   CustomSiteTheme,
@@ -73,16 +80,16 @@ interface AdminAiAssistantTabProps {
 
 const STARTER_SUGGESTIONS = [
   {
-    label: 'Resumo dos grupos e votos',
-    prompt: 'Mostre um resumo organizado em tabela de todos os grupos, votos e líderes atuais.',
+    label: 'O que falta fazer nesta fase?',
+    prompt: 'Olhando o estado inteligente atual, diga exatamente o que falta fazer nesta fase e sugira a ação rápida.',
   },
   {
-    label: 'Fechar ou limpar o chat',
-    prompt: 'Feche o chat ao vivo agora e deixe pronto para quando eu quiser reabrir.',
+    label: 'Completar vagas da próxima fase',
+    prompt: 'Verifique os vencedores decididos no mata-mata e gere o cartão para auto-completar a próxima fase.',
   },
   {
-    label: 'Criar cargo ou tema novo',
-    prompt: 'Crie um cargo VIP dourado chamado "Membro Ouro" com tag OURO para o chat.',
+    label: 'Verificar empates e desempates',
+    prompt: 'Existe algum empate exato ou desempate relâmpago pronto para aplicar agora?',
   },
   {
     label: 'Auditar pendências do camp',
@@ -771,6 +778,33 @@ export function AdminAiAssistantTab({
     );
     if (ok) {
       updateMessageInThread(threadId, entryId, (m) => ({ ...m, createdRole: true }));
+    }
+  };
+
+  const handleApplyTournamentAction = async (
+    threadId: string,
+    entryId: string,
+    act: AiSuggestedTournamentAction,
+  ) => {
+    const labelMap: Record<AiSuggestedTournamentAction['action'], string> = {
+      auto_advance: 'Vencedores avançados e fases atualizadas automaticamente!',
+      sync_focus: 'Fases sincronizadas e foco da Home atualizado!',
+      publish_knockout: 'Resultados do mata-mata publicados em porcentagem (%)!',
+    };
+    const ok = await runAction(
+      `ai-tourn-${entryId}`,
+      async () => {
+        if (act.action === 'auto_advance' || act.action === 'sync_focus') {
+          const res = await autoAdvanceBracket({ syncFocus: act.action === 'sync_focus' });
+          setConfigDraft(res.config);
+        } else {
+          await publishAllMatchupResults({ stage: act.stage || 'all', publish: true });
+        }
+      },
+      labelMap[act.action],
+    );
+    if (ok) {
+      updateMessageInThread(threadId, entryId, (m) => ({ ...m, appliedTournamentAction: true }));
     }
   };
 
@@ -1910,6 +1944,81 @@ export function AdminAiAssistantTab({
                                 </div>
                               );
                             })()}
+
+                            {/* 1-Click Tournament Automation Action */}
+                            {msg.response?.suggestedTournamentAction &&
+                              activeThreadId &&
+                              (() => {
+                                const act = msg.response!.suggestedTournamentAction!;
+                                const title =
+                                  act.action === 'auto_advance'
+                                    ? 'Auto-completar fases do chaveamento'
+                                    : act.action === 'sync_focus'
+                                      ? 'Sincronizar fases e foco da Home'
+                                      : 'Publicar votos do mata-mata (%)';
+                                const cta =
+                                  act.action === 'auto_advance'
+                                    ? 'Completar agora'
+                                    : act.action === 'sync_focus'
+                                      ? 'Sincronizar agora'
+                                      : 'Publicar agora (%)';
+                                const doneText =
+                                  act.action === 'publish_knockout'
+                                    ? 'Publicado'
+                                    : 'Concluído';
+                                const navTarget =
+                                  act.action === 'publish_knockout'
+                                    ? (['voting', 'oitavas'] as const)
+                                    : (['bracket', 'knockout'] as const);
+
+                                return (
+                                  <div className="rounded-xl border border-emerald-400/30 bg-[#0d1412] p-3.5 space-y-2.5 max-w-md">
+                                    <div className="flex items-start gap-2.5">
+                                      <span className="w-8 h-8 rounded-lg bg-emerald-400/15 border border-emerald-400/30 text-emerald-300 inline-flex items-center justify-center shrink-0">
+                                        {act.action === 'publish_knockout' ? (
+                                          <Eye className="w-4 h-4" />
+                                        ) : (
+                                          <Wand2 className="w-4 h-4" />
+                                        )}
+                                      </span>
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-bold text-white">{title}</p>
+                                        {act.reason && (
+                                          <p className="text-[11px] text-zinc-300 leading-relaxed mt-0.5">
+                                            {act.reason}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="flex gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          Boolean(msg.appliedTournamentAction) ||
+                                          Boolean(busyAction)
+                                        }
+                                        onClick={() =>
+                                          void handleApplyTournamentAction(
+                                            activeThreadId,
+                                            msg.id,
+                                            act,
+                                          )
+                                        }
+                                        className="flex-1 min-h-[40px] rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
+                                      >
+                                        {msg.appliedTournamentAction ? doneText : cta}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onNavigate(navTarget[0], navTarget[1])}
+                                        className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.25] text-zinc-200 text-xs font-medium"
+                                      >
+                                        Abrir aba
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
 
                             {/* 1-Click Memory Save Action */}
                             {msg.response?.newMemory && activeThreadId && (

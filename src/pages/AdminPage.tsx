@@ -32,6 +32,7 @@ import {
   Unlock,
   Users,
   Vote,
+  Wand2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -97,10 +98,12 @@ import {
 } from '../services/authService';
 import {
   applyGroupDrawAssignments,
+  autoAdvanceBracket,
   batchUpdateParticipantAvatars,
   deleteParticipant,
   ensureChampionshipInitialized,
   initializeChampionshipInFirestore,
+  publishAllMatchupResults,
   removeExampleParticipants,
   saveChampionshipConfig,
   updateVotingFocusConfig,
@@ -122,6 +125,7 @@ import type {
   AiAssistResponse,
   AiSuggestedChatAction,
   AiSuggestedRole,
+  AiSuggestedTournamentAction,
   AuthSessionState,
   ChampionshipConfig,
   CustomSiteTheme,
@@ -130,6 +134,7 @@ import type {
   Participant,
   YouTubeLookupResult,
 } from '../types/championship';
+import { analyzeTournamentState } from '../utils/smartTournament';
 import { useNowTick } from '../utils/votingRules';
 
 interface AdminPageProps {
@@ -582,6 +587,37 @@ export function AdminPage({
     }
   };
 
+  const handleSmartTournamentAction = async (act: AiSuggestedTournamentAction) => {
+    if (smartActionBusy) return;
+    setSmartActionBusy(true);
+    try {
+      if (act.action === 'auto_advance' || act.action === 'sync_focus') {
+        const res = await autoAdvanceBracket({ syncFocus: act.action === 'sync_focus' });
+        applyConfirmedConfig(res.config);
+        setFeedback({
+          type: 'success',
+          text:
+            act.action === 'sync_focus'
+              ? `Fases sincronizadas (${res.advancedCount} avanço(s)) e foco movido para ${res.activePhaseLabel}!`
+              : `Auto-completado: ${res.inferredCount} vencedor(es) inferido(s) e ${res.advancedCount} vaga(s) preenchida(s)!`,
+        });
+      } else if (act.action === 'publish_knockout') {
+        const res = await publishAllMatchupResults({ stage: act.stage || 'all', publish: true });
+        setFeedback({
+          type: 'success',
+          text: `${res.affected} resultado(s) do mata-mata publicado(s) em porcentagem (%)!`,
+        });
+      }
+      await Promise.allSettled([onRefreshData({ silent: true }), loadAdminRecords({ silent: true })]);
+      setSmartAiResult(null);
+      setCommandJumpOpen(false);
+    } catch (err) {
+      setSmartAiError(formatAdminError(err));
+    } finally {
+      setSmartActionBusy(false);
+    }
+  };
+
   const handleSmartCreateRole = async (role: AiSuggestedRole) => {
     if (smartActionBusy) return;
     setSmartActionBusy(true);
@@ -723,6 +759,44 @@ export function AdminPage({
     sub?: string;
     run?: () => void;
   }> = [
+    {
+      label: 'Auto-completar fases e avançar vencedores',
+      area: 'Automação',
+      keywords: 'auto avancar completar fase proxima chave oitavas quartas semi final vencedor',
+      run: () =>
+        void handleSmartTournamentAction({
+          action: 'auto_advance',
+          reason: 'Atalho rápido da busca',
+        }),
+    },
+    {
+      label: 'Sincronizar foco da Home com a fase atual',
+      area: 'Automação',
+      keywords: 'foco home sincronizar fase ativa cronometro atualizar',
+      run: () =>
+        void handleSmartTournamentAction({
+          action: 'sync_focus',
+          reason: 'Atalho rápido da busca',
+        }),
+    },
+    {
+      label: 'Publicar todos os votos do mata-mata (%)',
+      area: 'Automação',
+      keywords: 'publicar votos mata-mata porcentagem todos resultados',
+      run: () =>
+        void handleSmartTournamentAction({
+          action: 'publish_knockout',
+          stage: 'all',
+          reason: 'Atalho rápido da busca',
+        }),
+    },
+    {
+      label: 'Criar desempate relâmpago (2 participantes)',
+      area: 'Votações',
+      keywords: 'empate desempate relampago minutos votacao extra',
+      tab: 'voting',
+      sub: 'oitavas',
+    },
     {
       label:
         configDraft.liveChatOpen === false ? 'Abrir chat ao vivo agora' : 'Fechar chat ao vivo agora',
@@ -1885,6 +1959,28 @@ export function AdminPage({
   );
   const configuredSlotsPerGroup = Math.max(4, configDraft.slotsPerGroup || 4);
 
+  const adminSmart = useMemo(
+    () =>
+      analyzeTournamentState({
+        config: configDraft,
+        groups: safeGroups,
+        matchups: safeMatchups,
+        participants: safeParticipants,
+        votesByContest: dashboard?.votesByContest || {},
+        pendingRegistrationsCount,
+      }),
+    [
+      configDraft,
+      safeGroups,
+      safeMatchups,
+      safeParticipants,
+      dashboard?.votesByContest,
+      pendingRegistrationsCount,
+    ],
+  );
+  const pendingAdvanceCount =
+    adminSmart.pendingAutoAdvances.length + adminSmart.pendingWinnerInferences.length;
+
   // 3 Clear Sections for Studio Sidebar + Quick Command Shortcuts
   const navGroups: Array<{
     section: string;
@@ -1899,7 +1995,13 @@ export function AdminPage({
     {
       section: 'Comando',
       items: [
-        { id: 'overview', label: 'Visão Geral', hint: 'Resumo ao vivo', icon: BarChart2, badge: 0 },
+        {
+          id: 'overview',
+          label: 'Visão Geral',
+          hint: adminSmart.activePhaseLabel,
+          icon: BarChart2,
+          badge: 0,
+        },
         {
           id: 'ai',
           label: 'Kroma IA',
@@ -1924,9 +2026,9 @@ export function AdminPage({
         {
           id: 'voting',
           label: 'Votações & Ver Votos',
-          hint: 'Oitavas · Foco · Ao Vivo',
+          hint: 'Oitavas · Foco · Desempates',
           icon: Vote,
-          badge: 0,
+          badge: adminSmart.exactTies.length + adminSmart.resolvableTiebreakers.length,
         },
       ],
     },
@@ -1938,7 +2040,7 @@ export function AdminPage({
           label: 'Chaveamento & Sorteio',
           hint: configDraft.tournamentFormat === '64_8x8' ? '64 vagas (16-avos)' : '32 vagas (Oitavas)',
           icon: GitBranch,
-          badge: 0,
+          badge: pendingAdvanceCount,
         },
         {
           id: 'participants',
@@ -2379,6 +2481,27 @@ export function AdminPage({
                             {smartAiResult.reply}
                           </p>
                           <div className="flex flex-wrap gap-2 pt-0.5">
+                            {smartAiResult.suggestedTournamentAction && (
+                              <button
+                                type="button"
+                                disabled={smartActionBusy}
+                                onClick={() =>
+                                  void handleSmartTournamentAction(
+                                    smartAiResult.suggestedTournamentAction!,
+                                  )
+                                }
+                                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-semibold text-[11px] transition-colors disabled:opacity-60"
+                              >
+                                <Wand2 className="w-3.5 h-3.5" />
+                                <span>
+                                  {smartAiResult.suggestedTournamentAction.action === 'auto_advance'
+                                    ? 'Auto-completar fases'
+                                    : smartAiResult.suggestedTournamentAction.action === 'sync_focus'
+                                      ? 'Sincronizar foco'
+                                      : 'Publicar mata-mata (%)'}
+                                </span>
+                              </button>
+                            )}
                             {smartAiResult.suggestedChatAction && (
                               <button
                                 type="button"
@@ -2541,6 +2664,27 @@ export function AdminPage({
 
             {/* Right: Contextual Alert Counters + Primary Action */}
             <div className="flex items-center gap-2 shrink-0">
+              {pendingAdvanceCount > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() =>
+                    void runAction(
+                      'header-auto-advance',
+                      async () => {
+                        const res = await autoAdvanceBracket({ syncFocus: true });
+                        applyConfirmedConfig(res.config);
+                      },
+                      'Fases completadas e foco sincronizado!',
+                    )
+                  }
+                  className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 px-3 rounded-lg border border-emerald-400/45 bg-emerald-400/12 hover:bg-emerald-400/22 text-xs font-semibold text-emerald-200 whitespace-nowrap transition-colors disabled:opacity-60"
+                >
+                  <Wand2 className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Completar</span>
+                  <span className="font-mono-tabular">{pendingAdvanceCount}</span>
+                </button>
+              )}
               {aiPendingCount > 0 && (
                 <button
                   type="button"
@@ -2624,6 +2768,24 @@ export function AdminPage({
                     <div className="p-3 bg-[#101219] text-xs text-zinc-200 space-y-2">
                       <p className="leading-relaxed whitespace-pre-wrap">{smartAiResult.reply}</p>
                       <div className="flex flex-wrap gap-2 pt-0.5">
+                        {smartAiResult.suggestedTournamentAction && (
+                          <button
+                            type="button"
+                            disabled={smartActionBusy}
+                            onClick={() =>
+                              void handleSmartTournamentAction(
+                                smartAiResult.suggestedTournamentAction!,
+                              )
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-400 text-zinc-950 font-semibold text-[11px]"
+                          >
+                            {smartAiResult.suggestedTournamentAction.action === 'auto_advance'
+                              ? 'Auto-completar fases'
+                              : smartAiResult.suggestedTournamentAction.action === 'sync_focus'
+                                ? 'Sincronizar foco'
+                                : 'Publicar mata-mata (%)'}
+                          </button>
+                        )}
                         {smartAiResult.suggestedChatAction && (
                           <button
                             type="button"
@@ -2840,6 +3002,7 @@ export function AdminPage({
               matchups={safeMatchups}
               participants={safeParticipants}
               votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
+              votesByContest={dashboard?.votesByContest || {}}
               stats={stats}
               registrationsCount={safeRegistrations.length}
               pendingRegistrationsCount={pendingRegistrationsCount}
@@ -2847,6 +3010,7 @@ export function AdminPage({
               secretNewYearCount={secretNewYearCount}
               busyAction={busyAction}
               runAction={runAction}
+              onConfigConfirmed={applyConfirmedConfig}
               onFocusOitavas={() =>
                 void runAction(
                   'overview-focus-oitavas',

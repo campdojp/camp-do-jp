@@ -517,6 +517,25 @@ export async function publishAllMatchupResults(params: {
   return adminAction<{ ok: true; affected: number }>('publish-all-matchups', params);
 }
 
+export async function autoAdvanceBracket(params?: { syncFocus?: boolean }): Promise<{
+  ok: true;
+  inferredCount: number;
+  advancedCount: number;
+  activePhase: string;
+  activePhaseLabel: string;
+  config: ChampionshipConfig;
+}> {
+  return adminAction('auto-advance-bracket', { syncFocus: Boolean(params?.syncFocus) });
+}
+
+export async function applyTiebreakerWinner(params: {
+  tiebreakerId: string;
+  sourceMatchupId: string;
+  winnerId: string;
+}): Promise<{ ok: true; advancedToId: string }> {
+  return adminAction('apply-tiebreaker-winner', params);
+}
+
 export async function initializeMatchupsInFirestore(): Promise<void> {
   await adminAction('init-matchups', {});
 }

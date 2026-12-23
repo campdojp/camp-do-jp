@@ -1,4 +1,5 @@
 import {
+  CheckCircle2,
   Clock,
   Eye,
   EyeOff,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
+  applyTiebreakerWinner,
   computeGroupStandings,
   computeMatchupStandings,
   createTiebreakerMatchup,
@@ -410,6 +412,26 @@ export function AdminTiebreakerPanel({
             const sA = standings.find((s) => s.participantId === tb.participantAId);
             const sB = standings.find((s) => s.participantId === tb.participantBId);
             const isTieNow = totalVotes > 0 && (sA?.votes || 0) === (sB?.votes || 0);
+            const clearWinnerId =
+              !isTieNow && totalVotes > 0
+                ? (sA?.votes || 0) > (sB?.votes || 0)
+                  ? tb.participantAId
+                  : tb.participantBId
+                : '';
+            const matchingSourceMatchup = clearWinnerId
+              ? matchups.find(
+                  (m) =>
+                    m.stage !== 'tiebreaker' &&
+                    !m.winnerId &&
+                    ((m.participantAId === tb.participantAId &&
+                      m.participantBId === tb.participantBId) ||
+                      (m.participantAId === tb.participantBId &&
+                        m.participantBId === tb.participantAId)),
+                )
+              : undefined;
+            const clearWinnerName = clearWinnerId
+              ? (clearWinnerId === tb.participantAId ? pA?.name : pB?.name) || 'Vencedor'
+              : '';
 
             return (
               <div
@@ -444,6 +466,29 @@ export function AdminTiebreakerPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {!isOpen && matchingSourceMatchup && clearWinnerId && (
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() =>
+                          void runAction(
+                            `tb-apply-${tb.id}`,
+                            async () => {
+                              await applyTiebreakerWinner({
+                                tiebreakerId: tb.id,
+                                sourceMatchupId: matchingSourceMatchup.id,
+                                winnerId: clearWinnerId,
+                              });
+                            },
+                            `${clearWinnerName} aplicado em "${matchingSourceMatchup.label}" e avançado no chaveamento!`,
+                          )
+                        }
+                        className="min-h-[32px] px-2.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-bold inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Aplicar {clearWinnerName}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={Boolean(busyAction)}

@@ -222,6 +222,40 @@ export function HomePage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupIdsKey, isPreviewDemo]);
 
+  const tiebreakerIdsKey = matchups
+    .filter((m) => m.stage === 'tiebreaker')
+    .map((m) => m.id)
+    .join(',');
+
+  useEffect(() => {
+    if (isPreviewDemo || !tiebreakerIdsKey) return;
+    let active = true;
+    const loadTbState = async () => {
+      const [session, receiptsMap] = await Promise.all([
+        getOrInitVoterSession().catch(() => null),
+        fetchAllVoterReceipts(),
+      ]);
+      if (!active) return;
+      if (session) setTbSession(session);
+      const next: Record<string, VoterReceipt | null> = {};
+      for (const id of tiebreakerIdsKey.split(',').filter(Boolean)) {
+        next[id] = receiptsMap[id] || null;
+      }
+      setTbReceipts(next);
+    };
+    void loadTbState();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadTbState();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [tiebreakerIdsKey, isPreviewDemo]);
+
   const nowMs = useNowTick(1000);
   const syncedNowMs = nowMs + serverClockOffsetMs;
 
