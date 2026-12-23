@@ -213,13 +213,26 @@ const SILKY_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 function KromaThinkingIndicator({ mode }: { mode: 'fast' | 'deep' }) {
   const [stageIdx, setStageIdx] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
-    const id = window.setInterval(() => {
+    const started = Date.now();
+    const stageId = window.setInterval(() => {
       setStageIdx((prev) => Math.min(prev + 1, THINKING_STAGES.length - 1));
     }, mode === 'deep' ? 2100 : 1250);
-    return () => window.clearInterval(id);
+    const clockId = window.setInterval(() => {
+      setElapsedSec((Date.now() - started) / 1000);
+    }, 200);
+    return () => {
+      window.clearInterval(stageId);
+      window.clearInterval(clockId);
+    };
   }, [mode]);
+
+  const statusLabel =
+    elapsedSec >= 12
+      ? 'Garantindo resposta pela rota rápida da Kroma…'
+      : THINKING_STAGES[stageIdx];
 
   return (
     <motion.div
@@ -233,19 +246,22 @@ function KromaThinkingIndicator({ mode }: { mode: 'fast' | 'deep' }) {
         <KromaMark size={24} spinning />
       </div>
       <div className="flex-1 min-w-0 space-y-2.5 pt-0.5">
-        <div className="h-5 flex items-center overflow-hidden">
+        <div className="min-h-[1.25rem] flex flex-wrap items-center justify-between gap-2 overflow-hidden">
           <AnimatePresence mode="wait">
             <motion.span
-              key={stageIdx}
+              key={statusLabel}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.22, ease: SILKY_EASE }}
               className="text-[13px] font-medium text-zinc-300"
             >
-              {THINKING_STAGES[stageIdx]}
+              {statusLabel}
             </motion.span>
           </AnimatePresence>
+          <span className="font-mono-tabular text-[11px] text-zinc-500 shrink-0">
+            {elapsedSec.toFixed(1)}s
+          </span>
         </div>
         <div className="space-y-2 max-w-sm" aria-hidden="true">
           {[90, 68, 46].map((w, i) => (

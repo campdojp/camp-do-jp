@@ -12,6 +12,8 @@ import type { CustomSiteTheme } from '../types/championship';
 
 export type SiteThemeId =
   | 'dourado'
+  | 'natal'
+  | 'anonovo'
   | 'claro'
   | 'escuro'
   | 'pb'
@@ -26,6 +28,7 @@ export interface SiteThemeDefinition {
   name: string;
   subtitle: string;
   badge: string;
+  isNew?: boolean;
   mode: 'dark' | 'light';
   swatches: [string, string, string];
   featureTitle: string;
@@ -45,6 +48,30 @@ export const SITE_THEMES: SiteThemeDefinition[] = [
     featureTitle: 'Paleta oficial',
     featureDescription:
       'Preto profundo de sala escura com o dourado clássico do troféu CAMP JP.',
+  },
+  {
+    id: 'natal',
+    name: 'Noite de Natal',
+    subtitle: 'Pinheiro profundo, carmesim e neve suave',
+    badge: 'NOVO!',
+    isNew: true,
+    mode: 'dark',
+    swatches: ['#07110d', '#11241c', '#e11d48'],
+    featureTitle: 'Edição especial de Natal',
+    featureDescription:
+      'Neve caindo em câmera lenta e luzes quentes discretas no topo da tela.',
+  },
+  {
+    id: 'anonovo',
+    name: 'Virada de Ano',
+    subtitle: 'Céu da meia-noite, champanhe e fogos',
+    badge: 'NOVO!',
+    isNew: true,
+    mode: 'dark',
+    swatches: ['#060714', '#101530', '#fde047'],
+    featureTitle: 'Show de fogos ao vivo',
+    featureDescription:
+      'Solta fogos de artifício de vez em quando — e você pode disparar quando quiser.',
   },
   {
     id: 'pb',
@@ -280,12 +307,20 @@ const CUSTOM_CSS_VAR_KEYS = [
   '--camp-grid-line',
 ] as const;
 
-function hexToRgbTuple(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
+function hexToRgbTuple(hex: unknown): [number, number, number] {
+  if (typeof hex !== 'string') return [20, 20, 26];
+  const clean = hex.replace('#', '').trim();
   const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [20, 20, 26];
   const num = parseInt(full, 16);
   if (!Number.isFinite(num)) return [20, 20, 26];
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function safeHex(hex: unknown, fallback: string): string {
+  return typeof hex === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(hex.trim())
+    ? hex.trim()
+    : fallback;
 }
 
 function isLightHex(hex: string): boolean {
@@ -303,17 +338,32 @@ function mixHex(hexA: string, hexB: string, ratio: number): string {
 }
 
 function customThemeToDefinition(ct: CustomSiteTheme): SiteThemeDefinition {
+  const mode: 'dark' | 'light' = ct.mode === 'light' ? 'light' : 'dark';
+  const bg = safeHex(ct.bg, mode === 'light' ? '#f7f4ec' : '#0b0b10');
+  const surface = safeHex(ct.surface, mode === 'light' ? '#ffffff' : '#14141b');
+  const accent = safeHex(ct.accent, '#fbbf24');
+  const text = safeHex(ct.text, mode === 'light' ? '#1c1917' : '#f4f4f5');
+  const normalized: CustomSiteTheme = {
+    ...ct,
+    mode,
+    bg,
+    surface,
+    accent,
+    text,
+    surfaceAlt: safeHex(ct.surfaceAlt, surface),
+    swatches: [bg, surface, accent],
+  };
   return {
     id: ct.id,
-    name: ct.name,
-    subtitle: ct.subtitle || 'Paleta criada no Estúdio',
-    badge: ct.badge || 'Custom',
-    mode: ct.mode,
-    swatches: [ct.bg, ct.surface, ct.accent],
+    name: typeof ct.name === 'string' && ct.name.trim() ? ct.name.trim() : 'Tema Personalizado',
+    subtitle: (typeof ct.subtitle === 'string' && ct.subtitle.trim()) || 'Paleta criada no Estúdio',
+    badge: (typeof ct.badge === 'string' && ct.badge.trim()) || 'Custom',
+    mode,
+    swatches: [bg, surface, accent],
     featureTitle: 'Tema exclusivo',
-    featureDescription: `Criado pela organização do CAMP JP (${ct.mode === 'light' ? 'claro' : 'escuro'}).`,
+    featureDescription: `Criado pela organização do CAMP JP (${mode === 'light' ? 'claro' : 'escuro'}).`,
     isCustom: true,
-    customData: ct,
+    customData: normalized,
   };
 }
 
@@ -373,8 +423,27 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const syncDynamicThemes = useCallback(
     (nextCustom?: CustomSiteTheme[], nextDisabled?: string[]) => {
-      if (Array.isArray(nextCustom)) setCustomThemes(nextCustom);
-      if (Array.isArray(nextDisabled)) setDisabledThemeIds(nextDisabled);
+      if (Array.isArray(nextCustom)) {
+        const clean = nextCustom.filter(
+          (ct): ct is CustomSiteTheme =>
+            Boolean(ct && typeof ct === 'object' && typeof ct.id === 'string' && ct.id.trim()),
+        );
+        setCustomThemes((prev) => {
+          try {
+            if (JSON.stringify(prev) === JSON.stringify(clean)) return prev;
+          } catch {
+            // fallback to updating
+          }
+          return clean;
+        });
+      }
+      if (Array.isArray(nextDisabled)) {
+        const clean = nextDisabled.filter((id): id is string => typeof id === 'string' && Boolean(id.trim()));
+        setDisabledThemeIds((prev) => {
+          if (prev.length === clean.length && prev.every((v, i) => v === clean[i])) return prev;
+          return clean;
+        });
+      }
     },
     [],
   );
@@ -383,7 +452,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const disabledSet = new Set(disabledThemeIds);
     const enabledBuiltIns = SITE_THEMES.filter((t) => !disabledSet.has(t.id));
     const customs = customThemes
-      .filter((ct) => !disabledSet.has(ct.id))
+      .filter((ct) => ct && typeof ct.id === 'string' && !disabledSet.has(ct.id))
       .map(customThemeToDefinition);
     const merged = [...customs, ...enabledBuiltIns];
     return merged.length > 0 ? merged : [SITE_THEMES[0]];
@@ -466,13 +535,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('theme-cinema-35mm', themeMeta.id === 'pb');
     root.classList.toggle('theme-dim-chrome', themeMeta.id === 'escuro');
     root.classList.toggle('theme-finale-tension', themeMeta.id === 'carmesim');
-    root.classList.toggle('newyear-gold-theme', themeMeta.id === 'dourado' && !prefs.reducedEffects);
+    root.classList.toggle('theme-natal-eve', themeMeta.id === 'natal');
+    root.classList.toggle('theme-newyear-gala', themeMeta.id === 'anonovo');
+    root.classList.toggle(
+      'newyear-gold-theme',
+      (themeMeta.id === 'dourado' || themeMeta.id === 'anonovo') && !prefs.reducedEffects,
+    );
     root.classList.toggle('camp-large-text', prefs.largeText);
     root.classList.toggle('camp-thumb-mode', prefs.thumbMode);
     root.classList.toggle('camp-high-contrast', prefs.highContrastBorders);
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
+    if (metaTheme && typeof themeMeta.swatches?.[0] === 'string') {
       metaTheme.setAttribute('content', themeMeta.swatches[0]);
     }
   }, [

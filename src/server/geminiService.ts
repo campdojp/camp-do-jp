@@ -22,10 +22,11 @@ import type {
 export const GEMINI_MODEL = 'gemini-helium';
 export const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite';
 
-const MODERATION_TIMEOUT_MS = 7500;
-const ASSISTANT_PRIMARY_TIMEOUT_MS = 22000;
-const ASSISTANT_FALLBACK_TIMEOUT_MS = 16000;
-const PING_TIMEOUT_MS = 12000;
+const MODERATION_TIMEOUT_MS = 6500;
+const ASSISTANT_PRIMARY_TIMEOUT_MS = 14000;
+const ASSISTANT_LEAN_TIMEOUT_MS = 10000;
+const ASSISTANT_FALLBACK_TIMEOUT_MS = 10000;
+const PING_TIMEOUT_MS = 10000;
 
 const SOFT_DAILY_LIMIT = 1500;
 const SOFT_MINUTE_LIMIT = 15;
@@ -1217,6 +1218,52 @@ async function invokeAssistantModel(params: {
   };
 }
 
+async function invokeLeanAssistantModel(params: {
+  model: string;
+  systemInstruction: string;
+  modelInput: string;
+  timeoutMs: number;
+}): Promise<{
+  parsed: Record<string, unknown>;
+  hasReply: boolean;
+}> {
+  const ai = createGeminiClient(params.timeoutMs);
+  const callPromise = ai.interactions.create({
+    model: params.model,
+    store: false,
+    system_instruction: `${params.systemInstruction}\n\nIMPORTANTE: Responda diretamente em Markdown limpo em português brasileiro (SEM envolver em JSON, SEM blocos de código JSON). Seja direto, natural e preciso.`,
+    input: params.modelInput,
+    generation_config: {
+      thinking_level: 'minimal',
+    },
+  });
+
+  const interaction = await withDeadline(
+    callPromise,
+    params.timeoutMs,
+    'Tempo limite excedido na rota rápida da Kroma.',
+  );
+
+  const outputText = (interaction.output_text || '').trim();
+  if (!outputText) {
+    return { parsed: {}, hasReply: false };
+  }
+
+  // Handle case where model still emits a JSON object
+  if (outputText.startsWith('{') && outputText.endsWith('}')) {
+    const asJson = safeParseJsonObject(outputText);
+    const replyText = typeof asJson['reply'] === 'string' ? asJson['reply'].trim() : '';
+    if (replyText) {
+      return { parsed: asJson, hasReply: true };
+    }
+  }
+
+  return {
+    parsed: { reply: outputText },
+    hasReply: true,
+  };
+}
+
 export async function runAdminAiAssistant(params: {
   prompt: string;
   contextSummary: string;
@@ -1248,15 +1295,17 @@ export async function runAdminAiAssistant(params: {
   const safeContext = perms.readLiveVotes
     ? params.contextSummary
     : 'Acesso a votos ao vivo temporariamente pausado nas permissões do Kroma HQ.';
-  const contextLimit = mode === 'deep' ? 14000 : 10000;
+  const contextLimit = mode === 'deep' ? 11000 : 6500;
+  const leanContextLimit = 3800;
   const lastAssistantMsg = params.history
     ? [...params.history].reverse().find((t) => t.role === 'assistant')?.text || ''
     : '';
   const antiRepeatHint = lastAssistantMsg
-    ? `\n\nÚltima coisa que você (Kroma) já falou para JP (resuma/avance — NÃO copie nem repita essa resposta):\n"""${lastAssistantMsg.slice(0, 380)}"""`
+    ? `\n\nÚltima coisa que você (Kroma) já falou para JP (resuma/avance — NÃO copie nem repita essa resposta):\n"""${lastAssistantMsg.slice(0, 320)}"""`
     : '';
 
   const modelInput = `${historyBlock}${antiRepeatHint}${memoriesBlock}\n\nPedido ATUAL de JP (responda diretamente a ISSO):\n${params.prompt.slice(0, 1800)}\n\n---\nDados vivos do CAMP JP (use SOMENTE o que for relevante para o pedido atual — NÃO despeje o resumo inteiro se JP não pediu):\n${safeContext.slice(0, contextLimit)}`;
+  const leanModelInput = `${historyBlock}${antiRepeatHint}${memoriesBlock}\n\nPedido ATUAL de JP:\n${params.prompt.slice(0, 1200)}\n\n---\nResumo vivo do CAMP JP:\n${safeContext.slice(0, leanContextLimit)}`;
 
   const systemInstruction = `Você é **Kroma**, a inteligência estratégica e diretora de operações do **CAMP JP (@JPEdits00)**.
 Você tem acesso aos dados do campeonato (grupos, porcentagens, votos reais exclusivos do admin, mata-mata, participantes sem vídeo, inscrições, regulamento, temas customizados, chat ao vivo, cargos, moderação e feedbacks).
@@ -1284,17 +1333,33 @@ Regras de ouro (MUITO IMPORTANTE):
 6. Sempre gere **suggestedTitle** curto (3–5 palavras, variado conforme o assunto) e 2–3 **followUps** úteis e DIFERENTES do que já foi perguntado.
 7. Nunca invente dados e nunca peça chave de API.`;
 
-  // Verified live: gemini-helium is both smarter AND ~2x faster than flash-lite
-  const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }> = [
+  // 3-tier resilient cascade:
+  // 1) gemini-helium structured JSON (full 1-click actions)
+  // 2) gemini-helium lean plain-text (skips giant schema decoding stalls)
+  // 3) gemini-3.5-flash-lite lean plain-text (backup model safety net)
+  const attempts: Array<{
+    model: string;
+    thinkingLevel: 'minimal' | 'low';
+    timeoutMs: number;
+    lean: boolean;
+  }> = [
     {
       model: GEMINI_MODEL,
       thinkingLevel: mode === 'deep' ? 'low' : 'minimal',
-      timeoutMs: ASSISTANT_PRIMARY_TIMEOUT_MS,
+      timeoutMs: mode === 'deep' ? 17000 : ASSISTANT_PRIMARY_TIMEOUT_MS,
+      lean: false,
+    },
+    {
+      model: GEMINI_MODEL,
+      thinkingLevel: 'minimal',
+      timeoutMs: ASSISTANT_LEAN_TIMEOUT_MS,
+      lean: true,
     },
     {
       model: GEMINI_FAST_MODEL,
       thinkingLevel: 'minimal',
       timeoutMs: ASSISTANT_FALLBACK_TIMEOUT_MS,
+      lean: true,
     },
   ];
 
@@ -1306,15 +1371,23 @@ Regras de ouro (MUITO IMPORTANTE):
 
   for (let idx = 0; idx < attempts.length; idx++) {
     const attempt = attempts[idx];
+    const isFinalAttempt = idx === attempts.length - 1;
     trackCallStart();
     try {
-      const result = await invokeAssistantModel({
-        model: attempt.model,
-        thinkingLevel: attempt.thinkingLevel,
-        systemInstruction,
-        modelInput,
-        timeoutMs: attempt.timeoutMs,
-      });
+      const result = attempt.lean
+        ? await invokeLeanAssistantModel({
+            model: attempt.model,
+            systemInstruction,
+            modelInput: leanModelInput,
+            timeoutMs: attempt.timeoutMs,
+          })
+        : await invokeAssistantModel({
+            model: attempt.model,
+            thinkingLevel: attempt.thinkingLevel,
+            systemInstruction,
+            modelInput,
+            timeoutMs: attempt.timeoutMs,
+          });
       if (result.hasReply) {
         parsed = result.parsed;
         modelUsed = attempt.model;
@@ -1322,21 +1395,30 @@ Regras de ouro (MUITO IMPORTANTE):
         trackCallSuccess(modelUsed, Date.now() - startedAt, fallbackUsed);
         break;
       }
-      recordKromaError({
-        model: attempt.model,
-        code: 'EMPTY_REPLY',
-        message: `Resposta vazia de ${attempt.model} (tentativa ${idx + 1}).`,
-      });
+      if (isFinalAttempt) {
+        recordKromaError({
+          model: attempt.model,
+          code: 'EMPTY_REPLY',
+          message: `Resposta vazia de ${attempt.model} (tentativa ${idx + 1}).`,
+        });
+      }
     } catch (err) {
       lastError = err;
-      const quotaHit = trackCallError(attempt.model, err);
-      if (quotaHit) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const isQuota =
+        /\b429\b|quota|rate.?limit|resource.?exhausted/i.test(errMsg) ||
+        err instanceof GeminiQuotaError;
+      if (isQuota) {
+        trackCallError(attempt.model, err);
         sawQuotaError = true;
         break;
       }
-      const errMsg = err instanceof Error ? err.message : String(err);
       if (/GEMINI_API_KEY|API_KEY_INVALID|permission/i.test(errMsg)) {
+        trackCallError(attempt.model, err);
         throw err;
+      }
+      if (isFinalAttempt) {
+        trackCallError(attempt.model, err);
       }
     }
   }

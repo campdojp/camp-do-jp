@@ -34,25 +34,51 @@ export interface LoadedChampionshipBundle {
 
 const PUBLIC_BOOT_CACHE_KEY = 'campjp_public_boot_cache_v1';
 
+function mergeChampionshipConfig(raw: unknown): ChampionshipConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<ChampionshipConfig>) : {};
+  return {
+    ...DEFAULT_CHAMPIONSHIP_CONFIG,
+    ...obj,
+    regulation: {
+      ...DEFAULT_CHAMPIONSHIP_CONFIG.regulation,
+      ...(obj.regulation && typeof obj.regulation === 'object' ? obj.regulation : {}),
+    },
+    customThemes: Array.isArray(obj.customThemes) ? obj.customThemes : [],
+    disabledThemeIds: Array.isArray(obj.disabledThemeIds) ? obj.disabledThemeIds : [],
+    partnerYoutubers: Array.isArray(obj.partnerYoutubers) ? obj.partnerYoutubers : [],
+    scheduledStageCues: Array.isArray(obj.scheduledStageCues) ? obj.scheduledStageCues : [],
+  };
+}
+
 export function readCachedChampionshipBundle(): LoadedChampionshipBundle | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(PUBLIC_BOOT_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LoadedChampionshipBundle>;
-    if (!parsed || typeof parsed !== 'object' || !parsed.config) return null;
+    if (!parsed || typeof parsed !== 'object' || !parsed.config || typeof parsed.config !== 'object') {
+      window.localStorage.removeItem(PUBLIC_BOOT_CACHE_KEY);
+      return null;
+    }
     return {
       isPreviewDemo: Boolean(parsed.isPreviewDemo),
       matchupsPersisted: Boolean(parsed.matchupsPersisted),
       dbConfigured: parsed.dbConfigured !== false,
       serverTimeMs: typeof parsed.serverTimeMs === 'number' ? parsed.serverTimeMs : Date.now(),
-      config: { ...DEFAULT_CHAMPIONSHIP_CONFIG, ...parsed.config },
-      groups: Array.isArray(parsed.groups) ? parsed.groups : [],
-      matchups: Array.isArray(parsed.matchups) ? parsed.matchups : [],
-      participants: Array.isArray(parsed.participants) ? parsed.participants : [],
-      publishedResults: Array.isArray(parsed.publishedResults) ? parsed.publishedResults : [],
+      config: mergeChampionshipConfig(parsed.config),
+      groups: Array.isArray(parsed.groups) ? parsed.groups.filter(Boolean) : [],
+      matchups: Array.isArray(parsed.matchups) ? parsed.matchups.filter(Boolean) : [],
+      participants: Array.isArray(parsed.participants) ? parsed.participants.filter(Boolean) : [],
+      publishedResults: Array.isArray(parsed.publishedResults)
+        ? parsed.publishedResults.filter(Boolean)
+        : [],
     };
   } catch {
+    try {
+      window.localStorage.removeItem(PUBLIC_BOOT_CACHE_KEY);
+    } catch {
+      // ignore storage errors
+    }
     return null;
   }
 }
@@ -95,14 +121,21 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
     matchupsPersisted: Boolean(data.matchupsPersisted),
     dbConfigured: data.dbConfigured !== false,
     serverTimeMs: typeof data.serverTimeMs === 'number' ? data.serverTimeMs : Date.now(),
-    config: { ...DEFAULT_CHAMPIONSHIP_CONFIG, ...(data.config || {}) },
-    groups: Array.isArray(data.groups) && data.groups.length > 0 ? data.groups : buildInitialGroups(),
+    config: mergeChampionshipConfig(data.config),
+    groups:
+      Array.isArray(data.groups) && data.groups.length > 0
+        ? data.groups.filter(Boolean)
+        : buildInitialGroups(),
     matchups:
       Array.isArray(data.matchups) && data.matchups.length > 0
-        ? data.matchups
+        ? data.matchups.filter(Boolean)
         : buildInitialMatchups(),
-    participants: Array.isArray(data.participants) ? data.participants : buildDemoParticipants(),
-    publishedResults: Array.isArray(data.publishedResults) ? data.publishedResults : [],
+    participants: Array.isArray(data.participants)
+      ? data.participants.filter(Boolean)
+      : buildDemoParticipants(),
+    publishedResults: Array.isArray(data.publishedResults)
+      ? data.publishedResults.filter(Boolean)
+      : [],
   };
   if (!isAdmin) {
     writeCachedChampionshipBundle(bundle);

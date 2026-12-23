@@ -515,7 +515,7 @@ export async function askAdminAiAssistant(
   },
 ): Promise<import('../types/championship').AiAssistResponse> {
   const controller = new AbortController();
-  const clientTimeoutMs = options?.mode === 'deep' ? 42_000 : 38_000;
+  const clientTimeoutMs = options?.mode === 'deep' ? 50_000 : 44_000;
   const timeoutId = window.setTimeout(() => controller.abort('timeout'), clientTimeoutMs);
   const onExternalAbort = () => controller.abort('cancelled');
   if (options?.signal) {

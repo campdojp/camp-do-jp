@@ -21,10 +21,95 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        var shown = false;
+        var watchdog = window.setTimeout(function () {
+          var root = document.getElementById('root');
+          if (!root || root.dataset.mounted === '1' || window.__campjpBooted) return;
+          showBootError('O carregamento demorou mais que o esperado. Verifique sua conexão ou limpe o cache local.');
+        }, 12000);
+
+        function showBootError(message) {
+          if (shown) return;
+          var root = document.getElementById('root');
+          if (!root || root.dataset.mounted === '1') return;
+          shown = true;
+          try { window.clearTimeout(watchdog); } catch (e) {}
+          root.textContent = '';
+
+          var wrap = document.createElement('div');
+          wrap.setAttribute('style', 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#050506;color:#f4f4f5;font-family:system-ui,-apple-system,sans-serif');
+
+          var card = document.createElement('div');
+          card.setAttribute('style', 'max-width:440px;width:100%;border:1px solid #27272a;background:#0d0d11;border-radius:14px;padding:28px;text-align:center');
+
+          var tag = document.createElement('p');
+          tag.textContent = 'CAMP JP';
+          tag.setAttribute('style', 'margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:0.14em;color:#fbbf24');
+
+          var title = document.createElement('h1');
+          title.textContent = 'Não foi possível abrir o site agora';
+          title.setAttribute('style', 'margin:0 0 10px;font-size:20px;font-weight:700;color:#ffffff');
+
+          var desc = document.createElement('p');
+          desc.textContent = String(message || 'Uma atualização recente deixou arquivos antigos em cache.');
+          desc.setAttribute('style', 'margin:0 0 22px;font-size:13px;line-height:1.55;color:#a1a1aa;word-break:break-word');
+
+          var actions = document.createElement('div');
+          actions.setAttribute('style', 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap');
+
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Limpar cache e recarregar';
+          btn.setAttribute('style', 'padding:11px 18px;border:0;border-radius:10px;background:#fbbf24;color:#09090b;font-size:13px;font-weight:700;cursor:pointer');
+          btn.onclick = function () {
+            try {
+              window.localStorage.removeItem('campjp_public_boot_cache_v1');
+              window.sessionStorage.clear();
+            } catch (e) {}
+            window.location.reload();
+          };
+
+          actions.appendChild(btn);
+          card.appendChild(tag);
+          card.appendChild(title);
+          card.appendChild(desc);
+          card.appendChild(actions);
+          wrap.appendChild(card);
+          root.appendChild(wrap);
+        }
+
+        window.__campjpShowBootError = showBootError;
+        window.__campjpClearBootWatchdog = function () {
+          try { window.clearTimeout(watchdog); } catch (e) {}
+        };
+
+        window.addEventListener('error', function (ev) {
+          var root = document.getElementById('root');
+          if (root && root.dataset.mounted === '1') return;
+          var target = ev.target;
+          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+            if (target.src && target.src.indexOf(window.location.origin) === 0) {
+              showBootError('Falha ao carregar um módulo da página: ' + target.src.replace(window.location.origin, ''));
+            }
+            return;
+          }
+          if (ev.message) showBootError(ev.message);
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (ev) {
+          var root = document.getElementById('root');
+          if (root && root.dataset.mounted === '1') return;
+          var r = ev.reason;
+          var msg = r && r.message ? r.message : (typeof r === 'string' ? r : 'Erro inesperado ao carregar o CAMP JP.');
+          showBootError(msg);
+        });
+      })();
+    </script>
   </head>
-  <body class="bg-[#050506] text-zinc-100 antialiased selection:bg-amber-400/25 selection:text-white">
+  <body style="background:#050506;color:#f5f3ee" class="bg-[#050506] text-zinc-100 antialiased selection:bg-amber-400/25 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

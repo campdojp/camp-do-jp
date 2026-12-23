@@ -59,15 +59,14 @@ export function LiveAnnouncementToast() {
 
       const list = snap.announcements || [];
 
-      // First non-empty or settled sync establishes the baseline so we don't spam on load
+      // First full server sync establishes the baseline so we don't pop existing announcements on load
       if (!baselineReadyRef.current) {
+        if (!snap.hasFullSync) return;
         for (const a of list) {
           seenIdsRef.current.add(a.id);
         }
         saveSeenIds(seenIdsRef.current);
-        if (list.length > 0 || snap.serverTimeMs > 0) {
-          baselineReadyRef.current = true;
-        }
+        baselineReadyRef.current = true;
         return;
       }
 
@@ -136,7 +135,7 @@ export function LiveAnnouncementToast() {
         <div
           aria-live="assertive"
           role="status"
-          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] inset-x-0 z-[70] px-3 sm:px-4 pointer-events-none flex justify-center sm:justify-end"
+          className="fixed top-[max(0.75rem,env(safe-area-inset-top))] sm:top-[4.75rem] inset-x-0 z-[45] px-3 sm:px-4 pointer-events-none flex justify-center sm:justify-end"
         >
           <motion.div
             key={activeNotif.id}

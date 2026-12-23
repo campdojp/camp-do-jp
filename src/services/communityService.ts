@@ -48,6 +48,7 @@ export interface CommunityFeedSnapshot {
   visitorUuid: string;
   dbConfigured: boolean;
   serverTimeMs: number;
+  hasFullSync: boolean;
 }
 
 export function getSavedChatChannelProfile(): LocalChatChannelProfile {
@@ -141,6 +142,7 @@ let latestSnapshot: CommunityFeedSnapshot = {
   visitorUuid: getCachedVisitorUuidSync() || '',
   dbConfigured: true,
   serverTimeMs: Date.now(),
+  hasFullSync: false,
 };
 
 const feedListeners = new Set<(snap: CommunityFeedSnapshot) => void>();
@@ -253,12 +255,12 @@ function scheduleNextPoll() {
   }
   if (feedListeners.size === 0) return;
   const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-  const intervalMs = isHidden ? 8000 : 650;
+  const intervalMs = isHidden ? 15000 : 2800;
   pollTimer = window.setTimeout(() => {
     pollTickCounter += 1;
-    // Alternate light chat-fast ticks (every 650ms) with full announcement sync every 6th tick (~4s)
+    // Alternate lightweight chat-fast ticks (every 2.8s) with full announcement sync every 4th tick (~11s)
     const run =
-      pollTickCounter % 6 === 0
+      pollTickCounter % 4 === 0
         ? refreshCommunityFeedNow()
         : refreshChatFastNow();
     void run.finally(scheduleNextPoll);
@@ -443,6 +445,7 @@ export async function refreshCommunityFeedNow(): Promise<CommunityFeedSnapshot> 
         visitorUuid: raw.visitorUuid || latestSnapshot.visitorUuid || getCachedVisitorUuidSync(),
         dbConfigured: raw.dbConfigured !== false,
         serverTimeMs: typeof raw.serverTimeMs === 'number' ? raw.serverTimeMs : Date.now(),
+        hasFullSync: true,
       };
 
       emitFeedSnapshot();

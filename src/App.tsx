@@ -1,5 +1,5 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
 import {
@@ -16,13 +16,17 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { ScheduledCueCountdownBanner } from './components/ScheduledCueCountdownBanner';
+import { SeasonalAtmosphere, triggerFireworksBurst } from './components/SeasonalAtmosphere';
 import { ThemeSecretFeatures } from './components/ThemeSecretFeatures';
 import { QuickCenterSheet } from './components/QuickCenterSheet';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
-import { AdminPage } from './pages/AdminPage';
 import { BracketPage } from './pages/BracketPage';
+
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((mod) => ({ default: mod.AdminPage })),
+);
 import { GroupDetailPage } from './pages/GroupDetailPage';
 import { GroupsPage } from './pages/GroupsPage';
 import { HomePage } from './pages/HomePage';
@@ -162,7 +166,11 @@ function AppShell() {
           buffer = '';
         } else if (buffer.endsWith('2026') || buffer.endsWith('anonovo')) {
           buffer = '';
-          document.documentElement.classList.add('newyear-gold-theme');
+          setTheme('anonovo');
+          window.setTimeout(() => triggerFireworksBurst(4), 180);
+        } else if (buffer.endsWith('natal')) {
+          buffer = '';
+          setTheme('natal');
         } else if (buffer.endsWith('ouro')) {
           buffer = '';
           setTheme('dourado');
@@ -374,8 +382,8 @@ function AppShell() {
   }, [authSession.ready, cleanPath, refreshData]);
 
   useEffect(() => {
-    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 1200);
-    const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 2500);
+    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 850);
+    const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 1600);
     return () => {
       window.clearTimeout(authSafetyTimer);
       window.clearTimeout(safetyTimer);
@@ -498,18 +506,26 @@ function AppShell() {
 
     if (cleanPath === '/admin') {
       return (
-        <AdminPage
-          key="admin"
-          authSession={authSession}
-          config={config}
-          groups={groups}
-          matchups={matchups}
-          matchupsPersisted={matchupsPersisted}
-          participants={participants}
-          isPreviewDemo={isPreviewDemo}
-          dbConfigured={dbConfigured}
-          onRefreshData={refreshData}
-        />
+        <Suspense
+          fallback={
+            <div className="min-h-[60vh] flex items-center justify-center px-6 text-xs text-zinc-400">
+              Abrindo painel administrativo…
+            </div>
+          }
+        >
+          <AdminPage
+            key="admin"
+            authSession={authSession}
+            config={config}
+            groups={groups}
+            matchups={matchups}
+            matchupsPersisted={matchupsPersisted}
+            participants={participants}
+            isPreviewDemo={isPreviewDemo}
+            dbConfigured={dbConfigured}
+            onRefreshData={refreshData}
+          />
+        </Suspense>
       );
     }
 
@@ -533,6 +549,8 @@ function AppShell() {
   return (
     <div className="min-h-screen flex flex-col studio-backdrop text-zinc-100">
       <AppLoadingScreen visible={isBootLoading} />
+
+      {cleanPath !== '/admin' && <SeasonalAtmosphere />}
 
       {cleanPath !== '/admin' && (
         <Navbar onSecretTrigger={() => openEggModal('claquete')} />

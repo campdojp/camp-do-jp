@@ -32,6 +32,7 @@ import { YouTubePlayer } from '../components/YouTubePlayer';
 import { applyParticipantStageVideo, getMatchupSeedLabels } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import { useTheme } from '../context/ThemeContext';
+import { triggerFireworksBurst } from '../components/SeasonalAtmosphere';
 import { resolveFocusCandidateIds, resolveFocusScope } from '../server/votingFocusRotation';
 import { saveChampionshipConfig } from '../services/championshipService';
 import { fetchAllVoterReceipts } from '../services/votingService';
@@ -86,11 +87,20 @@ export function HomePage({
   onSecretTrigger,
 }: HomePageProps) {
   const { navigate } = useRouter();
-  const { theme } = useTheme();
+  const { theme, setTheme, availableThemes } = useTheme();
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [votedGroupIds, setVotedGroupIds] = useState<Record<string, boolean>>({});
   const [groupFilterTab, setGroupFilterTab] = useState<'all' | 'open' | 'pending'>('all');
   const [showAllVideos, setShowAllVideos] = useState(false);
+  const [seasonalBannerDismissed, setSeasonalBannerDismissed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('campjp_seasonal_themes_dismissed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const natalAvailable = availableThemes.some((t) => t.id === 'natal');
+  const anoNovoAvailable = availableThemes.some((t) => t.id === 'anonovo');
   const [organizerMenuOpen, setOrganizerMenuOpen] = useState(false);
   const [organizerBusy, setOrganizerBusy] = useState<'chat' | 'maintenance' | 'refresh' | null>(null);
   const [organizerNotice, setOrganizerNotice] = useState<{
@@ -606,12 +616,13 @@ export function HomePage({
               </div>
 
               <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 pt-1">
-                <button
+                <motion.button
                   type="button"
+                  whileTap={{ scale: 0.985 }}
                   onClick={() =>
                     navigate(nextUnvotedOpenGroup ? `/grupos/${nextUnvotedOpenGroup.id}` : '/grupos')
                   }
-                  className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[50px] text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-[0_8px_24px_-10px_rgba(251,191,36,0.45)]"
+                  className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[50px] text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-xl transition-colors whitespace-nowrap shrink-0 shadow-[0_10px_28px_-10px_rgba(251,191,36,0.45)]"
                 >
                   <Vote className="w-4 h-4 shrink-0" />
                   <span>
@@ -620,14 +631,14 @@ export function HomePage({
                       : 'Votar nos Grupos'}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
-                </button>
+                </motion.button>
 
                 <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5">
                   {openGroups.length > 0 ? (
                     <button
                       type="button"
                       onClick={() => navigate('/grupos')}
-                      className="col-span-2 sm:col-span-1 px-4 py-3 min-h-[46px] text-xs sm:text-sm font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+                      className="col-span-2 sm:col-span-1 px-4 py-3 min-h-[46px] text-xs sm:text-sm font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                     >
                       Todos os Grupos ({openGroups.length})
                     </button>
@@ -635,7 +646,7 @@ export function HomePage({
                     <button
                       type="button"
                       onClick={() => navigate('/inscricao')}
-                      className="col-span-2 sm:col-span-1 px-4 py-3 min-h-[46px] text-xs sm:text-sm font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+                      className="col-span-2 sm:col-span-1 px-4 py-3 min-h-[46px] text-xs sm:text-sm font-semibold text-zinc-950 bg-zinc-100 hover:bg-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                     >
                       Inscrever Canal
                     </button>
@@ -644,7 +655,7 @@ export function HomePage({
                   <button
                     type="button"
                     onClick={() => navigate('/chaveamento')}
-                    className="px-4 py-3 min-h-[46px] text-xs sm:text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-500 hover:text-white rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    className="px-4 py-3 min-h-[46px] text-xs sm:text-sm font-medium text-zinc-200 border border-zinc-800 bg-[#0b0b0e] hover:border-zinc-500 hover:text-white rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
                     {knockoutUnlocked ? 'Mata-Mata' : 'Chaveamento'}
                   </button>
@@ -652,7 +663,7 @@ export function HomePage({
                   <button
                     type="button"
                     onClick={() => navigate('/regulamento')}
-                    className="px-4 py-3 min-h-[46px] text-xs sm:text-sm font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-amber-400/50 hover:text-amber-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    className="px-4 py-3 min-h-[46px] text-xs sm:text-sm font-medium text-zinc-300 border border-zinc-800 bg-[#0b0b0e] hover:border-amber-400/50 hover:text-amber-300 rounded-xl transition-colors whitespace-nowrap shrink-0"
                   >
                     Regulamento
                   </button>
@@ -661,10 +672,17 @@ export function HomePage({
             </div>
 
             {/* Right Official Broadcast Clock & Compact Championship Counters */}
-            <div className="lg:col-span-5">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+              className="lg:col-span-5"
+            >
               <div
-                className={`h-full rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5 ${
-                  theme === 'dourado' ? 'studio-panel-accent' : 'studio-panel'
+                className={`h-full rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5 transition-transform duration-300 ${
+                  theme === 'dourado' || theme === 'natal' || theme === 'anonovo'
+                    ? 'studio-panel-accent'
+                    : 'studio-panel'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
@@ -693,6 +711,7 @@ export function HomePage({
 
                 <CountdownTimer
                   targetIso={countdown.targetIso}
+                  startsAtIso={countdown.startsAtIso}
                   label={countdown.label}
                   phase={countdown.phase}
                   isDefaultCycle={countdown.isDefaultCycle}
@@ -702,7 +721,7 @@ export function HomePage({
                 <button
                   type="button"
                   onClick={() => window.dispatchEvent(new CustomEvent('campjp:open-reminder'))}
-                  className="w-full min-h-[44px] px-3 py-2 text-center inline-flex items-center justify-center gap-2 rounded-sm border border-amber-400/45 bg-amber-400/10 hover:bg-amber-400/18 text-amber-200 text-xs font-semibold transition-colors"
+                  className="w-full min-h-[44px] px-3 py-2 text-center inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/45 bg-amber-400/10 hover:bg-amber-400/18 text-amber-200 text-xs font-semibold transition-colors"
                 >
                   <BellRing className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                   <span>Me lembre na hora de votar (E-mail + Celular)</span>
@@ -729,11 +748,13 @@ export function HomePage({
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
           </div>
 
           {champion && (
-            <div className="studio-panel-accent px-5 py-3.5 rounded-sm flex flex-wrap items-center justify-between gap-3">
+            <div
+              className="studio-panel-accent px-5 py-3.5 rounded-sm flex flex-wrap items-center justify-between gap-3"
+            >
               <div className="flex items-center gap-3">
                 <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
                 <div>
@@ -756,7 +777,9 @@ export function HomePage({
           )}
 
           {!votingFocusActive && (preRegSlots.open || preRegSlots.hasFutureSchedule) && (
-            <div className="studio-panel-accent rounded-sm px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div
+              className="studio-panel-accent rounded-sm px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+            >
               <div className="flex items-center gap-2.5 min-w-0">
                 <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
                 <p className="text-zinc-200 truncate">
@@ -778,6 +801,90 @@ export function HomePage({
               </button>
             </div>
           )}
+          <AnimatePresence initial={false}>
+            {!seasonalBannerDismissed && (natalAvailable || anoNovoAvailable) && (
+              <motion.div
+                key="seasonal-strip"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="rounded-xl border border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+                  <span className="font-mono-tabular font-extrabold text-amber-400 shrink-0">
+                    NOVO!
+                  </span>
+                  <span className="text-zinc-300">
+                    Novos temas de fim de ano com neve e fogos de artifício.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/configuracoes')}
+                    className="text-amber-400 hover:text-amber-300 font-semibold underline-offset-4 hover:underline whitespace-nowrap"
+                  >
+                    Ver todos
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {natalAvailable && (
+                    <button
+                      type="button"
+                      onClick={() => setTheme(theme === 'natal' ? 'dourado' : 'natal')}
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
+                        theme === 'natal'
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'border border-zinc-700/90 text-zinc-200 hover:border-amber-400/60 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: theme === 'natal' ? '#fff1f2' : '#e11d48' }}
+                        className="w-2 h-2 rounded-full shrink-0"
+                      />
+                      <span>{theme === 'natal' ? 'Natal ativo' : 'Ativar Natal'}</span>
+                    </button>
+                  )}
+                  {anoNovoAvailable && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (theme === 'anonovo') {
+                          triggerFireworksBurst(3);
+                        } else {
+                          setTheme('anonovo');
+                          window.setTimeout(() => triggerFireworksBurst(3), 180);
+                        }
+                      }}
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                        theme === 'anonovo'
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'border border-zinc-700/90 text-zinc-200 hover:border-amber-400/60 hover:text-white'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>{theme === 'anonovo' ? 'Soltar fogos' : 'Ativar Ano Novo'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSeasonalBannerDismissed(true);
+                      try {
+                        window.localStorage.setItem('campjp_seasonal_themes_dismissed_v1', '1');
+                      } catch {
+                        // ignore storage failures
+                      }
+                    }}
+                    aria-label="Dispensar aviso de novos temas"
+                    className="w-8 h-8 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.06] inline-flex items-center justify-center transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </section>
 
@@ -1221,7 +1328,7 @@ export function HomePage({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm">
+            <div className="inline-flex items-center p-1 border border-zinc-800 bg-[#0b0b0e] rounded-xl">
               {[
                 { id: 'all', label: `Todos (${groups.length})` },
                 { id: 'open', label: `Abertos (${openGroups.length})` },
@@ -1234,7 +1341,7 @@ export function HomePage({
                   key={tab.id}
                   type="button"
                   onClick={() => setGroupFilterTab(tab.id as 'all' | 'open' | 'pending')}
-                  className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-sm whitespace-nowrap transition-colors ${
+                  className={`px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
                     groupFilterTab === tab.id
                       ? 'bg-zinc-100 text-zinc-950 font-semibold'
                       : 'text-zinc-400 hover:text-white'
@@ -1248,7 +1355,7 @@ export function HomePage({
             <button
               type="button"
               onClick={() => navigate('/grupos')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-amber-400 hover:text-amber-300 border border-amber-400/40 bg-amber-400/[0.06] rounded-sm transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] text-xs font-semibold text-amber-400 hover:text-amber-300 border border-amber-400/40 bg-amber-400/[0.06] rounded-xl transition-colors whitespace-nowrap"
             >
               <span>Ver Todos</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -1294,7 +1401,7 @@ export function HomePage({
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.16, delay: Math.min(idx * 0.02, 0.14) }}
-                  className={`studio-panel rounded-sm flex flex-col justify-between transition-colors ${
+                  className={`studio-panel rounded-xl overflow-hidden flex flex-col justify-between transition-colors ${
                     hasVoted
                       ? 'border-amber-500/50 hover:border-amber-400/80'
                       : isOpen

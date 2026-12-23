@@ -27,6 +27,46 @@
     --camp-grid-line: rgba(251, 191, 36, 0.032);
   }
 
+  html[data-theme="natal"] {
+    --camp-bg: #07110d;
+    --camp-surface: #0e1d16;
+    --camp-surface-alt: #152b21;
+    --camp-panel-top: rgba(18, 36, 28, 0.96);
+    --camp-panel-bottom: rgba(8, 18, 14, 0.98);
+    --camp-accent-bg-1: rgba(225, 29, 72, 0.16);
+    --camp-accent-bg-2: rgba(16, 32, 24, 0.97);
+    --camp-border: rgba(250, 204, 21, 0.18);
+    --camp-border-strong: rgba(244, 63, 94, 0.56);
+    --camp-text: #f8faf9;
+    --camp-text-muted: #a6beb3;
+    --camp-accent: #e11d48;
+    --camp-accent-hover: #f43f5e;
+    --camp-accent-contrast: #fff1f2;
+    --camp-glow-1: rgba(225, 29, 72, 0.15);
+    --camp-glow-2: rgba(250, 204, 21, 0.1);
+    --camp-grid-line: rgba(250, 204, 21, 0.03);
+  }
+
+  html[data-theme="anonovo"] {
+    --camp-bg: #060714;
+    --camp-surface: #0d1126;
+    --camp-surface-alt: #141a38;
+    --camp-panel-top: rgba(17, 22, 48, 0.96);
+    --camp-panel-bottom: rgba(7, 9, 24, 0.98);
+    --camp-accent-bg-1: rgba(253, 224, 71, 0.14);
+    --camp-accent-bg-2: rgba(13, 17, 38, 0.97);
+    --camp-border: rgba(253, 224, 71, 0.19);
+    --camp-border-strong: rgba(253, 224, 71, 0.58);
+    --camp-text: #f8fafc;
+    --camp-text-muted: #a6b2ce;
+    --camp-accent: #fde047;
+    --camp-accent-hover: #fef08a;
+    --camp-accent-contrast: #09090b;
+    --camp-glow-1: rgba(253, 224, 71, 0.16);
+    --camp-glow-2: rgba(147, 197, 253, 0.12);
+    --camp-grid-line: rgba(253, 224, 71, 0.028);
+  }
+
   html[data-theme="claro"] {
     --camp-bg: #f5f1e6;
     --camp-surface: #ffffff;
@@ -253,6 +293,184 @@ html.camp-reduced-effects .studio-backdrop {
   pointer-events: none;
   background: linear-gradient(90deg, transparent 0%, var(--camp-accent) 50%, transparent 100%);
   opacity: 0.78;
+}
+
+/* =========================================================
+   THEME #2: NOITE DE NATAL (id: natal) — NOVO!
+   ========================================================= */
+html[data-theme="natal"] .bg-amber-400,
+html[data-theme="natal"] .bg-amber-400\/85 {
+  background-color: #e11d48;
+  color: #fff1f2;
+}
+html[data-theme="natal"] .bg-amber-400.text-zinc-950,
+html[data-theme="natal"] .bg-amber-400 .text-zinc-950 {
+  color: #fff1f2;
+}
+html[data-theme="natal"] .hover\:bg-amber-300:hover {
+  background-color: #f43f5e;
+  color: #ffffff;
+}
+html[data-theme="natal"] .bg-amber-400\/10,
+html[data-theme="natal"] .bg-amber-400\/12,
+html[data-theme="natal"] .bg-amber-400\/15,
+html[data-theme="natal"] .bg-amber-400\/20,
+html[data-theme="natal"] .bg-amber-500\/10,
+html[data-theme="natal"] .bg-amber-950\/30 {
+  background-color: rgba(225, 29, 72, 0.16);
+}
+html[data-theme="natal"] .text-amber-400,
+html[data-theme="natal"] .text-amber-300,
+html[data-theme="natal"] .text-amber-200 {
+  color: #fde047;
+}
+html[data-theme="natal"] .border-amber-400,
+html[data-theme="natal"] .border-amber-400\/80,
+html[data-theme="natal"] .border-amber-400\/75,
+html[data-theme="natal"] .border-amber-400\/70,
+html[data-theme="natal"] .border-amber-400\/60,
+html[data-theme="natal"] .border-amber-400\/55,
+html[data-theme="natal"] .border-amber-400\/50,
+html[data-theme="natal"] .border-amber-400\/45,
+html[data-theme="natal"] .border-amber-400\/40,
+html[data-theme="natal"] .border-amber-500\/40,
+html[data-theme="natal"] .border-amber-500\/50 {
+  border-color: rgba(244, 63, 94, 0.5);
+}
+html[data-theme="natal"] .hover\:border-amber-400\/50:hover,
+html[data-theme="natal"] .hover\:border-amber-400\/60:hover {
+  border-color: rgba(250, 204, 21, 0.65);
+}
+html[data-theme="natal"] .bg-\[\#050506\],
+html[data-theme="natal"] .bg-\[\#050506\]\/95,
+html[data-theme="natal"] .bg-\[\#050506\]\/98,
+html[data-theme="natal"] .bg-\[\#070709\]\/95,
+html[data-theme="natal"] .bg-\[\#070709\]\/98 {
+  background-color: rgba(7, 17, 13, 0.96);
+}
+html[data-theme="natal"] .bg-\[\#08080a\],
+html[data-theme="natal"] .bg-\[\#0b0b0e\],
+html[data-theme="natal"] .bg-\[\#0b0b10\],
+html[data-theme="natal"] .bg-\[\#0d0d11\],
+html[data-theme="natal"] .bg-\[\#0d0d12\],
+html[data-theme="natal"] .bg-\[\#0d0d13\],
+html[data-theme="natal"] .bg-\[\#0e0e13\],
+html[data-theme="natal"] .bg-\[\#101014\],
+html[data-theme="natal"] .bg-\[\#121216\],
+html[data-theme="natal"] .bg-\[\#14141b\],
+html[data-theme="natal"] .bg-\[\#16161d\] {
+  background-color: #0e1d16;
+}
+html[data-theme="natal"] .border-zinc-800,
+html[data-theme="natal"] .border-zinc-800\/90,
+html[data-theme="natal"] .border-zinc-800\/80,
+html[data-theme="natal"] .border-zinc-800\/70 {
+  border-color: rgba(52, 211, 153, 0.2);
+}
+
+html[data-theme="natal"] .studio-backdrop {
+  background-image:
+    radial-gradient(ellipse 85% 48% at 50% -10%, rgba(225, 29, 72, 0.16), transparent 72%),
+    radial-gradient(ellipse 48% 36% at 15% 6%, rgba(16, 185, 129, 0.15), transparent 68%),
+    radial-gradient(ellipse 45% 34% at 88% 4%, rgba(250, 204, 21, 0.11), transparent 68%);
+}
+
+html[data-theme="natal"] .studio-panel,
+html[data-theme="natal"] .studio-panel-accent {
+  transition: border-color 240ms ease, box-shadow 260ms ease, transform 240ms ease;
+}
+
+html[data-theme="natal"] .studio-panel:hover,
+html[data-theme="natal"] .studio-panel-accent:hover {
+  border-color: rgba(226, 238, 252, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(241, 247, 255, 0.18),
+    0 20px 44px -26px rgba(10, 24, 18, 0.8);
+}
+
+@keyframes natal-twinkle {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+.natal-twinkle {
+  animation: natal-twinkle 2.6s ease-in-out infinite;
+}
+
+/* =========================================================
+   THEME #3: VIRADA DE ANO (id: anonovo) — NOVO!
+   ========================================================= */
+html[data-theme="anonovo"] .bg-amber-400,
+html[data-theme="anonovo"] .bg-amber-400\/85 {
+  background-color: #fde047;
+  color: #09090b;
+}
+html[data-theme="anonovo"] .hover\:bg-amber-300:hover {
+  background-color: #fef08a;
+  color: #09090b;
+}
+html[data-theme="anonovo"] .bg-amber-400\/10,
+html[data-theme="anonovo"] .bg-amber-400\/12,
+html[data-theme="anonovo"] .bg-amber-400\/15,
+html[data-theme="anonovo"] .bg-amber-400\/20,
+html[data-theme="anonovo"] .bg-amber-500\/10 {
+  background-color: rgba(253, 224, 71, 0.14);
+}
+html[data-theme="anonovo"] .text-amber-400,
+html[data-theme="anonovo"] .text-amber-300,
+html[data-theme="anonovo"] .text-amber-200 {
+  color: #fde047;
+}
+html[data-theme="anonovo"] .border-amber-400,
+html[data-theme="anonovo"] .border-amber-400\/80,
+html[data-theme="anonovo"] .border-amber-400\/75,
+html[data-theme="anonovo"] .border-amber-400\/70,
+html[data-theme="anonovo"] .border-amber-400\/60,
+html[data-theme="anonovo"] .border-amber-400\/55,
+html[data-theme="anonovo"] .border-amber-400\/50,
+html[data-theme="anonovo"] .border-amber-400\/45,
+html[data-theme="anonovo"] .border-amber-400\/40,
+html[data-theme="anonovo"] .border-amber-500\/40,
+html[data-theme="anonovo"] .border-amber-500\/50 {
+  border-color: rgba(253, 224, 71, 0.48);
+}
+html[data-theme="anonovo"] .bg-\[\#050506\],
+html[data-theme="anonovo"] .bg-\[\#050506\]\/95,
+html[data-theme="anonovo"] .bg-\[\#050506\]\/98,
+html[data-theme="anonovo"] .bg-\[\#070709\]\/95,
+html[data-theme="anonovo"] .bg-\[\#070709\]\/98 {
+  background-color: rgba(6, 7, 20, 0.96);
+}
+html[data-theme="anonovo"] .bg-\[\#08080a\],
+html[data-theme="anonovo"] .bg-\[\#0b0b0e\],
+html[data-theme="anonovo"] .bg-\[\#0b0b10\],
+html[data-theme="anonovo"] .bg-\[\#0d0d11\],
+html[data-theme="anonovo"] .bg-\[\#0d0d12\],
+html[data-theme="anonovo"] .bg-\[\#0d0d13\],
+html[data-theme="anonovo"] .bg-\[\#0e0e13\],
+html[data-theme="anonovo"] .bg-\[\#101014\],
+html[data-theme="anonovo"] .bg-\[\#121216\],
+html[data-theme="anonovo"] .bg-\[\#14141b\],
+html[data-theme="anonovo"] .bg-\[\#16161d\] {
+  background-color: #0d1126;
+}
+html[data-theme="anonovo"] .border-zinc-800,
+html[data-theme="anonovo"] .border-zinc-800\/90,
+html[data-theme="anonovo"] .border-zinc-800\/80,
+html[data-theme="anonovo"] .border-zinc-800\/70 {
+  border-color: rgba(147, 197, 253, 0.19);
+}
+html[data-theme="anonovo"] .studio-backdrop {
+  background-image:
+    radial-gradient(ellipse 85% 50% at 50% -10%, rgba(253, 224, 71, 0.16), transparent 72%),
+    radial-gradient(ellipse 52% 40% at 88% 0%, rgba(147, 197, 253, 0.14), transparent 70%),
+    radial-gradient(ellipse 46% 36% at 12% 10%, rgba(253, 164, 175, 0.08), transparent 70%);
 }
 
 /* =========================================================

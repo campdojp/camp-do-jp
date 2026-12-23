@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
+import { CampJpLogo } from './CampJpLogo';
 
 interface AppLoadingScreenProps {
   visible: boolean;
@@ -12,44 +13,24 @@ export function AppLoadingScreen({ visible }: AppLoadingScreenProps) {
           key="camp-app-loading"
           initial={{ opacity: 1 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0, scale: 1.02 }}
-          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           role="status"
           aria-live="polite"
           aria-label="Carregando CAMP JP"
-          className="camp-loading-screen fixed inset-0 z-[80] flex flex-col items-center justify-center overflow-hidden px-6 select-none"
+          className="fixed inset-0 z-[80] flex flex-col items-center justify-center bg-[#050506]/95 backdrop-blur-sm px-6 select-none"
         >
-          <div aria-hidden="true" className="camp-loading-glow camp-loading-glow-one" />
-          <div aria-hidden="true" className="camp-loading-glow camp-loading-glow-two" />
-
           <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="relative flex flex-col items-center gap-6 text-center"
+            initial={{ opacity: 0.85, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-col items-center gap-3.5 text-center"
           >
-            <div className="camp-loading-orbit">
-              <div className="camp-loading-ring" />
-              <div className="camp-loading-core">
-                <span className="font-display text-sm font-extrabold tracking-wider text-amber-300">
-                  JP
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <p className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                CAMP JP
-              </p>
-              <p className="font-mono-tabular text-[11px] uppercase tracking-[0.18em] text-zinc-400">
-                Preparando grupos e edições · @JPEdits00
-              </p>
-            </div>
-
-            <div className="w-52 h-1 bg-zinc-900/90 border border-zinc-800/80 rounded-full overflow-hidden">
-              <div className="camp-loading-progress h-full w-24 bg-gradient-to-r from-amber-500/40 via-amber-400 to-amber-200 rounded-full" />
-            </div>
+            <CampJpLogo size={48} className="animate-pulse" />
+            <p className="font-display text-sm font-bold tracking-[0.14em] text-zinc-200 uppercase">
+              CAMP <span className="text-amber-400">JP</span>
+            </p>
           </motion.div>
         </motion.div>
       )}

@@ -551,7 +551,14 @@ export function AdminThemesTab({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-white truncate">{item.name}</p>
+                    <p className="text-xs font-bold text-white truncate">
+                      {item.name}
+                      {item.isNew && (
+                        <span className="ml-1.5 font-mono-tabular text-[10px] font-extrabold text-amber-400">
+                          NOVO!
+                        </span>
+                      )}
+                    </p>
                     <p className="text-[11px] text-zinc-400 truncate">{item.subtitle}</p>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">

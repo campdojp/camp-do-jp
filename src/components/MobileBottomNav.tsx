@@ -1,4 +1,5 @@
 import { GitBranch, Home, Settings, Trophy, Vote } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useRouter } from '../context/RouterContext';
 
 const MOBILE_TABS = [
@@ -20,7 +21,7 @@ export function MobileBottomNav() {
   return (
     <nav
       aria-label="Navegação rápida mobile"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800/90 bg-[#070709]/98 pb-[env(safe-area-inset-bottom)]"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-zinc-800/90 bg-[#070709]/92 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
     >
       <div className="grid grid-cols-5 h-[56px]">
         {MOBILE_TABS.map((item) => {
@@ -36,12 +37,20 @@ export function MobileBottomNav() {
               }`}
             >
               {active && (
-                <span
+                <motion.span
+                  layoutId="mobile-nav-indicator"
+                  transition={{ type: 'spring', stiffness: 520, damping: 38 }}
                   aria-hidden="true"
                   className="absolute top-0 inset-x-3 h-[2px] bg-amber-400 rounded-b-full shadow-[0_0_12px_rgba(251,191,36,0.75)]"
                 />
               )}
-              <Icon className="w-4 h-4 shrink-0" />
+              <motion.span
+                animate={{ scale: active ? 1.08 : 1, y: active ? -0.5 : 0 }}
+                transition={{ type: 'spring', stiffness: 450, damping: 30 }}
+                className="inline-flex"
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+              </motion.span>
               <span className="text-[10px] font-semibold leading-none tracking-tight">
                 {item.label}
               </span>

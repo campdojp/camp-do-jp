@@ -14,6 +14,7 @@ import {
   Palette,
   RotateCcw,
   Smartphone,
+  Sparkles,
   Trash2,
   Type,
   UserPlus,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useState } from 'react';
+import { triggerFireworksBurst } from '../components/SeasonalAtmosphere';
 import { useRouter } from '../context/RouterContext';
 import { playStudioTone, useTheme } from '../context/ThemeContext';
 import { clearAvatarCache } from '../services/youtubeLookupService';
@@ -126,6 +128,15 @@ export function SettingsPage() {
     showNotice,
   } = useTheme();
   const [copiedLink, setCopiedLink] = useState(false);
+  const [themeFilter, setThemeFilter] = useState<'all' | 'new' | 'dark' | 'light'>('all');
+
+  const newThemesCount = availableThemes.filter((t) => t.isNew).length;
+  const filteredThemes = availableThemes.filter((item) => {
+    if (themeFilter === 'new') return Boolean(item.isNew);
+    if (themeFilter === 'dark') return item.mode === 'dark';
+    if (themeFilter === 'light') return item.mode === 'light';
+    return true;
+  });
 
   const activePrefsCount = [
     soundEnabled,
@@ -238,55 +249,129 @@ export function SettingsPage() {
         <div className="lg:col-span-8 space-y-10">
           {/* 1. CORES & TEMAS */}
           <section id="cfg-cores" className="scroll-mt-24 space-y-4">
-            <div className="border-b border-zinc-800/80 pb-3 space-y-0.5">
-              <h2 className="font-display text-lg font-bold text-white">1. Cores e temas</h2>
-              <p className="text-xs text-zinc-400">
-                Cada tema muda a paleta e ativa um detalhe próprio no site.
-              </p>
+            <div className="border-b border-zinc-800/80 pb-3 flex flex-wrap items-end justify-between gap-3">
+              <div className="space-y-0.5">
+                <h2 className="font-display text-lg font-bold text-white">1. Cores e temas</h2>
+                <p className="text-xs text-zinc-400">
+                  Cada tema muda a paleta e ativa um detalhe próprio no site.
+                </p>
+              </div>
+              {theme === 'anonovo' && (
+                <button
+                  type="button"
+                  onClick={() => triggerFireworksBurst(4)}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>Soltar fogos agora</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-5 border-b border-zinc-800/60 text-xs">
+              {(
+                [
+                  { id: 'all', label: `Todos (${availableThemes.length})` },
+                  ...(newThemesCount > 0
+                    ? [{ id: 'new', label: `Novos (${newThemesCount})` }]
+                    : []),
+                  {
+                    id: 'dark',
+                    label: `Escuros (${availableThemes.filter((t) => t.mode === 'dark').length})`,
+                  },
+                  {
+                    id: 'light',
+                    label: `Claros (${availableThemes.filter((t) => t.mode === 'light').length})`,
+                  },
+                ] as Array<{ id: 'all' | 'new' | 'dark' | 'light'; label: string }>
+              ).map((tab) => {
+                const active = themeFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setThemeFilter(tab.id)}
+                    className={`relative pb-2.5 font-semibold transition-colors whitespace-nowrap ${
+                      active ? 'text-white' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {active && (
+                      <motion.span
+                        layoutId="theme-filter-underline"
+                        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                        className="absolute inset-x-0 bottom-0 h-[2px] bg-amber-400 rounded-full"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-              {availableThemes.map((item) => {
+              {filteredThemes.map((item) => {
                 const active = theme === item.id;
                 const [bgHex, cardHex, accentHex] = item.swatches;
                 const isLightCard = item.mode === 'light';
+                const isNewTheme = Boolean(item.isNew);
                 return (
-                  <button
+                  <motion.button
                     key={item.id}
                     type="button"
-                    onClick={() => setTheme(item.id)}
+                    whileTap={{ scale: 0.985 }}
+                    onClick={() => {
+                      setTheme(item.id);
+                      if (item.id === 'anonovo') {
+                        window.setTimeout(() => triggerFireworksBurst(3), 180);
+                      }
+                    }}
                     aria-pressed={active}
-                    className={`text-left rounded-xl p-4 border transition-all flex flex-col gap-3.5 touch-manipulation ${
+                    className={`relative text-left rounded-xl p-4 border transition-all flex flex-col gap-3.5 touch-manipulation ${
                       active
                         ? 'studio-panel-accent ring-1 ring-amber-400/55 shadow-[0_0_26px_-14px_rgba(251,191,36,0.5)]'
-                        : 'studio-panel hover:border-amber-400/50'
+                        : isNewTheme
+                          ? 'studio-panel border-amber-400/45 hover:border-amber-400/80 shadow-[0_10px_28px_-18px_rgba(251,191,36,0.4)]'
+                          : 'studio-panel hover:border-amber-400/50'
                     }`}
                   >
                     <div
                       data-preserve-dark="true"
-                      style={{ backgroundColor: bgHex, borderColor: `${accentHex}35` }}
-                      className="w-full h-20 rounded-md border p-3 flex flex-col justify-between overflow-hidden"
+                      style={{ backgroundColor: bgHex, borderColor: `${accentHex}55` }}
+                      className="w-full h-20 rounded-lg border p-3 flex flex-col justify-between overflow-hidden relative"
                     >
+                      {isNewTheme && (
+                        <span
+                          style={{
+                            backgroundColor: item.id === 'natal' ? '#e11d48' : '#fde047',
+                            color: item.id === 'natal' ? '#ffffff' : '#09090b',
+                          }}
+                          className="absolute top-2 right-2 px-1.5 py-0.5 rounded-sm font-mono-tabular text-[9px] font-extrabold tracking-wider leading-none"
+                        >
+                          NOVO!
+                        </span>
+                      )}
                       <div className="flex items-center justify-between">
                         <span
                           style={{ backgroundColor: accentHex }}
                           className="h-1.5 w-12 rounded-sm"
                         />
-                        <div className="flex items-center gap-1">
-                          <span
-                            style={{ backgroundColor: cardHex }}
-                            className="h-1.5 w-4 rounded-sm opacity-80"
-                          />
-                          <span
-                            style={{ backgroundColor: accentHex }}
-                            className="h-1.5 w-4 rounded-sm"
-                          />
-                        </div>
+                        {!isNewTheme && (
+                          <div className="flex items-center gap-1">
+                            <span
+                              style={{ backgroundColor: cardHex }}
+                              className="h-1.5 w-4 rounded-sm opacity-80"
+                            />
+                            <span
+                              style={{ backgroundColor: accentHex }}
+                              className="h-1.5 w-4 rounded-sm"
+                            />
+                          </div>
+                        )}
                       </div>
                       <div
                         style={{
                           backgroundColor: cardHex,
-                          borderColor: isLightCard ? '#d6d3d1' : '#27272a',
+                          borderColor: isLightCard ? '#d6d3d1' : `${accentHex}28`,
                         }}
                         className="border rounded-sm p-2 flex items-center justify-between gap-2"
                       >
@@ -321,6 +406,10 @@ export function SettingsPage() {
                             <Check className="w-3.5 h-3.5" />
                             <span>Ativo</span>
                           </span>
+                        ) : isNewTheme ? (
+                          <span className="text-[11px] font-mono-tabular font-extrabold text-amber-400 shrink-0">
+                            NOVO!
+                          </span>
                         ) : (
                           <span className="text-[11px] font-mono-tabular text-zinc-500 shrink-0">
                             {item.badge}
@@ -328,12 +417,12 @@ export function SettingsPage() {
                         )}
                       </div>
                       <p className="text-xs text-zinc-400">{item.subtitle}</p>
-                      <p className="text-[11px] text-zinc-300 leading-relaxed pt-1 border-t border-zinc-800/70">
+                      <p className="text-[11px] text-zinc-300 leading-relaxed pt-1.5 border-t border-zinc-800/70">
                         <span className="text-amber-400 font-semibold">{item.featureTitle}:</span>{' '}
                         {item.featureDescription}
                       </p>
                     </div>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>

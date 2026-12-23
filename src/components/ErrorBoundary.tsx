@@ -49,16 +49,33 @@ export class ErrorBoundary extends React.Component<
             <p className="text-sm text-zinc-400 leading-relaxed mb-6 break-words">
               {this.state.message}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                this.setState({ hasError: false, message: '' });
-                window.location.href = '/';
-              }}
-              className="px-5 py-2.5 text-sm font-medium bg-zinc-100 text-zinc-950 rounded-sm hover:bg-white transition-colors"
-            >
-              Voltar ao início
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, message: '' });
+                  window.location.href = '/';
+                }}
+                className="px-5 py-2.5 text-sm font-semibold bg-amber-400 text-zinc-950 rounded-xl hover:bg-amber-300 transition-colors"
+              >
+                Voltar ao início
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    window.localStorage.removeItem('campjp_public_boot_cache_v1');
+                    window.sessionStorage.clear();
+                  } catch {
+                    // ignore storage errors
+                  }
+                  window.location.reload();
+                }}
+                className="px-4 py-2.5 text-sm font-medium border border-zinc-700 bg-zinc-900 text-zinc-200 rounded-xl hover:border-zinc-500 hover:text-white transition-colors"
+              >
+                Limpar cache e recarregar
+              </button>
+            </div>
           </div>
         </div>
       );

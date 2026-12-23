@@ -75,7 +75,9 @@ export function ThemeSecretFeatures({
       playStudioTone('click', soundEnabled);
       if (detail.theme === 'escuro') {
         setCinemaDim((prev) => !prev);
-      } else {
+      } else if (detail.theme === 'anonovo') {
+        window.dispatchEvent(new CustomEvent('campjp:fireworks-burst', { detail: { count: 4 } }));
+      } else if (detail.theme !== 'natal') {
         setActiveSecret(detail);
       }
     };

@@ -1,5 +1,5 @@
 import { Menu, Palette, X } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useRef, useState } from 'react';
 import { useRouter } from '../context/RouterContext';
 import { useTheme } from '../context/ThemeContext';
@@ -20,7 +20,8 @@ interface NavbarProps {
 
 export function Navbar({ onSecretTrigger }: NavbarProps) {
   const { pathname, navigate } = useRouter();
-  const { theme, themeMeta } = useTheme();
+  const { theme, themeMeta, availableThemes } = useTheme();
+  const hasNewThemes = availableThemes.some((t) => t.isNew);
   const [mobileOpen, setMobileOpen] = useState(false);
   const tapTimesRef = useRef<number[]>([]);
 
@@ -143,6 +144,12 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
           >
             <Palette className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>Configurações</span>
+            {hasNewThemes && (
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+              />
+            )}
           </a>
 
           <a
@@ -173,57 +180,65 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
       </div>
 
       {/* Mobile Navigation Drawer */}
-      {mobileOpen && (
-        <motion.div
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.15 }}
-          className="md:hidden border-t border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 space-y-1.5"
-        >
-          {NAV_ITEMS.map((item) => {
-            const active = isActive(item.path);
-            return (
+      <AnimatePresence initial={false}>
+        {mobileOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="md:hidden border-t border-zinc-800/80 bg-[#0b0b0e] px-4 py-3 space-y-1.5"
+          >
+            {NAV_ITEMS.map((item) => {
+              const active = isActive(item.path);
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => handleNav(item.path)}
+                  className={`w-full min-h-[44px] text-left px-3.5 py-2.5 text-sm font-medium rounded-xl transition-colors flex items-center justify-between ${
+                    active
+                      ? 'bg-[#121216] text-white border border-amber-400/50'
+                      : 'text-zinc-300 hover:text-white hover:bg-[#121216]/60'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {active && <span className="text-[11px] font-mono-tabular text-amber-400">Atual</span>}
+                </button>
+              );
+            })}
+            <div className="pt-2 border-t border-zinc-800/80 space-y-1">
               <button
-                key={item.path}
                 type="button"
-                onClick={() => handleNav(item.path)}
-                className={`w-full min-h-[44px] text-left px-3.5 py-2.5 text-sm font-medium rounded-sm transition-colors flex items-center justify-between ${
-                  active
-                    ? 'bg-[#121216] text-white border border-amber-400/50'
-                    : 'text-zinc-300 hover:text-white hover:bg-[#121216]/60'
+                onClick={() => handleNav('/configuracoes')}
+                className={`w-full min-h-[44px] text-left px-3.5 py-2.5 text-sm font-medium rounded-xl flex items-center justify-between ${
+                  isActive('/configuracoes')
+                    ? 'bg-[#121216] text-amber-300 border border-amber-400/50'
+                    : 'text-zinc-200 hover:text-white hover:bg-[#121216]/60'
                 }`}
               >
-                <span>{item.label}</span>
-                {active && <span className="text-[11px] font-mono-tabular text-amber-400">Atual</span>}
+                <span className="inline-flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-amber-400" />
+                  <span>Configurações & Temas</span>
+                  {hasNewThemes && (
+                    <span className="font-mono-tabular text-[10px] font-extrabold text-amber-400">
+                      NOVO!
+                    </span>
+                  )}
+                </span>
+                <span className="text-[11px] font-mono-tabular text-amber-400">{themeMeta.name}</span>
               </button>
-            );
-          })}
-          <div className="pt-2 border-t border-zinc-800/80 space-y-1">
-            <button
-              type="button"
-              onClick={() => handleNav('/configuracoes')}
-              className={`w-full min-h-[44px] text-left px-3.5 py-2.5 text-sm font-medium rounded-sm flex items-center justify-between ${
-                isActive('/configuracoes')
-                  ? 'bg-[#121216] text-amber-300 border border-amber-400/50'
-                  : 'text-zinc-200 hover:text-white hover:bg-[#121216]/60'
-              }`}
-            >
-              <span className="inline-flex items-center gap-2">
-                <Palette className="w-4 h-4 text-amber-400" />
-                <span>Configurações & Temas</span>
-              </span>
-              <span className="text-[11px] font-mono-tabular text-amber-400">{themeMeta.name}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleNav('/admin')}
-              className="w-full min-h-[44px] text-left px-3.5 py-2.5 text-xs font-medium text-zinc-400 hover:text-white rounded-sm"
-            >
-              Painel Administrativo
-            </button>
-          </div>
-        </motion.div>
-      )}
+              <button
+                type="button"
+                onClick={() => handleNav('/admin')}
+                className="w-full min-h-[44px] text-left px-3.5 py-2.5 text-xs font-medium text-zinc-400 hover:text-white rounded-xl"
+              >
+                Painel Administrativo
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </header>
   );
 }
