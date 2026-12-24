@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -77,11 +78,19 @@ export const votesTable = pgTable(
     groupId: text('group_id').notNull(),
     participantId: text('participant_id').notNull(),
     voterId: text('voter_id').notNull(),
+    voterIp: text('voter_ip').notNull().default(''),
+    voterIpPrefix: text('voter_ip_prefix').notNull().default(''),
+    voterUserAgent: text('voter_user_agent').notNull().default(''),
+    userUuid: text('user_uuid').notNull().default(''),
     challengeProof: text('challenge_proof').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [uniqueIndex('votes_group_voter_idx').on(table.groupId, table.voterId)],
+  (table) => [
+    uniqueIndex('votes_group_voter_idx').on(table.groupId, table.voterId),
+    index('votes_group_ip_idx').on(table.groupId, table.voterIp),
+    index('votes_ip_prefix_idx').on(table.voterIpPrefix),
+  ],
 );
 
 export const voterReceiptsTable = pgTable(

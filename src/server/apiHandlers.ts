@@ -18,6 +18,7 @@ import {
   getKromaRuntimePayload,
   getPublicChampionshipState,
   getUserHistoryForAdmin,
+  getVoteForensicsForAdmin,
   getVoterReceiptsMap,
   hasVoterHistoryInDb,
   invalidateAiContextCache,
@@ -56,6 +57,7 @@ import {
   sanitizeAiHistory,
   sanitizeKromaOperatorProfile,
 } from './geminiService.js';
+import { normalizeClientIp } from '../utils/voteForensics.js';
 import {
   dispatchDueVoteReminders,
   escapeHtml,
@@ -230,11 +232,18 @@ function checkRateLimit(
 }
 
 function getClientIp(req: ApiRequest): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
+  const candidates = [
+    req.headers['x-vercel-forwarded-for'],
+    req.headers['x-forwarded-for'],
+    req.headers['x-real-ip'],
+    req.ip,
+    req.socket?.remoteAddress,
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeClientIp(candidate);
+    if (normalized) return normalized;
   }
-  return req.ip || req.socket?.remoteAddress || 'unknown';
+  return 'unknown';
 }
 
 export function signValue(payload: string, secret: string): string {
@@ -591,12 +600,19 @@ export async function handleVoterSession(req: ApiRequest, res: ApiResponse) {
         return;
       }
 
+      const voterUserAgent =
+        typeof req.headers['user-agent'] === 'string'
+          ? req.headers['user-agent'].trim().slice(0, 240)
+          : '';
       const receipt = await submitVoteInDb({
         contestId,
         participantId,
         voterId: effectiveVoterId,
         legacyVoterId: identity.legacyVoterId,
         challengeProof,
+        voterIp: ip === 'unknown' ? '' : ip,
+        voterUserAgent,
+        userUuid: identity.userUuid,
       });
       sendJson(res, 200, {
         ok: true,
@@ -1517,6 +1533,13 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
     if (req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store, max-age=0');
       const query = getQueryParams(req);
+      if (query.get('view') === 'vote-forensics') {
+        const scope = query.get('scope') || 'all';
+        const search = query.get('q') || '';
+        const report = await getVoteForensicsForAdmin({ scope, search });
+        sendJson(res, 200, report);
+        return;
+      }
       if (query.get('view') === 'reminder-stats') {
         const stats = await getReminderStatsForAdmin();
         sendJson(res, 200, stats);

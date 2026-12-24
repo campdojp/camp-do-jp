@@ -286,6 +286,31 @@ export async function inspectChatUser(userUuid: string): Promise<ChatUserInspect
   return (data || {}) as unknown as ChatUserInspectionResponse;
 }
 
+export async function fetchVoteForensics(params?: {
+  scope?: string;
+  search?: string;
+}): Promise<import('../types/championship').VoteForensicsReport> {
+  const qs = new URLSearchParams({ view: 'vote-forensics' });
+  if (params?.scope) qs.set('scope', params.scope);
+  if (params?.search) qs.set('q', params.search);
+  const res = await adminAuthFetch(`/api/admin?${qs.toString()}`);
+  const { data, rawText } = await safeParseResponseJson<
+    import('../types/championship').VoteForensicsReport
+  >(res);
+  if (!res.ok || !data) {
+    throw new AdminApiError(
+      res.status,
+      extractErrorMessageFromResponse(
+        res.status,
+        data,
+        rawText,
+        'Não foi possível carregar a auditoria de IPs e correlações.',
+      ),
+    );
+  }
+  return data;
+}
+
 export async function adminAction<T = Record<string, unknown>>(
   action: string,
   payload: Record<string, unknown> = {},

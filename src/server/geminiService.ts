@@ -1594,6 +1594,37 @@ export function sliceContextAtLineBoundary(rawContext: string, maxChars: number)
   return `${cut.trimEnd()}\n[...contexto adicional omitido pelo limite desta chamada]`;
 }
 
+export function prioritizeContextForPrompt(
+  rawContext: string,
+  prompt: string,
+  maxChars: number,
+): string {
+  const clean = rawContext.trim();
+  if (clean.length <= maxChars) return clean;
+
+  const isForensicsQuery =
+    /\b(ip|ips|sub-?rede|suspeit|rajad|fraude|bot|correlac|relacionad|isolad|puxad|duplic|auditor|forens|quartas|oitavas|tavin|fenja)\b/i.test(
+      prompt,
+    );
+  const block7Marker = '\n[7. AUDITORIA FORENSE DE VOTOS & IPS]';
+  const block7Idx = clean.indexOf(block7Marker);
+
+  if (!isForensicsQuery || block7Idx === -1) {
+    return sliceContextAtLineBoundary(clean, maxChars);
+  }
+
+  const block7Section = clean.slice(block7Idx).trimStart();
+  const restBeforeBlock7 = clean.slice(0, block7Idx).trimEnd();
+  const firstBreak = restBeforeBlock7.indexOf('\n[');
+  const headline = firstBreak > 0 ? restBeforeBlock7.slice(0, firstBreak) : '';
+  const middleBuckets = firstBreak > 0 ? restBeforeBlock7.slice(firstBreak) : restBeforeBlock7;
+
+  const reordered = headline
+    ? `${headline}\n\n${block7Section}\n${middleBuckets}`
+    : `${block7Section}\n${middleBuckets}`;
+  return sliceContextAtLineBoundary(reordered, maxChars);
+}
+
 export function unwrapLeanMarkdownOutput(raw: string): {
   parsed: Record<string, unknown>;
   hasReply: boolean;
@@ -1887,16 +1918,17 @@ Permissões ativas no Kroma HQ:
 Regras essenciais:
 1. **ZERO REPETIÇÃO**: Leia o histórico antes de responder. Não repita listas, parágrafos ou resumos já enviados nesta conversa, a menos que ${operatorName} peça.
 2. **CONVERSA NATURAL**: Em cumprimentos ou perguntas curtas, responda em 1–3 frases diretas, sem despejar relatórios não pedidos. Respeite as memórias salvas acima sempre que forem relevantes.
-3. **SEPARAÇÃO CONTEXTUAL RÍGIDA**: O contexto vivo vem dividido em 6 blocos:
+3. **SEPARAÇÃO CONTEXTUAL RÍGIDA**: O contexto vivo vem dividido em 7 blocos:
    - \`[1. DADOS PUBLICADOS]\`: resultados já confirmados ao público (mostrados somente em %).
    - \`[2. VOTAÇÕES EM ANDAMENTO]\`: números provisórios/em aberto — deixe claro que ainda NÃO estão publicados.
    - \`[3. INCONSISTÊNCIAS E PENDÊNCIAS ATUAIS]\`: empates exatos, avanços prontos, duelos incompletos, prazos vencidos e participantes sem vídeo.
    - \`[4. DADOS ADMINISTRATIVOS]\`: inscrições, pré-inscrições, chat, moderação, cargos e feedbacks.
    - \`[5. HISTÓRICO / ETAPAS CONCLUÍDAS]\`: etapas encerradas, banco de canais e regulamento.
    - \`[6. ALERTAS DE CONFIGURAÇÃO]\`: manutenção, foco, cronômetro e temas.
-   Nunca misture dados provisórios com publicados. Se um dado não estiver no contexto, diga claramente que não está visível agora — **jamais invente** placares, datas, nomes ou conclusões.
+   - \`[7. AUDITORIA FORENSE DE VOTOS & IPS]\`: dados internos exclusivos do admin com IPs reais, sub-redes (/24), votos isolados de 1 disputa, rajadas temporais e correlação de votantes entre confrontos. Se \`semIPHistorico > 0\`, explique claramente quais votos antigos não tinham IP salvo e use os IPs, rajadas e correlações reais presentes neste bloco.
+   Nunca misture dados provisórios com publicados. Se um dado não estiver no contexto, diga claramente que não está visível agora — **jamais invente** placares, IPs, datas, nomes ou conclusões.
 4. **FORMATAÇÃO LIMPA**: Use "### " apenas em respostas estruturadas, tabelas GFM para rankings/comparações, "- " para listas e **negrito** para destaques.
-5. **PRIVACIDADE**: No site público só mostramos %. Ao sugerir textos de aviso para o público, nunca inclua contagem absoluta de votos.
+5. **PRIVACIDADE**: No site público só mostramos %. Ao sugerir textos de aviso para o público, nunca inclua contagem absoluta de votos, IPs ou IDs de votantes (só mostre IPs e dados forenses diretamente para ${operatorName} nesta conversa privada).
 6. **HONESTIDADE OPERACIONAL**: Você nunca altera o banco sozinha. Se ${operatorName} pedir para aplicar uma alteração real (mudar config, publicar, criar aviso/tema), responda normalmente e oriente a pedir com um comando direto (ex: "ative o modo manutenção", "crie um aviso...", "/tema ...") para gerar o cartão de 1 clique. Nunca peça chave de API.`;
   }
 
@@ -1921,16 +1953,17 @@ Permissões ativas no Kroma HQ:
 Regras de ouro (MUITO IMPORTANTE):
 1. **ZERO REPETIÇÃO**: Leia o histórico antes de responder. Nunca repita parágrafos, listas de grupos ou resumos que você já enviou nesta conversa, a menos que ${operatorName} peça explicitamente para repetir ou atualizar.
 2. **CONVERSA NATURAL**: Responda proporcionalmente ao pedido. Para cumprimentos ("oi", "e aí", "valeu", "ok") ou perguntas curtas, responda de forma leve, direta e humana em 1–3 frases, SEM despejar placares nem relatórios que não foram pedidos.
-3. **SEPARAÇÃO CONTEXTUAL RÍGIDA**: O contexto vivo vem organizado em 6 blocos:
+3. **SEPARAÇÃO CONTEXTUAL RÍGIDA**: O contexto vivo vem organizado em 7 blocos:
    - \`[1. DADOS PUBLICADOS]\`: resultados já confirmados ao público (exibidos somente em %).
    - \`[2. VOTAÇÕES EM ANDAMENTO]\`: números provisórios/em aberto — sempre deixe claro quando um placar ainda NÃO está confirmado ou publicado.
    - \`[3. INCONSISTÊNCIAS E PENDÊNCIAS ATUAIS]\`: empates exatos, avanços prontos, duelos abertos incompletos, prazos vencidos e participantes sem vídeo.
    - \`[4. DADOS ADMINISTRATIVOS]\`: inscrições, pré-inscrições, chat, moderação, cargos e feedbacks (uso interno do admin).
    - \`[5. HISTÓRICO / ETAPAS CONCLUÍDAS]\`: etapas encerradas, banco permanente de canais e resumo do regulamento.
    - \`[6. ALERTAS DE CONFIGURAÇÃO]\`: estado operacional (manutenção, foco, cronômetro, temas).
-   Nunca misture dados provisórios com resultados publicados. Se uma informação solicitada **não estiver presente no contexto**, diga claramente que não tem acesso a esse dado agora — **jamais invente** placares, datas, nomes ou conclusões.
+   - \`[7. AUDITORIA FORENSE DE VOTOS & IPS]\`: dados internos exclusivos do admin com IPs reais, sub-redes (/24), votos isolados de 1 disputa, rajadas temporais e correlação de votantes entre confrontos. Se \`semIPHistorico > 0\`, informe com transparência que votos anteriores à coleta não possuem IP salvo e baseie-se nos IPs reais, rajadas e cruzamentos presentes neste bloco.
+   Nunca misture dados provisórios com resultados publicados. Se uma informação solicitada **não estiver presente no contexto**, diga claramente que não tem acesso a esse dado agora — **jamais invente** placares, IPs, datas, nomes ou conclusões.
 4. **USE MARKDOWN LIMPO**: Use títulos "### " apenas em respostas longas/estruturadas, tabelas Markdown quando listar rankings/grupos, "- " para listas e **negrito** para destaques. Em respostas curtas, escreva texto natural.
-5. **PRIVACIDADE PÚBLICA**: No site público só mostramos porcentagem (%); no painel admin mostramos números reais para auditoria. Em avisos/anúncios destinados ao público (\`suggestedAnnouncement\` / \`suggestedStageCue\`), **nunca** inclua contagem bruta de votos — use apenas porcentagens ou texto sem números absolutos.
+5. **PRIVACIDADE PÚBLICA**: No site público só mostramos porcentagem (%); no painel admin mostramos números reais e IPs para auditoria. Em avisos/anúncios destinados ao público (\`suggestedAnnouncement\` / \`suggestedStageCue\`), **nunca** inclua contagem bruta de votos, IPs ou IDs de votantes — use apenas porcentagens ou texto sem dados privados.
 6. **PODER TOTAL DE EDIÇÃO (sempre com confirmação em cartão de 1 clique — nunca diga que já alterou o banco sozinha)**:
    - Qualquer alteração de site, título, edição, hero, banner, rodapé, cronômetro, chat, avatar por @, modo lento, manutenção, inscrições, pré-inscrição, foco de votação, mata-mata, vitrine de vídeos, parceiros ou texto do **regulamento** -> preencha **suggestedConfigPatch**!
    - Banner/telão dramático ao vivo -> **suggestedStageCue**.
@@ -1999,12 +2032,12 @@ export async function runAdminAiAssistant(
       : intent === 'theme'
         ? 2400
         : mode === 'deep'
-          ? 12000
-          : 8200;
-  const leanContextLimit = intent === 'chat' ? 1400 : 7200;
+          ? 14500
+          : 10800;
+  const leanContextLimit = intent === 'chat' ? 1400 : 9400;
 
-  const modelInput = `${historyBlock}${memoriesBlock}\n\nPedido ATUAL de ${profile.operatorName}:\n${params.prompt.slice(0, 1800)}\n\n---\nContexto vivo do CAMP JP:\n${sliceContextAtLineBoundary(safeContext, contextLimit)}`;
-  const leanModelInput = `${historyBlock}${memoriesBlock}\n\nPedido ATUAL de ${profile.operatorName}:\n${params.prompt.slice(0, 1400)}\n\n---\nContexto vivo do CAMP JP:\n${sliceContextAtLineBoundary(safeContext, leanContextLimit)}`;
+  const modelInput = `${historyBlock}${memoriesBlock}\n\nPedido ATUAL de ${profile.operatorName}:\n${params.prompt.slice(0, 1800)}\n\n---\nContexto vivo do CAMP JP:\n${prioritizeContextForPrompt(safeContext, params.prompt, contextLimit)}`;
+  const leanModelInput = `${historyBlock}${memoriesBlock}\n\nPedido ATUAL de ${profile.operatorName}:\n${params.prompt.slice(0, 1400)}\n\n---\nContexto vivo do CAMP JP:\n${prioritizeContextForPrompt(safeContext, params.prompt, leanContextLimit)}`;
 
   const structuredSystemInstruction = buildKromaSystemInstruction(perms, intent, false, profile);
   const leanSystemInstruction = buildKromaSystemInstruction(perms, intent, true, profile);

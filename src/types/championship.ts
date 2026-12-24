@@ -476,6 +476,10 @@ export interface VoteRecord {
   groupId: string;
   participantId: string;
   voterId: string;
+  voterIp?: string;
+  voterIpPrefix?: string;
+  voterUserAgent?: string;
+  userUuid?: string;
   challengeProof?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -870,3 +874,153 @@ export interface SiteFeedbackItem {
   isRead: boolean;
   createdAt: string;
 }
+
+export interface VoteForensicsContestOption {
+  id: string;
+  label: string;
+  stage: string;
+  stageCategory: 'groups' | KnockoutStage;
+  totalVotes: number;
+  votesWithIp: number;
+  matchOrder: number;
+}
+
+export interface VoteForensicsCandidateSummary {
+  contestId: string;
+  contestLabel: string;
+  stageLabel: string;
+  participantId: string;
+  participantName: string;
+  totalVotes: number;
+  sharePct: number;
+  votesWithIp: number;
+  uniqueIps: number;
+  sharedIpVotes: number;
+  isolatedSingleContestVotes: number;
+  isolatedRatePct: number;
+  multiContestVotes: number;
+  peak60sVotes: number;
+  peak5mVotes: number;
+  burstClusterCount: number;
+  minGapSeconds: number | null;
+  anomalyScore: number;
+  anomalyReasons: string[];
+}
+
+export interface VoteForensicsIpCluster {
+  ip: string;
+  ipPrefix: string;
+  totalVotes: number;
+  distinctVoterIds: number;
+  distinctDevices: number;
+  sameContestMaxVotes: number;
+  sameContestDuplicates: number;
+  contestsCount: number;
+  candidatesBreakdown: Array<{
+    contestId: string;
+    contestLabel: string;
+    participantId: string;
+    participantName: string;
+    votes: number;
+    distinctVoters: number;
+  }>;
+  deviceLabels: string[];
+  firstSeenAt: string;
+  lastSeenAt: string;
+  riskLevel: 'high' | 'medium' | 'low';
+}
+
+export interface VoteForensicsSubnetCluster {
+  ipPrefix: string;
+  totalVotes: number;
+  uniqueIps: number;
+  distinctVoterIds: number;
+  sameContestDuplicates: number;
+  contestsCount: number;
+  topCandidates: Array<{
+    contestLabel: string;
+    participantName: string;
+    votes: number;
+  }>;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export interface VoteForensicsBurstEvent {
+  id: string;
+  contestId: string;
+  contestLabel: string;
+  participantId: string;
+  participantName: string;
+  voteCount: number;
+  durationSeconds: number;
+  avgGapSeconds: number;
+  isolatedVotersInBurst: number;
+  uniqueIpsInBurst: number;
+  votesWithIpInBurst: number;
+  startedAt: string;
+  endedAt: string;
+}
+
+export interface VoteForensicsCrossMatchupLink {
+  sourceContestId: string;
+  sourceContestLabel: string;
+  sourceParticipantId: string;
+  sourceParticipantName: string;
+  sourceVotes: number;
+  targetContestId: string;
+  targetContestLabel: string;
+  targetParticipantId: string;
+  targetParticipantName: string;
+  sharedVoterIds: number;
+  sharedIps: number;
+  overlapPctOfSource: number;
+}
+
+export interface VoteForensicsLedgerEntry {
+  id: string;
+  contestId: string;
+  contestLabel: string;
+  stageLabel: string;
+  participantId: string;
+  participantName: string;
+  voterId: string;
+  voterIdShort: string;
+  userUuid: string;
+  voterIp: string;
+  voterIpPrefix: string;
+  userAgent: string;
+  deviceLabel: string;
+  createdAt: string;
+  updatedAt: string;
+  gapFromPrevSameCandidateSec: number | null;
+  voterTotalContests: number;
+  ipTotalVotes: number;
+  ipSameContestVotes: number;
+  isIsolatedVoter: boolean;
+  flags: string[];
+}
+
+export interface VoteForensicsReport {
+  generatedAt: string;
+  scope: string;
+  totalVotesInDb: number;
+  scopeVotesCount: number;
+  votesWithIpCount: number;
+  legacyVotesWithoutIpCount: number;
+  uniqueVoterIdsInScope: number;
+  uniqueIpsInScope: number;
+  sameContestIpDuplicateVotes: number;
+  isolatedVotersCount: number;
+  isolatedVotersPct: number;
+  burstEventsCount: number;
+  contestOptions: VoteForensicsContestOption[];
+  candidateSummaries: VoteForensicsCandidateSummary[];
+  ipClusters: VoteForensicsIpCluster[];
+  subnetClusters: VoteForensicsSubnetCluster[];
+  burstEvents: VoteForensicsBurstEvent[];
+  crossMatchupLinks: VoteForensicsCrossMatchupLink[];
+  matchedLedgerTotal: number;
+  ledger: VoteForensicsLedgerEntry[];
+}
+

@@ -144,11 +144,17 @@ CREATE TABLE IF NOT EXISTS votes (
   group_id TEXT NOT NULL,
   participant_id TEXT NOT NULL,
   voter_id TEXT NOT NULL,
+  voter_ip TEXT NOT NULL DEFAULT '',
+  voter_ip_prefix TEXT NOT NULL DEFAULT '',
+  voter_user_agent TEXT NOT NULL DEFAULT '',
+  user_uuid TEXT NOT NULL DEFAULT '',
   challenge_proof TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS votes_group_voter_idx ON votes (group_id, voter_id);
+CREATE INDEX IF NOT EXISTS votes_group_ip_idx ON votes (group_id, voter_ip);
+CREATE INDEX IF NOT EXISTS votes_ip_prefix_idx ON votes (voter_ip_prefix);
 
 CREATE TABLE IF NOT EXISTS voter_receipts (
   id TEXT PRIMARY KEY,
@@ -432,6 +438,15 @@ const REQUIRED_TABLES = [
   'chat_moderation_queue',
 ];
 
+const SCHEMA_UPGRADE_SQL = `
+ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_ip_prefix TEXT NOT NULL DEFAULT '';
+ALTER TABLE votes ADD COLUMN IF NOT EXISTS voter_user_agent TEXT NOT NULL DEFAULT '';
+ALTER TABLE votes ADD COLUMN IF NOT EXISTS user_uuid TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS votes_group_ip_idx ON votes (group_id, voter_ip);
+CREATE INDEX IF NOT EXISTS votes_ip_prefix_idx ON votes (voter_ip_prefix);
+`;
+
 export async function ensureSchemaInitialized(): Promise<void> {
   if (!isDatabaseConfigured()) {
     throw new Error('DATABASE_URL não configurada no ambiente.');
@@ -450,6 +465,7 @@ export async function ensureSchemaInitialized(): Promise<void> {
         if (existingCount < REQUIRED_TABLES.length) {
           await pool.query(SCHEMA_SQL);
         }
+        await pool.query(SCHEMA_UPGRADE_SQL);
         lastDbError = null;
       } catch (err) {
         schemaInitPromise = null;

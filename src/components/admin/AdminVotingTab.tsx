@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   LayoutList,
   Lock,
+  Network,
   RefreshCw,
   Save,
   Search,
@@ -62,8 +63,10 @@ import {
 import { CountdownTimer, resolveActiveCountdown } from '../CountdownTimer';
 import { FinalCountdownCelebration } from '../FinalCountdownCelebration';
 import { ParticipantAvatar } from '../ParticipantAvatar';
+import { summarizeUserAgent } from '../../utils/voteForensics';
 import { AdminTestSuitePanel } from './AdminTestSuitePanel';
 import { AdminTiebreakerPanel } from './AdminTiebreakerPanel';
+import { AdminVoteForensicsPanel } from './AdminVoteForensicsPanel';
 import {
   type AdminActionRunner,
   formatTimestamp,
@@ -77,7 +80,7 @@ interface AdminVotingTabProps {
   setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
   onConfigConfirmed?: (saved: ChampionshipConfig) => void;
   onRefreshDue?: () => void;
-  requestedSubSection?: 'votes' | 'oitavas' | 'groups' | 'tools' | null;
+  requestedSubSection?: 'votes' | 'forensics' | 'oitavas' | 'groups' | 'tools' | null;
   groups: Group[];
   matchups: Matchup[];
   matchupsPersisted: boolean;
@@ -109,9 +112,9 @@ export function AdminVotingTab({
   nowMs,
   runAction,
 }: AdminVotingTabProps) {
-  const [votingSubTab, setVotingSubTab] = useState<'votes' | 'oitavas' | 'groups' | 'tools'>(
-    'votes',
-  );
+  const [votingSubTab, setVotingSubTab] = useState<
+    'votes' | 'forensics' | 'oitavas' | 'groups' | 'tools'
+  >('votes');
 
   // Vote Explorer Filters
   const [voteScopeFilter, setVoteScopeFilter] = useState<
@@ -125,6 +128,7 @@ export function AdminVotingTab({
   useEffect(() => {
     if (
       requestedSubSection === 'votes' ||
+      requestedSubSection === 'forensics' ||
       requestedSubSection === 'oitavas' ||
       requestedSubSection === 'groups' ||
       requestedSubSection === 'tools'
@@ -527,6 +531,7 @@ export function AdminVotingTab({
         {(
           [
             { id: 'votes', label: `Votos ao Vivo (${totalServerVotes})`, icon: BarChart3 },
+            { id: 'forensics', label: 'IPs & Correlação', icon: Network },
             { id: 'oitavas', label: `Oitavas & Mata-Mata (${r16Filled}/8)`, icon: GitBranch },
             { id: 'groups', label: `Configurar Grupos (${groups.length})`, icon: Layers },
             { id: 'tools', label: 'Testes & Simulador 5s', icon: FlaskConical },
@@ -1215,29 +1220,39 @@ export function AdminVotingTab({
                   Registro dos Últimos Votos ({filteredRecentVotes.length})
                 </h3>
                 <p className="text-zinc-400">
-                  Acompanhe os votos recebidos em ordem cronológica (identidade do votante anônima).
+                  Acompanhe os votos recebidos em ordem cronológica com IP, dispositivo e comprovante.
                 </p>
               </div>
-              <select
-                value={recentContestFilter}
-                onChange={(e) => setRecentContestFilter(e.target.value)}
-                aria-label="Filtrar registro de votos por disputa"
-                className="min-h-[38px] px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
-              >
-                <option value="all">Todas as disputas</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-                {matchups
-                  .filter((m) => (totalVotesByContest[m.id] || 0) > 0)
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVotingSubTab('forensics')}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 font-semibold"
+                >
+                  <Network className="w-3.5 h-3.5" />
+                  <span>Abrir Auditoria Completa de IPs</span>
+                </button>
+                <select
+                  value={recentContestFilter}
+                  onChange={(e) => setRecentContestFilter(e.target.value)}
+                  aria-label="Filtrar registro de votos por disputa"
+                  className="min-h-[38px] px-3 py-1.5 bg-[#121216] border border-zinc-800 rounded-sm text-white"
+                >
+                  <option value="all">Todas as disputas</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
                     </option>
                   ))}
-              </select>
+                  {matchups
+                    .filter((m) => (totalVotesByContest[m.id] || 0) > 0)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                </select>
+              </div>
             </div>
 
             {filteredRecentVotes.length === 0 ? (
@@ -1251,6 +1266,8 @@ export function AdminVotingTab({
                     <tr>
                       <th className="px-3.5 py-2.5 font-medium">Disputa</th>
                       <th className="px-3.5 py-2.5 font-medium">Editor Votado</th>
+                      <th className="px-3.5 py-2.5 font-medium">IP / Sub-rede</th>
+                      <th className="px-3.5 py-2.5 font-medium">Dispositivo</th>
                       <th className="px-3.5 py-2.5 font-medium">Comprovante</th>
                       <th className="px-3.5 py-2.5 font-medium text-right">Horário</th>
                     </tr>
@@ -1267,10 +1284,30 @@ export function AdminVotingTab({
                           <td className="px-3.5 py-2.5 font-semibold text-white">
                             {votedMember?.name || v.participantId}
                           </td>
+                          <td className="px-3.5 py-2.5 font-mono-tabular text-zinc-300 whitespace-nowrap">
+                            {v.voterIp ? (
+                              <span>
+                                {v.voterIp}
+                                {v.voterIpPrefix ? (
+                                  <span className="ml-1.5 text-[10px] text-zinc-500">
+                                    ({v.voterIpPrefix})
+                                  </span>
+                                ) : null}
+                              </span>
+                            ) : (
+                              <span className="text-zinc-500">Sem IP histórico</span>
+                            )}
+                          </td>
+                          <td
+                            className="px-3.5 py-2.5 text-zinc-400 whitespace-nowrap"
+                            title={v.voterUserAgent || ''}
+                          >
+                            {v.voterUserAgent ? summarizeUserAgent(v.voterUserAgent) : '—'}
+                          </td>
                           <td className="px-3.5 py-2.5 font-mono-tabular text-zinc-400">
                             ····{(v.voterId || v.id).slice(-6)}
                           </td>
-                          <td className="px-3.5 py-2.5 font-mono-tabular text-zinc-400 text-right">
+                          <td className="px-3.5 py-2.5 font-mono-tabular text-zinc-400 text-right whitespace-nowrap">
                             {formatTimestamp(v.updatedAt || v.createdAt)}
                           </td>
                         </tr>
@@ -1283,6 +1320,9 @@ export function AdminVotingTab({
           </section>
         </div>
       )}
+
+      {/* SUB-TAB: IPS, RAJADAS & CORRELAÇÃO */}
+      {votingSubTab === 'forensics' && <AdminVoteForensicsPanel />}
 
       {/* SUB-TAB 2: OITAVAS & MATA-MATA */}
       {votingSubTab === 'oitavas' && (

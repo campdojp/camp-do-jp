@@ -90,11 +90,18 @@ import type {
   StandingEntry,
   SystemSelfTestItem,
   SystemSelfTestReport,
+  VoteForensicsReport,
   VoteRecord,
   VoterReceipt,
 } from '../types/championship.js';
 import { DEFAULT_KROMA_PERMISSIONS, sanitizeCustomSiteTheme } from './geminiService.js';
 import { analyzeTournamentState } from '../utils/smartTournament.js';
+import {
+  buildVoteForensicsReport,
+  computeIpPrefix,
+  formatVoteForensicsForAiContext,
+  normalizeClientIp,
+} from '../utils/voteForensics.js';
 
 const SERVER_NEXT_MATCHUP_MAP: Record<string, { targetId: string; slot: 'A' | 'B' }> = {
   t1: { targetId: 'o1', slot: 'A' },
@@ -1226,13 +1233,29 @@ export async function submitVoteInDb(params: {
   voterId: string;
   legacyVoterId?: string | null;
   challengeProof?: string;
+  voterIp?: string;
+  voterUserAgent?: string;
+  userUuid?: string;
 }): Promise<VoterReceipt> {
   if (!isDatabaseConfigured()) {
     throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
   }
   await ensureBaselineSeedIfEmpty();
   const db = getDb();
-  const { contestId, participantId, voterId, legacyVoterId, challengeProof = '' } = params;
+  const {
+    contestId,
+    participantId,
+    voterId,
+    legacyVoterId,
+    challengeProof = '',
+    voterIp: rawIp = '',
+    voterUserAgent: rawUa = '',
+    userUuid = '',
+  } = params;
+  const voterIp = normalizeClientIp(rawIp);
+  const voterIpPrefix = computeIpPrefix(voterIp);
+  const voterUserAgent = String(rawUa || '').trim().slice(0, 240);
+  const cleanUserUuid = String(userUuid || '').trim().slice(0, 80);
 
   const [groupRows, matchupRows, participantRows] = await Promise.all([
     db.select().from(groupsTable).where(eq(groupsTable.id, contestId)).limit(1),
@@ -1307,6 +1330,10 @@ export async function submitVoteInDb(params: {
         groupId: contestId,
         participantId,
         voterId: effectiveVoterId,
+        voterIp,
+        voterIpPrefix,
+        voterUserAgent,
+        userUuid: cleanUserUuid,
         challengeProof,
         createdAt: now,
         updatedAt: now,
@@ -1315,6 +1342,10 @@ export async function submitVoteInDb(params: {
         target: [votesTable.groupId, votesTable.voterId],
         set: {
           participantId,
+          voterIp,
+          voterIpPrefix,
+          voterUserAgent,
+          userUuid: cleanUserUuid,
           challengeProof,
           updatedAt: now,
         },
@@ -1336,6 +1367,8 @@ export async function submitVoteInDb(params: {
           votedAt: now,
         },
       });
+
+    invalidateAiContextCache();
 
     return {
       id: compositeId,
@@ -2632,6 +2665,10 @@ export async function getAdminFullState(): Promise<{
     groupId: v.groupId,
     participantId: v.participantId,
     voterId: v.voterId,
+    voterIp: v.voterIp || '',
+    voterIpPrefix: v.voterIpPrefix || '',
+    voterUserAgent: v.voterUserAgent || '',
+    userUuid: v.userUuid || '',
     createdAt: v.createdAt.toISOString(),
     updatedAt: v.updatedAt.toISOString(),
   }));
@@ -7624,7 +7661,8 @@ async function buildAdminAiContextInternal(): Promise<{
   const participantById = new Map(full.state.participants.map((p) => [p.id, p]));
   const totalVotes = full.dbCounts.votes ?? 0;
 
-  const [qRows, fbRows] = await Promise.all([
+  const db = getDb();
+  const [qRows, fbRows, allVoteRows] = await Promise.all([
     listChatModerationQueueForAdmin().catch(() => ({
       items: [] as ChatModerationQueueItem[],
       pendingCount: 0,
@@ -7633,6 +7671,22 @@ async function buildAdminAiContextInternal(): Promise<{
       items: [] as SiteFeedbackRecord[],
       unreadCount: 0,
     })),
+    db
+      .select({
+        id: votesTable.id,
+        groupId: votesTable.groupId,
+        participantId: votesTable.participantId,
+        voterId: votesTable.voterId,
+        voterIp: votesTable.voterIp,
+        voterIpPrefix: votesTable.voterIpPrefix,
+        voterUserAgent: votesTable.voterUserAgent,
+        userUuid: votesTable.userUuid,
+        createdAt: votesTable.createdAt,
+        updatedAt: votesTable.updatedAt,
+      })
+      .from(votesTable)
+      .orderBy(desc(votesTable.updatedAt))
+      .catch(() => []),
   ]);
 
   const realParticipants = full.state.participants.filter((p) => !p.isDemo);
@@ -7865,6 +7919,29 @@ async function buildAdminAiContextInternal(): Promise<{
   if (cfg.countdownEndsAt && Date.parse(cfg.countdownEndsAt) < now) cfgWarnings.push('Cronômetro global já encerrou');
   lines.push(`ALERTAS CONFIG: ${cfgWarnings.length > 0 ? cfgWarnings.join(' | ') : 'nenhum alerta crítico de configuração'}`);
 
+  // Bucket 7: Vote Forensics (IPs, Subnets, Bursts & Cross-Matchup Overlap)
+  const forensicsReport = buildVoteForensicsReport({
+    votes: allVoteRows.map((v) => ({
+      id: v.id,
+      groupId: v.groupId,
+      participantId: v.participantId,
+      voterId: v.voterId,
+      voterIp: v.voterIp || '',
+      voterIpPrefix: v.voterIpPrefix || '',
+      voterUserAgent: v.voterUserAgent || '',
+      userUuid: v.userUuid || '',
+      createdAt: v.createdAt.toISOString(),
+      updatedAt: v.updatedAt.toISOString(),
+    })),
+    groups: full.state.groups,
+    matchups: full.state.matchups,
+    participants: full.state.participants,
+    scope: 'all',
+    maxLedgerRows: 40,
+  });
+  lines.push('\n[7. AUDITORIA FORENSE DE VOTOS & IPS]');
+  lines.push(formatVoteForensicsForAiContext(forensicsReport));
+
   const summary = lines.join('\n');
   aiContextCache = { value: summary, expiresAt: now + AI_CONTEXT_CACHE_TTL_MS };
   return {
@@ -7873,5 +7950,60 @@ async function buildAdminAiContextInternal(): Promise<{
     memories,
   };
 }
+
+export async function getVoteForensicsForAdmin(params?: {
+  scope?: string;
+  search?: string;
+  maxLedgerRows?: number;
+}): Promise<VoteForensicsReport> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  const [state, voteRows] = await Promise.all([
+    getPublicChampionshipState(true),
+    db
+      .select({
+        id: votesTable.id,
+        groupId: votesTable.groupId,
+        participantId: votesTable.participantId,
+        voterId: votesTable.voterId,
+        voterIp: votesTable.voterIp,
+        voterIpPrefix: votesTable.voterIpPrefix,
+        voterUserAgent: votesTable.voterUserAgent,
+        userUuid: votesTable.userUuid,
+        createdAt: votesTable.createdAt,
+        updatedAt: votesTable.updatedAt,
+      })
+      .from(votesTable)
+      .orderBy(desc(votesTable.updatedAt)),
+  ]);
+
+  const votes: VoteRecord[] = voteRows.map((v) => ({
+    id: v.id,
+    groupId: v.groupId,
+    participantId: v.participantId,
+    voterId: v.voterId,
+    voterIp: v.voterIp || '',
+    voterIpPrefix: v.voterIpPrefix || '',
+    voterUserAgent: v.voterUserAgent || '',
+    userUuid: v.userUuid || '',
+    createdAt: v.createdAt.toISOString(),
+    updatedAt: v.updatedAt.toISOString(),
+  }));
+
+  return buildVoteForensicsReport({
+    votes,
+    groups: state.groups,
+    matchups: state.matchups,
+    participants: state.participants,
+    scope: params?.scope,
+    search: params?.search,
+    maxLedgerRows: params?.maxLedgerRows,
+  });
+}
+
 
 
