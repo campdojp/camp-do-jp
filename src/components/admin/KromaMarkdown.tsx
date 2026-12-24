@@ -129,45 +129,62 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   );
 }
 
-const INLINE_RE =
-  /(\[[^\]]+\]\([^)\s]+\)|\*\*[^*\n]+\*\*|~~[^~\n]+~~|`[^`\n]+`|\*[^*\n]+\*)/g;
+const INLINE_TOKEN_RE =
+  /(`[^`\n]+`|\[[^\]]+\]\([^)\s]+\)|\*\*\*[^*\n]+?\*\*\*|\*\*(?:(?!\*\*).|\n)+?\*\*|~~(?:(?!~~).)+?~~|\*(?!\s)(?:[^*\n]|\\\*)*?(?<!\s)\*)/;
 
-function renderInline(text: string): React.ReactNode[] {
+function renderInline(text: string, depth = 0, keyPrefix = 'in'): React.ReactNode[] {
+  if (!text) return [];
+  if (depth > 4) return [<span key={`${keyPrefix}-max`}>{text}</span>];
+
   const out: React.ReactNode[] = [];
-  let lastIndex = 0;
-  INLINE_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
+  let remaining = text;
+  let seg = 0;
 
-  while ((match = INLINE_RE.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      out.push(<span key={`t-${lastIndex}`}>{text.slice(lastIndex, match.index)}</span>);
+  while (remaining.length > 0) {
+    const match = INLINE_TOKEN_RE.exec(remaining);
+    if (!match || match.index === undefined) {
+      out.push(<span key={`${keyPrefix}-t-${seg++}`}>{remaining}</span>);
+      break;
     }
+
+    if (match.index > 0) {
+      out.push(<span key={`${keyPrefix}-t-${seg++}`}>{remaining.slice(0, match.index)}</span>);
+    }
+
     const token = match[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
-      out.push(
-        <strong key={`b-${match.index}`} className="font-semibold text-white">
-          {token.slice(2, -2)}
-        </strong>,
-      );
-    } else if (token.startsWith('~~') && token.endsWith('~~')) {
-      out.push(
-        <del key={`d-${match.index}`} className="line-through text-zinc-400">
-          {token.slice(2, -2)}
-        </del>,
-      );
-    } else if (token.startsWith('`') && token.endsWith('`')) {
+    const k = `${keyPrefix}-${seg++}`;
+
+    if (token.startsWith('`') && token.endsWith('`') && token.length >= 2) {
       out.push(
         <code
-          key={`c-${match.index}`}
+          key={k}
           className="px-1.5 py-0.5 rounded-md bg-white/[0.08] border border-white/[0.08] font-mono-tabular text-[0.87em] text-amber-200 break-words"
         >
           {token.slice(1, -1)}
         </code>,
       );
-    } else if (token.startsWith('*') && token.endsWith('*')) {
+    } else if (token.startsWith('***') && token.endsWith('***') && token.length >= 6) {
       out.push(
-        <em key={`i-${match.index}`} className="italic text-zinc-200">
-          {token.slice(1, -1)}
+        <strong key={k} className="font-semibold italic text-white">
+          {renderInline(token.slice(3, -3), depth + 1, k)}
+        </strong>,
+      );
+    } else if (token.startsWith('**') && token.endsWith('**') && token.length >= 4) {
+      out.push(
+        <strong key={k} className="font-semibold text-white">
+          {renderInline(token.slice(2, -2), depth + 1, k)}
+        </strong>,
+      );
+    } else if (token.startsWith('~~') && token.endsWith('~~') && token.length >= 4) {
+      out.push(
+        <del key={k} className="line-through text-zinc-400">
+          {renderInline(token.slice(2, -2), depth + 1, k)}
+        </del>,
+      );
+    } else if (token.startsWith('*') && token.endsWith('*') && token.length >= 2) {
+      out.push(
+        <em key={k} className="italic text-zinc-200">
+          {renderInline(token.slice(1, -1), depth + 1, k)}
         </em>,
       );
     } else if (token.startsWith('[')) {
@@ -176,25 +193,25 @@ function renderInline(text: string): React.ReactNode[] {
         const isExternal = /^https?:\/\//i.test(m[2]);
         out.push(
           <a
-            key={`a-${match.index}`}
+            key={k}
             href={m[2]}
             target={isExternal ? '_blank' : undefined}
             rel={isExternal ? 'noopener noreferrer' : undefined}
             className="text-amber-300 underline underline-offset-2 hover:text-amber-200 break-words"
           >
-            {m[1]}
+            {renderInline(m[1], depth + 1, k)}
           </a>,
         );
       } else {
-        out.push(<span key={`r-${match.index}`}>{token}</span>);
+        out.push(<span key={k}>{token}</span>);
       }
+    } else {
+      out.push(<span key={k}>{token}</span>);
     }
-    lastIndex = match.index + token.length;
+
+    remaining = remaining.slice(match.index + token.length);
   }
 
-  if (lastIndex < text.length) {
-    out.push(<span key={`end-${lastIndex}`}>{text.slice(lastIndex)}</span>);
-  }
   return out;
 }
 
@@ -215,9 +232,22 @@ function isTableSeparator(line: string): boolean {
     .every((cell) => /^\s*:?-{2,}:?\s*$/.test(cell));
 }
 
-export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: string }) {
+const STREAM_CURSOR = (
+  <span
+    aria-hidden="true"
+    className="inline-block w-[6px] h-[15px] ml-1 align-[-2px] bg-amber-400/90 rounded-[2px] animate-pulse"
+  />
+);
+
+export const KromaMarkdown = memo(function KromaMarkdown({
+  text,
+  showCursor = false,
+}: {
+  text: string;
+  showCursor?: boolean;
+}) {
   const rawLines = text.replace(/\r\n/g, '\n').split('\n');
-  const blocks: React.ReactNode[] = [];
+  const blocks: Array<{ kind: 'code' | 'hr' | 'h' | 'table' | 'quote' | 'list' | 'p'; node: React.ReactNode }> = [];
 
   let i = 0;
   while (i < rawLines.length) {
@@ -234,9 +264,10 @@ export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: strin
         i++;
       }
       if (i < rawLines.length) i++; // consume closing fence
-      blocks.push(
-        <CodeBlock key={`code-${i}`} code={codeLines.join('\n')} language={lang} />,
-      );
+      blocks.push({
+        kind: 'code',
+        node: <CodeBlock key={`code-${i}`} code={codeLines.join('\n')} language={lang} />,
+      });
       continue;
     }
 
@@ -248,13 +279,16 @@ export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: strin
 
     // 3. Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      blocks.push(<hr key={`hr-${i}`} className="border-white/[0.08] my-4" />);
+      blocks.push({
+        kind: 'hr',
+        node: <hr key={`hr-${i}`} className="border-white/[0.08] my-4" />,
+      });
       i++;
       continue;
     }
 
-    // 4. Headings (# .. ###)
-    const headingMatch = trimmed.match(/^(#{1,4})\s+(.*)$/);
+    // 4. Headings (# .. ######)
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
       const content = headingMatch[2];
@@ -263,12 +297,17 @@ export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: strin
           ? 'font-display text-lg font-bold text-white pt-3 first:pt-0 tracking-tight'
           : level === 2
             ? 'font-display text-[16px] font-bold text-white pt-3 first:pt-0 tracking-tight'
-            : 'font-display text-[15px] font-semibold text-white pt-2.5 first:pt-0';
-      blocks.push(
-        <h4 key={`h-${i}`} className={cls}>
-          {renderInline(content)}
-        </h4>,
-      );
+            : level === 3
+              ? 'font-display text-[15px] font-semibold text-white pt-2.5 first:pt-0'
+              : 'font-display text-[14px] font-semibold text-zinc-100 pt-2 first:pt-0';
+      blocks.push({
+        kind: 'h',
+        node: (
+          <h4 key={`h-${i}`} className={cls}>
+            {renderInline(content)}
+          </h4>
+        ),
+      });
       i++;
       continue;
     }
@@ -286,63 +325,69 @@ export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: strin
         rows.push(splitTableRow(rawLines[i]));
         i++;
       }
-      blocks.push(
-        <div
-          key={`tbl-${i}`}
-          className="my-3 rounded-xl border border-white/[0.09] overflow-x-auto overscroll-x-contain bg-[#0c0e13]"
-        >
-          <table className="w-full text-left border-collapse text-[13px] min-w-[320px]">
-            <thead className="border-b border-white/[0.09] bg-white/[0.03]">
-              <tr>
-                {headers.map((h, hi) => (
-                  <th
-                    key={hi}
-                    className="px-3.5 py-2.5 font-semibold text-zinc-200 whitespace-nowrap"
-                  >
-                    {renderInline(h)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.06]">
-              {rows.map((row, ri) => (
-                <tr key={ri} className="hover:bg-white/[0.02]">
-                  {headers.map((_, ci) => (
-                    <td
-                      key={ci}
-                      className="px-3.5 py-2.5 text-zinc-300 tabular-nums align-top"
+      blocks.push({
+        kind: 'table',
+        node: (
+          <div
+            key={`tbl-${i}`}
+            className="my-3 rounded-xl border border-white/[0.09] overflow-x-auto overscroll-x-contain bg-[#0c0e13]"
+          >
+            <table className="w-full text-left border-collapse text-[13px] min-w-[320px]">
+              <thead className="border-b border-white/[0.09] bg-white/[0.03]">
+                <tr>
+                  {headers.map((h, hi) => (
+                    <th
+                      key={hi}
+                      className="px-3.5 py-2.5 font-semibold text-zinc-200 whitespace-nowrap"
                     >
-                      {renderInline(row[ci] ?? '')}
-                    </td>
+                      {renderInline(h)}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>,
-      );
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {rows.map((row, ri) => (
+                  <tr key={ri} className="hover:bg-white/[0.02]">
+                    {headers.map((_, ci) => (
+                      <td
+                        key={ci}
+                        className="px-3.5 py-2.5 text-zinc-300 tabular-nums align-top"
+                      >
+                        {renderInline(row[ci] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ),
+      });
       continue;
     }
 
     // 6. Blockquote
-    if (trimmed.startsWith('> ')) {
+    if (trimmed.startsWith('>')) {
       const quoteLines: string[] = [];
-      while (i < rawLines.length && rawLines[i].trim().startsWith('> ')) {
-        quoteLines.push(rawLines[i].trim().slice(2));
+      while (i < rawLines.length && rawLines[i].trim().startsWith('>')) {
+        quoteLines.push(rawLines[i].trim().replace(/^>\s?/, ''));
         i++;
       }
-      blocks.push(
-        <blockquote
-          key={`bq-${i}`}
-          className="my-2.5 rounded-xl border border-white/[0.08] bg-white/[0.025] px-4 py-3 text-[14px] leading-[1.65] text-zinc-300"
-        >
-          {quoteLines.map((ql, qi) => (
-            <p key={qi} className={qi > 0 ? 'mt-1.5' : ''}>
-              {renderInline(ql)}
-            </p>
-          ))}
-        </blockquote>,
-      );
+      blocks.push({
+        kind: 'quote',
+        node: (
+          <blockquote
+            key={`bq-${i}`}
+            className="my-2.5 rounded-xl border border-white/[0.08] bg-white/[0.025] px-4 py-3 text-[14px] leading-[1.65] text-zinc-300"
+          >
+            {quoteLines.map((ql, qi) => (
+              <p key={qi} className={qi > 0 ? 'mt-1.5' : ''}>
+                {ql ? renderInline(ql) : '\u00A0'}
+              </p>
+            ))}
+          </blockquote>
+        ),
+      });
       continue;
     }
 
@@ -350,7 +395,7 @@ export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: strin
     const bulletStart = trimmed.match(/^[•\-*]\s+(.*)$/);
     const numStart = trimmed.match(/^(\d+\.)\s+(.*)$/);
     if (bulletStart || numStart) {
-      const items: Array<{ marker: string; content: string }> = [];
+      const items: Array<{ marker: string; content: string; isLast?: boolean }> = [];
       while (i < rawLines.length) {
         const cur = rawLines[i].trim();
         const bm = cur.match(/^[•\-*]\s+(.*)$/);
@@ -365,28 +410,35 @@ export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: strin
           break;
         }
       }
-      blocks.push(
-        <ul key={`ul-${i}`} className="space-y-2 pl-0.5 my-1">
-          {items.map((item, idx) => (
-            <li
-              key={idx}
-              className="flex items-start gap-2.5 text-[15px] leading-[1.68] text-zinc-200"
-            >
-              {item.marker ? (
-                <span className="font-mono-tabular text-[13px] font-semibold text-amber-400 mt-[3px] shrink-0 min-w-[1.25rem]">
-                  {item.marker}
+      const isTail = i >= rawLines.length || rawLines.slice(i).every((l) => !l.trim());
+      blocks.push({
+        kind: 'list',
+        node: (
+          <ul key={`ul-${i}`} className="space-y-2 pl-0.5 my-1">
+            {items.map((item, idx) => (
+              <li
+                key={idx}
+                className="flex items-start gap-2.5 text-[15px] leading-[1.68] text-zinc-200"
+              >
+                {item.marker ? (
+                  <span className="font-mono-tabular text-[13px] font-semibold text-amber-400 mt-[3px] shrink-0 min-w-[1.25rem]">
+                    {item.marker}
+                  </span>
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="mt-[11px] w-1.5 h-1.5 rounded-full bg-zinc-400/80 shrink-0"
+                  />
+                )}
+                <span className="min-w-0 flex-1 break-words">
+                  {renderInline(item.content)}
+                  {showCursor && isTail && idx === items.length - 1 ? STREAM_CURSOR : null}
                 </span>
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className="mt-[11px] w-1.5 h-1.5 rounded-full bg-zinc-400/80 shrink-0"
-                />
-              )}
-              <span className="min-w-0 flex-1 break-words">{renderInline(item.content)}</span>
-            </li>
-          ))}
-        </ul>,
-      );
+              </li>
+            ))}
+          </ul>
+        ),
+      });
       continue;
     }
 
@@ -397,9 +449,9 @@ export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: strin
       if (
         !cur ||
         cur.startsWith('```') ||
-        /^#{1,4}\s+/.test(cur) ||
+        /^#{1,6}\s+/.test(cur) ||
         /^(-{3,}|\*{3,}|_{3,})$/.test(cur) ||
-        cur.startsWith('> ') ||
+        cur.startsWith('>') ||
         /^[•\-*]\s+/.test(cur) ||
         /^\d+\.\s+/.test(cur) ||
         (cur.includes('|') && i + 1 < rawLines.length && isTableSeparator(rawLines[i + 1]))
@@ -409,17 +461,30 @@ export const KromaMarkdown = memo(function KromaMarkdown({ text }: { text: strin
       paraLines.push(cur);
       i++;
     }
-    blocks.push(
-      <p key={`p-${i}`} className="text-[15px] leading-[1.72] text-zinc-200 break-words">
-        {paraLines.map((pl, pi) => (
-          <span key={pi}>
-            {pi > 0 && <br />}
-            {renderInline(pl)}
-          </span>
-        ))}
-      </p>,
-    );
+    const isTailPara = i >= rawLines.length || rawLines.slice(i).every((l) => !l.trim());
+    blocks.push({
+      kind: 'p',
+      node: (
+        <p key={`p-${i}`} className="text-[15px] leading-[1.72] text-zinc-200 break-words">
+          {paraLines.map((pl, pi) => (
+            <span key={pi}>
+              {pi > 0 && <br />}
+              {renderInline(pl)}
+            </span>
+          ))}
+          {showCursor && isTailPara ? STREAM_CURSOR : null}
+        </p>
+      ),
+    });
   }
 
-  return <div className="space-y-3 min-w-0 max-w-full">{blocks}</div>;
+  const lastKind = blocks[blocks.length - 1]?.kind;
+  const needsFallbackCursor = showCursor && lastKind !== 'p' && lastKind !== 'list';
+
+  return (
+    <div className="space-y-3 min-w-0 max-w-full">
+      {blocks.map((b) => b.node)}
+      {needsFallbackCursor && <div className="h-4">{STREAM_CURSOR}</div>}
+    </div>
+  );
 });

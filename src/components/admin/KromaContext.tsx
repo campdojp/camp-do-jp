@@ -12,7 +12,13 @@ import {
   fetchAdminAiQueue,
   fetchAdminAiStatus,
 } from '../../services/adminApiClient';
-import type { AiAssistResponse, ChatModerationQueueItem } from '../../types/championship';
+import type {
+  AiAssistResponse,
+  ChatModerationQueueItem,
+  KromaOperatorProfile,
+  KromaOperatorTone,
+  KromaOperatorVerbosity,
+} from '../../types/championship';
 
 export interface KromaChatEntry {
   id: string;
@@ -29,6 +35,7 @@ export interface KromaChatEntry {
   appliedTournamentAction?: boolean;
   isStreaming?: boolean;
   isError?: boolean;
+  modeUsed?: 'fast' | 'deep';
   timestamp: string;
 }
 
@@ -53,8 +60,61 @@ export interface KromaNotificationToast {
 const THREADS_STORAGE_KEY = 'campjp_kroma_threads_v2';
 const ACTIVE_THREAD_STORAGE_KEY = 'campjp_kroma_active_v2';
 const AI_MODE_STORAGE_KEY = 'campjp_kroma_mode_v1';
+const OPERATOR_PROFILE_STORAGE_KEY = 'campjp_kroma_profile_v1';
 const MAX_SAVED_THREADS = 30;
 const MAX_MESSAGES_PER_THREAD = 60;
+
+export const DEFAULT_OPERATOR_PROFILE: KromaOperatorProfile = {
+  operatorName: 'JP',
+  tone: 'direta',
+  verbosity: 'equilibrada',
+  signatureRules: '',
+};
+
+const VALID_TONES: ReadonlySet<string> = new Set<KromaOperatorTone>(['direta', 'estrategica', 'live']);
+const VALID_VERBOSITY: ReadonlySet<string> = new Set<KromaOperatorVerbosity>([
+  'concisa',
+  'equilibrada',
+  'profunda',
+]);
+
+function normalizeClientProfile(raw: Partial<KromaOperatorProfile> | null | undefined): KromaOperatorProfile {
+  const operatorName =
+    typeof raw?.operatorName === 'string' && raw.operatorName.trim()
+      ? raw.operatorName.trim().slice(0, 28)
+      : DEFAULT_OPERATOR_PROFILE.operatorName;
+  const tone: KromaOperatorTone =
+    typeof raw?.tone === 'string' && VALID_TONES.has(raw.tone)
+      ? (raw.tone as KromaOperatorTone)
+      : DEFAULT_OPERATOR_PROFILE.tone;
+  const verbosity: KromaOperatorVerbosity =
+    typeof raw?.verbosity === 'string' && VALID_VERBOSITY.has(raw.verbosity)
+      ? (raw.verbosity as KromaOperatorVerbosity)
+      : DEFAULT_OPERATOR_PROFILE.verbosity;
+  const signatureRules =
+    typeof raw?.signatureRules === 'string' ? raw.signatureRules.slice(0, 420) : '';
+  return { operatorName, tone, verbosity, signatureRules };
+}
+
+function loadSavedOperatorProfile(): KromaOperatorProfile {
+  if (typeof window === 'undefined') return { ...DEFAULT_OPERATOR_PROFILE };
+  try {
+    const raw = window.localStorage.getItem(OPERATOR_PROFILE_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_OPERATOR_PROFILE };
+    const parsed = JSON.parse(raw) as Partial<KromaOperatorProfile>;
+    return normalizeClientProfile(parsed);
+  } catch {
+    return { ...DEFAULT_OPERATOR_PROFILE };
+  }
+}
+
+function persistOperatorProfile(profile: KromaOperatorProfile) {
+  try {
+    window.localStorage.setItem(OPERATOR_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function formatThreadAsMarkdown(thread: KromaThread): string {
   const header = `# ${thread.title}\n\n_Exportado da Kroma · ${new Date(thread.updatedAt).toLocaleString('pt-BR')}_\n\n---\n\n`;
@@ -112,7 +172,11 @@ function loadSavedThreads(): KromaThread[] {
           typeof (t as KromaThread).title === 'string' &&
           Array.isArray((t as KromaThread).messages),
       )
-      .slice(0, MAX_SAVED_THREADS);
+      .slice(0, MAX_SAVED_THREADS)
+      .map((t) => ({
+        ...t,
+        messages: t.messages.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
+      }));
   } catch {
     return [];
   }
@@ -180,6 +244,9 @@ interface KromaContextValue {
   setActiveThreadId: (id: string | null) => void;
   aiMode: 'fast' | 'deep';
   setAiMode: (mode: 'fast' | 'deep') => void;
+  profile: KromaOperatorProfile;
+  updateProfile: (patch: Partial<KromaOperatorProfile>) => void;
+  resetProfile: () => void;
   askingThreadId: string | null;
   streamStage: string | null;
   isAsking: boolean;
@@ -247,6 +314,23 @@ export function KromaProvider({
       // Ignore storage errors
     }
   }, []);
+  const [profile, setProfile] = useState<KromaOperatorProfile>(() => loadSavedOperatorProfile());
+  const profileRef = useRef<KromaOperatorProfile>(profile);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+  const updateProfile = useCallback((patch: Partial<KromaOperatorProfile>) => {
+    setProfile((prev) => {
+      const next = normalizeClientProfile({ ...prev, ...patch });
+      persistOperatorProfile(next);
+      return next;
+    });
+  }, []);
+  const resetProfile = useCallback(() => {
+    const next = { ...DEFAULT_OPERATOR_PROFILE };
+    setProfile(next);
+    persistOperatorProfile(next);
+  }, []);
   const [askingThreadId, setAskingThreadId] = useState<string | null>(null);
   const [streamStage, setStreamStage] = useState<string | null>(null);
   const [justCompleted, setJustCompleted] = useState(false);
@@ -274,9 +358,22 @@ export function KromaProvider({
   const toastTimerRef = useRef<number | null>(null);
   const successPulseTimerRef = useRef<number | null>(null);
 
+  const persistTimerRef = useRef<number | null>(null);
   useEffect(() => {
     threadsRef.current = threads;
-    persistThreads(threads);
+    const hasStreaming = threads.some((t) => t.messages.some((m) => m.isStreaming));
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    if (hasStreaming) {
+      persistTimerRef.current = window.setTimeout(() => {
+        persistTimerRef.current = null;
+        persistThreads(threadsRef.current);
+      }, 600);
+    } else {
+      persistThreads(threads);
+    }
   }, [threads]);
 
   useEffect(() => {
@@ -303,6 +400,10 @@ export function KromaProvider({
       }
       if (successPulseTimerRef.current !== null) {
         window.clearTimeout(successPulseTimerRef.current);
+      }
+      if (persistTimerRef.current !== null) {
+        window.clearTimeout(persistTimerRef.current);
+        persistThreads(threadsRef.current);
       }
       abortRef.current?.abort();
     };
@@ -526,14 +627,37 @@ export function KromaProvider({
       let insertedStreamMsg = false;
       let streamedText = '';
 
+      const resetStreamDraft = () => {
+        streamedText = '';
+        if (insertedStreamMsg) {
+          insertedStreamMsg = false;
+          setThreads((prev) =>
+            prev.map((t) =>
+              t.id === tid
+                ? { ...t, messages: t.messages.filter((m) => m.id !== replyId) }
+                : t,
+            ),
+          );
+        }
+      };
+
       try {
+        const requestedMode = aiMode;
         const res = await askAdminAiAssistantStream(prompt, {
           history: historyPayload,
-          mode: aiMode,
+          mode: requestedMode,
+          profile: profileRef.current,
           signal: controller.signal,
           onStage: (stage) => {
             if (controller.signal.aborted) return;
+            if (stage.phase === 'fallback') {
+              resetStreamDraft();
+            }
             setStreamStage(stage.label);
+          },
+          onReset: () => {
+            if (controller.signal.aborted) return;
+            resetStreamDraft();
           },
           onDelta: (chunk) => {
             if (controller.signal.aborted || !chunk) return;
@@ -582,6 +706,7 @@ export function KromaProvider({
           role: 'assistant',
           text: res.reply,
           response: res,
+          modeUsed: res.mode || requestedMode,
           isStreaming: false,
           timestamp: nowTimeLabel(),
         };
@@ -726,6 +851,9 @@ export function KromaProvider({
         setActiveThreadId,
         aiMode,
         setAiMode,
+        profile,
+        updateProfile,
+        resetProfile,
         askingThreadId,
         streamStage,
         isAsking: askingThreadId !== null,

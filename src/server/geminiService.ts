@@ -16,6 +16,9 @@ import type {
   KromaErrorLogItem,
   KromaHqSnapshot,
   KromaMemoryItem,
+  KromaOperatorProfile,
+  KromaOperatorTone,
+  KromaOperatorVerbosity,
   KromaPermissions,
   RegulationSections,
   StageCuePreset,
@@ -49,6 +52,54 @@ export const DEFAULT_KROMA_PERMISSIONS: KromaPermissions = {
   autoModerateChat: true,
   editRegulations: true,
 };
+
+export const DEFAULT_KROMA_OPERATOR_PROFILE: KromaOperatorProfile = {
+  operatorName: 'JP',
+  tone: 'direta',
+  verbosity: 'equilibrada',
+  signatureRules: '',
+};
+
+const VALID_OPERATOR_TONES = new Set<KromaOperatorTone>(['direta', 'estrategica', 'live']);
+const VALID_OPERATOR_VERBOSITY = new Set<KromaOperatorVerbosity>([
+  'concisa',
+  'equilibrada',
+  'profunda',
+]);
+
+export function sanitizeKromaOperatorProfile(raw: unknown): KromaOperatorProfile {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_KROMA_OPERATOR_PROFILE };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawName = typeof obj['operatorName'] === 'string' ? stripUnsafeChars(obj['operatorName']).trim() : '';
+  const operatorName = rawName.replace(/[\r\n\t<>`{}]/g, '').slice(0, 28) || DEFAULT_KROMA_OPERATOR_PROFILE.operatorName;
+
+  const rawTone = typeof obj['tone'] === 'string' ? obj['tone'].trim().toLowerCase() : '';
+  const tone: KromaOperatorTone = VALID_OPERATOR_TONES.has(rawTone as KromaOperatorTone)
+    ? (rawTone as KromaOperatorTone)
+    : DEFAULT_KROMA_OPERATOR_PROFILE.tone;
+
+  const rawVerbosity = typeof obj['verbosity'] === 'string' ? obj['verbosity'].trim().toLowerCase() : '';
+  const verbosity: KromaOperatorVerbosity = VALID_OPERATOR_VERBOSITY.has(rawVerbosity as KromaOperatorVerbosity)
+    ? (rawVerbosity as KromaOperatorVerbosity)
+    : DEFAULT_KROMA_OPERATOR_PROFILE.verbosity;
+
+  const rawRules = typeof obj['signatureRules'] === 'string' ? obj['signatureRules'] : '';
+  const signatureRules = rawRules
+    .split('\n')
+    .map((line) => stripUnsafeChars(line).trim())
+    .filter((line) => line.length > 0)
+    .join('\n')
+    .slice(0, 420);
+
+  return {
+    operatorName,
+    tone,
+    verbosity,
+    signatureRules,
+  };
+}
 
 export class GeminiTimeoutError extends Error {
   constructor(message: string) {
@@ -1244,7 +1295,10 @@ export function detectAiRequestIntent(prompt: string): KromaRequestIntent {
   }
 
   if (
-    /\b(alterar|altere|mudar|mude|trocar|troque|ativar|ative|desativar|desative|fechar|feche|abrir|abra|travar|trave|destravar|destrave|limpar|limpe|publicar|publique|auto.?completar|avancar|avance|sincronizar|sincronize|focar|foque|cargo|anuncio|aviso|telao|lembre\s+que|salvar\s+memoria|regulamento|manutencao|cronometro|modo\s+lento|pre.?inscri)\b/.test(
+    /^(?:crie|cria|faca|faz|mude|muda|altere|altera|troque|troca|ative|ativa|desative|desativa|feche|fecha|abra|abre|trave|trava|destrave|destrava|limpe|limpa|publique|publica|avance|avanca|sincronize|sincroniza|foque|foca|mande|manda|dispare|dispara|gere|gera|escreva|escreve|redija|poste|posta|coloque|coloca|ponha|poe|bote|bota|tire|tira|ligue|liga|desligue|desliga|configure|configura|ajuste|ajusta|defina|define|atualize|atualiza|reabra|reabre|encerre|encerra|finalize|finaliza|anote|anota|guarde|guarda|salve|salva|lembre|lembra|nao\s+esquece|nao\s+esqueca|memorize|memoriza)\b/.test(
+      norm,
+    ) ||
+    /\b(alterar|altere|mudar|mude|trocar|troque|ativar|ative|desativar|desative|fechar|feche|abrir|abra|travar|trave|destravar|destrave|limpar|limpe|publicar|publique|auto.?completar|avancar|avance|sincronizar|sincronize|focar|foque|criar\s+(?:um\s+)?(?:aviso|anuncio|cargo|telao|banner)|cria\s+(?:um\s+)?(?:aviso|anuncio|cargo|telao|banner)|gerar\s+(?:um\s+)?(?:aviso|anuncio|cargo|telao|banner)|gera\s+(?:um\s+)?(?:aviso|anuncio|cargo|telao|banner)|lembre\s+que|lembra\s+que|nao\s+esquec[ae]|prefiro\s+que|sempre\s+respond[ae]|a\s+partir\s+de\s+agora|guarda\s+na\s+memoria|salve\s+na\s+memoria|salvar\s+memoria|salva\s+memoria|me\s+chame\s+de|modo\s+manutencao|ativar\s+manutencao|ativa\s+manutencao|desativar\s+manutencao|desativa\s+manutencao|modo\s+lento|cronometro|pre.?inscri|dispara[r]?\s+(?:um\s+)?telao|novo\s+cargo|regulamento)\b/.test(
       norm,
     )
   ) {
@@ -1507,6 +1561,68 @@ const FULL_ACTION_RESPONSE_SCHEMA = {
   required: ['reply', 'suggestedTitle'],
 } as const;
 
+export function extractInteractionOutputText(interaction: {
+  output_text?: string;
+  steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+}): string {
+  const stepParts: string[] = [];
+  if (Array.isArray(interaction.steps)) {
+    for (const step of interaction.steps) {
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        for (const c of step.content) {
+          if (c?.type === 'text' && typeof c.text === 'string' && c.text) {
+            stepParts.push(c.text);
+          }
+        }
+      }
+    }
+  }
+  const combined = stepParts.join('').trim();
+  const helperText = (interaction.output_text || '').trim();
+  if (combined.length >= helperText.length && combined.length > 0) {
+    return combined;
+  }
+  return helperText;
+}
+
+export function sliceContextAtLineBoundary(rawContext: string, maxChars: number): string {
+  const clean = rawContext.trim();
+  if (clean.length <= maxChars) return clean;
+  const rough = clean.slice(0, maxChars);
+  const lastNewline = rough.lastIndexOf('\n');
+  const cut = lastNewline > Math.floor(maxChars * 0.5) ? rough.slice(0, lastNewline) : rough;
+  return `${cut.trimEnd()}\n[...contexto adicional omitido pelo limite desta chamada]`;
+}
+
+export function unwrapLeanMarkdownOutput(raw: string): {
+  parsed: Record<string, unknown>;
+  hasReply: boolean;
+} {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return { parsed: {}, hasReply: false };
+
+  // Strip accidental outer ```markdown ... ``` or ```md ... ``` wrapper
+  const mdFence = trimmed.match(/^```(?:markdown|md)\s*\n([\s\S]*?)\n?```$/i);
+  if (mdFence && mdFence[1].trim()) {
+    return { parsed: { reply: mdFence[1].trim() }, hasReply: true };
+  }
+
+  // Unwrap accidental JSON envelope (plain or fenced in ```json ... ```)
+  const looksLikeJson =
+    trimmed.startsWith('{') || /^```(?:json)?\s*\{/i.test(trimmed);
+  if (looksLikeJson) {
+    const asJson = safeParseJsonObject(trimmed);
+    const replyText = typeof asJson['reply'] === 'string' ? asJson['reply'].trim() : '';
+    if (replyText) {
+      return { parsed: asJson, hasReply: true };
+    }
+    // Never leak malformed/partial JSON directly as assistant prose
+    return { parsed: {}, hasReply: false };
+  }
+
+  return { parsed: { reply: trimmed }, hasReply: true };
+}
+
 async function invokeAssistantModel(params: {
   model: string;
   thinkingLevel: 'minimal' | 'low';
@@ -1550,11 +1666,16 @@ async function invokeAssistantModel(params: {
       params.signal,
     );
 
-    const outputText = (interaction.output_text || '').trim();
+    const outputText = extractInteractionOutputText(
+      interaction as unknown as {
+        output_text?: string;
+        steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+      },
+    );
     const parsed = safeParseJsonObject(outputText);
     const replyText = typeof parsed['reply'] === 'string' ? parsed['reply'].trim() : '';
 
-    if (!replyText && outputText.length >= 16 && !outputText.startsWith('{')) {
+    if (!replyText && outputText.length >= 16 && !outputText.startsWith('{') && !/^```(?:json)?\s*\{/i.test(outputText)) {
       return {
         parsed: { reply: outputText },
         hasReply: true,
@@ -1587,7 +1708,6 @@ async function invokeLeanAssistantModel(params: {
   let ttftMs: number | undefined;
   try {
     const ai = createGeminiClient(params.timeoutMs);
-    const markdownSys = `${params.systemInstruction}\n\nIMPORTANTE: Responda diretamente em Markdown limpo em português brasileiro (SEM envolver em JSON, SEM blocos de código JSON). Seja direto, natural e preciso.`;
 
     if (params.onDelta) {
       const stream = await withDeadline(
@@ -1596,7 +1716,7 @@ async function invokeLeanAssistantModel(params: {
             model: params.model,
             store: false,
             stream: true,
-            system_instruction: markdownSys,
+            system_instruction: params.systemInstruction,
             input: params.modelInput,
             generation_config: {
               thinking_level: 'minimal',
@@ -1613,6 +1733,8 @@ async function invokeLeanAssistantModel(params: {
       );
 
       let collected = '';
+      let streamMode: 'pending' | 'markdown' | 'buffered_json' = 'pending';
+
       for await (const ev of stream) {
         if (params.signal?.aborted) {
           throw new Error('REQUEST_ABORTED');
@@ -1622,12 +1744,38 @@ async function invokeLeanAssistantModel(params: {
         }
         if (ev.event_type === 'step.delta' && ev.delta && ev.delta.type === 'text') {
           const piece = ev.delta.text || '';
-          if (piece) {
-            if (ttftMs === undefined) ttftMs = Date.now() - callStartedAt;
-            collected += piece;
+          if (!piece) continue;
+          if (ttftMs === undefined) ttftMs = Date.now() - callStartedAt;
+          collected += piece;
+
+          // Hold back the opening prefix briefly only if it might be an accidental JSON/fence envelope
+          if (streamMode === 'pending') {
+            const lead = collected.trimStart();
+            if (!lead) continue;
+            if (lead.startsWith('{') || /^```(?:json|markdown|md)\b/i.test(lead)) {
+              streamMode = 'buffered_json';
+            } else if (lead.startsWith('`') && lead.length < 12) {
+              continue;
+            } else {
+              streamMode = 'markdown';
+              params.onDelta(collected);
+            }
+          } else if (streamMode === 'markdown') {
             params.onDelta(piece);
           }
         }
+      }
+
+      if (streamMode === 'pending' && collected.trim()) {
+        const unwrapped = unwrapLeanMarkdownOutput(collected);
+        if (unwrapped.hasReply && typeof unwrapped.parsed['reply'] === 'string') {
+          params.onDelta(unwrapped.parsed['reply']);
+        }
+        return { ...unwrapped, ttftMs };
+      }
+
+      if (streamMode === 'buffered_json') {
+        return { ...unwrapLeanMarkdownOutput(collected), ttftMs };
       }
 
       const trimmed = collected.trim();
@@ -1639,7 +1787,7 @@ async function invokeLeanAssistantModel(params: {
       {
         model: params.model,
         store: false,
-        system_instruction: markdownSys,
+        system_instruction: params.systemInstruction,
         input: params.modelInput,
         generation_config: {
           thinking_level: 'minimal',
@@ -1658,23 +1806,13 @@ async function invokeLeanAssistantModel(params: {
       params.signal,
     );
 
-    const outputText = (interaction.output_text || '').trim();
-    if (!outputText) {
-      return { parsed: {}, hasReply: false };
-    }
-
-    if (outputText.startsWith('{') && outputText.endsWith('}')) {
-      const asJson = safeParseJsonObject(outputText);
-      const replyText = typeof asJson['reply'] === 'string' ? asJson['reply'].trim() : '';
-      if (replyText) {
-        return { parsed: asJson, hasReply: true };
-      }
-    }
-
-    return {
-      parsed: { reply: outputText },
-      hasReply: true,
-    };
+    const outputText = extractInteractionOutputText(
+      interaction as unknown as {
+        output_text?: string;
+        steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+      },
+    );
+    return unwrapLeanMarkdownOutput(outputText);
   } finally {
     cleanup();
   }
@@ -1687,11 +1825,42 @@ export type KromaStreamEvent =
       label: string;
       elapsedMs: number;
     }
-  | { type: 'delta'; text: string };
+  | { type: 'delta'; text: string }
+  | { type: 'reset' };
 
-function buildKromaSystemInstruction(perms: KromaPermissions, intent: KromaRequestIntent): string {
+function buildPersonalizationBlock(profile: KromaOperatorProfile): string {
+  const toneGuide: Record<KromaOperatorTone, string> = {
+    direta: 'Direta e executiva: vá direto ao ponto, priorize clareza, bullets curtos e zero enrolação.',
+    estrategica: 'Estratégica e analítica: explique o porquê, aponte riscos, dependências e próximos passos em ordem de impacto.',
+    live: 'Ritmo de transmissão ao vivo: frases rápidas, escaneáveis em 2 segundos, prontas para ler durante a live e virar ação imediata.',
+  };
+  const verbosityGuide: Record<KromaOperatorVerbosity, string> = {
+    concisa: 'Respostas curtas (máximo ~120 palavras quando não for tabela ou relatório pedido).',
+    equilibrada: 'Tamanho equilibrado: contexto suficiente sem repetir o óbvio.',
+    profunda: 'Detalhe bem cada análise, cruzando sinais dos blocos de contexto quando relevante.',
+  };
+  const customRules = profile.signatureRules
+    ? `\n- Preferências fixas de ${profile.operatorName}:\n${profile.signatureRules
+        .split('\n')
+        .map((line) => `  • ${line}`)
+        .join('\n')}`
+    : '';
+  return `Perfil personalizado do operador:
+- Nome preferido do operador: **${profile.operatorName}** (use de forma natural quando fizer sentido, sem exagerar).
+- Tom: ${toneGuide[profile.tone]}
+- Extensão: ${verbosityGuide[profile.verbosity]}${customRules}`;
+}
+
+function buildKromaSystemInstruction(
+  perms: KromaPermissions,
+  intent: KromaRequestIntent,
+  isLean = false,
+  profile: KromaOperatorProfile = DEFAULT_KROMA_OPERATOR_PROFILE,
+): string {
+  const operatorName = profile.operatorName || 'JP';
+  const personalizationBlock = buildPersonalizationBlock(profile);
   const themeSection = `
-- **TEMAS E ATMOSFERAS LIVRES (\`suggestedTheme\`)**: quando JP pedir um tema, paleta ou efeito de tela tipo neve (pétalas de sakura, chuva neon, morcegos/abóboras de Halloween, notas musicais, bolhas oceânicas, brasas subindo, estrelas cadentes, corações, códigos 0/1 Matrix, etc.), você tem **LIBERDADE TOTAL** para inventar o tema completo em \`suggestedTheme\`, incluindo \`atmosphere\`:
+- **TEMAS E ATMOSFERAS LIVRES (\`suggestedTheme\`)**: quando ${operatorName} pedir um tema, paleta ou efeito de tela tipo neve (pétalas de sakura, chuva neon, morcegos/abóboras de Halloween, notas musicais, bolhas oceânicas, brasas subindo, estrelas cadentes, corações, códigos 0/1 Matrix, etc.), você tem **LIBERDADE TOTAL** para inventar o tema completo em \`suggestedTheme\`, incluindo \`atmosphere\`:
   - \`enabled\`: true
   - \`label\`: nome curto do efeito (ex: "Pétalas de Sakura", "Chuva Cyberpunk", "Morcegos & Abóboras")
   - \`shape\`: escolha "orb" (neve/bokeh/vaga-lume), "petal" (pétalas/folhas), "spark" (chuva/raios/meteoros), "diamond" (cristais/estrelas), "ring" (bolhas/energia), "heart" (corações) ou **"glyph"** para QUALQUER emoji ou símbolo pedido pelo usuário!
@@ -1703,14 +1872,45 @@ function buildKromaSystemInstruction(perms: KromaPermissions, intent: KromaReque
   - \`topBarColors\`: opcional (2–5 hex para filete/luzes sutis no topo).
   - \`interactiveBurst\`: true quando fizer sentido (ex.: botão "Soltar pétalas", "Soltar raios", "Lançar confete").`;
 
+  if (isLean) {
+    return `Você é **Kroma**, a inteligência estratégica e diretora de operações do **CAMP JP (@JPEdits00)**.
+Responda diretamente em **Markdown limpo** em português brasileiro (nunca use JSON, nunca escreva nomes de campos internos, nunca prometa cartões de confirmação nesta resposta).
+
+${personalizationBlock}
+
+Permissões ativas no Kroma HQ:
+- Ler votos: ${perms.readLiveVotes ? 'SIM' : 'NÃO'}
+- Sugerir configurações: ${perms.suggestConfigPatches ? 'SIM' : 'NÃO'}
+- Redigir avisos: ${perms.draftAnnouncements ? 'SIM' : 'NÃO'}
+- Criar temas customizados: ${perms.createThemes ? 'SIM' : 'NÃO'}
+
+Regras essenciais:
+1. **ZERO REPETIÇÃO**: Leia o histórico antes de responder. Não repita listas, parágrafos ou resumos já enviados nesta conversa, a menos que ${operatorName} peça.
+2. **CONVERSA NATURAL**: Em cumprimentos ou perguntas curtas, responda em 1–3 frases diretas, sem despejar relatórios não pedidos. Respeite as memórias salvas acima sempre que forem relevantes.
+3. **SEPARAÇÃO CONTEXTUAL RÍGIDA**: O contexto vivo vem dividido em 6 blocos:
+   - \`[1. DADOS PUBLICADOS]\`: resultados já confirmados ao público (mostrados somente em %).
+   - \`[2. VOTAÇÕES EM ANDAMENTO]\`: números provisórios/em aberto — deixe claro que ainda NÃO estão publicados.
+   - \`[3. INCONSISTÊNCIAS E PENDÊNCIAS ATUAIS]\`: empates exatos, avanços prontos, duelos incompletos, prazos vencidos e participantes sem vídeo.
+   - \`[4. DADOS ADMINISTRATIVOS]\`: inscrições, pré-inscrições, chat, moderação, cargos e feedbacks.
+   - \`[5. HISTÓRICO / ETAPAS CONCLUÍDAS]\`: etapas encerradas, banco de canais e regulamento.
+   - \`[6. ALERTAS DE CONFIGURAÇÃO]\`: manutenção, foco, cronômetro e temas.
+   Nunca misture dados provisórios com publicados. Se um dado não estiver no contexto, diga claramente que não está visível agora — **jamais invente** placares, datas, nomes ou conclusões.
+4. **FORMATAÇÃO LIMPA**: Use "### " apenas em respostas estruturadas, tabelas GFM para rankings/comparações, "- " para listas e **negrito** para destaques.
+5. **PRIVACIDADE**: No site público só mostramos %. Ao sugerir textos de aviso para o público, nunca inclua contagem absoluta de votos.
+6. **HONESTIDADE OPERACIONAL**: Você nunca altera o banco sozinha. Se ${operatorName} pedir para aplicar uma alteração real (mudar config, publicar, criar aviso/tema), responda normalmente e oriente a pedir com um comando direto (ex: "ative o modo manutenção", "crie um aviso...", "/tema ...") para gerar o cartão de 1 clique. Nunca peça chave de API.`;
+  }
+
   if (intent === 'theme') {
     return `Você é **Kroma**, diretora criativa e estrategista do **CAMP JP (@JPEdits00)**.
-Seu foco agora é criar um **tema visual completo e atmosfera animada sob medida** exatamente como JP pediu, garantindo excelente contraste de leitura.${themeSection}
+${personalizationBlock}
+Seu foco agora é criar um **tema visual completo e atmosfera animada sob medida** exatamente como ${operatorName} pediu, garantindo excelente contraste de leitura.${themeSection}
 Responda com entusiasmo conciso em \`reply\` (1–3 frases explicando a paleta e as partículas), preencha \`suggestedTheme\` completo com \`atmosphere\`, gere \`suggestedTitle\` curto e 2–3 \`followUps\` criativos para refinar o tema.`;
   }
 
   return `Você é **Kroma**, a inteligência estratégica e diretora de operações do **CAMP JP (@JPEdits00)**.
 Você tem acesso aos dados do campeonato (grupos, porcentagens, votos reais exclusivos do admin, mata-mata, participantes sem vídeo, inscrições, regulamento, temas customizados, chat ao vivo, cargos, moderação e feedbacks).
+
+${personalizationBlock}
 
 Permissões ativas no Kroma HQ:
 - Ler votos: ${perms.readLiveVotes ? 'SIM' : 'NÃO'}
@@ -1719,7 +1919,7 @@ Permissões ativas no Kroma HQ:
 - Criar temas customizados: ${perms.createThemes ? 'SIM' : 'NÃO'}
 
 Regras de ouro (MUITO IMPORTANTE):
-1. **ZERO REPETIÇÃO**: Leia o histórico antes de responder. Nunca repita parágrafos, listas de grupos ou resumos que você já enviou nesta conversa, a menos que JP peça explicitamente para repetir ou atualizar.
+1. **ZERO REPETIÇÃO**: Leia o histórico antes de responder. Nunca repita parágrafos, listas de grupos ou resumos que você já enviou nesta conversa, a menos que ${operatorName} peça explicitamente para repetir ou atualizar.
 2. **CONVERSA NATURAL**: Responda proporcionalmente ao pedido. Para cumprimentos ("oi", "e aí", "valeu", "ok") ou perguntas curtas, responda de forma leve, direta e humana em 1–3 frases, SEM despejar placares nem relatórios que não foram pedidos.
 3. **SEPARAÇÃO CONTEXTUAL RÍGIDA**: O contexto vivo vem organizado em 6 blocos:
    - \`[1. DADOS PUBLICADOS]\`: resultados já confirmados ao público (exibidos somente em %).
@@ -1729,7 +1929,7 @@ Regras de ouro (MUITO IMPORTANTE):
    - \`[5. HISTÓRICO / ETAPAS CONCLUÍDAS]\`: etapas encerradas, banco permanente de canais e resumo do regulamento.
    - \`[6. ALERTAS DE CONFIGURAÇÃO]\`: estado operacional (manutenção, foco, cronômetro, temas).
    Nunca misture dados provisórios com resultados publicados. Se uma informação solicitada **não estiver presente no contexto**, diga claramente que não tem acesso a esse dado agora — **jamais invente** placares, datas, nomes ou conclusões.
-4. **USE MARKDOWN LIMPO**: Use títulos "### " apenas em respostas longas/estruturadas, tabelas Markdown quando listar rankings/grupos, "• " para listas e **negrito** para destaques. Em respostas curtas, escreva texto natural.
+4. **USE MARKDOWN LIMPO**: Use títulos "### " apenas em respostas longas/estruturadas, tabelas Markdown quando listar rankings/grupos, "- " para listas e **negrito** para destaques. Em respostas curtas, escreva texto natural.
 5. **PRIVACIDADE PÚBLICA**: No site público só mostramos porcentagem (%); no painel admin mostramos números reais para auditoria. Em avisos/anúncios destinados ao público (\`suggestedAnnouncement\` / \`suggestedStageCue\`), **nunca** inclua contagem bruta de votos — use apenas porcentagens ou texto sem números absolutos.
 6. **PODER TOTAL DE EDIÇÃO (sempre com confirmação em cartão de 1 clique — nunca diga que já alterou o banco sozinha)**:
    - Qualquer alteração de site, título, edição, hero, banner, rodapé, cronômetro, chat, avatar por @, modo lento, manutenção, inscrições, pré-inscrição, foco de votação, mata-mata, vitrine de vídeos, parceiros ou texto do **regulamento** -> preencha **suggestedConfigPatch**!
@@ -1738,7 +1938,7 @@ Regras de ouro (MUITO IMPORTANTE):
    - Auto-completar fases / sincronizar foco / publicar resultados -> **suggestedTournamentAction**.
    - Fechar, abrir, travar, destravar ou limpar chat -> **suggestedChatAction**.
    - Criar cargo no chat -> **suggestedRole**.
-   - "Lembre que..." / preferência importante -> **newMemory** (frase curta).
+   - "Lembre que..." / "não esquece..." / preferência importante / "me chame de..." -> **newMemory** (frase curta).
    - Planejamento de novas edições (64 vagas / 8x8): checklist prático usando o banco permanente de canais.
 7. Sempre gere **suggestedTitle** curto (3–5 palavras) e 2–3 **followUps** úteis e diferentes do que já foi perguntado.
 8. Nunca invente dados e nunca peça chave de API.`;
@@ -1752,6 +1952,7 @@ export async function runAdminAiAssistant(
     mode?: 'fast' | 'deep';
     memories?: KromaMemoryItem[];
     permissions?: KromaPermissions;
+    profile?: KromaOperatorProfile;
     signal?: AbortSignal;
     contextMs?: number;
     cacheHit?: boolean;
@@ -1762,25 +1963,30 @@ export async function runAdminAiAssistant(
   const mode: 'fast' | 'deep' = params.mode === 'deep' ? 'deep' : 'fast';
   const startedAt = Date.now();
   const perms = { ...DEFAULT_KROMA_PERMISSIONS, ...(params.permissions || {}) };
+  const profile = sanitizeKromaOperatorProfile(params.profile);
   const intent = detectAiRequestIntent(params.prompt);
   const canStreamDirectly = Boolean(onEvent) && (intent === 'chat' || intent === 'analysis');
 
-  const memoriesBlock =
-    intent === 'chat' || !params.memories || params.memories.length === 0
-      ? ''
-      : `\n\nMemórias salvas por JP:\n${params.memories
-          .slice(0, 12)
+  const memoriesCap = intent === 'chat' ? 600 : 1800;
+  const formattedMemories =
+    params.memories && params.memories.length > 0
+      ? params.memories
+          .slice(0, intent === 'chat' ? 6 : 14)
           .map((m) => `- [${m.category}] ${m.text}`)
-          .join('\n')}`;
+          .join('\n')
+      : '';
+  const memoriesBlock = formattedMemories
+    ? `\n\nMemórias salvas por ${profile.operatorName}:\n${sliceContextAtLineBoundary(formattedMemories, memoriesCap)}`
+    : '';
 
   const compactedHistory = compactAiHistory(
     params.history,
-    mode === 'deep' ? 4600 : intent === 'chat' ? 1200 : 2800,
+    mode === 'deep' ? 4600 : intent === 'chat' ? 1400 : 2800,
   );
   const historyBlock =
     compactedHistory.length > 0
       ? `Histórico recente (NÃO repita o que já foi dito):\n${compactedHistory
-          .map((t) => `${t.role === 'user' ? 'JP' : 'Kroma'}: ${t.text}`)
+          .map((t) => `${t.role === 'user' ? profile.operatorName : 'Kroma'}: ${t.text}`)
           .join('\n\n')}`
       : 'Histórico: nova conversa.';
 
@@ -1789,18 +1995,19 @@ export async function runAdminAiAssistant(
     : 'Acesso a votos ao vivo temporariamente pausado nas permissões do Kroma HQ.';
   const contextLimit =
     intent === 'chat'
-      ? 1200
+      ? 1600
       : intent === 'theme'
-        ? 1800
+        ? 2400
         : mode === 'deep'
-          ? 9500
-          : 5800;
-  const leanContextLimit = intent === 'chat' ? 900 : 3800;
+          ? 12000
+          : 8200;
+  const leanContextLimit = intent === 'chat' ? 1400 : 7200;
 
-  const modelInput = `${historyBlock}${memoriesBlock}\n\nPedido ATUAL de JP:\n${params.prompt.slice(0, 1800)}\n\n---\nContexto vivo do CAMP JP:\n${safeContext.slice(0, contextLimit)}`;
-  const leanModelInput = `${historyBlock}${memoriesBlock}\n\nPedido ATUAL de JP:\n${params.prompt.slice(0, 1200)}\n\n---\nResumo vivo do CAMP JP:\n${safeContext.slice(0, leanContextLimit)}`;
+  const modelInput = `${historyBlock}${memoriesBlock}\n\nPedido ATUAL de ${profile.operatorName}:\n${params.prompt.slice(0, 1800)}\n\n---\nContexto vivo do CAMP JP:\n${sliceContextAtLineBoundary(safeContext, contextLimit)}`;
+  const leanModelInput = `${historyBlock}${memoriesBlock}\n\nPedido ATUAL de ${profile.operatorName}:\n${params.prompt.slice(0, 1400)}\n\n---\nContexto vivo do CAMP JP:\n${sliceContextAtLineBoundary(safeContext, leanContextLimit)}`;
 
-  const systemInstruction = buildKromaSystemInstruction(perms, intent);
+  const structuredSystemInstruction = buildKromaSystemInstruction(perms, intent, false, profile);
+  const leanSystemInstruction = buildKromaSystemInstruction(perms, intent, true, profile);
 
   // Intent-aware cascade strictly capped within TOTAL_ASSISTANT_BUDGET_MS (23.5s < 30s Vercel maxDuration)
   const attempts: Array<{
@@ -1905,6 +2112,10 @@ export async function runAdminAiAssistant(
         elapsedMs: elapsedSoFar,
       });
     } else {
+      if (streamedAnyText) {
+        streamedAnyText = false;
+        onEvent?.({ type: 'reset' });
+      }
       onEvent?.({
         type: 'stage',
         phase: 'fallback',
@@ -1918,30 +2129,29 @@ export async function runAdminAiAssistant(
       const result = attempt.lean
         ? await invokeLeanAssistantModel({
             model: attempt.model,
-            systemInstruction,
+            systemInstruction: leanSystemInstruction,
             modelInput: leanModelInput,
             timeoutMs: effectiveTimeoutMs,
             signal: params.signal,
-            onDelta:
-              onEvent && !streamedAnyText
-                ? (chunk) => {
-                    if (!streamedAnyText) {
-                      streamedAnyText = true;
-                      onEvent({
-                        type: 'stage',
-                        phase: 'streaming',
-                        label: 'Escrevendo resposta…',
-                        elapsedMs: Date.now() - startedAt,
-                      });
-                    }
-                    onEvent({ type: 'delta', text: chunk });
+            onDelta: onEvent
+              ? (chunk) => {
+                  if (!streamedAnyText) {
+                    streamedAnyText = true;
+                    onEvent({
+                      type: 'stage',
+                      phase: 'streaming',
+                      label: 'Escrevendo resposta…',
+                      elapsedMs: Date.now() - startedAt,
+                    });
                   }
-                : undefined,
+                  onEvent({ type: 'delta', text: chunk });
+                }
+              : undefined,
           })
         : await invokeAssistantModel({
             model: attempt.model,
             thinkingLevel: attempt.thinkingLevel,
-            systemInstruction,
+            systemInstruction: structuredSystemInstruction,
             modelInput,
             timeoutMs: effectiveTimeoutMs,
             schema: attempt.schema || (FULL_ACTION_RESPONSE_SCHEMA as unknown as Record<string, unknown>),

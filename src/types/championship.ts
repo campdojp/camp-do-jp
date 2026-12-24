@@ -346,6 +346,16 @@ export interface KromaMemoryItem {
   createdAt: string;
 }
 
+export type KromaOperatorTone = 'direta' | 'estrategica' | 'live';
+export type KromaOperatorVerbosity = 'concisa' | 'equilibrada' | 'profunda';
+
+export interface KromaOperatorProfile {
+  operatorName: string;
+  tone: KromaOperatorTone;
+  verbosity: KromaOperatorVerbosity;
+  signatureRules: string;
+}
+
 export interface KromaActionLogItem {
   id: string;
   kind: 'pergunta' | 'tema' | 'config' | 'anuncio' | 'moderacao' | 'memoria' | 'ping';

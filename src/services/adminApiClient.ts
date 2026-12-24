@@ -1,6 +1,7 @@
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from '../config/constants';
 import { extractErrorMessageFromResponse, safeParseResponseJson } from '../lib/apiResponse';
 import { adminAuthFetch } from '../lib/firebase';
+import { parseSseFrame, splitSseFrames } from '../utils/sseParser';
 import type {
   AdminAuditLog,
   AdminUser,
@@ -517,13 +518,18 @@ export async function askAdminAiAssistant(
   options?: {
     history?: import('../types/championship').AiConversationTurn[];
     mode?: 'fast' | 'deep';
+    profile?: import('../types/championship').KromaOperatorProfile;
     signal?: AbortSignal;
   },
 ): Promise<import('../types/championship').AiAssistResponse> {
   const controller = new AbortController();
   const clientTimeoutMs = 28_000;
-  const timeoutId = window.setTimeout(() => controller.abort('timeout'), clientTimeoutMs);
-  const onExternalAbort = () => controller.abort('cancelled');
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, clientTimeoutMs);
+  const onExternalAbort = () => controller.abort();
   if (options?.signal) {
     if (options.signal.aborted) {
       window.clearTimeout(timeoutId);
@@ -542,6 +548,7 @@ export async function askAdminAiAssistant(
         prompt,
         history: options?.history,
         mode: options?.mode || 'fast',
+        ...(options?.profile ? { profile: options.profile } : {}),
       }),
     });
     const { data, rawText } = await safeParseResponseJson<
@@ -566,7 +573,12 @@ export async function askAdminAiAssistant(
     return data as import('../types/championship').AiAssistResponse;
   } catch (err) {
     if (err instanceof AdminApiError) throw err;
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (
+      options?.signal?.aborted ||
+      timedOut ||
+      controller.signal.aborted ||
+      (err instanceof DOMException && err.name === 'AbortError')
+    ) {
       if (options?.signal?.aborted) {
         throw new AdminApiError(499, 'Pergunta cancelada.');
       }
@@ -598,15 +610,21 @@ export async function askAdminAiAssistantStream(
   options?: {
     history?: import('../types/championship').AiConversationTurn[];
     mode?: 'fast' | 'deep';
+    profile?: import('../types/championship').KromaOperatorProfile;
     signal?: AbortSignal;
     onStage?: (stage: KromaClientStageEvent) => void;
     onDelta?: (deltaText: string) => void;
+    onReset?: () => void;
   },
 ): Promise<import('../types/championship').AiAssistResponse> {
   const controller = new AbortController();
   const clientTimeoutMs = 28_500;
-  const timeoutId = window.setTimeout(() => controller.abort('timeout'), clientTimeoutMs);
-  const onExternalAbort = () => controller.abort('cancelled');
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, clientTimeoutMs);
+  const onExternalAbort = () => controller.abort();
   if (options?.signal) {
     if (options.signal.aborted) {
       window.clearTimeout(timeoutId);
@@ -629,6 +647,7 @@ export async function askAdminAiAssistantStream(
         prompt,
         history: options?.history,
         mode: options?.mode || 'fast',
+        ...(options?.profile ? { profile: options.profile } : {}),
       }),
     });
 
@@ -672,23 +691,14 @@ export async function askAdminAiAssistantStream(
     let finalResponse: import('../types/championship').AiAssistResponse | null = null;
 
     const processFrame = (rawFrame: string) => {
-      const lines = rawFrame.split('\n');
-      let eventName = 'message';
-      const dataLines: string[] = [];
-      for (const line of lines) {
-        const clean = line.replace(/\r$/, '');
-        if (clean.startsWith('event:')) {
-          eventName = clean.slice(6).trim();
-        } else if (clean.startsWith('data:')) {
-          dataLines.push(clean.slice(5).trimStart());
-        }
-      }
-      if (dataLines.length === 0) return;
-      const joined = dataLines.join('\n');
+      const parsedFrame = parseSseFrame(rawFrame);
+      if (!parsedFrame) return;
+      const { event: eventName, data: joined } = parsedFrame;
       let payload: unknown;
       try {
         payload = JSON.parse(joined);
       } catch {
+        console.warn('[KromaSSE] Ignored malformed event frame:', eventName);
         return;
       }
 
@@ -702,6 +712,8 @@ export async function askAdminAiAssistantStream(
         if (typeof p.text === 'string' && p.text) {
           options?.onDelta?.(p.text);
         }
+      } else if (eventName === 'reset') {
+        options?.onReset?.();
       } else if (eventName === 'complete' && payload && typeof payload === 'object') {
         finalResponse = payload as import('../types/championship').AiAssistResponse;
       } else if (eventName === 'error' && payload && typeof payload === 'object') {
@@ -718,21 +730,26 @@ export async function askAdminAiAssistantStream(
 
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        buffer += decoder.decode();
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
-      let sepIndex = buffer.indexOf('\n\n');
-      while (sepIndex !== -1) {
-        const frame = buffer.slice(0, sepIndex);
-        buffer = buffer.slice(sepIndex + 2);
-        if (frame.trim()) {
-          processFrame(frame);
-        }
-        sepIndex = buffer.indexOf('\n\n');
+      const { frames, rest } = splitSseFrames(buffer);
+      buffer = rest;
+      for (const frame of frames) {
+        processFrame(frame);
       }
     }
 
     if (buffer.trim()) {
-      processFrame(buffer);
+      const { frames, rest } = splitSseFrames(`${buffer}\n\n`);
+      for (const frame of frames) {
+        processFrame(frame);
+      }
+      if (rest.trim()) {
+        processFrame(rest);
+      }
     }
 
     if (!finalResponse) {
@@ -744,7 +761,12 @@ export async function askAdminAiAssistantStream(
     return finalResponse;
   } catch (err) {
     if (err instanceof AdminApiError) throw err;
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (
+      options?.signal?.aborted ||
+      timedOut ||
+      controller.signal.aborted ||
+      (err instanceof DOMException && err.name === 'AbortError')
+    ) {
       if (options?.signal?.aborted) {
         throw new AdminApiError(499, 'Pergunta cancelada.');
       }

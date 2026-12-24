@@ -90,7 +90,7 @@ function formatPatchValue(key: keyof AiConfigPatch, val: unknown): string {
     }
   }
   const str = String(val ?? '');
-  return str.length > 44 ? `${str.slice(0, 42)}…` : str;
+  return str.length > 48 ? `${str.slice(0, 46)}…` : str;
 }
 
 interface KromaActionCardsProps {
@@ -127,8 +127,9 @@ interface KromaActionCardsProps {
 }
 
 /**
- * Modular, single-elevation confirmation cards for every 1-click action proposed by Kroma.
- * Critical actions (like clearing live chat) always require explicit two-step confirmation.
+ * Editorial single-elevation action sheets proposed by Kroma.
+ * Every mutation executes only on explicit operator confirmation; destructive
+ * actions (clearing live chat) require a two-step confirm.
  */
 export function KromaActionCards({
   msg,
@@ -150,12 +151,12 @@ export function KromaActionCards({
   if (!res) return null;
 
   return (
-    <div className="space-y-2.5 max-w-[460px]">
+    <div className="space-y-3 max-w-[490px] pt-1">
       {res.suggestedConfigPatch && Object.keys(res.suggestedConfigPatch).length > 0 && (
-        <div className="rounded-xl border border-white/[0.09] bg-[#101218] p-3.5 space-y-3">
+        <div className="rounded-xl border border-white/[0.08] bg-[#0e1118] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-2 font-semibold text-amber-300">
-              <Sliders className="w-3.5 h-3.5 shrink-0" />
+            <span className="inline-flex items-center gap-2 font-medium text-zinc-100">
+              <Sliders className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>Ajuste de configuração</span>
             </span>
             {msg.appliedPatch && (
@@ -165,13 +166,13 @@ export function KromaActionCards({
               </span>
             )}
           </div>
-          <dl className="divide-y divide-white/[0.06] text-xs">
+          <dl className="divide-y divide-white/[0.05] text-xs">
             {(
               Object.entries(res.suggestedConfigPatch) as Array<[keyof AiConfigPatch, unknown]>
             ).map(([k, v]) => (
               <div key={k} className="py-1.5 flex items-center justify-between gap-3">
                 <dt className="text-zinc-400 truncate">{PATCH_LABELS[k] || k}</dt>
-                <dd className="font-mono-tabular text-zinc-100 shrink-0 text-right max-w-[55%] truncate">
+                <dd className="font-mono-tabular text-zinc-100 shrink-0 text-right max-w-[58%] truncate">
                   {formatPatchValue(k, v)}
                 </dd>
               </div>
@@ -189,16 +190,16 @@ export function KromaActionCards({
       )}
 
       {res.suggestedAnnouncement && (
-        <div className="rounded-xl border border-white/[0.09] bg-[#101218] p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-2 font-semibold text-amber-300">
-              <Megaphone className="w-3.5 h-3.5 shrink-0" />
-              <span>Aviso oficial pronto</span>
+        <div className="rounded-xl border border-white/[0.08] bg-[#0e1118] p-4 space-y-3">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 font-medium text-zinc-100">
+              <Megaphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>Aviso oficial</span>
             </span>
-            <span className="text-[11px] text-zinc-400">{res.suggestedAnnouncement.badge}</span>
+            <span className="text-[11px] text-zinc-500">{res.suggestedAnnouncement.badge}</span>
           </div>
           <div className="space-y-1 text-xs">
-            <p className="font-display text-sm font-bold text-white">
+            <p className="font-display text-sm font-semibold text-white">
               {res.suggestedAnnouncement.title}
             </p>
             <p className="text-zinc-300 leading-relaxed">{res.suggestedAnnouncement.message}</p>
@@ -215,18 +216,18 @@ export function KromaActionCards({
       )}
 
       {res.suggestedStageCue && (
-        <div className="rounded-xl border border-white/[0.09] bg-[#101218] p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-2 font-semibold text-amber-300">
-              <Radio className="w-3.5 h-3.5 shrink-0" />
+        <div className="rounded-xl border border-white/[0.08] bg-[#0e1118] p-4 space-y-3">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 font-medium text-zinc-100">
+              <Radio className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>Telão ao vivo</span>
             </span>
-            <span className="font-mono-tabular text-[11px] text-zinc-400">
+            <span className="font-mono-tabular text-[11px] text-zinc-500">
               {res.suggestedStageCue.durationSec ?? 16}s · {res.suggestedStageCue.badge}
             </span>
           </div>
           <div className="space-y-1 text-xs">
-            <p className="font-display text-sm font-bold text-white">
+            <p className="font-display text-sm font-semibold text-white">
               {res.suggestedStageCue.title}
             </p>
             <p className="text-zinc-300 leading-relaxed">{res.suggestedStageCue.subtitle}</p>
@@ -237,22 +238,22 @@ export function KromaActionCards({
             onClick={() => void onTriggerStageCue(threadId, msg.id, res.suggestedStageCue!)}
             className="w-full min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
           >
-            {msg.triggeredStageCue ? 'Disparado ao vivo' : 'Disparar no telão agora'}
+            {msg.triggeredStageCue ? 'Disparado ao vivo' : 'Disparar no telão'}
           </button>
         </div>
       )}
 
       {res.suggestedTheme && (
-        <div className="rounded-xl border border-white/[0.09] bg-[#101218] p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-2 font-semibold text-amber-300">
-              <Palette className="w-3.5 h-3.5 shrink-0" />
+        <div className="rounded-xl border border-white/[0.08] bg-[#0e1118] p-4 space-y-3">
+          <div className="flex items-baseline justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 font-medium text-zinc-100">
+              <Palette className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>Tema visual</span>
             </span>
-            <span className="text-[11px] text-zinc-400 capitalize">{res.suggestedTheme.mode}</span>
+            <span className="text-[11px] text-zinc-500 capitalize">{res.suggestedTheme.mode}</span>
           </div>
           <div
-            className="relative overflow-hidden rounded-lg border p-3.5 min-h-[112px] flex flex-col justify-end space-y-1"
+            className="relative overflow-hidden rounded-lg p-4 min-h-[120px] flex flex-col justify-end space-y-1.5 border"
             style={{
               backgroundColor: res.suggestedTheme.bg,
               borderColor: res.suggestedTheme.accent,
@@ -268,13 +269,10 @@ export function KromaActionCards({
               >
                 {res.suggestedTheme.name}
               </p>
-              <p
-                className="text-[11px] opacity-85"
-                style={{ color: res.suggestedTheme.text }}
-              >
+              <p className="text-xs opacity-85" style={{ color: res.suggestedTheme.text }}>
                 {res.suggestedTheme.subtitle}
               </p>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 text-[11px]">
                 <div className="flex items-center gap-1.5">
                   {[
                     res.suggestedTheme.bg,
@@ -285,14 +283,14 @@ export function KromaActionCards({
                     <span
                       key={i}
                       title={hex}
-                      className="w-4 h-4 rounded border border-white/25"
+                      className="w-3.5 h-3.5 rounded-sm border border-white/25"
                       style={{ backgroundColor: hex }}
                     />
                   ))}
                 </div>
                 {res.suggestedTheme.atmosphere?.enabled && (
                   <span
-                    className="font-mono-tabular text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/40 border border-white/15"
+                    className="font-mono-tabular text-[11px] opacity-90"
                     style={{ color: res.suggestedTheme.text }}
                   >
                     {res.suggestedTheme.atmosphere.label}
@@ -317,7 +315,7 @@ export function KromaActionCards({
             <button
               type="button"
               onClick={() => onNavigate('themes')}
-              className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.25] text-zinc-200 text-xs font-medium"
+              className="min-h-[40px] px-3.5 rounded-lg border border-white/[0.1] hover:border-white/[0.24] text-zinc-200 text-xs font-medium whitespace-nowrap"
             >
               Estúdio
             </button>
@@ -334,16 +332,16 @@ export function KromaActionCards({
             AiSuggestedChatAction['action'],
             { title: string; button: string; done: string }
           > = {
-            close: { title: 'Fechar chat ao vivo', button: 'Fechar chat agora', done: 'Chat fechado' },
-            open: { title: 'Abrir chat ao vivo', button: 'Abrir chat agora', done: 'Chat aberto' },
+            close: { title: 'Fechar chat ao vivo', button: 'Fechar chat', done: 'Chat fechado' },
+            open: { title: 'Abrir chat ao vivo', button: 'Abrir chat', done: 'Chat aberto' },
             lock: {
               title: 'Travar chat (somente leitura)',
-              button: 'Travar chat agora',
+              button: 'Travar chat',
               done: 'Chat travado',
             },
             unlock: {
               title: 'Destravar chat ao vivo',
-              button: 'Destravar chat agora',
+              button: 'Destravar chat',
               done: 'Chat destravado',
             },
             clear: {
@@ -354,16 +352,16 @@ export function KromaActionCards({
           };
           const meta = metaMap[ca.action];
           return (
-            <div className="rounded-xl border border-white/[0.09] bg-[#101218] p-3.5 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+            <div className="rounded-xl border border-white/[0.08] bg-[#0e1118] p-4 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-100">
                 {isClear ? (
                   <Trash2 className="w-3.5 h-3.5 text-red-400 shrink-0" />
                 ) : ca.action === 'close' ? (
-                  <MessageSquareOff className="w-3.5 h-3.5 shrink-0" />
+                  <MessageSquareOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 ) : ca.action === 'lock' ? (
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 ) : (
-                  <Unlock className="w-3.5 h-3.5 shrink-0" />
+                  <Unlock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 )}
                 <span>{meta.title}</span>
               </div>
@@ -377,7 +375,7 @@ export function KromaActionCards({
                     isClear
                       ? awaitingConfirm
                         ? 'bg-red-500 hover:bg-red-400 text-white'
-                        : 'border border-red-500/45 bg-red-500/15 hover:bg-red-500/25 text-red-200'
+                        : 'border border-red-500/40 bg-red-500/12 hover:bg-red-500/20 text-red-200'
                       : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
                   }`}
                 >
@@ -387,7 +385,7 @@ export function KromaActionCards({
                   <button
                     type="button"
                     onClick={() => setConfirmClearMsgId(null)}
-                    className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] text-zinc-300 hover:text-white text-xs"
+                    className="min-h-[40px] px-3.5 rounded-lg border border-white/[0.1] text-zinc-300 hover:text-white text-xs"
                   >
                     Cancelar
                   </button>
@@ -409,34 +407,28 @@ export function KromaActionCards({
             perms.highlightMessages && 'Destacar msgs',
           ].filter(Boolean) as string[];
           return (
-            <div className="rounded-xl border border-white/[0.09] bg-[#101218] p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-2 font-semibold text-amber-300">
-                  <Shield className="w-3.5 h-3.5 shrink-0" />
+            <div className="rounded-xl border border-white/[0.08] bg-[#0e1118] p-4 space-y-3">
+              <div className="flex items-baseline justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-2 font-medium text-zinc-100">
+                  <Shield className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <span>Cargo sugerido</span>
                 </span>
-                <span className="font-mono-tabular text-[11px] text-zinc-400">
+                <span className="font-mono-tabular text-[11px] text-zinc-500">
                   Prioridade {role.priority ?? 20}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3 py-0.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="w-3 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: role.color }}
-                  />
-                  <span className="font-display text-sm font-bold text-white truncate">
-                    {role.name}
-                  </span>
-                </div>
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="font-display text-sm font-semibold text-white truncate">
+                  {role.name}
+                </span>
                 <span
-                  className="font-mono-tabular text-[11px] font-semibold"
+                  className="font-mono-tabular text-xs font-medium shrink-0"
                   style={{ color: role.color }}
                 >
                   {role.displayTag || role.name}
                 </span>
               </div>
-              <p className="text-[11px] text-zinc-400 leading-relaxed">
+              <p className="text-xs text-zinc-400 leading-relaxed">
                 {permLabels.length > 0 ? permLabels.join(' · ') : 'Destaque visual no chat'}
               </p>
               <div className="flex gap-2">
@@ -446,12 +438,12 @@ export function KromaActionCards({
                   onClick={() => void onCreateRole(threadId, msg.id, role)}
                   className="flex-1 min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
                 >
-                  {msg.createdRole ? 'Cargo criado' : 'Criar cargo agora'}
+                  {msg.createdRole ? 'Cargo criado' : 'Criar cargo'}
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigate('community', 'roles')}
-                  className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.25] text-zinc-200 text-xs font-medium"
+                  className="min-h-[40px] px-3.5 rounded-lg border border-white/[0.1] hover:border-white/[0.24] text-zinc-200 text-xs font-medium whitespace-nowrap"
                 >
                   Ver cargos
                 </button>
@@ -467,14 +459,14 @@ export function KromaActionCards({
             act.action === 'auto_advance'
               ? 'Auto-completar fases do chaveamento'
               : act.action === 'sync_focus'
-                ? 'Sincronizar fases e foco da Home'
+                ? 'Sincronizar foco da Home'
                 : 'Publicar votos do mata-mata (%)';
           const cta =
             act.action === 'auto_advance'
               ? 'Completar agora'
               : act.action === 'sync_focus'
                 ? 'Sincronizar agora'
-                : 'Publicar agora (%)';
+                : 'Publicar (%)';
           const doneText = act.action === 'publish_knockout' ? 'Publicado' : 'Concluído';
           const navTarget =
             act.action === 'publish_knockout'
@@ -482,19 +474,17 @@ export function KromaActionCards({
               : (['bracket', 'knockout'] as const);
 
           return (
-            <div className="rounded-xl border border-emerald-400/25 bg-[#0d1412] p-3.5 space-y-2.5">
+            <div className="rounded-xl border border-emerald-500/25 bg-[#0c1412] p-4 space-y-3">
               <div className="flex items-start gap-2.5">
-                <span className="w-8 h-8 rounded-lg bg-emerald-400/12 text-emerald-300 inline-flex items-center justify-center shrink-0">
-                  {act.action === 'publish_knockout' ? (
-                    <Eye className="w-4 h-4" />
-                  ) : (
-                    <Wand2 className="w-4 h-4" />
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-white">{title}</p>
+                {act.action === 'publish_knockout' ? (
+                  <Eye className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                ) : (
+                  <Wand2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                )}
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-semibold text-white">{title}</p>
                   {act.reason && (
-                    <p className="text-[11px] text-zinc-300 leading-relaxed mt-0.5">{act.reason}</p>
+                    <p className="text-xs text-zinc-300 leading-relaxed">{act.reason}</p>
                   )}
                 </div>
               </div>
@@ -510,7 +500,7 @@ export function KromaActionCards({
                 <button
                   type="button"
                   onClick={() => onNavigate(navTarget[0], navTarget[1])}
-                  className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.25] text-zinc-200 text-xs font-medium"
+                  className="min-h-[40px] px-3.5 rounded-lg border border-white/[0.1] hover:border-white/[0.24] text-zinc-200 text-xs font-medium whitespace-nowrap"
                 >
                   Abrir aba
                 </button>
@@ -520,19 +510,19 @@ export function KromaActionCards({
         })()}
 
       {res.newMemory && (
-        <div className="rounded-xl border border-white/[0.09] bg-[#101218] px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-xl border border-white/[0.08] bg-[#0e1118] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <Brain className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium text-amber-300">Salvar na memória</p>
-              <p className="text-xs text-zinc-200 leading-relaxed">{res.newMemory}</p>
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[11px] text-zinc-400">Salvar na memória</p>
+              <p className="text-xs text-zinc-100 leading-relaxed">{res.newMemory}</p>
             </div>
           </div>
           <button
             type="button"
             disabled={Boolean(msg.savedMemory) || Boolean(busyAction)}
             onClick={() => void onSaveMemory(threadId, msg.id, res.newMemory!)}
-            className="min-h-[36px] px-3 rounded-lg bg-white hover:bg-zinc-200 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-semibold shrink-0"
+            className="min-h-[36px] px-3.5 rounded-lg bg-white hover:bg-zinc-200 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-semibold shrink-0"
           >
             {msg.savedMemory ? 'Salvo' : 'Memorizar'}
           </button>

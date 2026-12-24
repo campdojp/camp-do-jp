@@ -3,9 +3,14 @@ import test from 'node:test';
 import {
   compactAiHistory,
   detectAiRequestIntent,
+  extractInteractionOutputText,
   sanitizeCustomSiteTheme,
   sanitizeCustomThemeAtmosphere,
+  sanitizeKromaOperatorProfile,
+  sliceContextAtLineBoundary,
+  unwrapLeanMarkdownOutput,
 } from '../src/server/geminiService.js';
+import { parseSseFrame, splitSseFrames } from '../src/utils/sseParser.js';
 import type { Matchup } from '../src/types/championship.js';
 import {
   applyOraclePick,
@@ -210,3 +215,119 @@ test('bracketOracle propagates picks, clears stale downstream winners, grades ac
   assert.equal(cmp.sameCount, 2);
   assert.deepEqual(cmp.divergentMatchIds, ['o2']);
 });
+
+test('detectAiRequestIntent recognizes colloquial Portuguese action imperatives', () => {
+  assert.equal(detectAiRequestIntent('cria um aviso oficial sobre as oitavas'), 'action');
+  assert.equal(detectAiRequestIntent('ativa manutenção agora'), 'action');
+  assert.equal(detectAiRequestIntent('fecha o chat por 10 minutos'), 'action');
+  assert.equal(detectAiRequestIntent('manda um telão das semifinais'), 'action');
+  assert.equal(detectAiRequestIntent('anota que a final vai ser domingo'), 'action');
+  assert.equal(detectAiRequestIntent('publica os resultados das oitavas'), 'action');
+  assert.equal(detectAiRequestIntent('cria um tema roxo com chuva neon'), 'theme');
+  assert.equal(detectAiRequestIntent('como está o grupo A agora?'), 'analysis');
+});
+
+test('sliceContextAtLineBoundary avoids mid-line truncation and marks omitted tail', () => {
+  const ctx = 'LINHA 1: publicada\nLINHA 2: em andamento\nLINHA 3: pendências importantes\nLINHA 4: final';
+  const sliced = sliceContextAtLineBoundary(ctx, 50);
+  assert.ok(sliced.includes('LINHA 1: publicada'));
+  assert.ok(sliced.includes('LINHA 2: em andamento'));
+  assert.ok(!sliced.includes('LINHA 3: pend'));
+  assert.ok(sliced.includes('contexto adicional omitido'));
+});
+
+test('extractInteractionOutputText combines all model_output text steps', () => {
+  const text = extractInteractionOutputText({
+    output_text: 'Parte final',
+    steps: [
+      { type: 'thought', content: [{ type: 'text', text: 'Pensando...' }] },
+      { type: 'model_output', content: [{ type: 'text', text: 'Parte 1. ' }] },
+      { type: 'model_output', content: [{ type: 'text', text: 'Parte final' }] },
+    ],
+  });
+  assert.equal(text, 'Parte 1. Parte final');
+});
+
+test('unwrapLeanMarkdownOutput unwraps accidental fences/JSON and blocks malformed JSON leaks', () => {
+  assert.deepEqual(unwrapLeanMarkdownOutput('```markdown\n### Resumo\nTudo certo.\n```'), {
+    parsed: { reply: '### Resumo\nTudo certo.' },
+    hasReply: true,
+  });
+  assert.deepEqual(unwrapLeanMarkdownOutput('```json\n{"reply":"Resposta limpa"}\n```'), {
+    parsed: { reply: 'Resposta limpa' },
+    hasReply: true,
+  });
+  assert.deepEqual(unwrapLeanMarkdownOutput('{"reply": "Texto truncado sem fechamento'), {
+    parsed: {},
+    hasReply: false,
+  });
+  assert.deepEqual(unwrapLeanMarkdownOutput('Olá JP, tudo pronto!'), {
+    parsed: { reply: 'Olá JP, tudo pronto!' },
+    hasReply: true,
+  });
+});
+
+test('splitSseFrames and parseSseFrame handle CRLF, LF, split chunks, and reset events', () => {
+  const part1 = splitSseFrames('event: stage\r\ndata: {"label":"Lendo"}\r\n\r');
+  assert.equal(part1.frames.length, 0);
+  assert.ok(part1.rest.endsWith('\r'));
+
+  const part2 = splitSseFrames(part1.rest + '\nevent: reset\r\ndata: {}\r\n\r\nevent: delta\ndata: {"text":"Oi"}\n\n');
+  assert.equal(part2.frames.length, 3);
+  assert.equal(part2.rest, '');
+
+  assert.deepEqual(parseSseFrame(part2.frames[0]), {
+    event: 'stage',
+    data: '{"label":"Lendo"}',
+  });
+  assert.deepEqual(parseSseFrame(part2.frames[1]), {
+    event: 'reset',
+    data: '{}',
+  });
+  assert.deepEqual(parseSseFrame(part2.frames[2]), {
+    event: 'delta',
+    data: '{"text":"Oi"}',
+  });
+  assert.equal(parseSseFrame(': heartbeat comment'), null);
+});
+
+test('sanitizeKromaOperatorProfile normalizes defaults, enums, unsafe chars, and length caps', () => {
+  assert.deepEqual(sanitizeKromaOperatorProfile(null), {
+    operatorName: 'JP',
+    tone: 'direta',
+    verbosity: 'equilibrada',
+    signatureRules: '',
+  });
+
+  const sanitized = sanitizeKromaOperatorProfile({
+    operatorName: 'Jotape\n<script>{}\u0007',
+    tone: 'invalid-tone',
+    verbosity: 'profunda',
+    signatureRules: '  Comece pelo mais urgente\u0000\n\nUse tabela para ranking  \n' + 'x'.repeat(500),
+  });
+
+  assert.equal(sanitized.operatorName, 'Jotapescript');
+  assert.equal(sanitized.tone, 'direta');
+  assert.equal(sanitized.verbosity, 'profunda');
+  assert.ok(sanitized.signatureRules.startsWith('Comece pelo mais urgente\nUse tabela para ranking\n'));
+  assert.equal(sanitized.signatureRules.length, 420);
+  assert.equal(sanitized.signatureRules.includes('\u0000'), false);
+
+  const live = sanitizeKromaOperatorProfile({
+    operatorName: 'JP',
+    tone: 'live',
+    verbosity: 'concisa',
+    signatureRules: '',
+  });
+  assert.equal(live.tone, 'live');
+  assert.equal(live.verbosity, 'concisa');
+});
+
+test('detectAiRequestIntent routes memory preferences and triggers to action mode', () => {
+  assert.equal(detectAiRequestIntent('não esquece que prefiro resumo curto'), 'action');
+  assert.equal(detectAiRequestIntent('prefiro que responda em tópicos'), 'action');
+  assert.equal(detectAiRequestIntent('sempre responda sem enrolação'), 'action');
+  assert.equal(detectAiRequestIntent('a partir de agora me chame de Jotape'), 'action');
+  assert.equal(detectAiRequestIntent('guarda na memória que a final é domingo'), 'action');
+});
+

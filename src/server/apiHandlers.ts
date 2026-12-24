@@ -54,6 +54,7 @@ import {
   recordKromaAction,
   runAdminAiAssistant,
   sanitizeAiHistory,
+  sanitizeKromaOperatorProfile,
 } from './geminiService.js';
 import {
   dispatchDueVoteReminders,
@@ -1747,7 +1748,6 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
             abortController.abort();
           }
         };
-        req.on('close', onClientClose);
         res.on('close', onClientClose);
 
         let sseOpen = false;
@@ -1792,6 +1792,8 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
             ...(payload.permissions || {}),
           };
 
+          const profile = sanitizeKromaOperatorProfile(body['profile']);
+
           const aiStartedAt = Date.now();
           const response = await runAdminAiAssistant(
             {
@@ -1801,6 +1803,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
               mode,
               memories: payload.memories,
               permissions,
+              profile,
               signal: abortController.signal,
               contextMs: payload.contextMs,
               cacheHit: payload.cacheHit,
@@ -1812,6 +1815,8 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
                     writeSseEvent(res, 'stage', ev);
                   } else if (ev.type === 'delta') {
                     writeSseEvent(res, 'delta', { text: ev.text });
+                  } else if (ev.type === 'reset') {
+                    writeSseEvent(res, 'reset', {});
                   }
                 }
               : undefined,
@@ -1873,7 +1878,6 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
           }
           throw aiErr;
         } finally {
-          req.off('close', onClientClose);
           res.off('close', onClientClose);
           const count = activeAiByAdmin.get(adminLockKey) || 1;
           if (count <= 1) {
