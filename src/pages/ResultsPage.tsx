@@ -1,9 +1,19 @@
-import { ArrowRight, Award, Flame, Lock, Trophy } from 'lucide-react';
+import { ArrowRight, Award, Camera, Flame, Lock, Sparkles, Trophy, Zap } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { SkeletonGrid } from '../components/SkeletonGrid';
 import { useRouter } from '../context/RouterContext';
-import type { ChampionshipConfig, Group, Matchup, PublishedResult } from '../types/championship';
+import type {
+  ChampionshipConfig,
+  Group,
+  Matchup,
+  Participant,
+  PublishedResult,
+} from '../types/championship';
+import {
+  computeTournamentHighlights,
+  exportEditionHighlightsPosterPng,
+} from '../utils/tournamentInsights';
 import { getGroupPublicState, getKnockoutStageLabel, useNowTick } from '../utils/votingRules';
 
 const KNOCKOUT_RESULTS_ORDER: Record<string, number> = {
@@ -18,6 +28,7 @@ interface ResultsPageProps {
   config: ChampionshipConfig;
   groups: Group[];
   matchups: Matchup[];
+  participants?: Participant[];
   publishedResults: PublishedResult[];
   loading: boolean;
 }
@@ -26,12 +37,41 @@ export function ResultsPage({
   config,
   groups,
   matchups,
+  participants = [],
   publishedResults,
   loading,
 }: ResultsPageProps) {
   const { navigate } = useRouter();
   const nowMs = useNowTick(1000);
   const [viewFilter, setViewFilter] = useState<'all' | 'knockout' | 'groups'>('all');
+  const [exportingPoster, setExportingPoster] = useState(false);
+
+  const highlights = useMemo(
+    () =>
+      computeTournamentHighlights({
+        groups,
+        matchups,
+        participants,
+        publishedResults,
+        nowMs,
+      }),
+    [groups, matchups, participants, publishedResults, nowMs],
+  );
+
+  const handleExportPoster = async () => {
+    setExportingPoster(true);
+    try {
+      await exportEditionHighlightsPosterPng({
+        title: config.title || 'CAMP JP',
+        edition: config.edition || 'Edição Oficial',
+        highlights,
+      });
+    } catch (err) {
+      console.error('Erro ao gerar poster da edição:', err);
+    } finally {
+      setExportingPoster(false);
+    }
+  };
 
   const publishedGroups = groups.filter((g) => {
     const res = publishedResults.find((r) => r.groupId === g.id);
@@ -147,6 +187,108 @@ export function ResultsPage({
         </section>
       )}
 
+      {/* Destaques da Apuração (real published % data only — zero raw vote counts) */}
+      {highlights.hasAnyPublishedData && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-mono-tabular text-amber-400 inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Pulso da Edição</span>
+              </p>
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
+                Destaques da Apuração
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              disabled={exportingPoster}
+              onClick={() => void handleExportPoster()}
+              className="min-h-[40px] px-3.5 rounded-xl border border-amber-400/50 bg-amber-400/12 hover:bg-amber-400/20 text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>{exportingPoster ? 'Gerando PNG...' : 'Baixar Poster da Edição'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {highlights.closestDuel && (
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(`/chaveamento?duelo=${encodeURIComponent(highlights.closestDuel!.matchupId)}`)
+                }
+                className="text-left rounded-2xl border border-amber-400/30 bg-[#100d0a] hover:border-amber-400/60 p-4 space-y-2 transition-colors"
+              >
+                <p className="text-[11px] font-mono-tabular text-amber-400 inline-flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Duelo mais acirrado</span>
+                </p>
+                <p className="font-display text-base font-bold text-white truncate">
+                  {highlights.closestDuel.winnerName} × {highlights.closestDuel.runnerUpName}
+                </p>
+                <div className="flex items-center justify-between text-xs font-mono-tabular text-zinc-300">
+                  <span>
+                    {highlights.closestDuel.winnerPct.toFixed(1)}% vs{' '}
+                    {highlights.closestDuel.runnerUpPct.toFixed(1)}%
+                  </span>
+                  <span className="text-amber-300 font-bold">
+                    Δ {highlights.closestDuel.marginPct.toFixed(1)}%
+                  </span>
+                </div>
+              </button>
+            )}
+
+            {highlights.biggestVictory && (
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(`/chaveamento?duelo=${encodeURIComponent(highlights.biggestVictory!.matchupId)}`)
+                }
+                className="text-left rounded-2xl border border-zinc-800/90 bg-[#0b0b0f] hover:border-amber-400/50 p-4 space-y-2 transition-colors"
+              >
+                <p className="text-[11px] font-mono-tabular text-amber-400 inline-flex items-center gap-1.5">
+                  <Award className="w-3.5 h-3.5" />
+                  <span>Maior domínio no mata-mata</span>
+                </p>
+                <p className="font-display text-base font-bold text-white truncate">
+                  {highlights.biggestVictory.winnerName}
+                </p>
+                <div className="flex items-center justify-between text-xs font-mono-tabular text-zinc-300">
+                  <span className="truncate">{highlights.biggestVictory.stageLabel}</span>
+                  <span className="text-amber-300 font-bold shrink-0">
+                    {highlights.biggestVictory.winnerPct.toFixed(1)}%
+                  </span>
+                </div>
+              </button>
+            )}
+
+            {highlights.strongestGroupLeader && (
+              <button
+                type="button"
+                onClick={() => navigate(`/grupos/${highlights.strongestGroupLeader!.groupId}`)}
+                className="text-left rounded-2xl border border-zinc-800/90 bg-[#0b0b0f] hover:border-amber-400/50 p-4 space-y-2 transition-colors"
+              >
+                <p className="text-[11px] font-mono-tabular text-amber-400 inline-flex items-center gap-1.5">
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Melhor líder de grupo</span>
+                </p>
+                <p className="font-display text-base font-bold text-white truncate">
+                  {highlights.strongestGroupLeader.leaderName}
+                </p>
+                <div className="flex items-center justify-between text-xs font-mono-tabular text-zinc-300">
+                  <span>{highlights.strongestGroupLeader.groupName}</span>
+                  <span className="text-amber-300 font-bold">
+                    {highlights.strongestGroupLeader.leaderPct.toFixed(1)}%
+                  </span>
+                </div>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       {loading ? (
         <SkeletonGrid count={4} />
       ) : (
@@ -174,6 +316,33 @@ export function ResultsPage({
               </button>
             ))}
           </div>
+
+          {/* Empty state when filtering Knockout before any match is published */}
+          {viewFilter === 'knockout' &&
+            publishedMatchups.length === 0 &&
+            publishedTiebreakers.length === 0 && (
+              <div className="rounded-2xl border border-zinc-800/85 bg-[#0b0b0f] p-10 text-center space-y-3">
+                <span className="w-11 h-11 rounded-xl bg-zinc-900 border border-zinc-800 inline-flex items-center justify-center mx-auto">
+                  <Lock className="w-5 h-5 text-zinc-500" />
+                </span>
+                <p className="font-display text-lg font-bold text-white">
+                  Nenhum confronto do mata-mata publicado ainda
+                </p>
+                <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
+                  Os resultados em porcentagem oficial aparecem aqui assim que a organização liberar
+                  cada duelo eliminatório.
+                </p>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setViewFilter('all')}
+                    className="min-h-[38px] px-4 rounded-xl border border-zinc-700 hover:border-amber-400/50 text-xs font-semibold text-zinc-200 hover:text-white transition-colors"
+                  >
+                    Ver todos os resultados
+                  </button>
+                </div>
+              </div>
+            )}
 
           {/* Knockout Published Matchups (Prioritized when available) */}
           {publishedMatchups.length > 0 && viewFilter !== 'groups' && (
@@ -225,15 +394,17 @@ export function ResultsPage({
                           <div key={row.participantId} className="space-y-1.5">
                             <div className="flex items-center justify-between gap-3 text-sm">
                               <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`truncate ${
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/participantes/${row.participantId}`)}
+                                  className={`truncate text-left hover:text-amber-300 transition-colors ${
                                     row.qualified
                                       ? 'font-bold text-white'
                                       : 'font-medium text-zinc-300'
                                   }`}
                                 >
                                   {row.participantName}
-                                </span>
+                                </button>
                                 {row.qualified && (
                                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 shrink-0">
                                     <Award className="w-3.5 h-3.5" />
@@ -311,15 +482,17 @@ export function ResultsPage({
                           <div key={row.participantId} className="space-y-1.5">
                             <div className="flex items-center justify-between gap-3 text-sm">
                               <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`truncate ${
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/participantes/${row.participantId}`)}
+                                  className={`truncate text-left hover:text-amber-300 transition-colors ${
                                     row.qualified
                                       ? 'font-bold text-white'
                                       : 'font-medium text-zinc-300'
                                   }`}
                                 >
                                   {row.participantName}
-                                </span>
+                                </button>
                                 {row.qualified && (
                                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 shrink-0">
                                     <Award className="w-3.5 h-3.5" />
@@ -425,15 +598,17 @@ export function ResultsPage({
                                 >
                                   {row.rank}º
                                 </span>
-                                <span
-                                  className={`truncate ${
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/participantes/${row.participantId}`)}
+                                  className={`truncate text-left hover:text-amber-300 transition-colors ${
                                     row.qualified
                                       ? 'font-semibold text-white'
                                       : 'font-medium text-zinc-300'
                                   }`}
                                 >
                                   {row.participantName}
-                                </span>
+                                </button>
                                 {row.qualified && (
                                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-400 shrink-0">
                                     <Award className="w-3.5 h-3.5" />

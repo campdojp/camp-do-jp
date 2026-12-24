@@ -1,4 +1,4 @@
-import { Menu, Palette, X } from 'lucide-react';
+import { Compass, Menu, Palette, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useRef, useState } from 'react';
 import { useRouter } from '../context/RouterContext';
@@ -208,6 +208,20 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
               );
             })}
             <div className="pt-2 border-t border-zinc-800/80 space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  window.dispatchEvent(new CustomEvent('campjp:open-passport'));
+                }}
+                className="w-full min-h-[44px] text-left px-3.5 py-2.5 text-sm font-medium text-zinc-200 hover:text-white hover:bg-[#121216]/60 rounded-xl flex items-center justify-between"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-amber-400" />
+                  <span>Passaporte do Fã</span>
+                </span>
+                <span className="text-[11px] font-mono-tabular text-zinc-400">Favoritos &amp; Votos</span>
+              </button>
               <button
                 type="button"
                 onClick={() => handleNav('/configuracoes')}

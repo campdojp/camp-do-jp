@@ -532,7 +532,7 @@ export function SeasonalAtmosphere() {
               style={{
                 borderColor: `${customAtmosphere.colors?.[0] || '#fbbf24'}80`,
               }}
-              className="fixed right-3 sm:right-5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 z-40 h-10 px-3.5 rounded-full border bg-[#0c0d14]/90 hover:bg-[#151824] text-zinc-100 text-xs font-bold inline-flex items-center gap-1.5 shadow-xl transition-colors touch-manipulation disabled:opacity-75"
+              className="fixed right-2.5 sm:right-5 bottom-[calc(7.6rem+env(safe-area-inset-bottom))] md:bottom-[4.5rem] z-40 h-9 sm:h-10 px-3 sm:px-3.5 rounded-full border bg-[#0c0d14]/90 hover:bg-[#151824] text-zinc-100 text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 shadow-xl transition-colors touch-manipulation disabled:opacity-75"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: customAtmosphere.colors?.[0] || '#fbbf24' }} />
               <span>
@@ -601,7 +601,7 @@ export function SeasonalAtmosphere() {
             aria-label="Soltar fogos de artifício na tela"
             title="Soltar uma salva de fogos de artifício"
             data-preserve-dark="true"
-            className="fixed right-3 sm:right-5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 z-40 h-10 px-3.5 rounded-full border border-[#fde047]/55 bg-[#0c1024]/92 hover:bg-[#141a38] text-[#fef08a] text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_10px_28px_-10px_rgba(253,224,71,0.45)] transition-colors touch-manipulation disabled:opacity-75"
+            className="fixed right-2.5 sm:right-5 bottom-[calc(7.6rem+env(safe-area-inset-bottom))] md:bottom-[4.5rem] z-40 h-9 sm:h-10 px-3 sm:px-3.5 rounded-full border border-[#fde047]/55 bg-[#0c1024]/92 hover:bg-[#141a38] text-[#fef08a] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_10px_28px_-10px_rgba(253,224,71,0.45)] transition-colors touch-manipulation disabled:opacity-75"
           >
             <Sparkles
               className={`w-3.5 h-3.5 text-[#fde047] shrink-0 transition-transform duration-300 ${

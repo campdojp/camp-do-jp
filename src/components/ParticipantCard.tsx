@@ -1,8 +1,14 @@
-import { ExternalLink, Play } from 'lucide-react';
+import { ExternalLink, Heart, Play } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useEffect, useState } from 'react';
 import { isSafeHttpUrl } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
 import type { Group, Participant } from '../types/championship';
+import {
+  PASSPORT_UPDATED_EVENT,
+  loadFavoriteParticipantIds,
+  toggleFavoriteParticipant,
+} from '../utils/fanPassport';
 import { ParticipantAvatar } from './ParticipantAvatar';
 import { VideoThumbnail } from './VideoThumbnail';
 
@@ -26,6 +32,19 @@ export function ParticipantCard({
   const channelTitle = participant.channelName?.trim() || participant.name;
   const hasChannelUrl = Boolean(participant.channelUrl && isSafeHttpUrl(participant.channelUrl));
   const groupLabel = group ? group.name : `Grupo ${participant.groupId.toUpperCase()}`;
+
+  const [isFavorite, setIsFavorite] = useState<boolean>(() =>
+    !isExample && loadFavoriteParticipantIds().includes(participant.id),
+  );
+
+  useEffect(() => {
+    if (isExample) return;
+    const sync = () => {
+      setIsFavorite(loadFavoriteParticipantIds().includes(participant.id));
+    };
+    window.addEventListener(PASSPORT_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(PASSPORT_UPDATED_EVENT, sync);
+  }, [participant.id, isExample]);
 
   const handleOpenVideo = () => {
     if (onWatch) {
@@ -67,23 +86,49 @@ export function ParticipantCard({
                 <p className="text-[11px] font-mono-tabular text-zinc-400 truncate">
                   {groupLabel} · #{participant.slotOrder}
                 </p>
-                {isExample ? (
+                {!isExample ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const res = toggleFavoriteParticipant(participant.id);
+                      setIsFavorite(res.added);
+                    }}
+                    aria-label={
+                      isFavorite
+                        ? `Remover ${participant.name} dos favoritos`
+                        : `Favoritar ${participant.name}`
+                    }
+                    aria-pressed={isFavorite}
+                    title={isFavorite ? 'Nos seus favoritos' : 'Favoritar editor'}
+                    className={`w-7 h-7 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors ${
+                      isFavorite
+                        ? 'border-rose-400/55 bg-rose-500/15 text-rose-300'
+                        : 'border-zinc-800/80 bg-[#08080a] text-zinc-500 hover:text-zinc-200 hover:border-zinc-600'
+                    }`}
+                  >
+                    <Heart className={`w-3.5 h-3.5 ${isFavorite ? 'fill-current' : ''}`} />
+                  </button>
+                ) : (
                   <span className="text-[10px] font-mono-tabular text-zinc-500 shrink-0">
                     Vaga de exemplo
                   </span>
-                ) : participant.qualified ? (
-                  <span className="text-[10px] font-mono-tabular text-amber-400 font-semibold shrink-0">
-                    Classificado
-                  </span>
-                ) : null}
+                )}
               </div>
-              <h3
-                className={`font-display text-sm sm:text-base font-bold truncate mt-0.5 ${
-                  isExample ? 'text-zinc-400' : 'text-white'
-                }`}
-              >
-                {participant.name}
-              </h3>
+              <div className="flex items-center gap-1.5 mt-0.5">
+                <h3
+                  className={`font-display text-sm sm:text-base font-bold truncate ${
+                    isExample ? 'text-zinc-400' : 'text-white'
+                  }`}
+                >
+                  {participant.name}
+                </h3>
+                {!isExample && participant.qualified && (
+                  <span className="text-[10px] font-mono-tabular text-amber-400 font-semibold shrink-0">
+                    Class.
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-zinc-400 truncate">{channelTitle}</p>
             </div>
           </div>

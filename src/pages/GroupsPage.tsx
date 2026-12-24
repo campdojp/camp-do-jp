@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, Lock, Vote, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Lock, Search, Vote, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -16,6 +16,7 @@ import {
   type VoterSession,
 } from '../services/votingService';
 import type { ChampionshipConfig, Group, Participant, VoterReceipt } from '../types/championship';
+import { matchesParticipantSearch } from '../utils/tournamentInsights';
 import { getGroupPublicState, getVotingStatusInfo, useNowTick } from '../utils/votingRules';
 
 interface GroupsPageProps {
@@ -38,6 +39,7 @@ export function GroupsPage({
   const { navigate } = useRouter();
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<GroupFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
 
   const [voterSession, setVoterSession] = useState<VoterSession | null>(null);
@@ -101,12 +103,32 @@ export function GroupsPage({
     (g) => !receiptsByGroup[g.id] && getVotingStatusInfo(g, nowMs).effectiveStatus === 'open',
   );
 
+  const trimmedQuery = searchQuery.trim();
+  const jumpToGroup = (groupId: string) => {
+    setStatusFilter('all');
+    setSearchQuery('');
+    setSelectedGroupId(groupId);
+    window.setTimeout(() => {
+      document.getElementById(`grupo-${groupId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 80);
+  };
+
   const filteredGroups = groups
     .filter((g) => {
       if (selectedGroupId !== 'all' && g.id !== selectedGroupId) return false;
       const status = getVotingStatusInfo(g, nowMs).effectiveStatus;
-      if (statusFilter === 'all') return true;
-      return status === statusFilter;
+      if (statusFilter !== 'all' && status !== statusFilter) return false;
+      if (trimmedQuery) {
+        const groupMatches = g.name.toLowerCase().includes(trimmedQuery.toLowerCase());
+        if (groupMatches) return true;
+        return participants.some(
+          (p) => p.groupId === g.id && matchesParticipantSearch(p, trimmedQuery),
+        );
+      }
+      return true;
     })
     .sort((a, b) => {
       if (!config.autoSortOpenGroupsFirst) return a.order - b.order;
@@ -261,7 +283,7 @@ export function GroupsPage({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSelectedGroupId(nextUnvotedOpenGroup.id)}
+                    onClick={() => jumpToGroup(nextUnvotedOpenGroup.id)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-lg transition-colors whitespace-nowrap shrink-0 shadow-[0_6px_18px_-10px_rgba(251,191,36,0.75)]"
                   >
                     <span>Ir para {nextUnvotedOpenGroup.name}</span>
@@ -269,6 +291,32 @@ export function GroupsPage({
                   </button>
                 </div>
               )}
+              <div className="relative">
+                <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    if (e.target.value.trim() && selectedGroupId !== 'all') {
+                      setSelectedGroupId('all');
+                    }
+                  }}
+                  placeholder="Buscar editor, canal ou título da edit..."
+                  aria-label="Buscar editor, canal ou título da edit"
+                  className="w-full min-h-[42px] pl-10 pr-10 rounded-lg border border-zinc-800 bg-[#08080c] text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400/70 focus:ring-2 focus:ring-amber-400/15 transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Limpar busca"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 inline-flex items-center justify-center transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
               <div className="h-2 w-full bg-zinc-900 rounded-full overflow-hidden">
                 <div
                   style={{ width: `${pct}%` }}
@@ -359,7 +407,7 @@ export function GroupsPage({
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedGroupId(nextPendingGroup.id);
+                    jumpToGroup(nextPendingGroup.id);
                     setJustVotedBanner(null);
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-semibold rounded-sm transition-colors"
@@ -395,17 +443,20 @@ export function GroupsPage({
       ) : filteredGroups.length === 0 ? (
         <div className="border border-zinc-800 bg-[#0b0b0e] rounded-sm p-12 text-center space-y-3">
           <p className="font-display text-lg font-medium text-white">
-            Nenhum grupo encontrado para este filtro
+            {trimmedQuery
+              ? `Nenhum editor encontrado para "${trimmedQuery}"`
+              : 'Nenhum grupo encontrado para este filtro'}
           </p>
           <button
             type="button"
             onClick={() => {
               setSelectedGroupId('all');
               setStatusFilter('all');
+              setSearchQuery('');
             }}
             className="px-4 py-2 text-xs font-medium text-zinc-200 border border-zinc-700 rounded-sm hover:border-zinc-500"
           >
-            Mostrar todos os grupos
+            Limpar filtros e mostrar todos
           </button>
         </div>
       ) : (
@@ -414,9 +465,13 @@ export function GroupsPage({
             const pubState = getGroupPublicState(group, isPreviewDemo, nowMs);
             const votingOpen = pubState.kind === 'open';
             const receipt = receiptsByGroup[group.id] || null;
-            const groupParticipants = participants
+            const allGroupParticipants = participants
               .filter((p) => p.groupId === group.id)
               .sort((a, b) => a.slotOrder - b.slotOrder);
+            const groupParticipants =
+              trimmedQuery && !group.name.toLowerCase().includes(trimmedQuery.toLowerCase())
+                ? allGroupParticipants.filter((p) => matchesParticipantSearch(p, trimmedQuery))
+                : allGroupParticipants;
             const votedEditor = receipt
               ? groupParticipants.find((p) => p.id === receipt.participantId)
               : null;

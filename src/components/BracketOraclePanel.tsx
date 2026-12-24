@@ -65,6 +65,10 @@ export function BracketOraclePanel({
   );
 
   useEffect(() => {
+    setActiveStage((prev) => (stageOrder.includes(prev) ? prev : stageOrder[0]));
+  }, [stageOrder]);
+
+  useEffect(() => {
     saveOraclePicks(picks);
   }, [picks]);
 

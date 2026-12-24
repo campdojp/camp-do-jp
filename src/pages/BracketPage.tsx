@@ -12,6 +12,7 @@ import {
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ArenaCompareModal } from '../components/ArenaCompareModal';
 import { BracketOraclePanel } from '../components/BracketOraclePanel';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
@@ -23,6 +24,7 @@ import { YouTubePlayer } from '../components/YouTubePlayer';
 import {
   ROUND_OF_16_SEEDS,
   ROUND_OF_32_SEEDS,
+  applyParticipantStageVideo,
   getKnockoutStagesForFormat,
   getMatchupSeedLabels,
 } from '../config/constants';
@@ -145,17 +147,22 @@ export function BracketPage({
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [justVotedBanner, setJustVotedBanner] = useState<string | null>(null);
 
+  const [compareMatchup, setCompareMatchup] = useState<Matchup | null>(null);
+  const queryOracleFlag = useMemo(() => {
+    const params = new URLSearchParams(search || '');
+    return params.get('oraculo') === '1';
+  }, [search]);
   const friendOraclePicks = useMemo(() => {
     const params = new URLSearchParams(search || '');
     return decodeOracleShareToken(params.get('palpite'));
   }, [search]);
-  const [oracleOpen, setOracleOpen] = useState(Boolean(friendOraclePicks));
+  const [oracleOpen, setOracleOpen] = useState(Boolean(friendOraclePicks || queryOracleFlag));
 
   useEffect(() => {
-    if (friendOraclePicks) {
+    if (friendOraclePicks || queryOracleFlag) {
       setOracleOpen(true);
     }
-  }, [friendOraclePicks]);
+  }, [friendOraclePicks, queryOracleFlag]);
 
   useEffect(() => {
     if (!dueloQueryId || matchups.length === 0) return;
@@ -572,6 +579,14 @@ export function BracketPage({
             <div className="flex flex-wrap items-center gap-3 shrink-0">
               <button
                 type="button"
+                onClick={() => setOracleOpen(true)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-amber-200 border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 rounded-sm whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{friendOraclePicks ? 'Comparar Oráculo' : 'Oráculo'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('campjp:open-reminder'))}
                 className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-amber-200 border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 rounded-sm whitespace-nowrap shrink-0 transition-colors"
               >
@@ -799,6 +814,15 @@ export function BracketPage({
           phase={groupCountdown.phase}
           isDefaultCycle={groupCountdown.isDefaultCycle}
           contestLabel={groupCountdown.label}
+        />
+        <BracketOraclePanel
+          open={oracleOpen}
+          onClose={() => setOracleOpen(false)}
+          title={config.title || 'CAMP JP'}
+          matchups={matchups}
+          participants={participants}
+          hasRoundOf32={hasRoundOf32}
+          friendPicks={friendOraclePicks}
         />
       </motion.div>
     );
@@ -1193,6 +1217,10 @@ export function BracketPage({
                 }}
                 onVote={openVoteForMatchup}
                 onDownloadPng={(m) => void handleDownloadMatchupCard(m)}
+                onCompare={(m) => {
+                  setFocusedMatchId(m.id);
+                  setCompareMatchup(m);
+                }}
                 onVsSecretClick={(m) =>
                   window.dispatchEvent(
                     new CustomEvent('campjp:theme-secret', {
@@ -1295,6 +1323,33 @@ export function BracketPage({
         hasRoundOf32={hasRoundOf32}
         friendPicks={friendOraclePicks}
       />
+      {compareMatchup && (() => {
+        const partA = participants.find((p) => p.id === compareMatchup.participantAId);
+        const partB = participants.find((p) => p.id === compareMatchup.participantBId);
+        if (!partA || !partB) return null;
+        const matchInfo = getVotingStatusInfo(compareMatchup, nowMs);
+        const matchReceipt = receiptsByContest[compareMatchup.id];
+        const canVoteDirectly =
+          matchInfo.effectiveStatus === 'open' &&
+          matchupsPersisted &&
+          !isPreviewDemo &&
+          (!matchReceipt || compareMatchup.allowVoteChange);
+        return (
+          <ArenaCompareModal
+            open
+            onClose={() => setCompareMatchup(null)}
+            title={compareMatchup.label}
+            subtitle={getKnockoutStageLabel(compareMatchup.stage)}
+            participantA={applyParticipantStageVideo(partA, compareMatchup.stage, config)}
+            participantB={applyParticipantStageVideo(partB, compareMatchup.stage, config)}
+            canVoteDirectly={canVoteDirectly}
+            voteDisabledLabel={
+              matchReceipt ? 'Voto já registrado neste duelo' : matchInfo.label
+            }
+            onVoteParticipant={(p) => openVoteForMatchup(compareMatchup, p)}
+          />
+        );
+      })()}
     </motion.div>
   );
 }

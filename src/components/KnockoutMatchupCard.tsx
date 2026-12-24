@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Lock,
   Play,
+  Scale,
   Share2,
   Trash2,
   Vote,
@@ -53,6 +54,7 @@ interface KnockoutMatchupCardProps {
   onVote: (matchup: Matchup, participant: Participant) => void;
   onFocusMatchup?: (matchupId: string) => void;
   onDownloadPng?: (matchup: Matchup) => void;
+  onCompare?: (matchup: Matchup) => void;
   onVsSecretClick?: (matchup: Matchup) => void;
 }
 
@@ -78,6 +80,7 @@ export function KnockoutMatchupCard({
   onVote,
   onFocusMatchup,
   onDownloadPng,
+  onCompare,
   onVsSecretClick,
 }: KnockoutMatchupCardProps) {
   const { navigate } = useRouter();
@@ -461,6 +464,19 @@ export function KnockoutMatchupCard({
                   <span>Compartilhar</span>
                 </>
               )}
+            </button>
+          )}
+          {!sandboxMode && onCompare && hasBothCompetitors && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCompare(matchup);
+              }}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-200 hover:text-amber-200 rounded-md whitespace-nowrap transition-colors"
+            >
+              <Scale className="w-3.5 h-3.5 text-amber-400" />
+              <span>Comparar</span>
             </button>
           )}
           {onDownloadPng && (

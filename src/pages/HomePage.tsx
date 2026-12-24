@@ -10,6 +10,7 @@ import {
   MessageSquarePlus,
   Play,
   RefreshCw,
+  Scale,
   ShieldCheck,
   Sliders,
   Sparkles,
@@ -21,6 +22,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ArenaCompareModal } from '../components/ArenaCompareModal';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { LiveCommunityDeck } from '../components/LiveCommunityDeck';
@@ -127,6 +129,7 @@ export function HomePage({
   const chronoClickCountRef = useRef(0);
   const chronoTimerRef = useRef<number | null>(null);
   const triggeredFocusSwitchRef = useRef<number>(0);
+  const [homeCompareOpen, setHomeCompareOpen] = useState(false);
 
   const handleOrganizerToggle = async (field: 'liveChatLocked' | 'maintenanceMode') => {
     if (!isOrganizer || organizerBusy) return;
@@ -1179,15 +1182,27 @@ export function HomePage({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/chaveamento?duelo=${focusMatchup.id}`)}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
-                  >
-                    <Vote className="w-4 h-4 shrink-0" />
-                    <span>{isMatchOpen ? 'Votar neste Confronto' : 'Abrir Duelo no Chaveamento'}</span>
-                    <ArrowRight className="w-4 h-4 shrink-0" />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto shrink-0">
+                    {partA && partB && (
+                      <button
+                        type="button"
+                        onClick={() => setHomeCompareOpen(true)}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[46px] text-xs font-semibold border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 rounded-sm transition-colors whitespace-nowrap"
+                      >
+                        <Scale className="w-4 h-4 shrink-0" />
+                        <span>Comparar</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/chaveamento?duelo=${focusMatchup.id}`)}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-zinc-950 rounded-sm transition-colors whitespace-nowrap"
+                    >
+                      <Vote className="w-4 h-4 shrink-0" />
+                      <span>{isMatchOpen ? 'Votar neste Confronto' : 'Abrir Duelo no Chaveamento'}</span>
+                      <ArrowRight className="w-4 h-4 shrink-0" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
@@ -1646,6 +1661,23 @@ export function HomePage({
           }}
         />
       )}
+
+      {homeCompareOpen && focusMatchup && (() => {
+        const rawA = participants.find((p) => p.id === focusMatchup.participantAId);
+        const rawB = participants.find((p) => p.id === focusMatchup.participantBId);
+        if (!rawA || !rawB) return null;
+        return (
+          <ArenaCompareModal
+            open
+            onClose={() => setHomeCompareOpen(false)}
+            title={focusMatchup.label}
+            subtitle={getKnockoutStageLabel(focusMatchup.stage)}
+            participantA={applyParticipantStageVideo(rawA, focusMatchup.stage, config)}
+            participantB={applyParticipantStageVideo(rawB, focusMatchup.stage, config)}
+            voteHref={`/chaveamento?duelo=${encodeURIComponent(focusMatchup.id)}`}
+          />
+        );
+      })()}
 
       <FinalCountdownCelebration
         targetIso={countdown.targetIso}

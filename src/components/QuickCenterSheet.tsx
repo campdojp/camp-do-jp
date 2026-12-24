@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Compass,
   Lock,
   Mail,
   MessageSquarePlus,
@@ -29,21 +30,32 @@ import {
   updateVoteReminderPreferences,
   writeLocalReminderPrefs,
 } from '../services/reminderService';
+import type { Group, Matchup, Participant } from '../types/championship';
 import { CampJpLogo } from './CampJpLogo';
+import { FanPassportTab } from './FanPassportTab';
 import { FeedbackDrawerPanel } from './chat/FeedbackDrawerPanel';
 
-export type QuickCenterTab = 'alerts' | 'feedback';
+export type QuickCenterTab = 'alerts' | 'feedback' | 'passport';
 
 interface QuickCenterSheetProps {
   isAdmin?: boolean;
   defaultAuthor?: string;
+  groups?: Group[];
+  matchups?: Matchup[];
+  participants?: Participant[];
 }
 
 /**
- * Central compacta estilo app de celular para Alertas (e-mail + notificações) e Feedback.
+ * Central compacta estilo app de celular para Alertas, Feedback e Passaporte do Fã.
  * Fica recolhida num botão discreto no canto inferior para não poluir as páginas.
  */
-export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickCenterSheetProps) {
+export function QuickCenterSheet({
+  isAdmin = false,
+  defaultAuthor = '',
+  groups = [],
+  matchups = [],
+  participants = [],
+}: QuickCenterSheetProps) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<QuickCenterTab>('alerts');
   const [unreadFeedback, setUnreadFeedback] = useState(0);
@@ -76,17 +88,29 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
       setTab('feedback');
       setOpen(true);
     };
+    const onOpenPassport = () => {
+      setTab('passport');
+      setOpen(true);
+    };
     const onOpenCenter = (ev: Event) => {
       const detail = (ev as CustomEvent<{ tab?: QuickCenterTab }>).detail;
-      setTab(detail?.tab === 'feedback' ? 'feedback' : 'alerts');
+      setTab(
+        detail?.tab === 'feedback'
+          ? 'feedback'
+          : detail?.tab === 'passport'
+            ? 'passport'
+            : 'alerts',
+      );
       setOpen(true);
     };
     window.addEventListener('campjp:open-reminder', onOpenReminder);
     window.addEventListener('campjp:open-feedback', onOpenFeedback);
+    window.addEventListener('campjp:open-passport', onOpenPassport);
     window.addEventListener('campjp:open-quick-center', onOpenCenter);
     return () => {
       window.removeEventListener('campjp:open-reminder', onOpenReminder);
       window.removeEventListener('campjp:open-feedback', onOpenFeedback);
+      window.removeEventListener('campjp:open-passport', onOpenPassport);
       window.removeEventListener('campjp:open-quick-center', onOpenCenter);
     };
   }, []);
@@ -241,13 +265,13 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="Abrir central de alertas e feedback"
-        title="Alertas e Feedback"
+        aria-label="Abrir central de alertas, feedback e passaporte"
+        title="Central CAMP JP"
         className="fixed right-2.5 sm:right-5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 z-40 h-10 w-10 sm:w-auto sm:h-11 sm:px-3.5 rounded-full border border-amber-400/35 sm:border-amber-400/45 bg-[#0e0e13]/95 hover:bg-[#16161e] sm:backdrop-blur-sm text-zinc-100 shadow-[0_10px_26px_-8px_rgba(0,0,0,0.85)] inline-flex items-center justify-center gap-2 transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
       >
         <Bell className="w-4 h-4 text-amber-400 shrink-0" />
         <span className="text-[11px] font-bold tracking-tight hidden sm:inline whitespace-nowrap">
-          Alertas &amp; Feedback
+          Central
         </span>
         {isAdmin && unreadFeedback > 0 && (
           <span className="absolute -top-1 -right-1 sm:static min-w-[17px] h-[17px] px-1 rounded-full bg-amber-400 text-zinc-950 font-mono-tabular text-[10px] font-extrabold inline-flex items-center justify-center shadow">
@@ -279,7 +303,7 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 10, scale: 0.97 }}
                   transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                  className="w-full max-w-[440px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col rounded-2xl border border-zinc-800 bg-[#0c0c11] text-zinc-100 shadow-[0_28px_80px_-14px_rgba(0,0,0,0.94)] overflow-hidden"
+                  className="w-full max-w-[460px] max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col rounded-2xl border border-zinc-800 bg-[#0c0c11] text-zinc-100 shadow-[0_28px_80px_-14px_rgba(0,0,0,0.94)] overflow-hidden"
                 >
                   {/* Top glowing hairline */}
                   <div className="h-[2px] shrink-0 w-full bg-gradient-to-r from-transparent via-amber-400/80 to-transparent" />
@@ -290,12 +314,18 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
                       <CampJpLogo size={30} showShadow={false} />
                       <div className="min-w-0">
                         <p className="font-display text-sm font-extrabold text-white truncate">
-                          {tab === 'alerts' ? 'Alertas do Torneio' : 'Enviar Feedback'}
+                          {tab === 'alerts'
+                            ? 'Alertas do Torneio'
+                            : tab === 'passport'
+                              ? 'Passaporte do Fã'
+                              : 'Enviar Feedback'}
                         </p>
                         <p className="text-[11px] text-zinc-400 truncate">
                           {tab === 'alerts'
                             ? 'Notificação no aparelho ou e-mail'
-                            : 'Recado direto para a organização'}
+                            : tab === 'passport'
+                              ? 'Seus votos, Oráculo e favoritos'
+                              : 'Recado direto para a organização'}
                         </p>
                       </div>
                     </div>
@@ -311,11 +341,11 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
 
                   {/* Clean segmented tab switcher */}
                   <div className="px-4 sm:px-5 pt-3 pb-2 shrink-0 bg-[#0d0d13]">
-                    <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl border border-zinc-800 bg-zinc-950/90">
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl border border-zinc-800 bg-zinc-950/90">
                       <button
                         type="button"
                         onClick={() => setTab('alerts')}
-                        className={`relative min-h-[38px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors z-10 ${
+                        className={`relative min-h-[38px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors z-10 ${
                           tab === 'alerts' ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
                         }`}
                       >
@@ -326,11 +356,11 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
                             className="absolute inset-0 rounded-xl bg-amber-400 -z-10"
                           />
                         )}
-                        <BellRing className="w-3.5 h-3.5" />
+                        <BellRing className="w-3.5 h-3.5 shrink-0" />
                         <span>Alertas</span>
                         {notifPermission === 'granted' && (
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                               tab === 'alerts' ? 'bg-emerald-950' : 'bg-emerald-400'
                             }`}
                           />
@@ -338,8 +368,25 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
                       </button>
                       <button
                         type="button"
+                        onClick={() => setTab('passport')}
+                        className={`relative min-h-[38px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors z-10 ${
+                          tab === 'passport' ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
+                        }`}
+                      >
+                        {tab === 'passport' && (
+                          <motion.span
+                            layoutId="quick-center-tab"
+                            transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                            className="absolute inset-0 rounded-xl bg-amber-400 -z-10"
+                          />
+                        )}
+                        <Compass className="w-3.5 h-3.5 shrink-0" />
+                        <span>Passaporte</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setTab('feedback')}
-                        className={`relative min-h-[38px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors z-10 ${
+                        className={`relative min-h-[38px] rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors z-10 ${
                           tab === 'feedback' ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-100'
                         }`}
                       >
@@ -350,11 +397,11 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
                             className="absolute inset-0 rounded-xl bg-amber-400 -z-10"
                           />
                         )}
-                        <MessageSquarePlus className="w-3.5 h-3.5" />
+                        <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
                         <span>Feedback</span>
                         {isAdmin && unreadFeedback > 0 && (
                           <span
-                            className={`font-mono-tabular text-[10px] px-1.5 rounded-full ${
+                            className={`font-mono-tabular text-[10px] px-1 rounded-full ${
                               tab === 'feedback'
                                 ? 'bg-zinc-950 text-amber-300'
                                 : 'bg-amber-400 text-zinc-950'
@@ -369,7 +416,23 @@ export function QuickCenterSheet({ isAdmin = false, defaultAuthor = '' }: QuickC
 
                   {/* Animated Body */}
                   <AnimatePresence mode="wait" initial={false}>
-                  {tab === 'feedback' ? (
+                  {tab === 'passport' ? (
+                    <motion.div
+                      key="qc-passport"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.14 }}
+                      className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-4"
+                    >
+                      <FanPassportTab
+                        groups={groups}
+                        matchups={matchups}
+                        participants={participants}
+                        onClose={() => setOpen(false)}
+                      />
+                    </motion.div>
+                  ) : tab === 'feedback' ? (
                     <motion.div
                       key="qc-feedback"
                       initial={{ opacity: 0, x: 10 }}

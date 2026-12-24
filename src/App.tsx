@@ -479,7 +479,9 @@ function AppShell() {
           participantId={participantId}
           config={config}
           groups={groups}
+          matchups={matchups}
           participants={participants}
+          publishedResults={publishedResults}
         />
       );
     }
@@ -491,6 +493,7 @@ function AppShell() {
           config={config}
           groups={groups}
           matchups={matchups}
+          participants={participants}
           publishedResults={publishedResults}
           loading={loadingData}
         />
@@ -643,7 +646,12 @@ function AppShell() {
       />
 
       {cleanPath !== '/admin' && (
-        <QuickCenterSheet isAdmin={authSession.isAdmin} />
+        <QuickCenterSheet
+          isAdmin={authSession.isAdmin}
+          groups={groups}
+          matchups={matchups}
+          participants={participants}
+        />
       )}
 
       {cleanPath !== '/admin' && <LiveAnnouncementToast />}

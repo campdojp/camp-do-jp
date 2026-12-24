@@ -3,15 +3,18 @@ import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
+  Heart,
   Lock,
   Maximize2,
   Play,
+  Scale,
   Vote,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ArenaCompareModal } from '../components/ArenaCompareModal';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
@@ -21,6 +24,11 @@ import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { isSafeHttpUrl } from '../config/constants';
 import { useRouter } from '../context/RouterContext';
+import {
+  PASSPORT_UPDATED_EVENT,
+  loadFavoriteParticipantIds,
+  toggleFavoriteParticipant,
+} from '../utils/fanPassport';
 import {
   fetchVoterReceipt,
   getOrInitVoterSession,
@@ -71,6 +79,20 @@ export function GroupDetailPage({
   const [inlinePlayingIds, setInlinePlayingIds] = useState<Record<string, boolean>>({});
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [justVotedMessage, setJustVotedMessage] = useState<string | null>(null);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadFavoriteParticipantIds());
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+
+  useEffect(() => {
+    const syncFavs = () => setFavoriteIds(loadFavoriteParticipantIds());
+    window.addEventListener(PASSPORT_UPDATED_EVENT, syncFavs);
+    return () => window.removeEventListener(PASSPORT_UPDATED_EVENT, syncFavs);
+  }, []);
+
+  useEffect(() => {
+    setCompareIds([]);
+    setCompareOpen(false);
+  }, [groupId]);
 
   useEffect(() => {
     let active = true;
@@ -323,6 +345,47 @@ export function GroupDetailPage({
         />
       )}
 
+      {groupParticipants.length >= 2 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/85 bg-[#0b0b10] px-4 py-3 text-xs">
+          <div className="flex items-center gap-2 text-zinc-300 min-w-0">
+            <Scale className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="truncate">
+              {compareIds.length === 0
+                ? 'Em dúvida? Clique em "Comparar" em 2 editores para abrir a Arena lado a lado.'
+                : compareIds.length === 1
+                  ? `${groupParticipants.find((p) => p.id === compareIds[0])?.name || 'Editor'} selecionado — escolha mais 1 para comparar.`
+                  : 'Pronto! Abra a Arena lado a lado para avaliar os dois.'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {compareIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCompareIds([])}
+                className="min-h-[36px] px-3 rounded-lg border border-zinc-800 text-zinc-400 hover:text-white transition-colors"
+              >
+                Limpar
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (compareIds.length === 2) {
+                  setCompareOpen(true);
+                } else {
+                  setCompareIds(groupParticipants.slice(0, 2).map((p) => p.id));
+                  setCompareOpen(true);
+                }
+              }}
+              className="min-h-[36px] px-3.5 rounded-lg border border-amber-400/50 bg-amber-400/12 hover:bg-amber-400/22 text-amber-200 font-semibold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Scale className="w-3.5 h-3.5" />
+              <span>{compareIds.length === 2 ? 'Abrir Arena (2)' : 'Comparar 2 editores'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 4 Competitors 2x2 Grid */}
       {groupParticipants.length === 0 ? (
         <div className="border border-zinc-800 bg-[#0b0b0e] p-12 rounded-sm text-center text-sm text-zinc-400">
@@ -332,6 +395,8 @@ export function GroupDetailPage({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
           {groupParticipants.map((participant) => {
             const isVotedFor = receipt?.participantId === participant.id;
+            const isFav = favoriteIds.includes(participant.id);
+            const isSelectedCompare = compareIds.includes(participant.id);
             const channelTitle = participant.channelName?.trim() || participant.name;
             const hasChannelUrl = Boolean(
               participant.channelUrl && isSafeHttpUrl(participant.channelUrl),
@@ -391,7 +456,57 @@ export function GroupDetailPage({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!participant.isDemo && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = toggleFavoriteParticipant(participant.id);
+                              setFavoriteIds(res.ids);
+                            }}
+                            aria-pressed={isFav}
+                            aria-label={
+                              isFav
+                                ? `Remover ${participant.name} dos favoritos`
+                                : `Favoritar ${participant.name}`
+                            }
+                            className={`w-8 h-8 rounded-sm border inline-flex items-center justify-center transition-colors ${
+                              isFav
+                                ? 'border-rose-400/55 bg-rose-500/15 text-rose-300'
+                                : 'border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-600'
+                            }`}
+                          >
+                            <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+                        )}
+                        {groupParticipants.length >= 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCompareIds((prev) => {
+                                if (prev.includes(participant.id)) {
+                                  return prev.filter((id) => id !== participant.id);
+                                }
+                                if (prev.length >= 2) {
+                                  return [prev[1], participant.id];
+                                }
+                                return [...prev, participant.id];
+                              });
+                            }}
+                            aria-pressed={isSelectedCompare}
+                            title="Selecionar para comparar lado a lado"
+                            className={`px-2.5 py-1.5 min-h-[32px] text-[11px] font-semibold border rounded-sm inline-flex items-center gap-1 transition-colors ${
+                              isSelectedCompare
+                                ? 'border-amber-400 bg-amber-400/18 text-amber-200'
+                                : 'border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-600'
+                            }`}
+                          >
+                            <Scale className="w-3 h-3" />
+                            <span className="hidden sm:inline">
+                              {isSelectedCompare ? 'Sel.' : 'Comparar'}
+                            </span>
+                          </button>
+                        )}
                         {hasChannelUrl && (
                           <a
                             href={participant.channelUrl}
@@ -650,6 +765,31 @@ export function GroupDetailPage({
           void onRefreshData?.();
         }}
       />
+
+      {compareOpen && compareIds.length === 2 && (() => {
+        const partA = groupParticipants.find((p) => p.id === compareIds[0]);
+        const partB = groupParticipants.find((p) => p.id === compareIds[1]);
+        if (!partA || !partB) return null;
+        return (
+          <ArenaCompareModal
+            open
+            onClose={() => setCompareOpen(false)}
+            title={`${group.name} · Comparação direta`}
+            subtitle={`${partA.name} × ${partB.name}`}
+            participantA={partA}
+            participantB={partB}
+            canVoteDirectly={voteReady && !loadingVoteState}
+            voteDisabledLabel={
+              !votingOpen
+                ? statusInfo.label
+                : receipt && !group.allowVoteChange
+                  ? 'Voto já utilizado neste grupo'
+                  : `Aguarde ${watchTimer.remainingSec}s para votar`
+            }
+            onVoteParticipant={(p) => openVoteModal(p)}
+          />
+        );
+      })()}
 
       {(() => {
         const opensMs = group.votingOpensAt ? Date.parse(group.votingOpensAt) : 0;

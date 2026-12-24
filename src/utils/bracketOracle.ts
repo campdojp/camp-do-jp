@@ -397,7 +397,7 @@ export async function exportOraclePosterPng(params: {
   ctx.globalAlpha = 0.6;
   ctx.font = '600 22px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('Faça o seu palpite em /chave · @JPEdits00', width / 2, 1258);
+  ctx.fillText('Faça o seu palpite em /chaveamento · @JPEdits00', width / 2, 1258);
   ctx.globalAlpha = 1;
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
