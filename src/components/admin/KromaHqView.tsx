@@ -188,9 +188,7 @@ export function KromaHqView({
   };
 
   const currentMemories: KromaMemoryItem[] =
-    snapshot?.memories && snapshot.memories.length >= 0
-      ? configDraft.kromaMemories || snapshot.memories
-      : configDraft.kromaMemories || [];
+    configDraft.kromaMemories || snapshot?.memories || [];
 
   const currentPerms: KromaPermissions = {
     ...DEFAULT_PERMS,
@@ -265,7 +263,7 @@ export function KromaHqView({
     if (s === 'quota_limited') {
       return {
         label: 'Limite atingido',
-        dot: 'bg-red-500 animate-pulse',
+        dot: 'bg-red-500',
         text: 'text-red-300',
         border: 'border-red-500/45',
         desc: 'O limite de uso da API Gemini foi atingido agora. Aguarde a janela reiniciar ou reduza chamadas.',
@@ -274,7 +272,7 @@ export function KromaHqView({
     if (s === 'degraded') {
       return {
         label: 'Oscilando',
-        dot: 'bg-amber-400 animate-pulse',
+        dot: 'bg-amber-400',
         text: 'text-amber-300',
         border: 'border-amber-400/45',
         desc: 'Houve erro recente nos últimos 5 minutos. O fallback automático está preparado.',

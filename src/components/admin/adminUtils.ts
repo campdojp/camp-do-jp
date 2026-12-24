@@ -262,10 +262,10 @@ export function formatAdminError(err: unknown): string {
         const who = parsed.authInfo?.email
           ? `Conta conectada: ${parsed.authInfo.email} (${parsed.authInfo.emailVerified ? 'e-mail verificado' : 'e-mail não verificado'})`
           : 'Nenhuma conta Google conectada';
-        return `O Firebase recusou a gravação em ${parsed.path || 'um documento'} (${code}). ${who}. Entre novamente na conta administradora e confira as regras de acesso do Firestore.`;
+        return `O servidor recusou a gravação em ${parsed.path || 'um recurso'} (${code}). ${who}. Entre novamente na conta administradora e confira suas permissões de acesso.`;
       }
       if (code.includes('unavailable') || msg.includes('offline')) {
-        return 'O Firebase está indisponível ou sem conexão no momento. Suas alterações continuam no formulário; tente salvar novamente quando a conexão voltar.';
+        return 'O servidor está indisponível ou sem conexão no momento. Suas alterações continuam no formulário; tente salvar novamente quando a conexão voltar.';
       }
       return `${parsed.error}${parsed.path ? ` · ${parsed.path}` : ''}${code ? ` · Código: ${code}` : ''}`;
     }

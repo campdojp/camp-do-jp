@@ -51,8 +51,30 @@ export interface KromaNotificationToast {
 
 const THREADS_STORAGE_KEY = 'campjp_kroma_threads_v2';
 const ACTIVE_THREAD_STORAGE_KEY = 'campjp_kroma_active_v2';
+const AI_MODE_STORAGE_KEY = 'campjp_kroma_mode_v1';
 const MAX_SAVED_THREADS = 30;
 const MAX_MESSAGES_PER_THREAD = 60;
+
+export function formatThreadAsMarkdown(thread: KromaThread): string {
+  const header = `# ${thread.title}\n\n_Exportado da Kroma · ${new Date(thread.updatedAt).toLocaleString('pt-BR')}_\n\n---\n\n`;
+  const body = thread.messages
+    .map((m) => {
+      const speaker = m.role === 'user' ? 'Você' : 'Kroma';
+      const meta = m.timestamp ? ` (${m.timestamp})` : '';
+      return `### ${speaker}${meta}\n\n${m.text}\n`;
+    })
+    .join('\n---\n\n');
+  return header + body;
+}
+
+function loadSavedAiMode(): 'fast' | 'deep' {
+  if (typeof window === 'undefined') return 'fast';
+  try {
+    return window.localStorage.getItem(AI_MODE_STORAGE_KEY) === 'deep' ? 'deep' : 'fast';
+  } catch {
+    return 'fast';
+  }
+}
 
 function nowTimeLabel(): string {
   return new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -163,6 +185,7 @@ interface KromaContextValue {
   setAnimatingMsgId: React.Dispatch<React.SetStateAction<string | null>>;
   aiConfigured: boolean | null;
   aiStatus: 'online' | 'degraded' | 'quota_limited' | 'unconfigured';
+  visualState: 'idle' | 'thinking' | 'success' | 'degraded' | 'quota' | 'unconfigured';
   quotaPctDay: number;
   quotaWarning: boolean;
   quotaExhausted: boolean;
@@ -187,6 +210,7 @@ interface KromaContextValue {
   handleRenameThread: (threadId: string, newTitle: string) => void;
   handleTogglePinThread: (threadId: string) => void;
   handleClearAllThreads: () => void;
+  exportThreadMarkdown: (threadId: string) => boolean;
   updateMessageInThread: (
     threadId: string,
     entryId: string,
@@ -212,8 +236,17 @@ export function KromaProvider({
     const initial = loadSavedThreads();
     return initial.some((t) => t.id === saved) ? saved : null;
   });
-  const [aiMode, setAiMode] = useState<'fast' | 'deep'>('fast');
+  const [aiMode, setAiModeState] = useState<'fast' | 'deep'>(() => loadSavedAiMode());
+  const setAiMode = useCallback((mode: 'fast' | 'deep') => {
+    setAiModeState(mode);
+    try {
+      window.localStorage.setItem(AI_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
   const [askingThreadId, setAskingThreadId] = useState<string | null>(null);
+  const [justCompleted, setJustCompleted] = useState(false);
   const [animatingMsgId, setAnimatingMsgId] = useState<string | null>(null);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [aiStatus, setAiStatus] = useState<'online' | 'degraded' | 'quota_limited' | 'unconfigured'>('online');
@@ -236,6 +269,7 @@ export function KromaProvider({
   const activeThreadIdRef = useRef<string | null>(activeThreadId);
   const isAiTabVisibleRef = useRef(isAiTabVisible);
   const toastTimerRef = useRef<number | null>(null);
+  const successPulseTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     threadsRef.current = threads;
@@ -263,6 +297,9 @@ export function KromaProvider({
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (successPulseTimerRef.current !== null) {
+        window.clearTimeout(successPulseTimerRef.current);
       }
       abortRef.current?.abort();
     };
@@ -305,7 +342,7 @@ export function KromaProvider({
       setPendingCount(queue.pendingCount);
       onPendingCountChange?.(queue.pendingCount);
     } catch {
-      setAiConfigured(false);
+      // Preserve last known configuration status on transient network failure
       setAiStatus('degraded');
     } finally {
       setLoadingQueue(false);
@@ -345,6 +382,34 @@ export function KromaProvider({
     setAnimatingMsgId(null);
     setActiveThreadId(null);
     setThreads([]);
+  }, []);
+
+  const exportThreadMarkdown = useCallback((threadId: string): boolean => {
+    const target = threadsRef.current.find((t) => t.id === threadId);
+    if (!target || target.messages.length === 0) return false;
+    try {
+      const md = formatThreadAsMarkdown(target);
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const slug =
+        target.title
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 40) || 'conversa';
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `kroma-${slug}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return true;
+    } catch {
+      return false;
+    }
   }, []);
 
   const updateMessageInThread = useCallback(
@@ -494,6 +559,14 @@ export function KromaProvider({
           }),
         );
 
+        setJustCompleted(true);
+        if (successPulseTimerRef.current !== null) {
+          window.clearTimeout(successPulseTimerRef.current);
+        }
+        successPulseTimerRef.current = window.setTimeout(() => {
+          setJustCompleted(false);
+        }, 2600);
+
         const isUserWatchingThread = isAiTabVisibleRef.current && activeThreadIdRef.current === tid;
         if (isUserWatchingThread) {
           setAnimatingMsgId(replyId);
@@ -554,6 +627,19 @@ export function KromaProvider({
 
   const activeThread = activeThreadId ? threads.find((t) => t.id === activeThreadId) || null : null;
 
+  const visualState: KromaContextValue['visualState'] =
+    askingThreadId !== null
+      ? 'thinking'
+      : aiConfigured === false
+        ? 'unconfigured'
+        : quotaExhausted || aiStatus === 'quota_limited'
+          ? 'quota'
+          : aiStatus === 'degraded'
+            ? 'degraded'
+            : justCompleted
+              ? 'success'
+              : 'idle';
+
   return (
     <KromaContext.Provider
       value={{
@@ -569,6 +655,7 @@ export function KromaProvider({
         setAnimatingMsgId,
         aiConfigured,
         aiStatus,
+        visualState,
         quotaPctDay,
         quotaWarning,
         quotaExhausted,
@@ -590,6 +677,7 @@ export function KromaProvider({
         handleRenameThread,
         handleTogglePinThread,
         handleClearAllThreads,
+        exportThreadMarkdown,
         updateMessageInThread,
       }}
     >

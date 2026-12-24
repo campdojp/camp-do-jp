@@ -1,39 +1,28 @@
 import {
   Activity,
   AlertOctagon,
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
-  Brain,
   Check,
   CheckCircle2,
   Copy,
-  Eye,
-  Lock,
-  Megaphone,
+  Download,
   Menu,
   MessageSquare,
-  MessageSquareOff,
-  Palette,
   PanelLeft,
   Pencil,
   Pin,
   PinOff,
   Plus,
-  Radio,
   RefreshCw,
   RotateCcw,
   Search,
   Settings2,
-  Shield,
   ShieldAlert,
-  Sliders,
   Square,
   Trash2,
-  Unlock,
   VolumeX,
-  Wand2,
   X,
   Zap,
 } from 'lucide-react';
@@ -60,8 +49,14 @@ import type {
   CustomSiteTheme,
   KromaMemoryItem,
 } from '../../types/championship';
+import {
+  type KromaStarterPrompt,
+  buildKromaStarterPrompts,
+} from '../../utils/adminDiagnostics';
+import type { SmartTournamentAnalysis } from '../../utils/smartTournament';
+import { KromaActionCards } from './KromaActionCards';
 import { type KromaChatEntry, type KromaThread, useKroma } from './KromaContext';
-import { KromaMark } from './KromaMark';
+import { KromaMark, type KromaVisualState } from './KromaMark';
 import { KromaMarkdown } from './KromaMarkdown';
 import type { AdminActionRunner, AdminNavigateFn } from './adminUtils';
 
@@ -76,93 +71,72 @@ interface AdminAiAssistantTabProps {
   onPendingCountChange?: (count: number) => void;
   actorEmail?: string;
   onOpenAdminNav?: () => void;
+  smartState?: SmartTournamentAnalysis | null;
+  pendingRegistrationsCount?: number;
+  missingVideosCount?: number;
+  inconsistencyCount?: number;
 }
 
-const STARTER_SUGGESTIONS = [
+const SLASH_COMMANDS: Array<{ cmd: string; title: string; hint: string; prompt: string }> = [
   {
-    label: 'O que falta fazer nesta fase?',
-    prompt: 'Olhando o estado inteligente atual, diga exatamente o que falta fazer nesta fase e sugira a ação rápida.',
+    cmd: '/resumo',
+    title: 'Resumo executivo',
+    hint: 'Separa publicados, em andamento e pendências',
+    prompt:
+      'Monte um resumo executivo claro da fase atual separando: (1) dados publicados, (2) votações em andamento, (3) pendências e inconsistências, e (4) próximo passo recomendado.',
   },
   {
-    label: 'Completar vagas da próxima fase',
-    prompt: 'Verifique os vencedores decididos no mata-mata e gere o cartão para auto-completar a próxima fase.',
+    cmd: '/empates',
+    title: 'Empates e desempates',
+    hint: 'Verifica duelos empatados e desempates ativos',
+    prompt:
+      'Liste os empates exatos atuais e os desempates relâmpago ativos ou prontos para aplicar. Diferencie dados provisórios de publicados.',
   },
   {
-    label: 'Verificar empates e desempates',
-    prompt: 'Existe algum empate exato ou desempate relâmpago pronto para aplicar agora?',
+    cmd: '/avancar',
+    title: 'Completar próxima fase',
+    hint: 'Gera cartão para avançar vencedores decididos',
+    prompt:
+      'Verifique os vencedores decididos no mata-mata e gere o cartão de confirmação para auto-completar a próxima fase.',
   },
   {
-    label: 'Auditar pendências do camp',
-    prompt: 'Liste inscrições pendentes, vídeos faltando, feedbacks não lidos e fila de moderação.',
+    cmd: '/auditoria',
+    title: 'Auditoria do campeonato',
+    hint: 'Inconsistências, configurações e fila',
+    prompt:
+      'Faça uma auditoria completa de inconsistências, alertas de configuração, participantes sem vídeo e fila de retenção do chat.',
+  },
+  {
+    cmd: '/anuncio',
+    title: 'Redigir aviso oficial',
+    hint: 'Cria cartão de aviso (%) pronto para publicar',
+    prompt:
+      'Escreva um aviso oficial curto e envolvente para publicar no site agora sobre a fase atual (usando apenas %, nunca votos absolutos) e gere o cartão de aviso.',
+  },
+  {
+    cmd: '/pendentes',
+    title: 'Pendências do elenco',
+    hint: 'Inscrições, vídeos e moderação',
+    prompt:
+      'Liste de forma organizada as inscrições pendentes, editores sem vídeo, feedbacks não lidos e retenções aguardando revisão.',
+  },
+  {
+    cmd: '/nova-edicao',
+    title: 'Planejar nova edição',
+    hint: 'Checklist prático para 64 vagas / 8x8',
+    prompt:
+      'Crie um checklist operacional para preparar a próxima edição do CAMP JP (64 vagas / 8x8), mostrando o que reaproveitar e o que revisar antes de abrir inscrições.',
   },
 ];
 
-const PATCH_LABELS: Partial<Record<keyof AiConfigPatch, string>> = {
-  title: 'Nome do campeonato',
-  championshipName: 'Nome do campeonato',
-  edition: 'Edição',
-  description: 'Descrição do campeonato',
-  heroBadgeLabel: 'Selo do topo',
-  heroTagline: 'Frase de destaque',
-  publicVoteBannerText: 'Faixa de votação',
-  minWatchSecondsBeforeVote: 'Espera antes de votar (s)',
-  liveChatEnabled: 'Chat ativado',
-  liveChatOpen: 'Chat aberto',
-  liveChatLocked: 'Chat somente leitura',
-  liveChatSlowModeSeconds: 'Modo lento (s)',
-  chatAutoAvatarByHandle: 'Foto automática pelo @ no chat',
-  maintenanceMode: 'Modo manutenção',
-  maintenanceMessage: 'Aviso de manutenção',
-  countdownLabel: 'Texto do cronômetro',
-  countdownEndsAt: 'Fim do cronômetro',
-  registrationOpen: 'Inscrições abertas',
-  registrationStatus: 'Status das inscrições',
-  preRegistrationOpen: 'Pré-inscrição aberta',
-  preRegistrationHidden: 'Ocultar pré-inscrição',
-  preRegistrationLimit: 'Limite da pré-inscrição',
-  preRegistrationTitle: 'Título da pré-inscrição',
-  preRegistrationDescription: 'Texto da pré-inscrição',
-  votingFocusMode: 'Modo foco de votação',
-  votingFocusEnabled: 'Foco de votação ativo',
-  votingFocusScope: 'Etapa em foco',
-  knockoutUnlocked: 'Mata-mata liberado',
-  autoSortOpenGroupsFirst: 'Grupos abertos primeiro',
-  hideHomeVideosShowcase: 'Ocultar vitrine de vídeos',
-  shuffleHomeVideosShowcase: 'Embaralhar vitrine de vídeos',
-  showPartnersCorner: 'Mostrar parceiros',
-  customFooterNote: 'Nota do rodapé',
-  regulation: 'Regulamento',
+const VISUAL_STATE_META: Record<KromaVisualState, { label: string; className: string }> = {
+  idle: { label: 'Pronta', className: 'text-zinc-400' },
+  thinking: { label: 'Processando', className: 'text-amber-300' },
+  success: { label: 'Concluída', className: 'text-emerald-400' },
+  degraded: { label: 'Oscilando', className: 'text-orange-300' },
+  quota: { label: 'Limite atingido', className: 'text-red-300' },
+  unconfigured: { label: 'Sem chave API', className: 'text-zinc-500' },
 };
-
-const REG_STATUS_LABELS: Record<string, string> = {
-  open: 'Abertas',
-  paused: 'Pausadas',
-  finished: 'Encerradas',
-};
-
-function formatPatchValue(key: keyof AiConfigPatch, val: unknown): string {
-  if (typeof val === 'boolean') return val ? 'Ativado' : 'Desativado';
-  if (key === 'registrationStatus' && typeof val === 'string') {
-    return REG_STATUS_LABELS[val] || val;
-  }
-  if (key === 'regulation' && val && typeof val === 'object') {
-    const count = Object.keys(val as Record<string, unknown>).length;
-    return `${count} seç${count === 1 ? 'ão' : 'ões'}`;
-  }
-  if (key === 'countdownEndsAt' && typeof val === 'string') {
-    const ms = Date.parse(val);
-    if (!Number.isNaN(ms)) {
-      return new Intl.DateTimeFormat('pt-BR', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      }).format(new Date(ms));
-    }
-  }
-  const str = String(val ?? '');
-  return str.length > 42 ? `${str.slice(0, 40)}…` : str;
-}
 
 function normalizeConfigPatchForSave(
   current: ChampionshipConfig,
@@ -412,6 +386,10 @@ export function AdminAiAssistantTab({
   onNavigate,
   actorEmail,
   onOpenAdminNav,
+  smartState,
+  pendingRegistrationsCount = 0,
+  missingVideosCount = 0,
+  inconsistencyCount = 0,
 }: AdminAiAssistantTabProps) {
   const {
     threads,
@@ -424,6 +402,7 @@ export function AdminAiAssistantTab({
     animatingMsgId,
     setAnimatingMsgId,
     aiConfigured,
+    visualState,
     quotaPctDay,
     quotaWarning,
     quotaExhausted,
@@ -441,6 +420,7 @@ export function AdminAiAssistantTab({
     handleRenameThread,
     handleTogglePinThread,
     handleClearAllThreads,
+    exportThreadMarkdown,
     updateMessageInThread,
   } = useKroma();
 
@@ -457,6 +437,7 @@ export function AdminAiAssistantTab({
 
   const [promptInput, setPromptInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [exportedFeedback, setExportedFeedback] = useState(false);
   const [confirmClearMsgId, setConfirmClearMsgId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
@@ -467,6 +448,25 @@ export function AdminAiAssistantTab({
 
   const messages: KromaChatEntry[] = activeThread ? activeThread.messages : [];
   const asking = activeThreadId !== null && askingThreadId === activeThreadId;
+  const stateMeta = VISUAL_STATE_META[visualState];
+
+  const dynamicStarters: KromaStarterPrompt[] = useMemo(
+    () =>
+      buildKromaStarterPrompts({
+        smart: smartState,
+        pendingRegistrationsCount,
+        missingVideosCount,
+        inconsistencyCount,
+      }),
+    [smartState, pendingRegistrationsCount, missingVideosCount, inconsistencyCount],
+  );
+
+  const matchingSlashCommands = useMemo(() => {
+    const trimmed = promptInput.trimStart();
+    if (!trimmed.startsWith('/') || trimmed.includes(' ') || trimmed.length > 18) return [];
+    const needle = trimmed.toLowerCase();
+    return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(needle));
+  }, [promptInput]);
 
   // Adapt cleanly to virtual keyboard height on iOS Safari & Android Chrome
   useEffect(() => {
@@ -1269,14 +1269,20 @@ export function AdminAiAssistantTab({
             </button>
 
             <div className="flex items-center gap-2 min-w-0 pl-0.5">
-              <KromaMark size={20} className="shrink-0" />
-              <span className="font-display text-[15px] font-bold tracking-tight text-white truncate max-w-[42vw] sm:max-w-[320px]">
-                {panelView === 'queue'
-                  ? 'Retenções'
-                  : activeThread
-                    ? activeThread.title
-                    : 'Kroma'}
-              </span>
+              <KromaMark size={22} state={visualState} className="shrink-0" />
+              <div className="min-w-0">
+                <span className="font-display text-[15px] font-bold tracking-tight text-white truncate block max-w-[40vw] sm:max-w-[300px] leading-tight">
+                  {panelView === 'queue'
+                    ? 'Retenções'
+                    : activeThread
+                      ? activeThread.title
+                      : 'Kroma'}
+                </span>
+                <span className={`text-[10.5px] font-medium block leading-tight ${stateMeta.className}`}>
+                  {stateMeta.label}
+                  {smartState && panelView === 'chat' ? ` · ${smartState.activePhaseLabel}` : ''}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -1311,6 +1317,28 @@ export function AdminAiAssistantTab({
                 );
               })}
             </div>
+
+            {activeThread && activeThread.messages.length > 0 && panelView === 'chat' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (exportThreadMarkdown(activeThread.id)) {
+                    setExportedFeedback(true);
+                    window.setTimeout(() => setExportedFeedback(false), 1800);
+                  }
+                }}
+                aria-label="Exportar conversa em Markdown"
+                title="Exportar conversa (.md)"
+                className="hidden sm:inline-flex min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/[0.06] items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                {exportedFeedback ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{exportedFeedback ? 'Salvo' : 'Exportar'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1518,31 +1546,29 @@ export function AdminAiAssistantTab({
                       transition={{ duration: 0.36, ease: SILKY_EASE }}
                       className="space-y-3 max-w-md px-2"
                     >
-                      <motion.div
-                        animate={{ y: [0, -3, 0] }}
-                        transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
-                        className="flex justify-center pb-1"
-                      >
-                        <KromaMark size={42} />
-                      </motion.div>
+                      <div className="flex justify-center pb-1">
+                        <KromaMark size={44} state={visualState} />
+                      </div>
                       <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-white text-balance">
                         Kroma
                       </h1>
                       <p className="text-[15px] text-zinc-400 leading-relaxed text-balance">
                         {aiConfigured === false
                           ? 'Chave da IA não configurada no servidor neste momento.'
-                          : 'Inteligência direta para operar o CAMP JP com precisão.'}
+                          : smartState
+                            ? `Conectada à fase ${smartState.activePhaseLabel}. Pergunte ou digite / para comandos.`
+                            : 'Inteligência direta para operar o CAMP JP com precisão.'}
                       </p>
                     </motion.div>
 
-                    <div className="w-full max-w-[600px] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {STARTER_SUGGESTIONS.map((item, idx) => (
+                    <div className="w-full max-w-[620px] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {dynamicStarters.map((item, idx) => (
                         <motion.button
-                          key={item.label}
+                          key={item.id}
                           type="button"
                           initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.28, delay: 0.06 + idx * 0.045, ease: SILKY_EASE }}
+                          transition={{ duration: 0.28, delay: 0.05 + idx * 0.04, ease: SILKY_EASE }}
                           whileHover={{ y: -1 }}
                           whileTap={{ scale: 0.985 }}
                           onClick={() => void handleAsk(item.prompt)}
@@ -1618,437 +1644,24 @@ export function AdminAiAssistantTab({
                               />
                             )}
 
-                            {/* 1-Click Config Patch Action */}
-                            {msg.response?.suggestedConfigPatch &&
-                              Object.keys(msg.response.suggestedConfigPatch).length > 0 &&
-                              activeThreadId && (
-                                <div className="rounded-xl border border-white/[0.1] bg-[#101218] p-3.5 space-y-2.5 max-w-md">
-                                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                                    <Sliders className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Ajuste de configuração</span>
-                                  </div>
-                                  <dl className="divide-y divide-white/[0.06] text-xs">
-                                    {(
-                                      Object.entries(msg.response.suggestedConfigPatch) as Array<
-                                        [keyof AiConfigPatch, unknown]
-                                      >
-                                    ).map(([k, v]) => (
-                                      <div
-                                        key={k}
-                                        className="py-1.5 flex items-center justify-between gap-3"
-                                      >
-                                        <dt className="text-zinc-400 truncate">
-                                          {PATCH_LABELS[k] || k}
-                                        </dt>
-                                        <dd className="font-mono-tabular text-zinc-100 shrink-0 text-right max-w-[55%] truncate">
-                                          {formatPatchValue(k, v)}
-                                        </dd>
-                                      </div>
-                                    ))}
-                                  </dl>
-                                  <button
-                                    type="button"
-                                    disabled={Boolean(msg.appliedPatch) || Boolean(busyAction)}
-                                    onClick={() =>
-                                      void handleApplyPatch(
-                                        activeThreadId,
-                                        msg.id,
-                                        msg.response!.suggestedConfigPatch!,
-                                      )
-                                    }
-                                    className="w-full min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
-                                  >
-                                    {msg.appliedPatch ? 'Aplicado ao vivo' : 'Aplicar configuração'}
-                                  </button>
-                                </div>
-                              )}
-
-                            {/* 1-Click Live Announcement Action */}
-                            {msg.response?.suggestedAnnouncement && activeThreadId && (
-                              <div className="rounded-xl border border-white/[0.1] bg-[#101218] p-3.5 space-y-2.5 max-w-md">
-                                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                                  <Megaphone className="w-3.5 h-3.5 shrink-0" />
-                                  <span>Aviso pronto para publicar</span>
-                                </div>
-                                <div className="space-y-1 text-xs">
-                                  <p className="text-zinc-400">
-                                    {msg.response.suggestedAnnouncement.badge}
-                                  </p>
-                                  <p className="font-display text-sm font-bold text-white">
-                                    {msg.response.suggestedAnnouncement.title}
-                                  </p>
-                                  <p className="text-zinc-300 leading-relaxed">
-                                    {msg.response.suggestedAnnouncement.message}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={Boolean(msg.publishedAnn) || Boolean(busyAction)}
-                                  onClick={() =>
-                                    void handlePublishAnnouncement(
-                                      activeThreadId,
-                                      msg.id,
-                                      msg.response!.suggestedAnnouncement!,
-                                    )
-                                  }
-                                  className="w-full min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
-                                >
-                                  {msg.publishedAnn ? 'Publicado ao vivo' : 'Publicar aviso agora'}
-                                </button>
-                              </div>
-                            )}
-
-                            {/* 1-Click Live Stage Cue Action */}
-                            {msg.response?.suggestedStageCue && activeThreadId && (
-                              <div className="rounded-xl border border-white/[0.1] bg-[#101218] p-3.5 space-y-2.5 max-w-md">
-                                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-300">
-                                  <span className="inline-flex items-center gap-2">
-                                    <Radio className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Telão ao vivo pronto</span>
-                                  </span>
-                                  <span className="font-mono-tabular text-[11px] font-normal text-zinc-400">
-                                    {msg.response.suggestedStageCue.durationSec ?? 16}s
-                                  </span>
-                                </div>
-                                <div className="space-y-1 text-xs">
-                                  <p className="text-zinc-400">
-                                    {msg.response.suggestedStageCue.badge}
-                                  </p>
-                                  <p className="font-display text-sm font-bold text-white">
-                                    {msg.response.suggestedStageCue.title}
-                                  </p>
-                                  <p className="text-zinc-300 leading-relaxed">
-                                    {msg.response.suggestedStageCue.subtitle}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={Boolean(msg.triggeredStageCue) || Boolean(busyAction)}
-                                  onClick={() =>
-                                    void handleTriggerStageCue(
-                                      activeThreadId,
-                                      msg.id,
-                                      msg.response!.suggestedStageCue!,
-                                    )
-                                  }
-                                  className="w-full min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
-                                >
-                                  {msg.triggeredStageCue
-                                    ? 'Telão disparado ao vivo'
-                                    : 'Disparar no telão agora'}
-                                </button>
-                              </div>
-                            )}
-
-                            {/* 1-Click Theme Creation Action */}
-                            {msg.response?.suggestedTheme && activeThreadId && (
-                              <div className="rounded-xl border border-white/[0.1] bg-[#101218] p-3.5 space-y-2.5 max-w-md">
-                                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-300">
-                                  <span className="inline-flex items-center gap-2">
-                                    <Palette className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Tema criado</span>
-                                  </span>
-                                  <span className="text-[11px] font-normal text-zinc-400 capitalize">
-                                    {msg.response.suggestedTheme.mode}
-                                  </span>
-                                </div>
-                                <div
-                                  className="rounded-lg border p-3 space-y-1"
-                                  style={{
-                                    backgroundColor: msg.response.suggestedTheme.bg,
-                                    borderColor: msg.response.suggestedTheme.accent,
-                                  }}
-                                >
-                                  <p
-                                    className="font-display text-sm font-bold"
-                                    style={{ color: msg.response.suggestedTheme.text }}
-                                  >
-                                    {msg.response.suggestedTheme.name}
-                                  </p>
-                                  <p
-                                    className="text-[11px] opacity-80"
-                                    style={{ color: msg.response.suggestedTheme.text }}
-                                  >
-                                    {msg.response.suggestedTheme.subtitle}
-                                  </p>
-                                  <div className="flex items-center gap-1.5 pt-1">
-                                    {[
-                                      msg.response.suggestedTheme.bg,
-                                      msg.response.suggestedTheme.surface,
-                                      msg.response.suggestedTheme.accent,
-                                      msg.response.suggestedTheme.text,
-                                    ].map((hex, i) => (
-                                      <span
-                                        key={i}
-                                        className="w-4 h-4 rounded border border-white/20"
-                                        style={{ backgroundColor: hex }}
-                                      />
-                                    ))}
-                                  </div>
-                                </div>
-                                <div className="flex gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={Boolean(msg.appliedTheme) || Boolean(busyAction)}
-                                    onClick={() =>
-                                      void handleSaveSuggestedTheme(
-                                        activeThreadId,
-                                        msg.id,
-                                        msg.response!.suggestedTheme!,
-                                      )
-                                    }
-                                    className="flex-1 min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
-                                  >
-                                    {msg.appliedTheme ? 'Tema salvo' : 'Salvar tema no site'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => onNavigate('themes')}
-                                    className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.25] text-zinc-200 text-xs font-medium"
-                                  >
-                                    Estúdio
-                                  </button>
-                                </div>
-                              </div>
-                            )}
-
-                            {/* 1-Click Live Chat Action */}
-                            {msg.response?.suggestedChatAction && activeThreadId && (() => {
-                              const ca = msg.response!.suggestedChatAction!;
-                              const isClear = ca.action === 'clear';
-                              const awaitingConfirm = isClear && confirmClearMsgId === msg.id;
-                              const metaMap: Record<
-                                AiSuggestedChatAction['action'],
-                                { title: string; button: string; done: string }
-                              > = {
-                                close: { title: 'Fechar chat ao vivo', button: 'Fechar chat agora', done: 'Chat fechado' },
-                                open: { title: 'Abrir chat ao vivo', button: 'Abrir chat agora', done: 'Chat aberto' },
-                                lock: { title: 'Travar chat (somente leitura)', button: 'Travar chat agora', done: 'Chat travado' },
-                                unlock: { title: 'Destravar chat ao vivo', button: 'Destravar chat agora', done: 'Chat destravado' },
-                                clear: {
-                                  title: 'Limpar mensagens do chat',
-                                  button: awaitingConfirm ? 'Confirmar limpeza' : 'Limpar mensagens',
-                                  done: 'Chat limpo',
-                                },
-                              };
-                              const meta = metaMap[ca.action];
-                              return (
-                                <div className="rounded-xl border border-white/[0.1] bg-[#101218] p-3.5 space-y-2.5 max-w-md">
-                                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                                    {isClear ? (
-                                      <Trash2 className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                                    ) : ca.action === 'close' ? (
-                                      <MessageSquareOff className="w-3.5 h-3.5 shrink-0" />
-                                    ) : ca.action === 'lock' ? (
-                                      <Lock className="w-3.5 h-3.5 shrink-0" />
-                                    ) : (
-                                      <Unlock className="w-3.5 h-3.5 shrink-0" />
-                                    )}
-                                    <span>{meta.title}</span>
-                                  </div>
-                                  {ca.reason && (
-                                    <p className="text-xs text-zinc-400 leading-relaxed">{ca.reason}</p>
-                                  )}
-                                  <div className="flex flex-wrap gap-2">
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(msg.appliedChatAction) || Boolean(busyAction)}
-                                      onClick={() => void handleApplyChatAction(activeThreadId, msg.id, ca)}
-                                      className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors disabled:bg-emerald-500/15 disabled:text-emerald-300 ${
-                                        isClear
-                                          ? awaitingConfirm
-                                            ? 'bg-red-500 hover:bg-red-400 text-white'
-                                            : 'border border-red-500/45 bg-red-500/15 hover:bg-red-500/25 text-red-200'
-                                          : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
-                                      }`}
-                                    >
-                                      {msg.appliedChatAction ? meta.done : meta.button}
-                                    </button>
-                                    {awaitingConfirm && !msg.appliedChatAction && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmClearMsgId(null)}
-                                        className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] text-zinc-300 hover:text-white text-xs"
-                                      >
-                                        Cancelar
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })()}
-
-                            {/* 1-Click Role Creation Action (Fixed exact schema field names) */}
-                            {msg.response?.suggestedRole && activeThreadId && (() => {
-                              const role = msg.response!.suggestedRole!;
-                              const perms = role.permissions || {};
-                              const permLabels = [
-                                perms.canSendWhenLocked && 'Enviar travado',
-                                perms.canBypassSlowMode && 'Sem modo lento',
-                                perms.canDeleteMessages && 'Apagar msgs',
-                                perms.canMuteUsers && 'Mutar usuários',
-                                perms.highlightMessages && 'Destacar msgs',
-                              ].filter(Boolean) as string[];
-                              return (
-                                <div className="rounded-xl border border-white/[0.1] bg-[#101218] p-3.5 space-y-2.5 max-w-md">
-                                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-300">
-                                    <span className="inline-flex items-center gap-2">
-                                      <Shield className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Cargo sugerido</span>
-                                    </span>
-                                    <span className="font-mono-tabular text-[11px] font-normal text-zinc-400">
-                                      Prioridade {role.priority ?? 20}
-                                    </span>
-                                  </div>
-                                  <div className="flex items-center justify-between gap-3 py-1">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <span
-                                        className="w-3 h-3 rounded-full shrink-0"
-                                        style={{ backgroundColor: role.color }}
-                                      />
-                                      <span className="font-display text-sm font-bold text-white truncate">
-                                        {role.name}
-                                      </span>
-                                    </div>
-                                    <span
-                                      className="font-mono-tabular text-[11px] font-semibold"
-                                      style={{ color: role.color }}
-                                    >
-                                      {role.displayTag || role.name}
-                                    </span>
-                                  </div>
-                                  <p className="text-[11px] text-zinc-400 leading-relaxed">
-                                    {permLabels.length > 0
-                                      ? permLabels.join(' · ')
-                                      : 'Destaque visual no chat'}
-                                  </p>
-                                  <div className="flex gap-2">
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(msg.createdRole) || Boolean(busyAction)}
-                                      onClick={() =>
-                                        void handleCreateSuggestedRole(activeThreadId, msg.id, role)
-                                      }
-                                      className="flex-1 min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
-                                    >
-                                      {msg.createdRole ? 'Cargo criado' : 'Criar cargo agora'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => onNavigate('community', 'roles')}
-                                      className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.25] text-zinc-200 text-xs font-medium"
-                                    >
-                                      Ver cargos
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            })()}
-
-                            {/* 1-Click Tournament Automation Action */}
-                            {msg.response?.suggestedTournamentAction &&
-                              activeThreadId &&
-                              (() => {
-                                const act = msg.response!.suggestedTournamentAction!;
-                                const title =
-                                  act.action === 'auto_advance'
-                                    ? 'Auto-completar fases do chaveamento'
-                                    : act.action === 'sync_focus'
-                                      ? 'Sincronizar fases e foco da Home'
-                                      : 'Publicar votos do mata-mata (%)';
-                                const cta =
-                                  act.action === 'auto_advance'
-                                    ? 'Completar agora'
-                                    : act.action === 'sync_focus'
-                                      ? 'Sincronizar agora'
-                                      : 'Publicar agora (%)';
-                                const doneText =
-                                  act.action === 'publish_knockout'
-                                    ? 'Publicado'
-                                    : 'Concluído';
-                                const navTarget =
-                                  act.action === 'publish_knockout'
-                                    ? (['voting', 'oitavas'] as const)
-                                    : (['bracket', 'knockout'] as const);
-
-                                return (
-                                  <div className="rounded-xl border border-emerald-400/30 bg-[#0d1412] p-3.5 space-y-2.5 max-w-md">
-                                    <div className="flex items-start gap-2.5">
-                                      <span className="w-8 h-8 rounded-lg bg-emerald-400/15 border border-emerald-400/30 text-emerald-300 inline-flex items-center justify-center shrink-0">
-                                        {act.action === 'publish_knockout' ? (
-                                          <Eye className="w-4 h-4" />
-                                        ) : (
-                                          <Wand2 className="w-4 h-4" />
-                                        )}
-                                      </span>
-                                      <div className="min-w-0">
-                                        <p className="text-xs font-bold text-white">{title}</p>
-                                        {act.reason && (
-                                          <p className="text-[11px] text-zinc-300 leading-relaxed mt-0.5">
-                                            {act.reason}
-                                          </p>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div className="flex gap-2">
-                                      <button
-                                        type="button"
-                                        disabled={
-                                          Boolean(msg.appliedTournamentAction) ||
-                                          Boolean(busyAction)
-                                        }
-                                        onClick={() =>
-                                          void handleApplyTournamentAction(
-                                            activeThreadId,
-                                            msg.id,
-                                            act,
-                                          )
-                                        }
-                                        className="flex-1 min-h-[40px] rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-bold transition-colors"
-                                      >
-                                        {msg.appliedTournamentAction ? doneText : cta}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => onNavigate(navTarget[0], navTarget[1])}
-                                        className="min-h-[40px] px-3 rounded-lg border border-white/[0.1] hover:border-white/[0.25] text-zinc-200 text-xs font-medium"
-                                      >
-                                        Abrir aba
-                                      </button>
-                                    </div>
-                                  </div>
-                                );
-                              })()}
-
-                            {/* 1-Click Memory Save Action */}
-                            {msg.response?.newMemory && activeThreadId && (
-                              <div className="rounded-xl border border-white/[0.1] bg-[#101218] px-3.5 py-3 flex flex-wrap items-center justify-between gap-3 max-w-md">
-                                <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                  <Brain className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                                  <div className="min-w-0">
-                                    <p className="text-[11px] font-medium text-amber-300">
-                                      Salvar na memória
-                                    </p>
-                                    <p className="text-xs text-zinc-200 leading-relaxed">
-                                      {msg.response.newMemory}
-                                    </p>
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  disabled={Boolean(msg.savedMemory) || Boolean(busyAction)}
-                                  onClick={() =>
-                                    void handleSaveSuggestedMemory(
-                                      activeThreadId,
-                                      msg.id,
-                                      msg.response!.newMemory!,
-                                    )
-                                  }
-                                  className="min-h-[36px] px-3 rounded-lg bg-white hover:bg-zinc-200 disabled:bg-emerald-500/15 disabled:text-emerald-300 text-zinc-950 text-xs font-semibold shrink-0"
-                                >
-                                  {msg.savedMemory ? 'Salvo' : 'Memorizar'}
-                                </button>
-                              </div>
+                            {/* Modular 1-Click Action Cards */}
+                            {activeThreadId && msg.response && (
+                              <KromaActionCards
+                                msg={msg}
+                                threadId={activeThreadId}
+                                busyAction={busyAction}
+                                confirmClearMsgId={confirmClearMsgId}
+                                setConfirmClearMsgId={setConfirmClearMsgId}
+                                onApplyPatch={handleApplyPatch}
+                                onPublishAnnouncement={handlePublishAnnouncement}
+                                onTriggerStageCue={handleTriggerStageCue}
+                                onSaveTheme={handleSaveSuggestedTheme}
+                                onApplyChatAction={handleApplyChatAction}
+                                onCreateRole={handleCreateSuggestedRole}
+                                onApplyTournamentAction={handleApplyTournamentAction}
+                                onSaveMemory={handleSaveSuggestedMemory}
+                                onNavigate={onNavigate}
+                              />
                             )}
 
                             {/* Quiet Message Actions */}
@@ -2165,83 +1778,131 @@ export function AdminAiAssistantTab({
               )}
             </AnimatePresence>
 
-            {/* Fixed Bottom Composer (Keyboard & Safe-Area Aware) */}
+            {/* Fixed Bottom Composer (Keyboard, Slash-Command & Safe-Area Aware) */}
             <div className="shrink-0 px-3 sm:px-6 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-[#090a0d] via-[#090a0d] to-transparent">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleAsk(promptInput);
-                }}
-                className="max-w-[760px] mx-auto rounded-2xl border border-white/[0.11] bg-[#13151c] focus-within:border-white/[0.24] transition-colors shadow-[0_8px_30px_-16px_rgba(0,0,0,0.85)]"
-              >
-                <div className="flex items-end gap-2 px-3 sm:px-4 py-2">
-                  <textarea
-                    ref={textareaRef}
-                    rows={1}
-                    value={promptInput}
-                    onChange={(e) => setPromptInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        void handleAsk(promptInput);
-                      }
-                    }}
-                    placeholder="Pergunte à Kroma…"
-                    className="flex-1 min-w-0 bg-transparent text-[15px] sm:text-[14.5px] leading-[1.5] text-white placeholder:text-zinc-500 resize-none focus:outline-none py-1.5 max-h-[160px] overflow-y-auto"
-                  />
-
-                  <div className="flex items-center gap-1.5 pb-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setAiMode(aiMode === 'fast' ? 'deep' : 'fast')}
-                      title={aiMode === 'deep' ? 'Modo Análise' : 'Modo Rápida'}
-                      aria-label="Alternar modo de resposta"
-                      className="sm:hidden min-w-[38px] min-h-[38px] rounded-xl text-zinc-400 hover:text-amber-300 inline-flex items-center justify-center transition-colors"
+              <div className="max-w-[760px] mx-auto space-y-1.5">
+                <AnimatePresence>
+                  {matchingSlashCommands.length > 0 && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 4 }}
+                      transition={{ duration: 0.14 }}
+                      className="rounded-xl border border-white/[0.11] bg-[#10121a] divide-y divide-white/[0.06] overflow-hidden shadow-xl max-h-56 overflow-y-auto"
                     >
-                      <Zap className={`w-4 h-4 ${aiMode === 'deep' ? 'text-amber-400' : ''}`} />
-                    </button>
-
-                    <AnimatePresence mode="popLayout" initial={false}>
-                      {asking ? (
-                        <motion.button
-                          key="stop-btn"
+                      {matchingSlashCommands.map((item) => (
+                        <button
+                          key={item.cmd}
                           type="button"
-                          initial={{ scale: 0.78, opacity: 0 }}
-                          animate={{ scale: 1, opacity: 1 }}
-                          exit={{ scale: 0.78, opacity: 0 }}
-                          whileTap={{ scale: 0.9 }}
-                          transition={{ duration: 0.16, ease: SILKY_EASE }}
-                          onClick={handleStopAsk}
-                          aria-label="Interromper resposta"
-                          title="Interromper resposta"
-                          className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 inline-flex items-center justify-center transition-colors shrink-0"
+                          onClick={() => {
+                            setPromptInput(item.prompt);
+                            textareaRef.current?.focus();
+                          }}
+                          className="w-full min-h-[42px] px-3.5 py-2 text-left hover:bg-white/[0.05] flex items-center justify-between gap-3 text-xs transition-colors"
                         >
-                          <Square className="w-3.5 h-3.5 fill-current" />
-                        </motion.button>
-                      ) : (
-                        <motion.button
-                          key="send-btn"
-                          type="submit"
-                          initial={{ scale: 0.78, opacity: 0 }}
-                          animate={{ scale: 1, opacity: 1 }}
-                          exit={{ scale: 0.78, opacity: 0 }}
-                          whileTap={{ scale: 0.9 }}
-                          transition={{ duration: 0.16, ease: SILKY_EASE }}
-                          disabled={!promptInput.trim() || askingThreadId !== null}
-                          aria-label="Enviar mensagem"
-                          title="Enviar mensagem"
-                          className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-white/[0.08] disabled:text-zinc-600 text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
-                        >
-                          <ArrowUp className="w-4.5 h-4.5 stroke-[2.25]" />
-                        </motion.button>
-                      )}
-                    </AnimatePresence>
+                          <div className="min-w-0">
+                            <span className="font-mono-tabular font-semibold text-amber-300 mr-2">
+                              {item.cmd}
+                            </span>
+                            <span className="text-zinc-200 font-medium">{item.title}</span>
+                          </div>
+                          <span className="text-[11px] text-zinc-500 hidden sm:inline truncate">
+                            {item.hint}
+                          </span>
+                        </button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleAsk(promptInput);
+                  }}
+                  className="rounded-2xl border border-white/[0.11] bg-[#13151c] focus-within:border-white/[0.24] transition-colors shadow-[0_8px_30px_-16px_rgba(0,0,0,0.85)]"
+                >
+                  <div className="flex items-end gap-2 px-3 sm:px-4 py-2">
+                    <textarea
+                      ref={textareaRef}
+                      rows={1}
+                      value={promptInput}
+                      onChange={(e) => setPromptInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          if (matchingSlashCommands.length === 1 && promptInput.trim() === matchingSlashCommands[0].cmd) {
+                            setPromptInput(matchingSlashCommands[0].prompt);
+                            return;
+                          }
+                          void handleAsk(promptInput);
+                        }
+                      }}
+                      placeholder="Pergunte à Kroma ou digite / para comandos…"
+                      className="flex-1 min-w-0 bg-transparent text-[15px] sm:text-[14.5px] leading-[1.5] text-white placeholder:text-zinc-500 resize-none focus:outline-none py-1.5 max-h-[160px] overflow-y-auto"
+                    />
+
+                    <div className="flex items-center gap-1.5 pb-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setAiMode(aiMode === 'fast' ? 'deep' : 'fast')}
+                        title={aiMode === 'deep' ? 'Modo Análise' : 'Modo Rápida'}
+                        aria-label="Alternar modo de resposta"
+                        className="sm:hidden min-w-[38px] min-h-[38px] rounded-xl text-zinc-400 hover:text-amber-300 inline-flex items-center justify-center transition-colors"
+                      >
+                        <Zap className={`w-4 h-4 ${aiMode === 'deep' ? 'text-amber-400' : ''}`} />
+                      </button>
+
+                      <AnimatePresence mode="popLayout" initial={false}>
+                        {asking ? (
+                          <motion.button
+                            key="stop-btn"
+                            type="button"
+                            initial={{ scale: 0.78, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0.78, opacity: 0 }}
+                            whileTap={{ scale: 0.9 }}
+                            transition={{ duration: 0.16, ease: SILKY_EASE }}
+                            onClick={handleStopAsk}
+                            aria-label="Interromper resposta"
+                            title="Interromper resposta"
+                            className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 inline-flex items-center justify-center transition-colors shrink-0"
+                          >
+                            <Square className="w-3.5 h-3.5 fill-current" />
+                          </motion.button>
+                        ) : (
+                          <motion.button
+                            key="send-btn"
+                            type="submit"
+                            initial={{ scale: 0.78, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0.78, opacity: 0 }}
+                            whileTap={{ scale: 0.9 }}
+                            transition={{ duration: 0.16, ease: SILKY_EASE }}
+                            disabled={!promptInput.trim() || askingThreadId !== null}
+                            aria-label="Enviar mensagem"
+                            title="Enviar mensagem"
+                            className="w-10 h-10 sm:w-9 sm:h-9 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-white/[0.08] disabled:text-zinc-600 text-zinc-950 inline-flex items-center justify-center transition-colors shrink-0"
+                          >
+                            <ArrowUp className="w-4.5 h-4.5 stroke-[2.25]" />
+                          </motion.button>
+                        )}
+                      </AnimatePresence>
+                    </div>
                   </div>
+                </form>
+
+                <div className="hidden sm:flex items-center justify-between text-[11px] text-zinc-600 px-1">
+                  <span>
+                    Enter envia · Shift + Enter quebra linha · / abre comandos · Confira decisões críticas
+                  </span>
+                  {promptInput.length > 300 && (
+                    <span className="font-mono-tabular text-zinc-500">
+                      {promptInput.length} caracteres
+                    </span>
+                  )}
                 </div>
-              </form>
-              <p className="hidden sm:block text-center text-[11px] text-zinc-600 mt-1.5">
-                Enter envia · Shift + Enter quebra linha · Confira decisões críticas antes de publicar
-              </p>
+              </div>
             </div>
           </>
         )}

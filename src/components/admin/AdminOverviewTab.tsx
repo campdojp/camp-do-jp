@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   BarChart2,
@@ -6,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clapperboard,
+  Clock,
   Database,
   Download,
   Eye,
@@ -15,17 +17,21 @@ import {
   GitBranch,
   KeyRound,
   Lock,
+  Megaphone,
   Radio,
   RefreshCw,
   Scale,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trophy,
   UploadCloud,
+  UserPlus,
   Users,
+  Vote,
   Wand2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { resolveFocusScope } from '../../server/votingFocusRotation';
 import type {
   AdminDbCounts,
@@ -47,14 +53,23 @@ import {
   runFirestoreMigrationToPostgres,
 } from '../../services/firestoreMigrationService';
 import type {
+  AdminAuditLog,
   ChampionshipConfig,
   Group,
   KnockoutStage,
+  LiveAnnouncement,
   Matchup,
   MigrationReport,
   Participant,
+  RegistrationRecord,
   VoteRecord,
 } from '../../types/championship';
+import {
+  type DiagnosticAlert,
+  buildAdminDiagnostics,
+  buildRecentActivityFeed,
+  buildUpcomingEvents,
+} from '../../utils/adminDiagnostics';
 import {
   type SmartNextAction,
   analyzeTournamentState,
@@ -80,16 +95,45 @@ interface AdminOverviewTabProps {
   participants: Participant[];
   votes: VoteRecord[];
   votesByContest?: Record<string, Record<string, number>>;
+  auditLogs?: AdminAuditLog[];
+  announcements?: LiveAnnouncement[];
+  registrations?: RegistrationRecord[];
   stats: AdminStatsSummary;
   registrationsCount: number;
   pendingRegistrationsCount: number;
   preRegistrationsCount: number;
   secretNewYearCount?: number;
+  nowMs?: number;
   busyAction?: string | null;
   runAction: AdminActionRunner;
   onFocusOitavas?: () => void;
   onNavigateTab: AdminNavigateFn;
   onDataMigrated: () => Promise<void>;
+}
+
+function formatRelativeFromNow(targetMs: number, nowMs: number): string {
+  const diffSec = Math.round((targetMs - nowMs) / 1000);
+  const absSec = Math.abs(diffSec);
+  if (absSec < 45) return diffSec >= 0 ? 'em instantes' : 'agora';
+  const absMin = Math.round(absSec / 60);
+  if (absMin < 60) return diffSec >= 0 ? `em ${absMin} min` : `há ${absMin} min`;
+  const absHrs = Math.round(absMin / 60);
+  if (absHrs < 24) return diffSec >= 0 ? `em ${absHrs} h` : `há ${absHrs} h`;
+  const absDays = Math.round(absHrs / 24);
+  return diffSec >= 0 ? `em ${absDays} d` : `há ${absDays} d`;
+}
+
+function formatEventClock(atMs: number): string {
+  try {
+    return new Date(atMs).toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
 }
 
 export function AdminOverviewTab({
@@ -104,17 +148,29 @@ export function AdminOverviewTab({
   participants,
   votes,
   votesByContest,
+  auditLogs = [],
+  announcements = [],
+  registrations = [],
   stats,
   registrationsCount,
   pendingRegistrationsCount,
   preRegistrationsCount,
   secretNewYearCount = 0,
+  nowMs: propNowMs,
   busyAction,
   runAction,
   onFocusOitavas,
   onNavigateTab,
   onDataMigrated,
 }: AdminOverviewTabProps) {
+  const [fallbackNowMs, setFallbackNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (typeof propNowMs === 'number') return;
+    const timer = window.setInterval(() => setFallbackNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [propNowMs]);
+  const effectiveNowMs = typeof propNowMs === 'number' ? propNowMs : fallbackNowMs;
+
   const realCount = participants.filter((p) => !p.isDemo).length;
   const publishedGroupsCount = groups.filter((g) => g.resultsPublished).length;
   const focusActive = Boolean(config.votingFocusEnabled ?? config.votingFocusMode);
@@ -151,8 +207,82 @@ export function AdminOverviewTab({
     [config, groups, matchups, participants, effectiveVotesByContest, pendingRegistrationsCount],
   );
 
+  // Coarse 30-second bucket keeps diagnostics/upcoming calculations light during 1s UI clock ticks
+  const coarseNowMs = Math.floor(effectiveNowMs / 30_000) * 30_000;
+
+  const diagnostics = useMemo(
+    () =>
+      buildAdminDiagnostics({
+        config,
+        groups,
+        matchups,
+        participants,
+        votesByContest: effectiveVotesByContest,
+        systemStatus,
+        smart,
+        nowMs: coarseNowMs,
+        pendingRegistrationsCount,
+      }),
+    [
+      config,
+      groups,
+      matchups,
+      participants,
+      effectiveVotesByContest,
+      systemStatus,
+      smart,
+      coarseNowMs,
+      pendingRegistrationsCount,
+    ],
+  );
+
+  const upcomingEvents = useMemo(
+    () =>
+      buildUpcomingEvents({
+        config,
+        groups,
+        matchups,
+        nowMs: coarseNowMs,
+        limit: 6,
+      }),
+    [config, groups, matchups, coarseNowMs],
+  );
+
+  const recentActivity = useMemo(
+    () =>
+      buildRecentActivityFeed({
+        auditLogs,
+        registrations,
+        announcements,
+        votes,
+        participants,
+        groups,
+        matchups,
+        limit: 8,
+      }),
+    [auditLogs, registrations, announcements, votes, participants, groups, matchups],
+  );
+
+  const matchupSummary = useMemo(() => {
+    const regularMatchups = matchups.filter((m) => m.stage !== 'tiebreaker' && !m.id.startsWith('tb-'));
+    const openMatchups = matchups.filter(
+      (m) => getVotingStatusInfo(m, coarseNowMs).effectiveStatus === 'open',
+    ).length;
+    const finishedMatchups = regularMatchups.filter(
+      (m) =>
+        Boolean(m.winnerId) ||
+        getVotingStatusInfo(m, coarseNowMs).effectiveStatus === 'closed',
+    ).length;
+    const publishedMatchups = regularMatchups.filter((m) => m.resultsPublished).length;
+    return {
+      totalRegular: regularMatchups.length,
+      openMatchups,
+      finishedMatchups,
+      publishedMatchups,
+    };
+  }, [matchups, coarseNowMs]);
+
   const phaseStats = useMemo(() => {
-    const nowMs = Date.now();
     const participantById = new Map(participants.map((p) => [p.id, p]));
     const votesByContestId = new Map<string, number>();
 
@@ -197,11 +327,12 @@ export function AdminOverviewTab({
         st.key === 'groups' ? 'groups' : st.key === 'round_of_16' ? 'oitavas' : 'knockout';
       const openReal =
         st.key === 'groups'
-          ? groups.filter((g) => getVotingStatusInfo(g, nowMs).effectiveStatus === 'open').length
+          ? groups.filter((g) => getVotingStatusInfo(g, coarseNowMs).effectiveStatus === 'open')
+              .length
           : matchups.filter(
               (m) =>
                 m.stage === st.key &&
-                getVotingStatusInfo(m, nowMs).effectiveStatus === 'open',
+                getVotingStatusInfo(m, coarseNowMs).effectiveStatus === 'open',
             ).length;
 
       return {
@@ -234,7 +365,7 @@ export function AdminOverviewTab({
       totalContests,
       peakStage: peakStage && peakStage.votesCount > 0 ? peakStage : null,
     };
-  }, [effectiveVotesByContest, groups, matchups, participants, smart.stages]);
+  }, [effectiveVotesByContest, groups, matchups, participants, smart.stages, coarseNowMs]);
 
   const [scanningFirestore, setScanningFirestore] = useState(false);
   const [migratingPg, setMigratingPg] = useState(false);
@@ -411,13 +542,24 @@ export function AdminOverviewTab({
     smart.pendingAutoAdvances.length + smart.pendingWinnerInferences.length;
   const topSmartActions = smart.recommendedActions.slice(0, 4);
 
+  const criticalDiagnosticsCount = diagnostics.filter((d) => d.severity === 'critical').length;
+  const warningDiagnosticsCount = diagnostics.filter((d) => d.severity === 'warning').length;
+  const visibleDiagnostics = diagnostics.slice(0, 6);
+
+  const diagnosticCategoryLabel: Record<DiagnosticAlert['category'], string> = {
+    inconsistencia: 'Inconsistência',
+    configuracao: 'Configuração',
+    sincronizacao: 'Sincronização',
+    pendencia: 'Pendência',
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* 1. Smart Executive Briefing & Primary Context-Aware Action */}
       <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-1">
         <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-            <span className="font-medium text-zinc-300">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-zinc-400">
+            <span className="font-medium text-zinc-200">
               {config.edition || 'Edição Oficial'}
             </span>
             <span aria-hidden="true" className="text-zinc-700">·</span>
@@ -426,9 +568,9 @@ export function AdminOverviewTab({
                 className={`w-1.5 h-1.5 rounded-full ${
                   smart.activePhase === 'completed'
                     ? 'bg-amber-400'
-                    : smart.exactTies.length > 0
-                      ? 'bg-rose-400 animate-pulse'
-                      : 'bg-emerald-400 animate-pulse'
+                    : smart.exactTies.length > 0 || criticalDiagnosticsCount > 0
+                      ? 'bg-rose-400'
+                      : 'bg-emerald-400'
                 }`}
               />
               Fase atual: {smart.activePhaseLabel}
@@ -436,8 +578,14 @@ export function AdminOverviewTab({
             {stageCueLive && (
               <>
                 <span aria-hidden="true" className="text-zinc-700">·</span>
-                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
-                  Telão no ar
+                <span className="font-semibold text-emerald-400">Telão no ar</span>
+              </>
+            )}
+            {criticalDiagnosticsCount > 0 && (
+              <>
+                <span aria-hidden="true" className="text-zinc-700">·</span>
+                <span className="font-semibold text-rose-300 font-mono-tabular">
+                  {criticalDiagnosticsCount} crítico{criticalDiagnosticsCount === 1 ? '' : 's'}
                 </span>
               </>
             )}
@@ -555,7 +703,77 @@ export function AdminOverviewTab({
         </div>
       </section>
 
-      {/* 2. Interactive Visual Tournament Pipeline */}
+      {/* 2. Flat 4-Column Command KPI Strip */}
+      <section
+        aria-label="Indicadores principais do campeonato"
+        className="rounded-2xl border border-white/[0.08] bg-[#0c0e13] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-white/[0.07] overflow-hidden"
+      >
+        <button
+          type="button"
+          onClick={() => onNavigateTab('participants', 'registrations')}
+          className="p-4 sm:p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
+        >
+          <p className="text-xs font-medium text-zinc-400">Participantes</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+            {realCount.toLocaleString('pt-BR')}
+          </p>
+          <p className="text-[11px] font-mono-tabular text-zinc-500">
+            {pendingRegistrationsCount} pendente{pendingRegistrationsCount === 1 ? '' : 's'} ·{' '}
+            {smart.missingVideoCount} sem vídeo
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('voting', 'votes')}
+          className="p-4 sm:p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
+        >
+          <p className="text-xs font-medium text-zinc-400">Total de votos</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+            {stats.totalVotes.toLocaleString('pt-BR')}
+          </p>
+          <p className="text-[11px] font-mono-tabular text-amber-400/90 truncate">
+            {stats.topParticipant && stats.topParticipant.votes > 0
+              ? `Líder: ${stats.topParticipant.participant.name}`
+              : `${publishedGroupsCount}/${groups.length} grupos pub.`}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('bracket', 'knockout')}
+          className="p-4 sm:p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
+        >
+          <p className="text-xs font-medium text-zinc-400">Em andamento</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-400">
+            {matchupSummary.openMatchups}
+          </p>
+          <p className="text-[11px] font-mono-tabular text-zinc-500">
+            {phaseStats.totalOpen} etapa{phaseStats.totalOpen === 1 ? '' : 's'} aberta
+            {phaseStats.totalOpen === 1 ? '' : 's'} · {readyToAdvanceTotal} pronta
+            {readyToAdvanceTotal === 1 ? '' : 's'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('bracket', 'knockout')}
+          className="p-4 sm:p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
+        >
+          <p className="text-xs font-medium text-zinc-400">Finalizados</p>
+          <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+            {matchupSummary.finishedMatchups}
+            <span className="text-base font-semibold text-zinc-500">
+              /{matchupSummary.totalRegular}
+            </span>
+          </p>
+          <p className="text-[11px] font-mono-tabular text-zinc-500">
+            {matchupSummary.publishedMatchups} publicado{matchupSummary.publishedMatchups === 1 ? '' : 's'} (%)
+          </p>
+        </button>
+      </section>
+
+      {/* 3. Interactive Visual Tournament Pipeline */}
       <section
         aria-label="Linha de progresso inteligente das fases"
         className="rounded-2xl border border-white/[0.08] bg-[#0c0e13] p-4 sm:p-5 space-y-3"
@@ -684,9 +902,8 @@ export function AdminOverviewTab({
         </div>
       </section>
 
-      {/* 3. Smart "O que fazer agora" + KPI Strip */}
+      {/* 4. Smart "O que fazer agora" + Diagnostics & System Health */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Smart Next Actions */}
         <section className="xl:col-span-7 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden">
           <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -696,22 +913,22 @@ export function AdminOverviewTab({
                   O que fazer agora
                 </h2>
                 <p className="text-[11px] text-zinc-500">
-                  Sugestões automáticas calculadas sobre os votos e duelos reais
+                  Sugestões calculadas sobre votos e duelos reais — nada crítico roda sem seu clique
                 </p>
               </div>
             </div>
             {smart.recommendedActions.length > 0 && (
-              <span className="font-mono-tabular text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-400/15 text-amber-300 shrink-0">
-                {smart.recommendedActions.length}
+              <span className="font-mono-tabular text-xs font-semibold text-amber-300 shrink-0">
+                {smart.recommendedActions.length} aç{smart.recommendedActions.length === 1 ? 'ão' : 'ões'}
               </span>
             )}
           </div>
 
           {topSmartActions.length === 0 ? (
             <div className="p-8 text-center space-y-2">
-              <CheckCircle2 className="w-8 h-8 text-emerald-400/85 mx-auto" />
+              <CheckCircle2 className="w-7 h-7 text-emerald-400/85 mx-auto" />
               <p className="font-display text-sm font-bold text-white">
-                Tudo sincronizado e em dia!
+                Tudo sincronizado e em dia
               </p>
               <p className="text-xs text-zinc-500 max-w-sm mx-auto">
                 Nenhuma vaga travada, nenhum empate pendente e todas as etapas encerradas estão
@@ -771,7 +988,7 @@ export function AdminOverviewTab({
                       type="button"
                       disabled={Boolean(busyAction)}
                       onClick={() => handleExecuteSmartAction(act)}
-                      className={`min-h-[36px] px-3.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 ${btnClass}`}
+                      className={`min-h-[38px] px-3.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 ${btnClass}`}
                     >
                       {busyAction === act.id ||
                       (act.kind === 'auto_advance' && busyAction === 'smart-auto-advance')
@@ -785,87 +1002,212 @@ export function AdminOverviewTab({
           )}
         </section>
 
-        {/* Compact 2x2 KPI Ledger */}
-        <section
-          aria-label="Indicadores principais"
-          className="xl:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0c0e13] grid grid-cols-2 divide-x divide-y divide-white/[0.07] overflow-hidden"
-        >
-          <button
-            type="button"
-            onClick={() => onNavigateTab('voting', 'votes')}
-            className="p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
-          >
-            <p className="text-xs font-medium text-zinc-400">Votos auditados</p>
-            <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-              {stats.totalVotes.toLocaleString('pt-BR')}
-            </p>
-            <p className="text-[11px] font-mono-tabular text-zinc-500">
-              {publishedGroupsCount}/{groups.length} grupos pub.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('bracket', 'knockout')}
-            className="p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
-          >
-            <p className="text-xs font-medium text-zinc-400">Duelos abertos</p>
-            <p className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-400">
-              {phaseStats.totalOpen}
-            </p>
-            <p className="text-[11px] font-mono-tabular text-zinc-500">
-              {readyToAdvanceTotal} prontos p/ avançar
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onNavigateTab(
-                smart.exactTies.length > 0 ? 'voting' : 'participants',
-                smart.exactTies.length > 0 ? 'oitavas' : 'registrations',
-              )
-            }
-            className="p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
-          >
-            <p className="text-xs font-medium text-zinc-400">
-              {smart.exactTies.length > 0 ? 'Empates pendentes' : 'Pendências'}
-            </p>
-            <p
-              className={`font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-tight ${
-                smart.exactTies.length > 0
-                  ? 'text-rose-400'
-                  : pendingRegistrationsCount + smart.missingVideoCount > 0
-                    ? 'text-amber-400'
-                    : 'text-white'
+        {/* Operational Diagnostics & Integrity Alerts */}
+        <section className="xl:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden">
+          <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldAlert
+                className={`w-4 h-4 shrink-0 ${
+                  criticalDiagnosticsCount > 0
+                    ? 'text-rose-400'
+                    : warningDiagnosticsCount > 0
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
+                }`}
+              />
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                  Diagnóstico &amp; Saúde
+                </h2>
+                <p className="text-[11px] text-zinc-500">
+                  Inconsistências, configurações e sincronização em tempo real
+                </p>
+              </div>
+            </div>
+            <span
+              className={`font-mono-tabular text-[11px] font-semibold shrink-0 ${
+                criticalDiagnosticsCount > 0
+                  ? 'text-rose-300'
+                  : warningDiagnosticsCount > 0
+                    ? 'text-amber-300'
+                    : 'text-emerald-400'
               }`}
             >
-              {smart.exactTies.length > 0
-                ? smart.exactTies.length
-                : pendingRegistrationsCount + smart.missingVideoCount}
-            </p>
-            <p className="text-[11px] font-mono-tabular text-zinc-500">
-              {pendingRegistrationsCount} inscr. · {smart.missingVideoCount} sem vídeo
-            </p>
-          </button>
+              {diagnostics.length === 0 ? 'OK' : `${diagnostics.length} alerta${diagnostics.length === 1 ? '' : 's'}`}
+            </span>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => onNavigateTab('voting', 'votes')}
-            className="p-5 text-left hover:bg-white/[0.025] transition-colors space-y-1.5"
-          >
-            <p className="text-xs font-medium text-zinc-400">Líder geral</p>
-            <p className="font-display text-lg sm:text-xl font-bold text-white truncate pt-0.5">
-              {stats.topParticipant && stats.topParticipant.votes > 0
-                ? stats.topParticipant.participant.name
-                : 'Sem votos ainda'}
-            </p>
-            <p className="text-[11px] font-mono-tabular text-amber-400">
-              {stats.topParticipant
-                ? `${stats.topParticipant.votes} votos`
-                : `${realCount} competidores`}
-            </p>
-          </button>
+          {visibleDiagnostics.length === 0 ? (
+            <div className="p-7 text-center space-y-2">
+              <ShieldCheck className="w-7 h-7 text-emerald-400/85 mx-auto" />
+              <p className="font-display text-sm font-bold text-white">Integridade verificada</p>
+              <p className="text-xs text-zinc-500 max-w-xs mx-auto">
+                Sem inconsistências nos confrontos, configurações completas e foco sincronizado.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.06]">
+              {visibleDiagnostics.map((alert) => {
+                const dotColor =
+                  alert.severity === 'critical'
+                    ? 'bg-rose-400'
+                    : alert.severity === 'warning'
+                      ? 'bg-amber-400'
+                      : 'bg-sky-400';
+                const labelColor =
+                  alert.severity === 'critical'
+                    ? 'text-rose-300'
+                    : alert.severity === 'warning'
+                      ? 'text-amber-300'
+                      : 'text-sky-300';
+                return (
+                  <button
+                    key={alert.id}
+                    type="button"
+                    onClick={() => onNavigateTab(alert.targetTab, alert.targetSub)}
+                    className="w-full px-5 py-3.5 text-left hover:bg-white/[0.025] transition-colors flex items-start justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${dotColor}`} />
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs font-semibold text-zinc-100 leading-snug">
+                          {alert.title}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 leading-relaxed">
+                          {alert.description}
+                        </p>
+                        <span className={`text-[10.5px] font-medium block pt-0.5 ${labelColor}`}>
+                          {diagnosticCategoryLabel[alert.category]}
+                        </span>
+                      </div>
+                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 text-zinc-600 shrink-0 mt-1" />
+                  </button>
+                );
+              })}
+              {diagnostics.length > visibleDiagnostics.length && (
+                <div className="px-5 py-2.5 text-[11px] font-mono-tabular text-zinc-500">
+                  + {diagnostics.length - visibleDiagnostics.length} alerta(s) adicional(is) — peça auditoria à Kroma
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* 4b. Upcoming Scheduled Events + Recent Activity Feed */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <section className="xl:col-span-5 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden">
+          <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Clock className="w-4 h-4 text-zinc-400 shrink-0" />
+              <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                Próximos eventos
+              </h2>
+            </div>
+            <span className="font-mono-tabular text-[11px] text-zinc-500">
+              {upcomingEvents.length}
+            </span>
+          </div>
+
+          {upcomingEvents.length === 0 ? (
+            <div className="p-7 text-center space-y-1.5">
+              <CalendarClock className="w-6 h-6 text-zinc-600 mx-auto" />
+              <p className="text-xs font-medium text-zinc-300">Nenhum evento agendado</p>
+              <p className="text-[11px] text-zinc-500">
+                Agende aberturas, fechamentos ou telões programados nas abas operacionais.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.06]">
+              {upcomingEvents.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => onNavigateTab(ev.targetTab, ev.targetSub)}
+                  className="w-full px-5 py-3.5 text-left hover:bg-white/[0.025] transition-colors flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-semibold text-zinc-100 truncate">{ev.label}</p>
+                    <p className="text-[11px] text-zinc-500 truncate">
+                      {ev.sublabel} · {formatEventClock(ev.atMs)}
+                    </p>
+                  </div>
+                  <span className="font-mono-tabular text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0">
+                    {formatRelativeFromNow(ev.atMs, coarseNowMs)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="xl:col-span-7 rounded-2xl border border-white/[0.08] bg-[#0c0e13] overflow-hidden">
+          <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Activity className="w-4 h-4 text-zinc-400 shrink-0" />
+              <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                Atividade recente
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('settings', 'sistema')}
+              className="text-xs font-medium text-zinc-400 hover:text-amber-300 transition-colors whitespace-nowrap"
+            >
+              Ver auditoria
+            </button>
+          </div>
+
+          {recentActivity.length === 0 ? (
+            <div className="p-7 text-center space-y-1.5">
+              <Activity className="w-6 h-6 text-zinc-600 mx-auto" />
+              <p className="text-xs font-medium text-zinc-300">Sem registros recentes</p>
+              <p className="text-[11px] text-zinc-500">
+                Ações administrativas, votos, inscrições e avisos aparecem aqui automaticamente.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-white/[0.06]">
+              {recentActivity.map((item) => {
+                const Icon =
+                  item.kind === 'vote'
+                    ? Vote
+                    : item.kind === 'registration'
+                      ? UserPlus
+                      : item.kind === 'announcement'
+                        ? Megaphone
+                        : ShieldCheck;
+                const iconTone =
+                  item.kind === 'vote'
+                    ? 'text-emerald-400'
+                    : item.kind === 'registration'
+                      ? 'text-sky-400'
+                      : item.kind === 'announcement'
+                        ? 'text-amber-400'
+                        : 'text-zinc-300';
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigateTab(item.targetTab, item.targetSub)}
+                    className="w-full px-5 py-3 text-left hover:bg-white/[0.025] transition-colors flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${iconTone}`} />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-zinc-100 truncate">{item.title}</p>
+                        <p className="text-[11px] text-zinc-500 truncate">{item.detail}</p>
+                      </div>
+                    </div>
+                    <span className="font-mono-tabular text-[11px] text-zinc-500 whitespace-nowrap shrink-0">
+                      {formatRelativeFromNow(item.timestampMs, coarseNowMs)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       </div>
 

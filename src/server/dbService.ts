@@ -7570,6 +7570,78 @@ export async function buildAdminAiContextSummary(): Promise<string> {
   lines.push(
     `ESTADO INTELIGENTE: faseAtual=${smart.activePhaseLabel} | focoHome=${cfg.votingFocusScope || 'groups'}${smart.focusOutOfSync ? ` (DESATUALIZADO, sugerido=${smart.recommendedFocusScope})` : ''} | vagasProntasAvancar=${smart.pendingAutoAdvances.length} | vencedoresInferir=${smart.pendingWinnerInferences.length} | empatesExatos=${smart.exactTies.length} | desempatesAtivos=${smart.activeTiebreakersCount} | desempatesResolviveis=${smart.resolvableTiebreakers.length} | naoPublicadosFechados=${smart.unpublishedClosedMatchups.length}${smart.champion ? ` | CAMPEAO=${smart.champion.name}` : ''}`,
   );
+
+  // Bucket 1: Published / confirmed data (shown publicly as %)
+  lines.push('\n[1. DADOS PUBLICADOS — confirmados ao público, exibidos SOMENTE em %]');
+  const pubGroups = full.state.groups.filter((g) => g.resultsPublished);
+  const pubMatchups = full.state.matchups.filter((m) => m.resultsPublished);
+  lines.push(`Publicados: ${pubGroups.length}/${full.state.groups.length} grupos | ${pubMatchups.length}/${full.state.matchups.length} confrontos mata-mata.`);
+  for (const g of pubGroups) {
+    const members = full.state.participants.filter((p) => p.groupId === g.id);
+    const breakdown = full.votesByContest[g.id] || {};
+    const groupTotal = full.totalVotesByContest[g.id] ?? 0;
+    const rankStr = members
+      .map((p) => ({ name: p.name, v: breakdown[p.id] ?? 0 }))
+      .sort((a, b) => b.v - a.v)
+      .map((r) => {
+        const pct = groupTotal > 0 ? Math.round((r.v / groupTotal) * 100) : 0;
+        return `${r.name}: ${r.v} (${pct}%)`;
+      })
+      .join(' | ');
+    lines.push(`- ${g.name} [PUB] tot=${groupTotal}: ${rankStr || 'vazio'}`);
+  }
+  for (const m of pubMatchups) {
+    const a = m.participantAId ? participantById.get(m.participantAId)?.name || m.participantAId : 'A definir';
+    const b = m.participantBId ? participantById.get(m.participantBId)?.name || m.participantBId : 'A definir';
+    const breakdown = full.votesByContest[m.id] || {};
+    const va = m.participantAId ? breakdown[m.participantAId] ?? 0 : 0;
+    const vb = m.participantBId ? breakdown[m.participantBId] ?? 0 : 0;
+    const total = full.totalVotesByContest[m.id] ?? va + vb;
+    const winner = m.winnerId ? participantById.get(m.winnerId)?.name || m.winnerId : 'sem vencedor definido';
+    lines.push(`- ${m.label} (${m.stage}) [PUB, VENC:${winner}]: ${a} ${va} x ${vb} ${b} (tot ${total})`);
+  }
+
+  // Bucket 2: Live / in-progress voting (unconfirmed)
+  lines.push('\n[2. VOTAÇÕES EM ANDAMENTO — NÃO confirmadas, resultados provisórios exclusivos do admin]');
+  const liveGroups = full.state.groups.filter((g) => !g.resultsPublished);
+  const liveMatchups = full.state.matchups.filter((m) => !m.resultsPublished);
+  const tightDuels: string[] = [];
+  for (const g of liveGroups) {
+    const members = full.state.participants.filter((p) => p.groupId === g.id);
+    const breakdown = full.votesByContest[g.id] || {};
+    const groupTotal = full.totalVotesByContest[g.id] ?? 0;
+    const rankStr = members
+      .map((p) => ({ name: p.name, v: breakdown[p.id] ?? 0 }))
+      .sort((a, b) => b.v - a.v)
+      .map((r) => {
+        const pct = groupTotal > 0 ? Math.round((r.v / groupTotal) * 100) : 0;
+        return `${r.name}: ${r.v}${groupTotal > 0 ? `(${pct}%)` : ''}`;
+      })
+      .join(' | ');
+    lines.push(`- ${g.name} [${g.votingStatus}] tot=${groupTotal}: ${rankStr || 'vazio'}`);
+  }
+  for (const m of liveMatchups) {
+    const a = m.participantAId ? participantById.get(m.participantAId)?.name || m.participantAId : 'A definir';
+    const b = m.participantBId ? participantById.get(m.participantBId)?.name || m.participantBId : 'A definir';
+    const breakdown = full.votesByContest[m.id] || {};
+    const va = m.participantAId ? breakdown[m.participantAId] ?? 0 : 0;
+    const vb = m.participantBId ? breakdown[m.participantBId] ?? 0 : 0;
+    const total = full.totalVotesByContest[m.id] ?? va + vb;
+    const winner = m.winnerId ? participantById.get(m.winnerId)?.name || m.winnerId : '';
+    const diff = Math.abs(va - vb);
+    if (total >= 2 && !winner && diff <= Math.max(3, Math.round(total * 0.12))) {
+      tightDuels.push(`${m.label} (${a} ${va} x ${vb} ${b}, dif ${diff})`);
+    }
+    const statusTag = winner ? `VENC:${winner}` : m.votingStatus;
+    const closes = m.votingClosesAt ? ` fecha=${m.votingClosesAt.slice(0, 16)}` : '';
+    lines.push(`- ${m.label} (${m.stage}) [${statusTag}${closes}]: ${a} ${va} x ${vb} ${b} (tot ${total})`);
+  }
+  if (tightDuels.length > 0) {
+    lines.push(`DUELOS ACIRRADOS: ${tightDuels.slice(0, 6).join(' | ')}`);
+  }
+
+  // Bucket 3: Inconsistencies & pending operational actions
+  lines.push('\n[3. INCONSISTÊNCIAS E PENDÊNCIAS ATUAIS — exigem revisão explícita do admin]');
   if (smart.pendingAutoAdvances.length > 0) {
     lines.push(
       `AVANCOS PRONTOS: ${smart.pendingAutoAdvances
@@ -7593,14 +7665,103 @@ export async function buildAdminAiContextSummary(): Promise<string> {
         .join(' | ')}`,
     );
   }
+  const inconsistentMatchups: string[] = [];
+  for (const m of full.state.matchups) {
+    if (m.winnerId && m.winnerId !== m.participantAId && m.winnerId !== m.participantBId) {
+      inconsistentMatchups.push(`${m.label}: vencedor não está em A/B`);
+    }
+    if (m.votingStatus === 'open' && (!m.participantAId || !m.participantBId)) {
+      inconsistentMatchups.push(`${m.label}: aberto sem 2 competidores`);
+    }
+    if (m.votingStatus === 'scheduled' && m.votingClosesAt && Date.parse(m.votingClosesAt) < now) {
+      inconsistentMatchups.push(`${m.label}: agendado com prazo vencido`);
+    }
+  }
+  if (inconsistentMatchups.length > 0) {
+    lines.push(`INCONSISTENCIAS: ${inconsistentMatchups.slice(0, 8).join(' | ')}`);
+  }
+  if (missingVideoNames.length > 0) {
+    lines.push(`SEM VIDEO (${missingVideoNames.length}): ${missingVideoNames.join(', ')}`);
+  }
   if (smart.recommendedActions.length > 0) {
     lines.push(
-      `PROXIMA ACAO SUGERIDA: ${smart.recommendedActions
-        .slice(0, 3)
+      `PROXIMAS ACOES SUGERIDAS: ${smart.recommendedActions
+        .slice(0, 4)
         .map((a) => a.title)
         .join(' / ')}`,
     );
   }
+
+  // Bucket 4: Administrative data (private to organizers)
+  lines.push('\n[4. DADOS ADMINISTRATIVOS — uso interno]');
+  lines.push(
+    `TOTAIS: votos=${totalVotes} | grupos=${full.state.groups.length} (${openGroupsCount} abertos) | confrontos=${full.state.matchups.length} (${openMatchupsCount} abertos) | participantes=${full.state.participants.length} (${realParticipants.length} reais, ${missingVideoNames.length} sem video) | inscrPendentes=${pendingRegs.length}/${full.registrations.length} | preInscr=${full.preRegistrations.length} | chatMsgs=${full.chatMessages.length} | cargos=${full.chatRoles.length} | retencoesIA=${qRows.pendingCount} | feedbackNaoLido=${fbRows.unreadCount}`,
+  );
+  if (pendingRegs.length > 0) {
+    lines.push(
+      `INSCRICOES PENDENTES (${pendingRegs.length}): ${pendingRegs
+        .slice(0, 12)
+        .map((r) => `${r.name}${r.channelHandle ? `(${r.channelHandle})` : ''}`)
+        .join(', ')}`,
+    );
+  }
+  const activeAnn = full.announcements
+    .filter((a) => !a.expiresAt || Date.parse(a.expiresAt) > now)
+    .slice(0, 6);
+  if (activeAnn.length > 0) {
+    lines.push(
+      `AVISOS ATIVOS: ${activeAnn
+        .map((a) => `[${a.badge}] ${a.title}${a.pinned ? ' (fix)' : ''}`)
+        .join(' | ')}`,
+    );
+  }
+  const chatUserByUuid = new Map(full.chatUsers.map((u) => [u.userUuid, u.currentName]));
+  const activePuns = full.chatPunishments
+    .filter((p) => !p.revokedAt && (!p.expiresAt || Date.parse(p.expiresAt) > now))
+    .slice(0, 8);
+  if (activePuns.length > 0) {
+    lines.push(
+      `PUNICOES ATIVAS: ${activePuns
+        .map((p) => `${chatUserByUuid.get(p.userUuid) || p.userUuid.slice(0, 6)}:${p.type}`)
+        .join(', ')}`,
+    );
+  }
+  const pendingQueue = qRows.items.filter((i) => i.status === 'pending').slice(0, 8);
+  if (pendingQueue.length > 0) {
+    lines.push(
+      `FILA IA PENDENTE (${qRows.pendingCount}): ${pendingQueue
+        .map((i) => `${i.channelName}[${i.aiRisk}/${i.aiCategory}]: "${i.message.slice(0, 70)}"`)
+        .join(' | ')}`,
+    );
+  }
+  const recentFb = fbRows.items.slice(0, 6);
+  if (recentFb.length > 0) {
+    lines.push(
+      `FEEDBACKS RECENTES: ${recentFb
+        .map((f) => `${f.authorName}(${f.category}${f.isRead ? '' : ',NOVO'}): "${f.message.slice(0, 80)}"`)
+        .join(' | ')}`,
+    );
+  }
+  const recentChat = full.chatMessages.slice(-10);
+  if (recentChat.length > 0) {
+    lines.push(
+      `CHAT RECENTE: ${recentChat
+        .map((msg) => `${msg.channelName}: "${(msg.message || '').slice(0, 65)}"`)
+        .join(' | ')}`,
+    );
+  }
+
+  // Bucket 5: Historical / completed stages
+  lines.push('\n[5. HISTÓRICO / ETAPAS CONCLUÍDAS]');
+  const stageHist = smart.stages.map((st) => `${st.shortLabel}=${st.status}(${st.decided}/${st.total} dec, ${st.published} pub)`).join(' | ');
+  lines.push(`PROGRESSO POR ETAPA: ${stageHist}`);
+  lines.push(`BANCO PERMANENTE DE CANAIS: ${full.channelRegistry.length} canais históricos cadastrados.`);
+  if (cfg.regulation?.generalRules) {
+    lines.push(`REGULAMENTO RESUMO: ${cfg.regulation.generalRules.slice(0, 220)}`);
+  }
+
+  // Bucket 6: Configuration & operational alerts
+  lines.push('\n[6. ALERTAS DE CONFIGURAÇÃO]');
   lines.push(
     `CONFIG: ${cfg.title} (${cfg.edition}) | formato=${cfg.tournamentFormat} | status=${cfg.status} | mataMataLiberado=${Boolean(cfg.knockoutUnlocked)} | esperaVoto=${cfg.minWatchSecondsBeforeVote ?? 15}s | foco=${Boolean(cfg.votingFocusEnabled || cfg.votingFocusMode) ? cfg.votingFocusScope : 'off'} | chat=${cfg.liveChatOpen !== false ? (cfg.liveChatLocked ? 'travado' : 'aberto') : 'fechado'} | slowMode=${cfg.liveChatSlowModeSeconds ?? 0}s | fotoPorArroba=${cfg.chatAutoAvatarByHandle !== false ? 'on' : 'off'} | manut=${Boolean(cfg.maintenanceMode)} | inscr=${Boolean(cfg.registrationOpen)} | preInscr=${Boolean(cfg.preRegistrationOpen)} (oculta=${Boolean(cfg.preRegistrationHidden)}) | temasCustom=${(cfg.customThemes || []).length} | temasOcultos=${(cfg.disabledThemeIds || []).length}`,
   );
@@ -7609,115 +7770,11 @@ export async function buildAdminAiContextSummary(): Promise<string> {
       `TEMAS CUSTOM: ${(cfg.customThemes || []).map((t) => `${t.name}(${t.id}:${t.accent})`).join(', ')}`,
     );
   }
-  if (cfg.regulation?.generalRules) {
-    lines.push(`REGULAMENTO RESUMO: ${cfg.regulation.generalRules.slice(0, 220)}`);
-  }
-  lines.push(
-    `TOTAIS: votos=${totalVotes} | grupos=${full.state.groups.length} (${openGroupsCount} abertos) | confrontos=${full.state.matchups.length} (${openMatchupsCount} abertos) | participantes=${full.state.participants.length} (${realParticipants.length} reais, ${missingVideoNames.length} sem video) | inscrPendentes=${pendingRegs.length}/${full.registrations.length} | preInscr=${full.preRegistrations.length} | chatMsgs=${full.chatMessages.length} | cargos=${full.chatRoles.length} | retencoesIA=${qRows.pendingCount} | feedbackNaoLido=${fbRows.unreadCount}`,
-  );
-
-  lines.push('\nGRUPOS:');
-  for (const g of full.state.groups) {
-    const members = full.state.participants.filter((p) => p.groupId === g.id);
-    const breakdown = full.votesByContest[g.id] || {};
-    const groupTotal = full.totalVotesByContest[g.id] ?? 0;
-    const ranked = members
-      .map((p) => ({ name: p.name, v: breakdown[p.id] ?? 0 }))
-      .sort((a, b) => b.v - a.v);
-    const rankStr = ranked
-      .map((r) => {
-        const pct = groupTotal > 0 ? Math.round((r.v / groupTotal) * 100) : 0;
-        return `${r.name}: ${r.v}${groupTotal > 0 ? `(${pct}%)` : ''}`;
-      })
-      .join(' | ');
-    lines.push(`- ${g.name} [${g.votingStatus}${g.resultsPublished ? ',pub' : ''}] tot=${groupTotal}: ${rankStr || 'vazio'}`);
-  }
-
-  lines.push('\nMATA-MATA:');
-  const tightDuels: string[] = [];
-  for (const m of full.state.matchups) {
-    const a = m.participantAId ? participantById.get(m.participantAId)?.name || m.participantAId : 'A definir';
-    const b = m.participantBId ? participantById.get(m.participantBId)?.name || m.participantBId : 'A definir';
-    const breakdown = full.votesByContest[m.id] || {};
-    const va = m.participantAId ? breakdown[m.participantAId] ?? 0 : 0;
-    const vb = m.participantBId ? breakdown[m.participantBId] ?? 0 : 0;
-    const total = full.totalVotesByContest[m.id] ?? va + vb;
-    const winner = m.winnerId ? participantById.get(m.winnerId)?.name || m.winnerId : '';
-    const diff = Math.abs(va - vb);
-    if (total >= 2 && !winner && diff <= Math.max(3, Math.round(total * 0.12))) {
-      tightDuels.push(`${m.label} (${a} ${va} x ${vb} ${b}, dif ${diff})`);
-    }
-    const statusTag = winner ? `VENC:${winner}` : m.votingStatus;
-    const closes = m.votingClosesAt ? ` fecha=${m.votingClosesAt.slice(0, 16)}` : '';
-    lines.push(`- ${m.label} (${m.stage}) [${statusTag}${closes}]: ${a} ${va} x ${vb} ${b} (tot ${total})`);
-  }
-
-  if (tightDuels.length > 0) {
-    lines.push(`\nDUELOS ACIRRADOS: ${tightDuels.slice(0, 6).join(' | ')}`);
-  }
-
-  if (missingVideoNames.length > 0) {
-    lines.push(`\nSEM VIDEO (${missingVideoNames.length}): ${missingVideoNames.join(', ')}`);
-  }
-
-  if (pendingRegs.length > 0) {
-    lines.push(
-      `\nINSCRICOES PENDENTES (${pendingRegs.length}): ${pendingRegs
-        .slice(0, 12)
-        .map((r) => `${r.name}${r.channelHandle ? `(${r.channelHandle})` : ''}`)
-        .join(', ')}`,
-    );
-  }
-
-  const activeAnn = full.announcements
-    .filter((a) => !a.expiresAt || Date.parse(a.expiresAt) > now)
-    .slice(0, 6);
-  if (activeAnn.length > 0) {
-    lines.push(
-      `\nAVISOS ATIVOS: ${activeAnn
-        .map((a) => `[${a.badge}] ${a.title}${a.pinned ? ' (fix)' : ''}`)
-        .join(' | ')}`,
-    );
-  }
-
-  const chatUserByUuid = new Map(full.chatUsers.map((u) => [u.userUuid, u.currentName]));
-  const activePuns = full.chatPunishments
-    .filter((p) => !p.revokedAt && (!p.expiresAt || Date.parse(p.expiresAt) > now))
-    .slice(0, 8);
-  if (activePuns.length > 0) {
-    lines.push(
-      `\nPUNICOES ATIVAS: ${activePuns
-        .map((p) => `${chatUserByUuid.get(p.userUuid) || p.userUuid.slice(0, 6)}:${p.type}`)
-        .join(', ')}`,
-    );
-  }
-
-  const pendingQueue = qRows.items.filter((i) => i.status === 'pending').slice(0, 8);
-  if (pendingQueue.length > 0) {
-    lines.push(
-      `\nFILA IA PENDENTE (${qRows.pendingCount}): ${pendingQueue
-        .map((i) => `${i.channelName}[${i.aiRisk}/${i.aiCategory}]: "${i.message.slice(0, 70)}"`)
-        .join(' | ')}`,
-    );
-  }
-
-  const recentFb = fbRows.items.slice(0, 6);
-  if (recentFb.length > 0) {
-    lines.push(
-      `\nFEEDBACKS RECENTES: ${recentFb
-        .map((f) => `${f.authorName}(${f.category}${f.isRead ? '' : ',NOVO'}): "${f.message.slice(0, 80)}"`)
-        .join(' | ')}`,
-    );
-  }
-
-  const recentChat = full.chatMessages.slice(-10);
-  if (recentChat.length > 0) {
-    lines.push(
-      `\nCHAT RECENTE: ${recentChat
-        .map((msg) => `${msg.channelName}: "${(msg.message || '').slice(0, 65)}"`)
-        .join(' | ')}`,
-    );
-  }
+  const cfgWarnings: string[] = [];
+  if (cfg.maintenanceMode) cfgWarnings.push('Modo manutenção ATIVADO');
+  if (smart.focusOutOfSync) cfgWarnings.push(`Foco da Home fora da fase ativa (${smart.activePhaseLabel})`);
+  if (cfg.countdownEndsAt && Date.parse(cfg.countdownEndsAt) < now) cfgWarnings.push('Cronômetro global já encerrou');
+  lines.push(`ALERTAS CONFIG: ${cfgWarnings.length > 0 ? cfgWarnings.join(' | ') : 'nenhum alerta crítico de configuração'}`);
 
   const summary = lines.join('\n');
   aiContextCache = { value: summary, expiresAt: now + AI_CONTEXT_CACHE_TTL_MS };

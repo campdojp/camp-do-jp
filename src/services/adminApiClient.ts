@@ -228,6 +228,12 @@ export function normalizeAdminDashboardResponse(
             ? rawSys.envAdminEmails.filter((e): e is string => typeof e === 'string')
             : [],
           appUrlConfigured: Boolean(rawSys.appUrlConfigured),
+          emailProviderConfigured:
+            typeof rawSys.emailProviderConfigured === 'boolean'
+              ? rawSys.emailProviderConfigured
+              : undefined,
+          emailProvider:
+            typeof rawSys.emailProvider === 'string' ? rawSys.emailProvider : undefined,
           youtubeApiConfigured: Boolean(rawSys.youtubeApiConfigured),
           environment: String(rawSys.environment || 'local'),
           vercelRegion: String(rawSys.vercelRegion || 'local'),

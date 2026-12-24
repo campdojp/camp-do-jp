@@ -134,6 +134,7 @@ import type {
   Participant,
   YouTubeLookupResult,
 } from '../types/championship';
+import { buildAdminDiagnostics } from '../utils/adminDiagnostics';
 import { analyzeTournamentState } from '../utils/smartTournament';
 import { useNowTick } from '../utils/votingRules';
 
@@ -1978,6 +1979,36 @@ export function AdminPage({
       pendingRegistrationsCount,
     ],
   );
+  const coarseNowMs = Math.floor(nowMs / 30_000) * 30_000;
+  const adminDiagnostics = useMemo(
+    () =>
+      buildAdminDiagnostics({
+        config: configDraft,
+        groups: safeGroups,
+        matchups: safeMatchups,
+        participants: safeParticipants,
+        votesByContest: dashboard?.votesByContest || {},
+        systemStatus: dashboard?.systemStatus,
+        smart: adminSmart,
+        nowMs: coarseNowMs,
+        pendingRegistrationsCount,
+      }),
+    [
+      configDraft,
+      safeGroups,
+      safeMatchups,
+      safeParticipants,
+      dashboard?.votesByContest,
+      dashboard?.systemStatus,
+      adminSmart,
+      coarseNowMs,
+      pendingRegistrationsCount,
+    ],
+  );
+  const adminAlertsCount = adminDiagnostics.filter(
+    (d) => d.severity === 'critical' || d.severity === 'warning',
+  ).length;
+  const adminCriticalCount = adminDiagnostics.filter((d) => d.severity === 'critical').length;
   const pendingAdvanceCount =
     adminSmart.pendingAutoAdvances.length + adminSmart.pendingWinnerInferences.length;
 
@@ -2723,7 +2754,7 @@ export function AdminPage({
             className={
               activeTab === 'ai'
                 ? 'flex-1 w-full min-w-0 flex flex-col'
-                : 'flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 min-w-0'
+                : 'flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:py-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-6 space-y-5 min-w-0'
             }
           >
             {/* Mobile Search Trigger (shown only below md, hidden in Kroma full-screen mode) */}
@@ -3003,11 +3034,15 @@ export function AdminPage({
               participants={safeParticipants}
               votes={Array.isArray(dashboard?.recentVotes) ? dashboard.recentVotes : []}
               votesByContest={dashboard?.votesByContest || {}}
+              auditLogs={Array.isArray(dashboard?.auditLogs) ? dashboard.auditLogs : []}
+              announcements={safeAnnouncements}
+              registrations={safeRegistrations}
               stats={stats}
               registrationsCount={safeRegistrations.length}
               pendingRegistrationsCount={pendingRegistrationsCount}
               preRegistrationsCount={safePreRegistrations.length}
               secretNewYearCount={secretNewYearCount}
+              nowMs={nowMs}
               busyAction={busyAction}
               runAction={runAction}
               onConfigConfirmed={applyConfirmedConfig}
@@ -3044,6 +3079,10 @@ export function AdminPage({
               onPendingCountChange={setAiPendingCount}
               actorEmail={authSession.user?.email || 'JP'}
               onOpenAdminNav={() => setMobileNavOpen(true)}
+              smartState={adminSmart}
+              pendingRegistrationsCount={pendingRegistrationsCount}
+              missingVideosCount={missingVideosCount}
+              inconsistencyCount={adminAlertsCount}
             />
           )}
 
@@ -3570,6 +3609,103 @@ export function AdminPage({
           onClose={() => setIsGroupModalOpen(false)}
           onSaveGroup={handleSaveGroup}
         />
+
+        {/* Thumb-Friendly Mobile Bottom Navigation Bar (hidden on desktop and inside Kroma full-screen) */}
+        {activeTab !== 'ai' && (
+          <nav
+            aria-label="Navegação rápida mobile do admin"
+            className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-white/[0.08] bg-[#090b0f]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="grid grid-cols-5">
+              {(
+                [
+                  {
+                    id: 'overview',
+                    label: 'Visão',
+                    icon: BarChart2,
+                    active: activeTab === 'overview',
+                    dot: adminCriticalCount > 0 ? 'rose' : null,
+                    onClick: () => handleNavigate('overview'),
+                  },
+                  {
+                    id: 'voting',
+                    label: 'Votos',
+                    icon: Vote,
+                    active: activeTab === 'voting',
+                    dot:
+                      adminSmart.exactTies.length + adminSmart.resolvableTiebreakers.length > 0
+                        ? 'amber'
+                        : null,
+                    onClick: () => handleNavigate('voting'),
+                  },
+                  {
+                    id: 'bracket',
+                    label: 'Chave',
+                    icon: GitBranch,
+                    active: activeTab === 'bracket',
+                    dot: pendingAdvanceCount > 0 ? 'amber' : null,
+                    onClick: () => handleNavigate('bracket'),
+                  },
+                  {
+                    id: 'ai',
+                    label: 'Kroma',
+                    icon: Sparkles,
+                    active: false,
+                    dot: aiPendingCount > 0 ? 'amber' : null,
+                    onClick: () => handleNavigate('ai'),
+                  },
+                  {
+                    id: 'more',
+                    label: 'Mais',
+                    icon: Menu,
+                    active:
+                      mobileNavOpen ||
+                      ['participants', 'community', 'settings', 'broadcast', 'themes', 'kroma-hq'].includes(
+                        activeTab,
+                      ),
+                    dot: pendingRegistrationsCount > 0 ? 'sky' : null,
+                    onClick: () => setMobileNavOpen(true),
+                  },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={item.onClick}
+                    className={`relative min-h-[54px] flex flex-col items-center justify-center gap-0.5 px-1 transition-colors ${
+                      item.active ? 'text-amber-300' : 'text-zinc-400 active:text-zinc-100'
+                    }`}
+                  >
+                    <span className="relative inline-flex">
+                      <Icon className="w-[18px] h-[18px]" />
+                      {item.dot && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full ${
+                            item.dot === 'rose'
+                              ? 'bg-rose-400'
+                              : item.dot === 'sky'
+                                ? 'bg-sky-400'
+                                : 'bg-amber-400'
+                          }`}
+                        />
+                      )}
+                    </span>
+                    <span className="text-[10.5px] font-medium leading-none">{item.label}</span>
+                    {item.active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0 inset-x-3 h-0.5 rounded-b-full bg-amber-400"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        )}
 
         {/* Persistent In-Site Notification when Kroma Replies in Background */}
         <KromaFloatingAlert onOpenThread={() => handleNavigate('ai')} />
