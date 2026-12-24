@@ -1194,11 +1194,10 @@ html[data-theme="claro"] .hover\:bg-amber-300:hover:not([data-preserve-dark] *) 
   color: #ffffff !important;
 }
 
-/* Loading screen adaptation for Light mode */
-html[data-theme="claro"] .camp-loading-ring {
-  border-color: rgba(28, 25, 23, 0.14);
-  border-top-color: #b45309;
-  border-right-color: rgba(180, 83, 9, 0.45);
+/* Loading screen light-mode surface refinement */
+html[data-theme="claro"] .camp-loading-medallion {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(245, 241, 230, 0.92));
+  box-shadow: 0 12px 28px rgba(28, 25, 23, 0.08), inset 0 1px rgba(255, 255, 255, 0.9);
 }
 
 
@@ -1247,85 +1246,62 @@ html.newyear-gold-theme .studio-backdrop {
 /* CAMP JP initial loading screen */
 .camp-loading-screen {
   isolation: isolate;
-  background:
-    radial-gradient(ellipse 72% 50% at 50% 42%, var(--camp-glow-1, rgba(251, 191, 36, 0.085)), transparent 74%),
-    var(--camp-bg, #050506);
+  background: var(--camp-bg, #050506);
 }
 
-.camp-loading-glow {
-  position: absolute;
-  width: min(70vw, 34rem);
-  aspect-ratio: 1;
-  border-radius: 9999px;
-  pointer-events: none;
-  filter: blur(70px);
-  opacity: 0.16;
-}
-
-.camp-loading-glow-one {
-  top: -22rem;
-  left: -14rem;
-  background: #f59e0b;
-}
-
-.camp-loading-glow-two {
-  right: -18rem;
-  bottom: -24rem;
-  background: #a16207;
-}
-
-.camp-loading-orbit {
-  position: relative;
-  display: grid;
-  width: 5.25rem;
-  height: 5.25rem;
-  place-items: center;
-}
-
-.camp-loading-ring {
+.camp-loading-keylight {
   position: absolute;
   inset: 0;
-  border: 2px solid rgba(255, 255, 255, 0.09);
-  border-top-color: #fbbf24;
-  border-right-color: rgba(251, 191, 36, 0.38);
-  border-radius: 9999px;
-  animation: camp-loading-spin 1.15s linear infinite;
+  background:
+    radial-gradient(ellipse 64% 46% at 50% 42%, var(--camp-glow-1, rgba(251, 191, 36, 0.14)), transparent 72%),
+    radial-gradient(circle 28rem at 50% 46%, var(--camp-glow-2, rgba(245, 158, 11, 0.08)), transparent 74%);
 }
 
-.camp-loading-core {
-  display: grid;
-  width: 3.35rem;
-  height: 3.35rem;
-  place-items: center;
-  border: 1px solid rgba(251, 191, 36, 0.24);
-  border-radius: 9999px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015));
-  box-shadow: 0 0 28px rgba(251, 191, 36, 0.09), inset 0 1px rgba(255, 255, 255, 0.06);
+.camp-loading-medallion {
+  border: 1px solid var(--camp-border, rgba(251, 191, 36, 0.24));
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015));
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.42),
+    inset 0 1px rgba(255, 255, 255, 0.08);
 }
 
-.camp-loading-progress {
-  transform-origin: left center;
-  animation: camp-loading-progress 1.5s ease-in-out infinite;
+.camp-frame-corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: var(--camp-border, rgba(251, 191, 36, 0.22));
 }
 
-@keyframes camp-loading-spin {
-  to { transform: rotate(360deg); }
+.camp-frame-corner-tl {
+  top: 0;
+  left: 0;
+  border-top-width: 1.5px;
+  border-left-width: 1.5px;
+  border-top-left-radius: 3px;
 }
 
-@keyframes camp-loading-progress {
-  0% { transform: translateX(-110%) scaleX(0.55); }
-  50% { transform: translateX(95%) scaleX(1); }
-  100% { transform: translateX(260%) scaleX(0.55); }
+.camp-frame-corner-tr {
+  top: 0;
+  right: 0;
+  border-top-width: 1.5px;
+  border-right-width: 1.5px;
+  border-top-right-radius: 3px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .camp-loading-ring,
-  .camp-loading-progress {
-    animation: none;
-  }
-  .camp-loading-ring {
-    border-top-color: #fbbf24;
-  }
+.camp-frame-corner-bl {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 1.5px;
+  border-left-width: 1.5px;
+  border-bottom-left-radius: 3px;
+}
+
+.camp-frame-corner-br {
+  bottom: 0;
+  right: 0;
+  border-bottom-width: 1.5px;
+  border-right-width: 1.5px;
+  border-bottom-right-radius: 3px;
 }
 
 /* CAMP JP — responsive hardening */
@@ -1418,18 +1394,6 @@ input, select, textarea {
   .studio-panel,
   .studio-panel-accent {
     min-width: 0;
-  }
-}
-
-@media (max-width: 380px) {
-  .camp-loading-orbit {
-    width: 4.5rem;
-    height: 4.5rem;
-  }
-
-  .camp-loading-core {
-    width: 2.9rem;
-    height: 2.9rem;
   }
 }
 

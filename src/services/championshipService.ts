@@ -33,6 +33,16 @@ export interface LoadedChampionshipBundle {
 }
 
 const PUBLIC_BOOT_CACHE_KEY = 'campjp_public_boot_cache_v1';
+const PUBLIC_BOOT_CACHE_VERSION = 2;
+
+function isValidRecordWithId(item: unknown): item is { id: string } {
+  return Boolean(
+    item &&
+      typeof item === 'object' &&
+      typeof (item as { id?: unknown }).id === 'string' &&
+      (item as { id: string }).id.trim().length > 0,
+  );
+}
 
 function mergeChampionshipConfig(raw: unknown): ChampionshipConfig {
   const obj = raw && typeof raw === 'object' ? (raw as Partial<ChampionshipConfig>) : {};
@@ -43,10 +53,24 @@ function mergeChampionshipConfig(raw: unknown): ChampionshipConfig {
       ...DEFAULT_CHAMPIONSHIP_CONFIG.regulation,
       ...(obj.regulation && typeof obj.regulation === 'object' ? obj.regulation : {}),
     },
-    customThemes: Array.isArray(obj.customThemes) ? obj.customThemes : [],
-    disabledThemeIds: Array.isArray(obj.disabledThemeIds) ? obj.disabledThemeIds : [],
-    partnerYoutubers: Array.isArray(obj.partnerYoutubers) ? obj.partnerYoutubers : [],
-    scheduledStageCues: Array.isArray(obj.scheduledStageCues) ? obj.scheduledStageCues : [],
+    customThemes: Array.isArray(obj.customThemes)
+      ? obj.customThemes.filter(
+          (t) =>
+            Boolean(t) &&
+            typeof t === 'object' &&
+            typeof (t as { id?: unknown }).id === 'string' &&
+            typeof (t as { name?: unknown }).name === 'string',
+        )
+      : [],
+    disabledThemeIds: Array.isArray(obj.disabledThemeIds)
+      ? obj.disabledThemeIds.filter((id): id is string => typeof id === 'string')
+      : [],
+    partnerYoutubers: Array.isArray(obj.partnerYoutubers)
+      ? obj.partnerYoutubers.filter(isValidRecordWithId)
+      : [],
+    scheduledStageCues: Array.isArray(obj.scheduledStageCues)
+      ? obj.scheduledStageCues.filter((c) => Boolean(c && typeof c === 'object'))
+      : [],
   };
 }
 
@@ -55,8 +79,17 @@ export function readCachedChampionshipBundle(): LoadedChampionshipBundle | null 
   try {
     const raw = window.localStorage.getItem(PUBLIC_BOOT_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<LoadedChampionshipBundle>;
-    if (!parsed || typeof parsed !== 'object' || !parsed.config || typeof parsed.config !== 'object') {
+    const parsed = JSON.parse(raw) as Partial<LoadedChampionshipBundle> & { v?: number };
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.v !== PUBLIC_BOOT_CACHE_VERSION ||
+      !parsed.config ||
+      typeof parsed.config !== 'object' ||
+      !Array.isArray(parsed.groups) ||
+      !Array.isArray(parsed.matchups) ||
+      !Array.isArray(parsed.participants)
+    ) {
       window.localStorage.removeItem(PUBLIC_BOOT_CACHE_KEY);
       return null;
     }
@@ -64,13 +97,18 @@ export function readCachedChampionshipBundle(): LoadedChampionshipBundle | null 
       isPreviewDemo: Boolean(parsed.isPreviewDemo),
       matchupsPersisted: Boolean(parsed.matchupsPersisted),
       dbConfigured: parsed.dbConfigured !== false,
-      serverTimeMs: typeof parsed.serverTimeMs === 'number' ? parsed.serverTimeMs : Date.now(),
+      serverTimeMs:
+        typeof parsed.serverTimeMs === 'number' && Number.isFinite(parsed.serverTimeMs)
+          ? parsed.serverTimeMs
+          : Date.now(),
       config: mergeChampionshipConfig(parsed.config),
-      groups: Array.isArray(parsed.groups) ? parsed.groups.filter(Boolean) : [],
-      matchups: Array.isArray(parsed.matchups) ? parsed.matchups.filter(Boolean) : [],
-      participants: Array.isArray(parsed.participants) ? parsed.participants.filter(Boolean) : [],
+      groups: parsed.groups.filter(isValidRecordWithId) as Group[],
+      matchups: parsed.matchups.filter(isValidRecordWithId) as Matchup[],
+      participants: parsed.participants.filter(isValidRecordWithId) as Participant[],
       publishedResults: Array.isArray(parsed.publishedResults)
-        ? parsed.publishedResults.filter(Boolean)
+        ? (parsed.publishedResults.filter(
+            (r) => Boolean(r && typeof r === 'object'),
+          ) as PublishedResult[])
         : [],
     };
   } catch {
@@ -89,6 +127,7 @@ export function writeCachedChampionshipBundle(bundle: LoadedChampionshipBundle):
     window.localStorage.setItem(
       PUBLIC_BOOT_CACHE_KEY,
       JSON.stringify({
+        v: PUBLIC_BOOT_CACHE_VERSION,
         isPreviewDemo: bundle.isPreviewDemo,
         matchupsPersisted: bundle.matchupsPersisted,
         dbConfigured: bundle.dbConfigured,
@@ -105,17 +144,61 @@ export function writeCachedChampionshipBundle(bundle: LoadedChampionshipBundle):
   }
 }
 
-export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedChampionshipBundle> {
-  const res = await fetch(`/api/state${isAdmin ? '?admin=1' : ''}`, {
-    method: 'GET',
-    credentials: 'include',
-    cache: isAdmin ? 'no-store' : 'default',
-  });
+const STATE_FETCH_TIMEOUT_MS = 12_000;
 
-  const data = await parseApiJson<Partial<LoadedChampionshipBundle>>(
-    res,
-    'Falha ao carregar o estado atual do campeonato.',
-  );
+async function fetchStateOnce(isAdmin: boolean): Promise<Partial<LoadedChampionshipBundle>> {
+  const controller = new AbortController();
+  const timeoutId =
+    typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), STATE_FETCH_TIMEOUT_MS)
+      : null;
+
+  try {
+    const res = await fetch(`/api/state${isAdmin ? '?admin=1' : ''}`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: isAdmin ? 'no-store' : 'default',
+      signal: controller.signal,
+    });
+
+    return await parseApiJson<Partial<LoadedChampionshipBundle>>(
+      res,
+      'Falha ao carregar o estado atual do campeonato.',
+    );
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error('O servidor demorou para responder ao carregar o campeonato.');
+    }
+    throw err;
+  } finally {
+    if (timeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timeoutId);
+    }
+  }
+}
+
+export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedChampionshipBundle> {
+  let data: Partial<LoadedChampionshipBundle> | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      data = await fetchStateOnce(isAdmin);
+      break;
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 420));
+      }
+    }
+  }
+
+  if (!data) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Falha ao carregar o estado atual do campeonato.');
+  }
+
   const bundle: LoadedChampionshipBundle = {
     isPreviewDemo: Boolean(data.isPreviewDemo),
     matchupsPersisted: Boolean(data.matchupsPersisted),
@@ -124,17 +207,17 @@ export async function fetchChampionshipBundle(isAdmin: boolean): Promise<LoadedC
     config: mergeChampionshipConfig(data.config),
     groups:
       Array.isArray(data.groups) && data.groups.length > 0
-        ? data.groups.filter(Boolean)
+        ? (data.groups.filter(isValidRecordWithId) as Group[])
         : buildInitialGroups(),
     matchups:
       Array.isArray(data.matchups) && data.matchups.length > 0
-        ? data.matchups.filter(Boolean)
+        ? (data.matchups.filter(isValidRecordWithId) as Matchup[])
         : buildInitialMatchups(),
     participants: Array.isArray(data.participants)
-      ? data.participants.filter(Boolean)
+      ? (data.participants.filter(isValidRecordWithId) as Participant[])
       : buildDemoParticipants(),
     publishedResults: Array.isArray(data.publishedResults)
-      ? data.publishedResults.filter(Boolean)
+      ? (data.publishedResults.filter((r) => Boolean(r && typeof r === 'object')) as PublishedResult[])
       : [],
   };
   if (!isAdmin) {

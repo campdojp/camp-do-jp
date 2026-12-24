@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -505,8 +506,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, [availableThemes, customThemes.length, disabledThemeIds, theme]);
 
-  // Sync HTML attributes & characteristic classes whenever theme or preferences change
-  useEffect(() => {
+  // Sync HTML attributes & characteristic classes synchronously before paint
+  useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     if (themeMeta.isCustom && themeMeta.customData) {

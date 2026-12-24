@@ -1,9 +1,13 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
-
-const PRELOAD_RELOAD_KEY = 'campjp_preload_reload_ts';
-const BOOT_CACHE_KEY = 'campjp_public_boot_cache_v1';
+import {
+  BOOT_CACHE_KEY,
+  buildCacheBustedUrl,
+  canAttemptAutoRecoverReload,
+  clearBrowserCachesOnly,
+  stripCacheBusterFromUrl,
+} from './lib/cacheRecovery';
 
 declare global {
   interface Window {
@@ -12,6 +16,8 @@ declare global {
     __campjpClearBootWatchdog?: () => void;
   }
 }
+
+stripCacheBusterFromUrl();
 
 function showFatalBootFallback(message: string) {
   if (typeof window.__campjpShowBootError === 'function') {
@@ -28,20 +34,20 @@ function showFatalBootFallback(message: string) {
   root.textContent = message || 'Não foi possível abrir o site agora. Recarregue a página.';
 }
 
-// Auto-recover once when deploy updates chunk hashes while an old index.html is open
+// Auto-recover once with cache-busting when deploy updates chunk hashes while an old index.html is open
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
-  try {
-    const last = Number(window.sessionStorage.getItem(PRELOAD_RELOAD_KEY) || '0');
-    if (Date.now() - last > 15_000) {
-      window.sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()));
-      window.location.reload();
-      return;
-    }
-  } catch {
-    // ignore storage errors
+  if (canAttemptAutoRecoverReload()) {
+    const nextUrl = buildCacheBustedUrl();
+    void Promise.race([
+      clearBrowserCachesOnly(),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 300)),
+    ]).finally(() => {
+      window.location.replace(nextUrl);
+    });
+    return;
   }
-  showFatalBootFallback('Nova versão disponível. Recarregue para atualizar o site.');
+  showFatalBootFallback('Nova versão disponível. Clique para limpar o cache e atualizar.');
 });
 
 const rootEl = document.getElementById('root');

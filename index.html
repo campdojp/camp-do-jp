@@ -23,12 +23,101 @@
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <script>
       (function () {
+        var THEME_BG = {
+          dourado: '#050506',
+          natal: '#07110d',
+          anonovo: '#060714',
+          claro: '#f5f1e6',
+          escuro: '#060b14',
+          pb: '#030303',
+          esmeralda: '#040b10',
+          carmesim: '#0a060f',
+          brasa: '#0b0604',
+          ametista: '#07050f',
+          menta: '#040b09',
+        };
+        try {
+          var savedTheme = window.localStorage.getItem('campjp_theme_v2');
+          var themeId = savedTheme && savedTheme.trim() ? savedTheme.trim() : 'dourado';
+          var rootEl = document.documentElement;
+          if (Object.prototype.hasOwnProperty.call(THEME_BG, themeId)) {
+            rootEl.setAttribute('data-theme', themeId);
+            if (themeId === 'claro') {
+              rootEl.classList.remove('dark');
+              rootEl.style.colorScheme = 'light';
+            } else {
+              rootEl.classList.add('dark');
+              rootEl.style.colorScheme = 'dark';
+            }
+            var metaTheme = document.querySelector('meta[name="theme-color"]');
+            if (metaTheme) metaTheme.setAttribute('content', THEME_BG[themeId]);
+          } else {
+            rootEl.setAttribute('data-theme', 'dourado');
+          }
+        } catch (e) {}
+
+        var AUTO_RECOVER_KEY = 'campjp_boot_auto_recover_ts';
+
+        function performCacheBustReload(clearBootCache) {
+          try {
+            if (clearBootCache !== false) {
+              window.localStorage.removeItem('campjp_public_boot_cache_v1');
+            }
+            window.sessionStorage.removeItem('campjp_preload_reload_ts');
+          } catch (e) {}
+
+          var nextUrl = window.location.href;
+          try {
+            var parsed = new URL(window.location.href);
+            parsed.searchParams.set('_cb', String(Date.now()));
+            nextUrl = parsed.toString();
+          } catch (e) {}
+
+          var done = false;
+          function go() {
+            if (done) return;
+            done = true;
+            window.location.replace(nextUrl);
+          }
+
+          window.setTimeout(go, 350);
+          try {
+            if ('caches' in window && window.caches && window.caches.keys) {
+              window.caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return window.caches.delete(k); }));
+              }).catch(function () {}).finally(go);
+              return;
+            }
+          } catch (e) {}
+          go();
+        }
+
+        function tryAutoRecoverFromCacheError() {
+          try {
+            var last = Number(window.sessionStorage.getItem(AUTO_RECOVER_KEY) || '0');
+            if (Date.now() - last <= 15000) return false;
+            window.sessionStorage.setItem(AUTO_RECOVER_KEY, String(Date.now()));
+            performCacheBustReload(true);
+            return true;
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function isCacheOrChunkErrorText(text) {
+          return /failed to fetch dynamically imported module|importing a module script failed|outdated optimize dep|loading chunk|loading css chunk|mime type of "text\/html"|expected a javascript module/i.test(String(text || ''));
+        }
+
+        function isIgnoredBootNoise(text) {
+          return /websocket|ws:\/\/|wss:\/\/|hmr|resizeobserver|aborterror|\baborted\b/i.test(String(text || ''));
+        }
+
         var shown = false;
         var watchdog = window.setTimeout(function () {
           var root = document.getElementById('root');
           if (!root || root.dataset.mounted === '1' || window.__campjpBooted) return;
           showBootError('O carregamento demorou mais que o esperado. Verifique sua conexão ou limpe o cache local.');
-        }, 12000);
+        }, 14000);
 
         function showBootError(message) {
           if (shown) return;
@@ -39,22 +128,22 @@
           root.textContent = '';
 
           var wrap = document.createElement('div');
-          wrap.setAttribute('style', 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#050506;color:#f4f4f5;font-family:system-ui,-apple-system,sans-serif');
+          wrap.setAttribute('style', 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--camp-bg,#050506);color:var(--camp-text,#f4f4f5);font-family:system-ui,-apple-system,sans-serif');
 
           var card = document.createElement('div');
-          card.setAttribute('style', 'max-width:440px;width:100%;border:1px solid #27272a;background:#0d0d11;border-radius:14px;padding:28px;text-align:center');
+          card.setAttribute('style', 'max-width:440px;width:100%;border:1px solid var(--camp-border,#27272a);background:var(--camp-surface,#0d0d11);border-radius:14px;padding:28px;text-align:center');
 
           var tag = document.createElement('p');
           tag.textContent = 'CAMP JP';
-          tag.setAttribute('style', 'margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:0.14em;color:#fbbf24');
+          tag.setAttribute('style', 'margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:0.14em;color:var(--camp-accent,#fbbf24)');
 
           var title = document.createElement('h1');
           title.textContent = 'Não foi possível abrir o site agora';
-          title.setAttribute('style', 'margin:0 0 10px;font-size:20px;font-weight:700;color:#ffffff');
+          title.setAttribute('style', 'margin:0 0 10px;font-size:20px;font-weight:700;color:var(--camp-text,#ffffff)');
 
           var desc = document.createElement('p');
           desc.textContent = String(message || 'Uma atualização recente deixou arquivos antigos em cache.');
-          desc.setAttribute('style', 'margin:0 0 22px;font-size:13px;line-height:1.55;color:#a1a1aa;word-break:break-word');
+          desc.setAttribute('style', 'margin:0 0 22px;font-size:13px;line-height:1.55;color:var(--camp-text-muted,#a1a1aa);word-break:break-word');
 
           var actions = document.createElement('div');
           actions.setAttribute('style', 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap');
@@ -62,13 +151,12 @@
           var btn = document.createElement('button');
           btn.type = 'button';
           btn.textContent = 'Limpar cache e recarregar';
-          btn.setAttribute('style', 'padding:11px 18px;border:0;border-radius:10px;background:#fbbf24;color:#09090b;font-size:13px;font-weight:700;cursor:pointer');
+          btn.setAttribute('style', 'min-height:44px;padding:11px 18px;border:0;border-radius:10px;background:var(--camp-accent,#fbbf24);color:var(--camp-accent-contrast,#09090b);font-size:13px;font-weight:700;cursor:pointer');
           btn.onclick = function () {
             try {
-              window.localStorage.removeItem('campjp_public_boot_cache_v1');
-              window.sessionStorage.clear();
+              window.sessionStorage.removeItem(AUTO_RECOVER_KEY);
             } catch (e) {}
-            window.location.reload();
+            performCacheBustReload(true);
           };
 
           actions.appendChild(btn);
@@ -89,26 +177,37 @@
           var root = document.getElementById('root');
           if (root && root.dataset.mounted === '1') return;
           var target = ev.target;
-          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+          if (target && target.tagName === 'SCRIPT') {
             if (target.src && target.src.indexOf(window.location.origin) === 0) {
+              if (tryAutoRecoverFromCacheError()) return;
               showBootError('Falha ao carregar um módulo da página: ' + target.src.replace(window.location.origin, ''));
             }
             return;
           }
-          if (ev.message) showBootError(ev.message);
+          if (target && target.tagName === 'LINK') {
+            return;
+          }
+          if (ev.message) {
+            if (isIgnoredBootNoise(ev.message)) return;
+            if (isCacheOrChunkErrorText(ev.message) && tryAutoRecoverFromCacheError()) return;
+            showBootError(ev.message);
+          }
         }, true);
 
         window.addEventListener('unhandledrejection', function (ev) {
           var root = document.getElementById('root');
           if (root && root.dataset.mounted === '1') return;
           var r = ev.reason;
+          if (!r || r.name === 'AbortError') return;
           var msg = r && r.message ? r.message : (typeof r === 'string' ? r : 'Erro inesperado ao carregar o CAMP JP.');
+          if (isIgnoredBootNoise(msg)) return;
+          if (isCacheOrChunkErrorText(msg) && tryAutoRecoverFromCacheError()) return;
           showBootError(msg);
         });
       })();
     </script>
   </head>
-  <body style="background:#050506;color:#f5f3ee" class="bg-[#050506] text-zinc-100 antialiased selection:bg-amber-400/25 selection:text-white">
+  <body style="background:var(--camp-bg,#050506);color:var(--camp-text,#f5f3ee)" class="antialiased selection:bg-amber-400/25 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

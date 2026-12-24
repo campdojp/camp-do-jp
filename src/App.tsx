@@ -1,7 +1,7 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
-import { AppLoadingScreen } from './components/AppLoadingScreen';
+import { AppLoadingScreen, type BootPhase } from './components/AppLoadingScreen';
 import {
   EasterEggSecretModals,
   type UniqueSecretModalKind,
@@ -22,9 +22,42 @@ import { QuickCenterSheet } from './components/QuickCenterSheet';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
+import {
+  buildCacheBustedUrl,
+  canAttemptAutoRecoverReload,
+  clearBrowserCachesOnly,
+  hardResetCacheAndReload,
+} from './lib/cacheRecovery';
 import { BracketPage } from './pages/BracketPage';
 
-const AdminPage = lazy(() =>
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+): ReturnType<typeof lazy<T>> {
+  return lazy(async () => {
+    try {
+      return await factory();
+    } catch (firstErr) {
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+      try {
+        return await factory();
+      } catch (secondErr) {
+        if (canAttemptAutoRecoverReload()) {
+          const nextUrl = buildCacheBustedUrl();
+          void Promise.race([
+            clearBrowserCachesOnly(),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 300)),
+          ]).finally(() => {
+            window.location.replace(nextUrl);
+          });
+          return new Promise<{ default: T }>(() => {});
+        }
+        throw secondErr ?? firstErr;
+      }
+    }
+  });
+}
+
+const AdminPage = lazyWithRetry(() =>
   import('./pages/AdminPage').then((mod) => ({ default: mod.AdminPage })),
 );
 import { GroupDetailPage } from './pages/GroupDetailPage';
@@ -71,7 +104,16 @@ function AppShell() {
   const [cachedBoot] = useState(() => readCachedChampionshipBundle());
   const [loadingData, setLoadingData] = useState(() => !cachedBoot);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(() => Boolean(cachedBoot));
+  const [networkSyncedOnce, setNetworkSyncedOnce] = useState(false);
   const [bootAuthTimedOut, setBootAuthTimedOut] = useState(false);
+  const [bootMinElapsed, setBootMinElapsed] = useState(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return true;
+    }
+    return false;
+  });
+  const [bootSlow, setBootSlow] = useState(false);
+  const [bootDismissed, setBootDismissed] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isPreviewDemo, setIsPreviewDemo] = useState(() => Boolean(cachedBoot?.isPreviewDemo));
   const [matchupsPersisted, setMatchupsPersisted] = useState(() =>
@@ -192,19 +234,42 @@ function AppShell() {
 
   const attemptedAvatarKeysRef = useRef<Set<string>>(new Set());
   const refreshInFlightRef = useRef(false);
+  const pendingRefreshRef = useRef<{ silent?: boolean; forcePublic?: boolean } | null>(null);
+  const latestAuthRef = useRef(authSession);
+  latestAuthRef.current = authSession;
+  const latestBootAuthTimedOutRef = useRef(bootAuthTimedOut);
+  latestBootAuthTimedOutRef.current = bootAuthTimedOut;
+  const latestHasLoadedOnceRef = useRef(hasLoadedOnce);
+  latestHasLoadedOnceRef.current = hasLoadedOnce;
+
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
 
   const refreshData = useCallback(
     async (options?: { silent?: boolean; forcePublic?: boolean }) => {
-      if (!options?.forcePublic && !authSession.ready && !bootAuthTimedOut) return;
-      if (options?.silent && refreshInFlightRef.current) return;
+      const currentAuth = latestAuthRef.current;
+      if (!options?.forcePublic && !currentAuth.ready && !latestBootAuthTimedOutRef.current) {
+        return;
+      }
+      if (refreshInFlightRef.current) {
+        const prev = pendingRefreshRef.current;
+        pendingRefreshRef.current = prev
+          ? {
+              silent: Boolean(prev.silent && options?.silent),
+              forcePublic: Boolean(prev.forcePublic && options?.forcePublic),
+            }
+          : { silent: options?.silent, forcePublic: options?.forcePublic };
+        return;
+      }
       refreshInFlightRef.current = true;
-      if (!options?.silent && !hasLoadedOnce) {
+      const showSpinner = !options?.silent && !latestHasLoadedOnceRef.current;
+      if (showSpinner) {
         setLoadingData(true);
+      }
+      if (!options?.silent) {
         setLoadError(null);
       }
       try {
-        const bundle = await fetchChampionshipBundle(authSession.isAdmin);
+        const bundle = await fetchChampionshipBundle(latestAuthRef.current.isAdmin);
         if (typeof bundle.serverTimeMs === 'number' && bundle.serverTimeMs > 0) {
           setServerClockOffsetMs(bundle.serverTimeMs - Date.now());
         }
@@ -217,6 +282,10 @@ function AppShell() {
         setMatchups(bundle.matchups);
         setParticipants(bundle.participants);
         setPublishedResults(bundle.publishedResults);
+        setLoadError(null);
+        setBootSlow(false);
+        setNetworkSyncedOnce(true);
+        setHasLoadedOnce(true);
 
         const missingItems: Array<{ key: string; channelUrl?: string; youtubeUrl?: string }> = [];
         for (const p of bundle.participants) {
@@ -293,13 +362,15 @@ function AppShell() {
         }
       } finally {
         refreshInFlightRef.current = false;
-        if (!options?.silent) {
-          setLoadingData(false);
+        setLoadingData(false);
+        const queued = pendingRefreshRef.current;
+        if (queued) {
+          pendingRefreshRef.current = null;
+          void refreshData(queued);
         }
-        setHasLoadedOnce(true);
       }
     },
-    [authSession.ready, authSession.isAdmin, bootAuthTimedOut, hasLoadedOnce],
+    [],
   );
 
   // Instant public boot fetch so countdown updates without waiting for Firebase Auth
@@ -309,6 +380,7 @@ function AppShell() {
   }, []);
 
   useEffect(() => {
+    if (!authSession.ready && !bootAuthTimedOut) return;
     void refreshData({ silent: hasLoadedOnce });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authSession.ready, authSession.isAdmin, bootAuthTimedOut]);
@@ -382,13 +454,23 @@ function AppShell() {
   }, [authSession.ready, cleanPath, refreshData]);
 
   useEffect(() => {
-    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 850);
-    const safetyTimer = window.setTimeout(() => setHasLoadedOnce(true), 1600);
+    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 1500);
+    const minEntranceTimer = window.setTimeout(() => setBootMinElapsed(true), cachedBoot ? 520 : 680);
+    const slowTimer = window.setTimeout(() => setBootSlow(true), 4200);
     return () => {
       window.clearTimeout(authSafetyTimer);
-      window.clearTimeout(safetyTimer);
+      window.clearTimeout(minEntranceTimer);
+      window.clearTimeout(slowTimer);
     };
-  }, []);
+  }, [cachedBoot]);
+
+  const bootDataReady = hasLoadedOnce && (Boolean(cachedBoot) || networkSyncedOnce);
+
+  useEffect(() => {
+    if (bootDismissed || !bootMinElapsed || !bootDataReady || (loadError && !hasLoadedOnce)) return;
+    const settleTimer = window.setTimeout(() => setBootDismissed(true), 160);
+    return () => window.clearTimeout(settleTimer);
+  }, [bootDismissed, bootMinElapsed, bootDataReady, loadError, hasLoadedOnce]);
 
   const openEggModal = (tab: EasterEggTab = 'claquete') => {
     setEasterEggTab(tab);
@@ -548,11 +630,42 @@ function AppShell() {
     );
   };
 
-  const isBootLoading = !hasLoadedOnce && !bootAuthTimedOut;
+  const bootPhase: BootPhase = bootDataReady
+    ? 'ready'
+    : authSession.ready || bootAuthTimedOut || cachedBoot
+      ? 'syncing'
+      : 'connecting';
+
+  const bootProgress = bootDataReady
+    ? 100
+    : cachedBoot
+      ? 84
+      : authSession.ready || bootAuthTimedOut
+        ? 64
+        : 32;
+
+  const isBootLoading = !bootDismissed;
+  const bootColdError = !hasLoadedOnce ? loadError : null;
 
   return (
     <div className="min-h-screen flex flex-col studio-backdrop text-zinc-100">
-      <AppLoadingScreen visible={isBootLoading} />
+      <AppLoadingScreen
+        visible={isBootLoading}
+        phase={bootPhase}
+        progress={bootProgress}
+        slow={bootSlow && !bootDataReady}
+        error={bootColdError}
+        canSkip={Boolean(bootSlow || bootColdError || cachedBoot)}
+        onRetry={() => {
+          setBootSlow(false);
+          setLoadError(null);
+          void refreshData({ forcePublic: true });
+        }}
+        onEnterNow={() => setBootDismissed(true)}
+        onResetCache={() => {
+          hardResetCacheAndReload({ clearBootCache: true });
+        }}
+      />
 
       {cleanPath !== '/admin' && <SeasonalAtmosphere />}
 

@@ -62,8 +62,18 @@ export async function verifyAdminSession(user: User | null): Promise<AdminVerify
     };
   }
 
+  const verifyController = new AbortController();
+  const verifyTimer =
+    typeof window !== 'undefined'
+      ? window.setTimeout(() => verifyController.abort(), 7500)
+      : null;
+
   try {
-    const res = await adminAuthFetch('/api/admin/verify', {}, user);
+    const res = await adminAuthFetch(
+      '/api/admin/verify',
+      { signal: verifyController.signal },
+      user,
+    );
     const { data, rawText } = await safeParseResponseJson<{
       authorized?: boolean;
       role?: 'super_admin' | 'admin' | null;
@@ -94,8 +104,9 @@ export async function verifyAdminSession(user: User | null): Promise<AdminVerify
       serverVerifyError: reason,
     };
   } catch (err) {
-    const msg =
-      err instanceof Error
+    const msg = verifyController.signal.aborted
+      ? 'Tempo limite ao verificar permissões administrativas no servidor.'
+      : err instanceof Error
         ? err.message
         : 'Falha de rede ao verificar permissões administrativas no servidor.';
     return {
@@ -104,6 +115,10 @@ export async function verifyAdminSession(user: User | null): Promise<AdminVerify
       actorRole: null,
       serverVerifyError: msg,
     };
+  } finally {
+    if (verifyTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(verifyTimer);
+    }
   }
 }
 
@@ -114,10 +129,13 @@ export function subscribeAuthSession(callback: (state: AuthSessionState) => void
   activeSubscriber = callback;
   let disposed = false;
   let pendingRedirectError: string | null = null;
+  let lastVerifiedUid: string | null = null;
+  let verifyPromise: Promise<void> | null = null;
 
-  const emitForUser = async (user: User | null) => {
+  const emitForUser = async (user: User | null, force = false) => {
     const mySeq = ++authEventSeq;
     if (!user) {
+      lastVerifiedUid = null;
       if (disposed || mySeq !== authEventSeq) return;
       callback({
         ready: true,
@@ -131,29 +149,45 @@ export function subscribeAuthSession(callback: (state: AuthSessionState) => void
       return;
     }
 
+    if (!force && verifyPromise && lastVerifiedUid === user.uid) {
+      return;
+    }
+
     pendingRedirectError = null;
-    const result = await verifyAdminSession(user);
-    if (disposed || mySeq !== authEventSeq) return;
-    callback({
-      ready: true,
-      user: {
-        uid: user.uid,
-        email: user.email || '',
-        displayName: user.displayName,
-        emailVerified: user.emailVerified,
-      },
-      isAdmin: result.isAdmin,
-      isBootstrappedAdmin: result.isBootstrappedAdmin,
-      actorRole: result.actorRole,
-      serverVerifyError: result.serverVerifyError,
-      authError: null,
+    lastVerifiedUid = user.uid;
+
+    const runVerify = async () => {
+      const result = await verifyAdminSession(user);
+      if (disposed || mySeq !== authEventSeq) return;
+      callback({
+        ready: true,
+        user: {
+          uid: user.uid,
+          email: user.email || '',
+          displayName: user.displayName,
+          emailVerified: user.emailVerified,
+        },
+        isAdmin: result.isAdmin,
+        isBootstrappedAdmin: result.isBootstrappedAdmin,
+        actorRole: result.actorRole,
+        serverVerifyError: result.serverVerifyError,
+        authError: null,
+      });
+    };
+
+    const currentVerify = runVerify().finally(() => {
+      if (verifyPromise === currentVerify) {
+        verifyPromise = null;
+      }
     });
+    verifyPromise = currentVerify;
+    await currentVerify;
   };
 
   void consumeGoogleRedirectResult()
     .then((cred) => {
       if (cred?.user && !disposed) {
-        void emitForUser(cred.user);
+        void emitForUser(cred.user, true);
       }
     })
     .catch((err) => {
@@ -185,7 +219,10 @@ export function subscribeAuthSession(callback: (state: AuthSessionState) => void
 }
 
 export async function revalidateAdminSession(): Promise<void> {
-  await auth.authStateReady();
+  await Promise.race([
+    auth.authStateReady(),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
   const user = auth.currentUser;
   if (!user) {
     activeSubscriber?.({
