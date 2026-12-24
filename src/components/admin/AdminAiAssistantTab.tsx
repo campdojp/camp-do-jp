@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTheme } from '../../context/ThemeContext';
 import { adminAction, resolveAdminAiQueue } from '../../services/adminApiClient';
 import {
   autoAdvanceBracket,
@@ -127,6 +128,12 @@ const SLASH_COMMANDS: Array<{ cmd: string; title: string; hint: string; prompt: 
     prompt:
       'Crie um checklist operacional para preparar a próxima edição do CAMP JP (64 vagas / 8x8), mostrando o que reaproveitar e o que revisar antes de abrir inscrições.',
   },
+  {
+    cmd: '/tema',
+    title: 'Criar tema com partículas',
+    hint: 'Ex: /tema sakura com pétalas rosas caindo',
+    prompt: '/tema ',
+  },
 ];
 
 const VISUAL_STATE_META: Record<KromaVisualState, { label: string; className: string }> = {
@@ -192,7 +199,13 @@ const THINKING_STAGES = [
 
 const SILKY_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
-function KromaThinkingIndicator({ mode }: { mode: 'fast' | 'deep' }) {
+function KromaThinkingIndicator({
+  mode,
+  liveStage,
+}: {
+  mode: 'fast' | 'deep';
+  liveStage?: string | null;
+}) {
   const [stageIdx, setStageIdx] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
 
@@ -210,8 +223,9 @@ function KromaThinkingIndicator({ mode }: { mode: 'fast' | 'deep' }) {
     };
   }, [mode]);
 
-  const statusLabel =
-    elapsedSec >= 12
+  const statusLabel = liveStage
+    ? liveStage
+    : elapsedSec >= 12
       ? 'Garantindo resposta pela rota rápida da Kroma…'
       : THINKING_STAGES[stageIdx];
 
@@ -391,6 +405,7 @@ export function AdminAiAssistantTab({
   missingVideosCount = 0,
   inconsistencyCount = 0,
 }: AdminAiAssistantTabProps) {
+  const { syncDynamicThemes } = useTheme();
   const {
     threads,
     activeThreadId,
@@ -399,6 +414,7 @@ export function AdminAiAssistantTab({
     aiMode,
     setAiMode,
     askingThreadId,
+    streamStage,
     animatingMsgId,
     setAnimatingMsgId,
     aiConfigured,
@@ -677,6 +693,7 @@ export function AdminAiAssistantTab({
       async () => {
         await adminAction('save-config', { config: { customThemes: nextThemes } });
         setConfigDraft((prev) => ({ ...prev, customThemes: nextThemes }));
+        syncDynamicThemes(nextThemes, configDraft.disabledThemeIds);
       },
       `Tema "${theme.name}" salvo! Ele já aparece no seletor do site.`,
     );
@@ -1635,6 +1652,14 @@ export function AdminAiAssistantTab({
                                   <span>Tentar novamente</span>
                                 </button>
                               </div>
+                            ) : msg.isStreaming ? (
+                              <div className="min-w-0 max-w-full">
+                                <KromaMarkdown text={msg.text} />
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block w-[6px] h-[16px] ml-1 align-middle bg-amber-400/90 rounded-[2px] animate-pulse"
+                                />
+                              </div>
                             ) : (
                               <StreamingAssistantText
                                 messageId={msg.id}
@@ -1665,7 +1690,7 @@ export function AdminAiAssistantTab({
                             )}
 
                             {/* Quiet Message Actions */}
-                            {!msg.isError && (
+                            {!msg.isError && !msg.isStreaming && (
                               <div className="flex flex-wrap items-center gap-3 text-[12px] text-zinc-500 pt-0.5">
                                 <button
                                   type="button"
@@ -1722,6 +1747,10 @@ export function AdminAiAssistantTab({
                                   {typeof msg.response?.elapsedMs === 'number'
                                     ? ` · ${(msg.response.elapsedMs / 1000).toFixed(1)}s`
                                     : ''}
+                                  {typeof msg.response?.timings?.ttftMs === 'number'
+                                    ? ` · ttft ${(msg.response.timings.ttftMs / 1000).toFixed(1)}s`
+                                    : ''}
+                                  {msg.response?.timings?.cacheHit ? ' · cache' : ''}
                                 </span>
                               </div>
                             )}
@@ -1750,7 +1779,9 @@ export function AdminAiAssistantTab({
                     })}
 
                     <AnimatePresence>
-                      {asking && <KromaThinkingIndicator mode={aiMode} />}
+                      {asking && !messages.some((m) => m.isStreaming) && (
+                        <KromaThinkingIndicator mode={aiMode} liveStage={streamStage} />
+                      )}
                     </AnimatePresence>
 
                     <div className="h-4" />

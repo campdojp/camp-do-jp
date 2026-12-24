@@ -7518,10 +7518,85 @@ export async function resolveChatModerationItemInDb(params: {
 }
 
 let aiContextCache: { value: string; expiresAt: number } | null = null;
+let inFlightAiContextBuild: Promise<{
+  contextSummary: string;
+  permissions: KromaPermissions;
+  memories: KromaMemoryItem[];
+}> | null = null;
 const AI_CONTEXT_CACHE_TTL_MS = 45_000;
 
 export function invalidateAiContextCache(): void {
   aiContextCache = null;
+}
+
+async function readKromaConfigFields(): Promise<{
+  permissions: KromaPermissions;
+  memories: KromaMemoryItem[];
+}> {
+  if (!isDatabaseConfigured()) {
+    return {
+      permissions: { ...DEFAULT_KROMA_PERMISSIONS },
+      memories: [],
+    };
+  }
+  const db = getDb();
+  const rows = await db
+    .select({ data: championshipConfigTable.data })
+    .from(championshipConfigTable)
+    .where(eq(championshipConfigTable.id, 'main'))
+    .limit(1);
+  const raw = (rows[0]?.data || {}) as Record<string, unknown>;
+  const cfg = mergeWithDefaultConfig(raw);
+  return {
+    permissions: {
+      ...DEFAULT_KROMA_PERMISSIONS,
+      ...(cfg.kromaPermissions || {}),
+    },
+    memories: Array.isArray(cfg.kromaMemories) ? cfg.kromaMemories : [],
+  };
+}
+
+/**
+ * Single fast loader for Kroma requests:
+ * - Warm cache: fetches only the single `championship_config` row (< 10ms) instead of 20+ table scans.
+ * - Cold cache: coalesces concurrent requests onto ONE `getAdminFullState()` call.
+ */
+export async function getKromaRuntimePayload(): Promise<{
+  contextSummary: string;
+  permissions: KromaPermissions;
+  memories: KromaMemoryItem[];
+  contextMs: number;
+  cacheHit: boolean;
+}> {
+  const startedAt = Date.now();
+  if (aiContextCache && aiContextCache.expiresAt > startedAt) {
+    const cfgFields = await readKromaConfigFields();
+    return {
+      contextSummary: aiContextCache.value,
+      permissions: cfgFields.permissions,
+      memories: cfgFields.memories,
+      contextMs: Date.now() - startedAt,
+      cacheHit: true,
+    };
+  }
+
+  if (!inFlightAiContextBuild) {
+    inFlightAiContextBuild = (async () => {
+      const built = await buildAdminAiContextInternal();
+      return built;
+    })().finally(() => {
+      inFlightAiContextBuild = null;
+    });
+  }
+
+  const built = await inFlightAiContextBuild;
+  return {
+    contextSummary: built.contextSummary,
+    permissions: built.permissions,
+    memories: built.memories,
+    contextMs: Date.now() - startedAt,
+    cacheHit: false,
+  };
 }
 
 export async function buildAdminAiContextSummary(): Promise<string> {
@@ -7529,9 +7604,23 @@ export async function buildAdminAiContextSummary(): Promise<string> {
   if (aiContextCache && aiContextCache.expiresAt > now) {
     return aiContextCache.value;
   }
+  const built = await buildAdminAiContextInternal();
+  return built.contextSummary;
+}
 
+async function buildAdminAiContextInternal(): Promise<{
+  contextSummary: string;
+  permissions: KromaPermissions;
+  memories: KromaMemoryItem[];
+}> {
+  const now = Date.now();
   const full = await getAdminFullState();
   const cfg = full.state.config;
+  const permissions: KromaPermissions = {
+    ...DEFAULT_KROMA_PERMISSIONS,
+    ...(cfg.kromaPermissions || {}),
+  };
+  const memories: KromaMemoryItem[] = Array.isArray(cfg.kromaMemories) ? cfg.kromaMemories : [];
   const participantById = new Map(full.state.participants.map((p) => [p.id, p]));
   const totalVotes = full.dbCounts.votes ?? 0;
 
@@ -7778,7 +7867,11 @@ export async function buildAdminAiContextSummary(): Promise<string> {
 
   const summary = lines.join('\n');
   aiContextCache = { value: summary, expiresAt: now + AI_CONTEXT_CACHE_TTL_MS };
-  return summary;
+  return {
+    contextSummary: summary,
+    permissions,
+    memories,
+  };
 }
 
 

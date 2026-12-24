@@ -5,7 +5,6 @@ import { getFirebaseAdminStatus, verifyFirebaseIdToken } from '../lib/firebase-a
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   HttpError,
-  buildAdminAiContextSummary,
   checkChannelRegistryInDb,
   deleteFeedbackInDb,
   enqueueChatModerationItemInDb,
@@ -16,6 +15,7 @@ import {
   getChatFastSnapshotInDb,
   getCommunityFeed,
   getEnvAdminEmails,
+  getKromaRuntimePayload,
   getPublicChampionshipState,
   getUserHistoryForAdmin,
   getVoterReceiptsMap,
@@ -96,6 +96,17 @@ interface StatelessChallengePayload {
   voterId: string;
   groupId: string;
   expiresAt: number;
+}
+
+const activeAiByAdmin = new Map<string, number>();
+
+function writeSseEvent(res: ApiResponse, event: string, data: unknown) {
+  if (res.writableEnded || res.destroyed) return;
+  try {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  } catch {
+    // Client socket already closed
+  }
 }
 
 const EPHEMERAL_DEV_SECRET = crypto.randomBytes(32).toString('hex');
@@ -1497,8 +1508,10 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
 
 export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
   try {
+    const authStartedAt = Date.now();
     const admin = await requireAdminIdentity(req, res);
     if (!admin) return;
+    const authMs = Date.now() - authStartedAt;
 
     if (req.method === 'GET') {
       res.setHeader('Cache-Control', 'no-store, max-age=0');
@@ -1691,6 +1704,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         return;
       }
       if (action === 'ai-assist') {
+        const handlerStartedAt = Date.now();
         if (!isGeminiConfigured()) {
           sendJson(res, 503, {
             error: 'GEMINI_API_KEY não está configurada neste ambiente. Adicione a chave nos segredos do servidor para ativar o assistente de IA.',
@@ -1710,40 +1724,180 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
           });
           return;
         }
+
+        const adminLockKey = admin.email.toLowerCase();
+        const existingActive = activeAiByAdmin.get(adminLockKey) || 0;
+        if (existingActive >= 1) {
+          sendJson(res, 409, {
+            error: 'Já existe uma pergunta da Kroma em processamento. Aguarde ou clique em Parar.',
+          });
+          return;
+        }
+        activeAiByAdmin.set(adminLockKey, existingActive + 1);
+
+        const wantStream = body['stream'] === true;
         const history = sanitizeAiHistory(body['history']);
         const mode: 'fast' | 'deep' = body['mode'] === 'deep' ? 'deep' : 'fast';
-        const [contextSummary, full] = await Promise.all([
-          buildAdminAiContextSummary(),
-          getAdminFullState(),
-        ]);
-        const permissions = {
-          ...DEFAULT_KROMA_PERMISSIONS,
-          ...(full.state.config.kromaPermissions || {}),
+
+        const abortController = new AbortController();
+        let abortedByClient = false;
+        const onClientClose = () => {
+          if (!res.writableEnded) {
+            abortedByClient = true;
+            abortController.abort();
+          }
         };
-        const memories = full.state.config.kromaMemories || [];
+        req.on('close', onClientClose);
+        res.on('close', onClientClose);
+
+        let sseOpen = false;
+        let logContextMs = 0;
+        let logCacheHit = false;
+        let logIntent = 'unknown';
+        let logModelUsed = GEMINI_MODEL;
+        let logFallbackUsed = false;
+        let logTtftMs: number | undefined;
+        let logAiMs = 0;
+        let logStatus = 200;
+
         try {
-          const response = await runAdminAiAssistant({
-            prompt,
-            contextSummary,
-            history,
-            mode,
-            memories,
-            permissions,
-          });
-          sendJson(res, 200, response);
-        } catch (aiErr) {
-          if (aiErr instanceof GeminiQuotaError) {
-            sendJson(res, 429, {
-              error: aiErr.message,
-              quotaExhausted: true,
+          if (wantStream) {
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-transform');
+            res.setHeader('Connection', 'keep-alive');
+            res.setHeader('X-Accel-Buffering', 'no');
+            if (typeof (res as ServerResponse & { flushHeaders?: () => void }).flushHeaders === 'function') {
+              (res as ServerResponse & { flushHeaders?: () => void }).flushHeaders!();
+            }
+            sseOpen = true;
+            writeSseEvent(res, 'stage', {
+              phase: 'context',
+              label: 'Lendo estado ao vivo…',
+              elapsedMs: Date.now() - handlerStartedAt,
             });
+          }
+
+          const payload = await getKromaRuntimePayload();
+          logContextMs = payload.contextMs;
+          logCacheHit = payload.cacheHit;
+
+          if (abortController.signal.aborted) {
+            logStatus = 499;
+            return;
+          }
+
+          const permissions = {
+            ...DEFAULT_KROMA_PERMISSIONS,
+            ...(payload.permissions || {}),
+          };
+
+          const aiStartedAt = Date.now();
+          const response = await runAdminAiAssistant(
+            {
+              prompt,
+              contextSummary: payload.contextSummary,
+              history,
+              mode,
+              memories: payload.memories,
+              permissions,
+              signal: abortController.signal,
+              contextMs: payload.contextMs,
+              cacheHit: payload.cacheHit,
+              authMs,
+            },
+            wantStream
+              ? (ev) => {
+                  if (ev.type === 'stage') {
+                    writeSseEvent(res, 'stage', ev);
+                  } else if (ev.type === 'delta') {
+                    writeSseEvent(res, 'delta', { text: ev.text });
+                  }
+                }
+              : undefined,
+          );
+          logAiMs = Date.now() - aiStartedAt;
+          logModelUsed = response.modelUsed || GEMINI_MODEL;
+          logFallbackUsed = Boolean(response.fallbackUsed);
+          logTtftMs = response.timings?.ttftMs;
+          logIntent = response.timings?.intent || 'unknown';
+
+          if (sseOpen) {
+            writeSseEvent(res, 'complete', response);
+            if (!res.writableEnded) res.end();
+          } else {
+            sendJson(res, 200, response);
+          }
+        } catch (aiErr) {
+          const isAborted =
+            abortedByClient ||
+            abortController.signal.aborted ||
+            (aiErr instanceof Error && aiErr.message === 'REQUEST_ABORTED');
+          if (isAborted) {
+            logStatus = 499;
+            if (sseOpen && !res.writableEnded) res.end();
+            return;
+          }
+
+          if (aiErr instanceof GeminiQuotaError) {
+            logStatus = 429;
+            const errPayload = { error: aiErr.message, quotaExhausted: true, status: 429 };
+            if (sseOpen) {
+              writeSseEvent(res, 'error', errPayload);
+              if (!res.writableEnded) res.end();
+            } else {
+              sendJson(res, 429, errPayload);
+            }
             return;
           }
           if (aiErr instanceof GeminiTimeoutError) {
-            sendJson(res, 504, { error: aiErr.message });
+            logStatus = 504;
+            const errPayload = { error: aiErr.message, status: 504 };
+            if (sseOpen) {
+              writeSseEvent(res, 'error', errPayload);
+              if (!res.writableEnded) res.end();
+            } else {
+              sendJson(res, 504, errPayload);
+            }
+            return;
+          }
+          logStatus = 500;
+          const message =
+            aiErr instanceof Error && aiErr.message
+              ? aiErr.message
+              : 'Falha ao consultar a Kroma agora.';
+          if (sseOpen) {
+            writeSseEvent(res, 'error', { error: message, status: 500 });
+            if (!res.writableEnded) res.end();
             return;
           }
           throw aiErr;
+        } finally {
+          req.off('close', onClientClose);
+          res.off('close', onClientClose);
+          const count = activeAiByAdmin.get(adminLockKey) || 1;
+          if (count <= 1) {
+            activeAiByAdmin.delete(adminLockKey);
+          } else {
+            activeAiByAdmin.set(adminLockKey, count - 1);
+          }
+          console.info(
+            '[KromaTiming]',
+            JSON.stringify({
+              authMs,
+              contextMs: logContextMs,
+              cacheHit: logCacheHit,
+              intent: logIntent,
+              modelUsed: logModelUsed,
+              ttftMs: logTtftMs ?? null,
+              aiMs: logAiMs,
+              totalMs: Date.now() - handlerStartedAt + authMs,
+              fallbackUsed: logFallbackUsed,
+              stream: wantStream,
+              aborted: abortedByClient,
+              status: logStatus,
+            }),
+          );
         }
         return;
       }

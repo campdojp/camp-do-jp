@@ -11,8 +11,15 @@ import {
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { SITE_THEMES, useTheme } from '../../context/ThemeContext';
-import { adminAction, askAdminAiAssistant } from '../../services/adminApiClient';
-import type { ChampionshipConfig, CustomSiteTheme } from '../../types/championship';
+import { adminAction, askAdminAiAssistantStream } from '../../services/adminApiClient';
+import type {
+  AtmosphereMotion,
+  AtmosphereShape,
+  ChampionshipConfig,
+  CustomSiteTheme,
+  CustomThemeAtmosphere,
+} from '../../types/championship';
+import { AtmosphereCanvas } from '../AtmosphereCanvas';
 import { KromaMark } from './KromaMark';
 import type { AdminActionRunner } from './adminUtils';
 
@@ -33,7 +40,28 @@ interface ThemeFormState {
   surfaceAlt: string;
   accent: string;
   text: string;
+  atmosphere: CustomThemeAtmosphere;
 }
+
+const DEFAULT_ATMOSPHERE: CustomThemeAtmosphere = {
+  enabled: false,
+  label: 'Brilhos suaves',
+  shape: 'orb',
+  glyphs: ['✦', '★'],
+  colors: ['#f59e0b', '#fef3c7'],
+  motion: 'fall',
+  density: 'balanced',
+  speed: 1,
+  size: 1,
+  sway: 0.65,
+  wind: 0,
+  opacity: 0.72,
+  glow: true,
+  twinkle: true,
+  spin: false,
+  interactiveBurst: false,
+  burstLabel: 'Soltar efeito',
+};
 
 const DEFAULT_EDITOR_THEME: ThemeFormState = {
   name: '',
@@ -45,6 +73,7 @@ const DEFAULT_EDITOR_THEME: ThemeFormState = {
   surfaceAlt: '#191c2b',
   accent: '#f59e0b',
   text: '#f4f4f6',
+  atmosphere: DEFAULT_ATMOSPHERE,
 };
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -64,6 +93,11 @@ function buildCompleteCustomTheme(form: ThemeFormState, id: string, createdByAi 
   const [ar, ag, ab] = hexToRgb(form.accent);
   const [tr, tg, tb] = hexToRgb(form.text);
   const isLight = form.mode === 'light';
+  const cleanColors = form.atmosphere.colors.filter((c) => /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c));
+  const cleanGlyphs = (form.atmosphere.glyphs || [])
+    .map((g) => g.trim())
+    .filter(Boolean)
+    .slice(0, 8);
   return {
     id,
     name: form.name.trim().slice(0, 36),
@@ -81,6 +115,15 @@ function buildCompleteCustomTheme(form: ThemeFormState, id: string, createdByAi 
     accentContrast: isLightColor(form.accent) ? '#09090b' : '#ffffff',
     border: `rgba(${tr}, ${tg}, ${tb}, ${isLight ? '0.15' : '0.13'})`,
     borderStrong: `rgba(${ar}, ${ag}, ${ab}, 0.55)`,
+    atmosphere: form.atmosphere.enabled
+      ? {
+          ...form.atmosphere,
+          label: (form.atmosphere.label.trim() || 'Efeito especial').slice(0, 40),
+          colors: cleanColors.length > 0 ? cleanColors.slice(0, 4) : [form.accent, form.text],
+          glyphs: form.atmosphere.shape === 'glyph' ? (cleanGlyphs.length > 0 ? cleanGlyphs : ['✦']) : undefined,
+          burstLabel: (form.atmosphere.burstLabel || `Soltar ${form.atmosphere.label || 'efeito'}`).slice(0, 28),
+        }
+      : undefined,
     createdAtIso: new Date().toISOString(),
     createdByAi,
   };
@@ -137,6 +180,8 @@ export function AdminThemesTab({
     );
   };
 
+  const [glyphInput, setGlyphInput] = useState('✦ ★');
+
   const handleGenerateWithKroma = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = aiPrompt.trim();
@@ -144,11 +189,23 @@ export function AdminThemesTab({
     setAiBusy(true);
     setAiError(null);
     try {
-      const res = await askAdminAiAssistant(
-        `Crie um tema visual customizado incrível para o site CAMP JP com a seguinte vibe: "${clean}". Preencha obrigatoriamente o campo suggestedTheme com cores hex válidas de excelente contraste.`,
+      const res = await askAdminAiAssistantStream(
+        `/tema Crie um tema visual customizado com paleta de alto contraste e atmosfera animada de partículas exatamente como pedido: "${clean}".`,
         { mode: 'fast' },
       );
       if (res.suggestedTheme) {
+        const nextAtmos: CustomThemeAtmosphere = res.suggestedTheme.atmosphere
+          ? {
+              ...DEFAULT_ATMOSPHERE,
+              ...res.suggestedTheme.atmosphere,
+              colors: res.suggestedTheme.atmosphere.colors?.length
+                ? res.suggestedTheme.atmosphere.colors
+                : [res.suggestedTheme.accent, res.suggestedTheme.text],
+            }
+          : {
+              ...DEFAULT_ATMOSPHERE,
+              colors: [res.suggestedTheme.accent, res.suggestedTheme.text],
+            };
         setEditingId(null);
         setForm({
           name: res.suggestedTheme.name,
@@ -160,10 +217,12 @@ export function AdminThemesTab({
           surfaceAlt: res.suggestedTheme.surfaceAlt || res.suggestedTheme.surface,
           accent: res.suggestedTheme.accent,
           text: res.suggestedTheme.text,
+          atmosphere: nextAtmos,
         });
+        setGlyphInput((nextAtmos.glyphs || ['✦']).join(' '));
         setAiPrompt('');
       } else {
-        setAiError('A Kroma não retornou uma paleta completa desta vez. Tente descrever cores ou clima.');
+        setAiError('A Kroma não retornou uma paleta completa desta vez. Descreva cores, clima ou partículas.');
       }
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Falha ao gerar tema com a Kroma.');
@@ -233,6 +292,13 @@ export function AdminThemesTab({
   };
 
   const startEditCustom = (ct: CustomSiteTheme) => {
+    const nextAtmos: CustomThemeAtmosphere = ct.atmosphere
+      ? {
+          ...DEFAULT_ATMOSPHERE,
+          ...ct.atmosphere,
+          colors: ct.atmosphere.colors?.length ? ct.atmosphere.colors : [ct.accent, ct.text],
+        }
+      : { ...DEFAULT_ATMOSPHERE, colors: [ct.accent, ct.text] };
     setEditingId(ct.id);
     setForm({
       name: ct.name,
@@ -244,7 +310,9 @@ export function AdminThemesTab({
       surfaceAlt: ct.surfaceAlt || ct.surface,
       accent: ct.accent,
       text: ct.text,
+      atmosphere: nextAtmos,
     });
+    setGlyphInput((nextAtmos.glyphs || ['✦']).join(' '));
   };
 
   return (
@@ -284,7 +352,7 @@ export function AdminThemesTab({
               type="text"
               value={aiPrompt}
               onChange={(e) => setAiPrompt(e.target.value)}
-              placeholder="Peça à Kroma: ex. 'cyberpunk azul neon escuro' ou 'fogo natalino elegante'..."
+              placeholder="Peça qualquer tema e efeito: ex. 'sakura com pétalas rosas caindo', 'chuva neon roxa', 'halloween com 🎃🦇'..."
               className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder:text-zinc-500 focus:outline-none py-2"
             />
           </div>
@@ -376,6 +444,242 @@ export function AdminThemesTab({
             ))}
           </div>
 
+          {/* Atmosphere / Freeform Particle Engine Controls */}
+          <div className="rounded-xl border border-zinc-800 bg-[#0f1018] p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-white">Atmosfera e partículas animadas</p>
+                <p className="text-[11px] text-zinc-400">
+                  Adicione efeitos tipo neve, pétalas, chuva, vagalumes ou qualquer emoji/símbolo.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.atmosphere.enabled}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      atmosphere: { ...f.atmosphere, enabled: e.target.checked },
+                    }))
+                  }
+                  className="accent-amber-400 w-4 h-4"
+                />
+                <span>Ativar efeito</span>
+              </label>
+            </div>
+
+            {form.atmosphere.enabled && (
+              <div className="space-y-3 pt-1 border-t border-zinc-800/80">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Nome do efeito</span>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={form.atmosphere.label}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: { ...f.atmosphere, label: e.target.value },
+                        }))
+                      }
+                      placeholder="Ex.: Pétalas de Sakura"
+                      className="w-full min-h-[36px] rounded-lg border border-zinc-700/80 bg-[#141622] px-2.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Elemento / Formato</span>
+                    <select
+                      value={form.atmosphere.shape}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: {
+                            ...f.atmosphere,
+                            shape: e.target.value as AtmosphereShape,
+                          },
+                        }))
+                      }
+                      className="w-full min-h-[36px] rounded-lg border border-zinc-700/80 bg-[#141622] px-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                    >
+                      <option value="orb">Esferas / Neve / Bokeh</option>
+                      <option value="petal">Pétalas / Folhas</option>
+                      <option value="spark">Faíscas / Estrelas</option>
+                      <option value="diamond">Cristais / Losangos</option>
+                      <option value="ring">Bolhas / Anéis</option>
+                      <option value="heart">Corações</option>
+                      <option value="glyph">Emojis ou Símbolos livres</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Movimento</span>
+                    <select
+                      value={form.atmosphere.motion}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: {
+                            ...f.atmosphere,
+                            motion: e.target.value as AtmosphereMotion,
+                          },
+                        }))
+                      }
+                      className="w-full min-h-[36px] rounded-lg border border-zinc-700/80 bg-[#141622] px-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                    >
+                      <option value="fall">Cair suave (tipo neve)</option>
+                      <option value="rise">Subir (brasas/bolhas)</option>
+                      <option value="diagonal">Diagonal (chuva/vento)</option>
+                      <option value="drift">Flutuar de lado</option>
+                      <option value="orbit">Orbitar devagar</option>
+                      <option value="pulse">Pulsar no lugar</option>
+                    </select>
+                  </label>
+                </div>
+
+                {form.atmosphere.shape === 'glyph' && (
+                  <label className="block space-y-1 text-[11px] text-zinc-400">
+                    <span>Emojis ou símbolos (separados por espaço — ex: 🎃 🦇 🕸️ ou 0 1)</span>
+                    <input
+                      type="text"
+                      value={glyphInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setGlyphInput(raw);
+                        const tokens = raw
+                          .split(/[\s,]+/)
+                          .map((t) => t.trim())
+                          .filter(Boolean)
+                          .slice(0, 8);
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: { ...f.atmosphere, glyphs: tokens.length ? tokens : ['✦'] },
+                        }));
+                      }}
+                      placeholder="🌸 ✨ 🦋"
+                      className="w-full min-h-[36px] rounded-lg border border-zinc-700/80 bg-[#141622] px-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                    />
+                  </label>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Densidade</span>
+                    <select
+                      value={form.atmosphere.density}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: {
+                            ...f.atmosphere,
+                            density: e.target.value as CustomThemeAtmosphere['density'],
+                          },
+                        }))
+                      }
+                      className="w-full min-h-[34px] rounded-lg border border-zinc-700/80 bg-[#141622] px-2 text-xs text-white"
+                    >
+                      <option value="subtle">Sutil</option>
+                      <option value="balanced">Equilibrada</option>
+                      <option value="rich">Intensa</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Velocidade ({(form.atmosphere.speed ?? 1).toFixed(1)}×)</span>
+                    <input
+                      type="range"
+                      min="0.35"
+                      max="2.2"
+                      step="0.05"
+                      value={form.atmosphere.speed ?? 1}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: { ...f.atmosphere, speed: Number(e.target.value) },
+                        }))
+                      }
+                      className="w-full accent-amber-400"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Vento ({(form.atmosphere.wind ?? 0).toFixed(1)})</span>
+                    <input
+                      type="range"
+                      min="-1.2"
+                      max="1.2"
+                      step="0.1"
+                      value={form.atmosphere.wind ?? 0}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: { ...f.atmosphere, wind: Number(e.target.value) },
+                        }))
+                      }
+                      className="w-full accent-amber-400"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] text-zinc-400">
+                    <span>Cor principal</span>
+                    <input
+                      type="color"
+                      value={form.atmosphere.colors[0] || form.accent}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: {
+                            ...f.atmosphere,
+                            colors: [e.target.value, ...(f.atmosphere.colors.slice(1) || [])],
+                          },
+                        }))
+                      }
+                      className="w-full h-[34px] rounded border border-zinc-700 bg-transparent cursor-pointer"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-300">
+                  {(
+                    [
+                      ['glow', 'Brilho'],
+                      ['twinkle', 'Piscar'],
+                      ['spin', 'Girar'],
+                      ['interactiveBurst', 'Botão interativo'],
+                    ] as const
+                  ).map(([field, label]) => (
+                    <label key={field} className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(form.atmosphere[field])}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            atmosphere: { ...f.atmosphere, [field]: e.target.checked },
+                          }))
+                        }
+                        className="accent-amber-400"
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                  {form.atmosphere.interactiveBurst && (
+                    <input
+                      type="text"
+                      maxLength={28}
+                      value={form.atmosphere.burstLabel || ''}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          atmosphere: { ...f.atmosphere, burstLabel: e.target.value },
+                        }))
+                      }
+                      placeholder="Texto do botão"
+                      className="min-h-[30px] w-36 rounded-md border border-zinc-700 bg-[#141622] px-2 text-[11px] text-white"
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center gap-3">
             <div className="inline-flex rounded-xl border border-zinc-700/80 bg-[#12121a] p-1 text-xs">
               {(['dark', 'light'] as const).map((m) => (
@@ -410,15 +714,26 @@ export function AdminThemesTab({
           </div>
         </form>
 
-        {/* Live Theme Preview Card */}
+        {/* Live Theme Preview Card with Real Particle Canvas */}
         <section className="xl:col-span-5 rounded-2xl border border-zinc-800/90 bg-[#0b0b10] p-5 flex flex-col gap-3">
-          <h3 className="font-display text-sm font-bold text-white">Prévia da paleta</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-sm font-bold text-white">Prévia ao vivo</h3>
+            {form.atmosphere.enabled && (
+              <span className="font-mono-tabular text-[10px] text-amber-300">
+                {form.atmosphere.label}
+              </span>
+            )}
+          </div>
           <div
             data-preserve-dark="true"
             style={{ backgroundColor: form.bg, borderColor: `${form.accent}60` }}
-            className="flex-1 min-h-[180px] rounded-xl border p-4 flex flex-col justify-between gap-4"
+            className="relative overflow-hidden flex-1 min-h-[240px] rounded-xl border p-4 flex flex-col justify-between gap-4"
           >
-            <div className="flex items-center justify-between gap-2">
+            {form.atmosphere.enabled && (
+              <AtmosphereCanvas atmosphere={form.atmosphere} embedded />
+            )}
+
+            <div className="relative z-10 flex items-center justify-between gap-2">
               <span
                 style={{ color: form.accent }}
                 className="font-mono-tabular text-[11px] font-bold uppercase tracking-wider"
@@ -435,13 +750,13 @@ export function AdminThemesTab({
 
             <div
               style={{ backgroundColor: form.surface, borderColor: `${form.text}20` }}
-              className="rounded-xl border p-3.5 space-y-1.5"
+              className="relative z-10 rounded-xl border p-3.5 space-y-1.5 backdrop-blur-[1px]"
             >
               <p style={{ color: form.text }} className="font-display text-base font-extrabold">
                 {form.name.trim() || 'Nome do seu tema'}
               </p>
               <p style={{ color: form.text, opacity: 0.72 }} className="text-xs">
-                {form.subtitle.trim() || 'Assim ficam os cartões, títulos e botões no site.'}
+                {form.subtitle.trim() || 'Assim ficam os cartões, títulos, partículas e botões no site.'}
               </p>
               <div className="flex items-center gap-1.5 pt-2">
                 {[form.bg, form.surface, form.accent, form.text].map((hex, idx) => (
@@ -480,17 +795,23 @@ export function AdminThemesTab({
                   <div
                     data-preserve-dark="true"
                     style={{ backgroundColor: ct.bg, borderColor: `${ct.accent}55` }}
-                    className="h-16 rounded-lg border p-2.5 flex items-end justify-between"
+                    className="relative overflow-hidden h-20 rounded-lg border p-2.5 flex items-end justify-between"
                   >
-                    <span style={{ color: ct.text }} className="font-display text-xs font-bold truncate">
+                    {ct.atmosphere?.enabled && (
+                      <AtmosphereCanvas atmosphere={ct.atmosphere} embedded />
+                    )}
+                    <span style={{ color: ct.text }} className="relative z-10 font-display text-xs font-bold truncate">
                       {ct.name}
                     </span>
                     <span
                       style={{ backgroundColor: ct.accent }}
-                      className="w-4 h-4 rounded-sm shrink-0"
+                      className="relative z-10 w-4 h-4 rounded-sm shrink-0"
                     />
                   </div>
-                  <p className="text-[11px] text-zinc-400 truncate">{ct.subtitle}</p>
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {ct.subtitle}
+                    {ct.atmosphere?.enabled ? ` · ${ct.atmosphere.label}` : ''}
+                  </p>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"

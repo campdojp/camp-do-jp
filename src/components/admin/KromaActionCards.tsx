@@ -22,6 +22,7 @@ import type {
   AiSuggestedTournamentAction,
   CustomSiteTheme,
 } from '../../types/championship';
+import { AtmosphereCanvas } from '../AtmosphereCanvas';
 import type { KromaChatEntry } from './KromaContext';
 import type { AdminNavigateFn } from './adminUtils';
 
@@ -251,38 +252,57 @@ export function KromaActionCards({
             <span className="text-[11px] text-zinc-400 capitalize">{res.suggestedTheme.mode}</span>
           </div>
           <div
-            className="rounded-lg border p-3 space-y-1"
+            className="relative overflow-hidden rounded-lg border p-3.5 min-h-[112px] flex flex-col justify-end space-y-1"
             style={{
               backgroundColor: res.suggestedTheme.bg,
               borderColor: res.suggestedTheme.accent,
             }}
           >
-            <p
-              className="font-display text-sm font-bold"
-              style={{ color: res.suggestedTheme.text }}
-            >
-              {res.suggestedTheme.name}
-            </p>
-            <p
-              className="text-[11px] opacity-80"
-              style={{ color: res.suggestedTheme.text }}
-            >
-              {res.suggestedTheme.subtitle}
-            </p>
-            <div className="flex items-center gap-1.5 pt-1">
-              {[
-                res.suggestedTheme.bg,
-                res.suggestedTheme.surface,
-                res.suggestedTheme.accent,
-                res.suggestedTheme.text,
-              ].map((hex, i) => (
-                <span
-                  key={i}
-                  title={hex}
-                  className="w-4 h-4 rounded border border-white/20"
-                  style={{ backgroundColor: hex }}
-                />
-              ))}
+            {res.suggestedTheme.atmosphere?.enabled && (
+              <AtmosphereCanvas atmosphere={res.suggestedTheme.atmosphere} embedded />
+            )}
+            <div className="relative z-10 space-y-1">
+              <p
+                className="font-display text-sm font-bold"
+                style={{ color: res.suggestedTheme.text }}
+              >
+                {res.suggestedTheme.name}
+              </p>
+              <p
+                className="text-[11px] opacity-85"
+                style={{ color: res.suggestedTheme.text }}
+              >
+                {res.suggestedTheme.subtitle}
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5">
+                  {[
+                    res.suggestedTheme.bg,
+                    res.suggestedTheme.surface,
+                    res.suggestedTheme.accent,
+                    res.suggestedTheme.text,
+                  ].map((hex, i) => (
+                    <span
+                      key={i}
+                      title={hex}
+                      className="w-4 h-4 rounded border border-white/25"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+                {res.suggestedTheme.atmosphere?.enabled && (
+                  <span
+                    className="font-mono-tabular text-[10px] font-semibold px-1.5 py-0.5 rounded bg-black/40 border border-white/15"
+                    style={{ color: res.suggestedTheme.text }}
+                  >
+                    {res.suggestedTheme.atmosphere.label}
+                    {res.suggestedTheme.atmosphere.shape === 'glyph' &&
+                    res.suggestedTheme.atmosphere.glyphs?.length
+                      ? ` ${res.suggestedTheme.atmosphere.glyphs.slice(0, 3).join('')}`
+                      : ''}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
           <div className="flex gap-2">

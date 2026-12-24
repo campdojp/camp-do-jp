@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  askAdminAiAssistant,
+  askAdminAiAssistantStream,
   fetchAdminAiQueue,
   fetchAdminAiStatus,
 } from '../../services/adminApiClient';
@@ -27,6 +27,7 @@ export interface KromaChatEntry {
   savedMemory?: boolean;
   triggeredStageCue?: boolean;
   appliedTournamentAction?: boolean;
+  isStreaming?: boolean;
   isError?: boolean;
   timestamp: string;
 }
@@ -180,6 +181,7 @@ interface KromaContextValue {
   aiMode: 'fast' | 'deep';
   setAiMode: (mode: 'fast' | 'deep') => void;
   askingThreadId: string | null;
+  streamStage: string | null;
   isAsking: boolean;
   animatingMsgId: string | null;
   setAnimatingMsgId: React.Dispatch<React.SetStateAction<string | null>>;
@@ -246,6 +248,7 @@ export function KromaProvider({
     }
   }, []);
   const [askingThreadId, setAskingThreadId] = useState<string | null>(null);
+  const [streamStage, setStreamStage] = useState<string | null>(null);
   const [justCompleted, setJustCompleted] = useState(false);
   const [animatingMsgId, setAnimatingMsgId] = useState<string | null>(null);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
@@ -434,6 +437,7 @@ export function KromaProvider({
     abortRef.current = null;
     inFlightRef.current = null;
     setAskingThreadId(null);
+    setStreamStage(null);
   }, []);
 
   const handleAsk = useCallback(
@@ -516,12 +520,56 @@ export function KromaProvider({
       abortRef.current = controller;
       inFlightRef.current = tid;
       setAskingThreadId(tid);
+      setStreamStage('Conectando à Kroma…');
+
+      const replyId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      let insertedStreamMsg = false;
+      let streamedText = '';
 
       try {
-        const res = await askAdminAiAssistant(prompt, {
+        const res = await askAdminAiAssistantStream(prompt, {
           history: historyPayload,
           mode: aiMode,
           signal: controller.signal,
+          onStage: (stage) => {
+            if (controller.signal.aborted) return;
+            setStreamStage(stage.label);
+          },
+          onDelta: (chunk) => {
+            if (controller.signal.aborted || !chunk) return;
+            streamedText += chunk;
+            const snapshotText = streamedText;
+            if (!insertedStreamMsg) {
+              insertedStreamMsg = true;
+              const liveEntry: KromaChatEntry = {
+                id: replyId,
+                role: 'assistant',
+                text: snapshotText,
+                isStreaming: true,
+                timestamp: nowTimeLabel(),
+              };
+              setThreads((prev) =>
+                prev.map((t) =>
+                  t.id === tid
+                    ? { ...t, updatedAt: Date.now(), messages: [...t.messages, liveEntry] }
+                    : t,
+                ),
+              );
+            } else {
+              setThreads((prev) =>
+                prev.map((t) =>
+                  t.id === tid
+                    ? {
+                        ...t,
+                        messages: t.messages.map((m) =>
+                          m.id === replyId ? { ...m, text: snapshotText, isStreaming: true } : m,
+                        ),
+                      }
+                    : t,
+                ),
+              );
+            }
+          },
         });
         if (typeof res.quotaPctDay === 'number') setQuotaPctDay(res.quotaPctDay);
         if (typeof res.quotaWarning === 'boolean') setQuotaWarning(res.quotaWarning);
@@ -529,12 +577,12 @@ export function KromaProvider({
           setQuotaExhausted(res.quotaExhausted);
           setAiStatus(res.quotaExhausted ? 'quota_limited' : 'online');
         }
-        const replyId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const replyEntry: KromaChatEntry = {
           id: replyId,
           role: 'assistant',
           text: res.reply,
           response: res,
+          isStreaming: false,
           timestamp: nowTimeLabel(),
         };
 
@@ -549,12 +597,16 @@ export function KromaProvider({
             if (t.id !== tid) return t;
             const shouldRename = Boolean(smartTitle) && (!t.autoTitle || t.messages.length <= 2);
             if (shouldRename) finalTitle = smartTitle;
+            const hasPlaceholder = t.messages.some((m) => m.id === replyId);
+            const nextMsgs = hasPlaceholder
+              ? t.messages.map((m) => (m.id === replyId ? replyEntry : m))
+              : [...t.messages, replyEntry];
             return {
               ...t,
               title: shouldRename ? smartTitle : t.title,
               autoTitle: shouldRename ? true : t.autoTitle,
               updatedAt: Date.now(),
-              messages: [...t.messages, replyEntry],
+              messages: nextMsgs,
             };
           }),
         );
@@ -568,9 +620,10 @@ export function KromaProvider({
         }, 2600);
 
         const isUserWatchingThread = isAiTabVisibleRef.current && activeThreadIdRef.current === tid;
-        if (isUserWatchingThread) {
+        if (isUserWatchingThread && !insertedStreamMsg) {
+          // Only animate typewriter when response wasn't already streamed token-by-token
           setAnimatingMsgId(replyId);
-        } else {
+        } else if (!isUserWatchingThread) {
           showToast({
             id: `kt_${Date.now()}`,
             threadId: tid,
@@ -581,6 +634,20 @@ export function KromaProvider({
         }
       } catch (err) {
         if (controller.signal.aborted) {
+          if (insertedStreamMsg) {
+            setThreads((prev) =>
+              prev.map((t) =>
+                t.id === tid
+                  ? {
+                      ...t,
+                      messages: t.messages.map((m) =>
+                        m.id === replyId ? { ...m, isStreaming: false } : m,
+                      ),
+                    }
+                  : t,
+              ),
+            );
+          }
           return;
         }
         const message = err instanceof Error ? err.message : 'Não consegui consultar a Kroma agora.';
@@ -600,7 +667,16 @@ export function KromaProvider({
         };
         setThreads((prev) =>
           prev.map((t) =>
-            t.id === tid ? { ...t, updatedAt: Date.now(), messages: [...t.messages, errEntry] } : t,
+            t.id === tid
+              ? {
+                  ...t,
+                  updatedAt: Date.now(),
+                  messages: [
+                    ...t.messages.filter((m) => !(m.id === replyId && m.isStreaming)),
+                    errEntry,
+                  ],
+                }
+              : t,
           ),
         );
         if (!isAiTabVisibleRef.current || activeThreadIdRef.current !== tid) {
@@ -618,6 +694,7 @@ export function KromaProvider({
         }
         if (inFlightRef.current === tid) {
           inFlightRef.current = null;
+          setStreamStage(null);
         }
         setAskingThreadId((prev) => (prev === tid ? null : prev));
       }
@@ -650,6 +727,7 @@ export function KromaProvider({
         aiMode,
         setAiMode,
         askingThreadId,
+        streamStage,
         isAsking: askingThreadId !== null,
         animatingMsgId,
         setAnimatingMsgId,

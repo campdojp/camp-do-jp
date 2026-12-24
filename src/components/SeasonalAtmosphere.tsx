@@ -2,6 +2,7 @@ import { Sparkles } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { playStudioTone, useTheme } from '../context/ThemeContext';
+import { AtmosphereCanvas, triggerCustomAtmosphereBurst } from './AtmosphereCanvas';
 
 const FIREWORKS_EVENT = 'campjp:fireworks-burst';
 
@@ -88,12 +89,17 @@ function playSubtleFireworkChime(enabled: boolean) {
 }
 
 export function SeasonalAtmosphere() {
-  const { theme, reducedEffects, soundEnabled } = useTheme();
+  const { theme, themeMeta, reducedEffects, soundEnabled } = useTheme();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [burstCooldown, setBurstCooldown] = useState(false);
+  const [customBurstCooldown, setCustomBurstCooldown] = useState(false);
 
   const isNatal = theme === 'natal';
   const isAnoNovo = theme === 'anonovo';
+  const customAtmosphere =
+    !isNatal && !isAnoNovo && themeMeta.isCustom && themeMeta.customData?.atmosphere?.enabled
+      ? themeMeta.customData.atmosphere
+      : null;
   const active = (isNatal || isAnoNovo) && !reducedEffects;
 
   const [prefersReduced, setPrefersReduced] = useState(() => {
@@ -484,7 +490,62 @@ export function SeasonalAtmosphere() {
     window.setTimeout(() => setBurstCooldown(false), 900);
   }, [burstCooldown, soundEnabled]);
 
-  if (!isNatal && !isAnoNovo) return null;
+  const handleCustomBurstClick = useCallback(() => {
+    if (customBurstCooldown) return;
+    setCustomBurstCooldown(true);
+    triggerCustomAtmosphereBurst(28);
+    playStudioTone('click', soundEnabled);
+    window.setTimeout(() => setCustomBurstCooldown(false), 750);
+  }, [customBurstCooldown, soundEnabled]);
+
+  if (!isNatal && !isAnoNovo && !customAtmosphere) return null;
+
+  if (customAtmosphere) {
+    const barColors = customAtmosphere.topBarColors || [];
+    return (
+      <>
+        {!reducedEffects && <AtmosphereCanvas atmosphere={customAtmosphere} />}
+
+        {!reducedEffects && barColors.length >= 2 && (
+          <div
+            aria-hidden="true"
+            style={{
+              background: `linear-gradient(90deg, transparent, ${barColors.join(', ')}, transparent)`,
+            }}
+            className="pointer-events-none fixed top-0 inset-x-0 z-[45] h-[2px] opacity-80"
+          />
+        )}
+
+        <AnimatePresence>
+          {customAtmosphere.interactiveBurst && !reducedEffects && (
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, y: 14, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.92 }}
+              whileTap={{ scale: 0.92 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              onClick={handleCustomBurstClick}
+              disabled={customBurstCooldown}
+              aria-label={customAtmosphere.burstLabel || `Soltar ${customAtmosphere.label}`}
+              data-preserve-dark="true"
+              style={{
+                borderColor: `${customAtmosphere.colors?.[0] || '#fbbf24'}80`,
+              }}
+              className="fixed right-3 sm:right-5 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 z-40 h-10 px-3.5 rounded-full border bg-[#0c0d14]/90 hover:bg-[#151824] text-zinc-100 text-xs font-bold inline-flex items-center gap-1.5 shadow-xl transition-colors touch-manipulation disabled:opacity-75"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: customAtmosphere.colors?.[0] || '#fbbf24' }} />
+              <span>
+                {customBurstCooldown
+                  ? 'Soltando…'
+                  : customAtmosphere.burstLabel || `Soltar ${customAtmosphere.label}`}
+              </span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+      </>
+    );
+  }
 
   return (
     <>

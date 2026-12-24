@@ -268,6 +268,44 @@ export interface ChampionshipConfig {
   updatedAt?: unknown;
 }
 
+export type AtmosphereMotion =
+  | 'fall'
+  | 'rise'
+  | 'drift'
+  | 'diagonal'
+  | 'orbit'
+  | 'pulse';
+
+export type AtmosphereShape =
+  | 'orb'
+  | 'petal'
+  | 'spark'
+  | 'diamond'
+  | 'ring'
+  | 'heart'
+  | 'glyph';
+
+export interface CustomThemeAtmosphere {
+  enabled: boolean;
+  label: string;
+  shape: AtmosphereShape;
+  glyphs?: string[];
+  colors: string[];
+  motion: AtmosphereMotion;
+  density: 'subtle' | 'balanced' | 'rich';
+  speed: number;
+  size: number;
+  sway: number;
+  glow: boolean;
+  twinkle: boolean;
+  spin: boolean;
+  opacity: number;
+  wind: number;
+  topBarColors?: string[];
+  interactiveBurst?: boolean;
+  burstLabel?: string;
+}
+
 export interface CustomSiteTheme {
   id: string;
   name: string;
@@ -285,6 +323,7 @@ export interface CustomSiteTheme {
   accentContrast: string;
   border: string;
   borderStrong: string;
+  atmosphere?: CustomThemeAtmosphere;
   featureTitle?: string;
   featureDescription?: string;
   createdAtIso?: string;
@@ -731,6 +770,15 @@ export interface AiAssistResponse {
   quotaPctDay?: number;
   quotaWarning?: boolean;
   quotaExhausted?: boolean;
+  timings?: {
+    authMs?: number;
+    contextMs?: number;
+    aiMs?: number;
+    totalMs?: number;
+    ttftMs?: number;
+    cacheHit?: boolean;
+    intent?: string;
+  };
 }
 
 export interface MigrationReport {

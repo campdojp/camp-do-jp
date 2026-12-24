@@ -521,7 +521,7 @@ export async function askAdminAiAssistant(
   },
 ): Promise<import('../types/championship').AiAssistResponse> {
   const controller = new AbortController();
-  const clientTimeoutMs = options?.mode === 'deep' ? 50_000 : 44_000;
+  const clientTimeoutMs = 28_000;
   const timeoutId = window.setTimeout(() => controller.abort('timeout'), clientTimeoutMs);
   const onExternalAbort = () => controller.abort('cancelled');
   if (options?.signal) {
@@ -572,7 +572,185 @@ export async function askAdminAiAssistant(
       }
       throw new AdminApiError(
         504,
-        'A Kroma demorou mais que o esperado. Tente novamente no modo Rápida.',
+        'A Kroma atingiu o tempo limite seguro (28s). Tente novamente no modo Rápida.',
+      );
+    }
+    throw new AdminApiError(
+      0,
+      err instanceof Error ? err.message : 'Sem conexão com a Kroma agora.',
+    );
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (options?.signal) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+export interface KromaClientStageEvent {
+  phase: 'context' | 'thinking' | 'streaming' | 'fallback' | 'parsing';
+  label: string;
+  elapsedMs?: number;
+}
+
+export async function askAdminAiAssistantStream(
+  prompt: string,
+  options?: {
+    history?: import('../types/championship').AiConversationTurn[];
+    mode?: 'fast' | 'deep';
+    signal?: AbortSignal;
+    onStage?: (stage: KromaClientStageEvent) => void;
+    onDelta?: (deltaText: string) => void;
+  },
+): Promise<import('../types/championship').AiAssistResponse> {
+  const controller = new AbortController();
+  const clientTimeoutMs = 28_500;
+  const timeoutId = window.setTimeout(() => controller.abort('timeout'), clientTimeoutMs);
+  const onExternalAbort = () => controller.abort('cancelled');
+  if (options?.signal) {
+    if (options.signal.aborted) {
+      window.clearTimeout(timeoutId);
+      throw new AdminApiError(499, 'Pergunta cancelada.');
+    }
+    options.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  try {
+    const res = await adminAuthFetch('/api/admin', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        action: 'ai-assist',
+        stream: true,
+        prompt,
+        history: options?.history,
+        mode: options?.mode || 'fast',
+      }),
+    });
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok) {
+      const { data, rawText } = await safeParseResponseJson<{ quotaExhausted?: boolean }>(res);
+      throw new AdminApiError(
+        res.status,
+        extractErrorMessageFromResponse(
+          res.status,
+          data,
+          rawText,
+          res.status === 409
+            ? 'Já existe uma pergunta em processamento. Aguarde ou interrompa antes.'
+            : res.status === 429
+              ? 'O limite da Kroma foi atingido agora. Confira o Kroma HQ e tente em alguns minutos.'
+              : res.status === 504
+                ? 'A Kroma demorou demais para responder. Tente novamente no modo Rápida.'
+                : 'Falha ao consultar a Kroma.',
+        ),
+        data ? { quotaExhausted: Boolean(data.quotaExhausted) } : undefined,
+      );
+    }
+
+    // Proxy or older runtime returned standard JSON instead of SSE
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      const { data, rawText } =
+        await safeParseResponseJson<import('../types/championship').AiAssistResponse>(res);
+      if (!data) {
+        throw new AdminApiError(
+          res.status || 500,
+          extractErrorMessageFromResponse(res.status, null, rawText, 'Resposta inválida da Kroma.'),
+        );
+      }
+      return data;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResponse: import('../types/championship').AiAssistResponse | null = null;
+
+    const processFrame = (rawFrame: string) => {
+      const lines = rawFrame.split('\n');
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        const clean = line.replace(/\r$/, '');
+        if (clean.startsWith('event:')) {
+          eventName = clean.slice(6).trim();
+        } else if (clean.startsWith('data:')) {
+          dataLines.push(clean.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const joined = dataLines.join('\n');
+      let payload: unknown;
+      try {
+        payload = JSON.parse(joined);
+      } catch {
+        return;
+      }
+
+      if (eventName === 'stage' && payload && typeof payload === 'object') {
+        const p = payload as KromaClientStageEvent;
+        if (typeof p.label === 'string') {
+          options?.onStage?.(p);
+        }
+      } else if (eventName === 'delta' && payload && typeof payload === 'object') {
+        const p = payload as { text?: string };
+        if (typeof p.text === 'string' && p.text) {
+          options?.onDelta?.(p.text);
+        }
+      } else if (eventName === 'complete' && payload && typeof payload === 'object') {
+        finalResponse = payload as import('../types/championship').AiAssistResponse;
+      } else if (eventName === 'error' && payload && typeof payload === 'object') {
+        const p = payload as { error?: string; status?: number; quotaExhausted?: boolean };
+        throw new AdminApiError(
+          typeof p.status === 'number' ? p.status : 500,
+          typeof p.error === 'string' && p.error
+            ? p.error
+            : 'Falha ao consultar a Kroma.',
+          p.quotaExhausted ? { quotaExhausted: true } : undefined,
+        );
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sepIndex = buffer.indexOf('\n\n');
+      while (sepIndex !== -1) {
+        const frame = buffer.slice(0, sepIndex);
+        buffer = buffer.slice(sepIndex + 2);
+        if (frame.trim()) {
+          processFrame(frame);
+        }
+        sepIndex = buffer.indexOf('\n\n');
+      }
+    }
+
+    if (buffer.trim()) {
+      processFrame(buffer);
+    }
+
+    if (!finalResponse) {
+      throw new AdminApiError(
+        502,
+        'A conexão com a Kroma foi encerrada antes de finalizar a resposta. Tente novamente.',
+      );
+    }
+    return finalResponse;
+  } catch (err) {
+    if (err instanceof AdminApiError) throw err;
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      if (options?.signal?.aborted) {
+        throw new AdminApiError(499, 'Pergunta cancelada.');
+      }
+      throw new AdminApiError(
+        504,
+        'A Kroma atingiu o tempo limite seguro (28s). Tente novamente no modo Rápida.',
       );
     }
     throw new AdminApiError(

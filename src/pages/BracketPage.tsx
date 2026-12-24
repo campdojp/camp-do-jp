@@ -5,12 +5,14 @@ import {
   Download,
   GitBranch,
   Lock,
+  Sparkles,
   Trophy,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { BracketOraclePanel } from '../components/BracketOraclePanel';
 import { CountdownTimer, resolveActiveCountdown } from '../components/CountdownTimer';
 import { FinalCountdownCelebration } from '../components/FinalCountdownCelebration';
 import { KnockoutMatchupCard } from '../components/KnockoutMatchupCard';
@@ -42,6 +44,7 @@ import type {
   VoterReceipt,
 } from '../types/championship';
 import { exportFullBracketPng, exportMatchupCardPng } from '../utils/bracketImageExporter';
+import { decodeOracleShareToken } from '../utils/bracketOracle';
 import { pickSmartBracketStage } from '../utils/smartTournament';
 import {
   getGroupPublicState,
@@ -141,6 +144,18 @@ export function BracketPage({
   const [modalOpen, setModalOpen] = useState(false);
   const [theaterParticipant, setTheaterParticipant] = useState<Participant | null>(null);
   const [justVotedBanner, setJustVotedBanner] = useState<string | null>(null);
+
+  const friendOraclePicks = useMemo(() => {
+    const params = new URLSearchParams(search || '');
+    return decodeOracleShareToken(params.get('palpite'));
+  }, [search]);
+  const [oracleOpen, setOracleOpen] = useState(Boolean(friendOraclePicks));
+
+  useEffect(() => {
+    if (friendOraclePicks) {
+      setOracleOpen(true);
+    }
+  }, [friendOraclePicks]);
 
   useEffect(() => {
     if (!dueloQueryId || matchups.length === 0) return;
@@ -840,6 +855,15 @@ export function BracketPage({
 
             <button
               type="button"
+              onClick={() => setOracleOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border border-amber-400/55 bg-amber-400/12 hover:bg-amber-400/22 text-amber-200 rounded-sm whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{friendOraclePicks ? 'Comparar Oráculo' : 'Oráculo'}</span>
+            </button>
+
+            <button
+              type="button"
               disabled={exportingImage === 'full'}
               onClick={() => void handleDownloadFullBracket()}
               className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-zinc-950 rounded-sm whitespace-nowrap shrink-0 transition-colors"
@@ -1262,6 +1286,15 @@ export function BracketPage({
           />
         );
       })()}
+      <BracketOraclePanel
+        open={oracleOpen}
+        onClose={() => setOracleOpen(false)}
+        title={config.title || 'CAMP JP'}
+        matchups={matchups}
+        participants={participants}
+        hasRoundOf32={hasRoundOf32}
+        friendPicks={friendOraclePicks}
+      />
     </motion.div>
   );
 }
