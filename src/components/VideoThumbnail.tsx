@@ -24,9 +24,11 @@ export function VideoThumbnail({ participant, onWatch, compact = false }: VideoT
       <img
         src={thumbUrl}
         alt={`Miniatura da edição: ${participant.editTitle}`}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setImgError(true)}
-        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+        className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-[1.02]"
       />
       <div
         aria-hidden="true"
@@ -34,7 +36,7 @@ export function VideoThumbnail({ participant, onWatch, compact = false }: VideoT
       />
       {onWatch && (
         <span className="absolute inset-0 flex items-center justify-center">
-          <span className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-black/75 border border-zinc-600/80 text-white backdrop-blur-sm transition-transform duration-200 group-hover:scale-105">
+          <span className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-black/75 border border-zinc-600/80 text-white backdrop-blur-sm transition-transform duration-150 group-hover:scale-105">
             <Play className="w-4 h-4 fill-current ml-0.5" />
           </span>
         </span>

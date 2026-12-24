@@ -19,6 +19,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Scale,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -46,6 +47,7 @@ import { buildKromaStarterPrompts } from '../../utils/adminDiagnostics';
 import type { SmartTournamentAnalysis } from '../../utils/smartTournament';
 import { KromaActionCards } from './KromaActionCards';
 import { useKroma, type KromaChatEntry, type KromaThread } from './KromaContext';
+import { KromaDqView } from './KromaDqView';
 import { KromaMark } from './KromaMark';
 import { KromaMarkdown } from './KromaMarkdown';
 import type { AdminActionRunner, AdminNavigateFn } from './adminUtils';
@@ -65,7 +67,7 @@ interface AdminAiAssistantTabProps {
   inconsistencyCount?: number;
 }
 
-type DeskView = 'chat' | 'memories' | 'queue' | 'personalize';
+type DeskView = 'chat' | 'dq' | 'memories' | 'queue' | 'personalize';
 
 const TAB_LABELS: Record<string, string> = {
   overview: 'Resumo',
@@ -859,6 +861,7 @@ export function AdminAiAssistantTab({
           {(
             [
               { id: 'chat', label: 'Conversas', icon: MessageSquare, count: threads.length },
+              { id: 'dq', label: 'Desclassificação', icon: Scale, count: null },
               { id: 'memories', label: 'Memórias', icon: Brain, count: memories.length },
               {
                 id: 'queue',
@@ -1963,13 +1966,15 @@ export function AdminAiAssistantTab({
   );
 
   const headerTitle =
-    deskView === 'memories'
-      ? 'Memórias'
-      : deskView === 'queue'
-        ? 'Fila de retenção'
-        : deskView === 'personalize'
-          ? 'Personalizar'
-          : activeThread?.title || 'Nova conversa';
+    deskView === 'dq'
+      ? 'Avaliação de Desclassificação'
+      : deskView === 'memories'
+        ? 'Memórias'
+        : deskView === 'queue'
+          ? 'Fila de retenção'
+          : deskView === 'personalize'
+            ? 'Personalizar'
+            : activeThread?.title || 'Nova conversa';
 
   return (
     <div className="flex h-[calc(100dvh-1px)] md:h-[100dvh] w-full bg-[#07080b] text-zinc-100 overflow-hidden relative">
@@ -2089,6 +2094,14 @@ export function AdminAiAssistantTab({
           onScroll={handleScroll}
           className="flex-1 overflow-y-auto overscroll-contain relative"
         >
+          {deskView === 'dq' && (
+            <KromaDqView
+              profile={profile}
+              onAskInChat={(promptText) => {
+                void submitPrompt(promptText, { forceNew: true });
+              }}
+            />
+          )}
           {deskView === 'memories' && renderMemoriesView()}
           {deskView === 'queue' && renderQueueView()}
           {deskView === 'personalize' && renderPersonalizeView()}

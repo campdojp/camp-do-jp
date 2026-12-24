@@ -30,8 +30,8 @@ import {
   toggleFavoriteParticipant,
 } from '../utils/fanPassport';
 import {
-  fetchVoterReceipt,
   getOrInitVoterSession,
+  subscribeVoterReceipts,
   type VoterSession,
 } from '../services/votingService';
 import type {
@@ -95,30 +95,29 @@ export function GroupDetailPage({
   }, [groupId]);
 
   useEffect(() => {
-    let active = true;
-    async function loadSessionAndReceipt() {
-      if (!group || isPreviewDemo) {
-        setLoadingVoteState(false);
-        return;
-      }
-      setLoadingVoteState(true);
-      try {
-        const session = await getOrInitVoterSession();
-        if (!active) return;
-        setVoterSession(session);
-        const existing = await fetchVoterReceipt(group.id, session.voterId);
-        if (!active) return;
-        setReceipt(existing);
-      } catch (err) {
-        console.error('Erro ao verificar sessão de votação:', err);
-      } finally {
-        if (active) setLoadingVoteState(false);
-      }
+    if (!group || isPreviewDemo) {
+      setLoadingVoteState(false);
+      return;
     }
-    void loadSessionAndReceipt();
-    return () => {
-      active = false;
-    };
+    const targetId = group.id;
+    const unsubscribe = subscribeVoterReceipts((snap) => {
+      if (snap.session) setVoterSession(snap.session);
+      setReceipt(snap.receipts[targetId] || null);
+      if (snap.synced) {
+        setLoadingVoteState(false);
+      }
+    });
+
+    setLoadingVoteState(true);
+    void getOrInitVoterSession()
+      .catch((err) => {
+        console.error('Erro ao verificar sessão de votação:', err);
+      })
+      .finally(() => {
+        setLoadingVoteState(false);
+      });
+
+    return unsubscribe;
   }, [group?.id, isPreviewDemo]);
 
   useEffect(() => {

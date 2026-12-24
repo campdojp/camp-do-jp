@@ -59,6 +59,7 @@ import type {
   BeatSyncLeaderboardEntry,
   ChampionshipConfig,
   ChannelRegistryRecord,
+  ChatIdentitySnapshot,
   ChatModerationQueueItem,
   ChatNameHistoryEntry,
   ChatPunishment,
@@ -67,6 +68,7 @@ import type {
   ChatRolePermissions,
   ChatUserRecord,
   CustomSiteTheme,
+  DqDossierReport,
   Group,
   KnockoutStage,
   KromaMemoryItem,
@@ -97,6 +99,7 @@ import type {
 import { DEFAULT_KROMA_PERMISSIONS, sanitizeCustomSiteTheme } from './geminiService.js';
 import { analyzeTournamentState } from '../utils/smartTournament.js';
 import {
+  buildDisqualificationDossier,
   buildVoteForensicsReport,
   computeIpPrefix,
   formatVoteForensicsForAiContext,
@@ -800,90 +803,106 @@ export async function isEmailAuthorizedAdmin(emailRaw: string): Promise<{
   };
 }
 
+let baselineSeedDone = false;
+let baselineSeedInFlight: Promise<void> | null = null;
+
 export async function ensureBaselineSeedIfEmpty(): Promise<void> {
-  await ensureSchemaInitialized();
-  const db = getDb();
-
-  await db
-    .insert(adminsTable)
-    .values({
-      email: BOOTSTRAPPED_ADMIN_EMAIL,
-      uid: '',
-      role: 'super_admin',
-    })
-    .onConflictDoNothing();
-
-  const cfgRows = await db
-    .select({ id: championshipConfigTable.id })
-    .from(championshipConfigTable)
-    .where(eq(championshipConfigTable.id, 'main'))
-    .limit(1);
-
-  if (cfgRows.length === 0) {
-    await db
-      .insert(championshipConfigTable)
-      .values({
-        id: 'main',
-        version: 1,
-        data: DEFAULT_CHAMPIONSHIP_CONFIG as unknown as Record<string, unknown>,
-        updatedBy: 'system_init',
-      })
-      .onConflictDoNothing();
+  if (baselineSeedDone) return;
+  if (baselineSeedInFlight) {
+    return baselineSeedInFlight;
   }
 
-  const groupCountRows = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(groupsTable);
-  if ((groupCountRows[0]?.count ?? 0) === 0) {
-    const initialGroups = buildInitialGroups();
-    for (const g of initialGroups) {
+  baselineSeedInFlight = (async () => {
+    try {
+      await ensureSchemaInitialized();
+      const db = getDb();
+
       await db
-        .insert(groupsTable)
+        .insert(adminsTable)
         .values({
-          id: g.id,
-          letter: g.letter,
-          name: g.name,
-          sortOrder: g.order,
-          votingStatus: g.votingStatus,
-          votingOpensAt: g.votingOpensAt,
-          votingClosesAt: g.votingClosesAt,
-          votingOpensAtMs: g.votingOpensAtMs || 0,
-          votingClosesAtMs: g.votingClosesAtMs || 0,
-          allowVoteChange: g.allowVoteChange,
-          resultsPublished: g.resultsPublished,
-          qualifiedCount: g.qualifiedCount,
+          email: BOOTSTRAPPED_ADMIN_EMAIL,
+          uid: '',
+          role: 'super_admin',
         })
         .onConflictDoNothing();
-    }
-  }
 
-  const matchupCountRows = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(matchupsTable);
-  if ((matchupCountRows[0]?.count ?? 0) === 0) {
-    const initialMatchups = buildInitialMatchups();
-    for (const m of initialMatchups) {
-      await db
-        .insert(matchupsTable)
-        .values({
-          id: m.id,
-          stage: m.stage,
-          matchOrder: m.matchOrder,
-          label: m.label,
-          participantAId: m.participantAId,
-          participantBId: m.participantBId,
-          votingStatus: m.votingStatus,
-          votingOpensAt: m.votingOpensAt,
-          votingClosesAt: m.votingClosesAt,
-          votingOpensAtMs: m.votingOpensAtMs || 0,
-          votingClosesAtMs: m.votingClosesAtMs || 0,
-          allowVoteChange: m.allowVoteChange,
-          resultsPublished: m.resultsPublished,
-          winnerId: m.winnerId,
-        })
-        .onConflictDoNothing();
+      const [cfgRows, groupCountRows, matchupCountRows] = await Promise.all([
+        db
+          .select({ id: championshipConfigTable.id })
+          .from(championshipConfigTable)
+          .where(eq(championshipConfigTable.id, 'main'))
+          .limit(1),
+        db.select({ count: sql<number>`count(*)::int` }).from(groupsTable),
+        db.select({ count: sql<number>`count(*)::int` }).from(matchupsTable),
+      ]);
+
+      if (cfgRows.length === 0) {
+        await db
+          .insert(championshipConfigTable)
+          .values({
+            id: 'main',
+            version: 1,
+            data: DEFAULT_CHAMPIONSHIP_CONFIG as unknown as Record<string, unknown>,
+            updatedBy: 'system_init',
+          })
+          .onConflictDoNothing();
+      }
+
+      if ((groupCountRows[0]?.count ?? 0) === 0) {
+        const initialGroups = buildInitialGroups();
+        await db
+          .insert(groupsTable)
+          .values(
+            initialGroups.map((g) => ({
+              id: g.id,
+              letter: g.letter,
+              name: g.name,
+              sortOrder: g.order,
+              votingStatus: g.votingStatus,
+              votingOpensAt: g.votingOpensAt,
+              votingClosesAt: g.votingClosesAt,
+              votingOpensAtMs: g.votingOpensAtMs || 0,
+              votingClosesAtMs: g.votingClosesAtMs || 0,
+              allowVoteChange: g.allowVoteChange,
+              resultsPublished: g.resultsPublished,
+              qualifiedCount: g.qualifiedCount,
+            })),
+          )
+          .onConflictDoNothing();
+      }
+
+      if ((matchupCountRows[0]?.count ?? 0) === 0) {
+        const initialMatchups = buildInitialMatchups();
+        await db
+          .insert(matchupsTable)
+          .values(
+            initialMatchups.map((m) => ({
+              id: m.id,
+              stage: m.stage,
+              matchOrder: m.matchOrder,
+              label: m.label,
+              participantAId: m.participantAId,
+              participantBId: m.participantBId,
+              votingStatus: m.votingStatus,
+              votingOpensAt: m.votingOpensAt,
+              votingClosesAt: m.votingClosesAt,
+              votingOpensAtMs: m.votingOpensAtMs || 0,
+              votingClosesAtMs: m.votingClosesAtMs || 0,
+              allowVoteChange: m.allowVoteChange,
+              resultsPublished: m.resultsPublished,
+              winnerId: m.winnerId,
+            })),
+          )
+          .onConflictDoNothing();
+      }
+
+      baselineSeedDone = true;
+    } finally {
+      baselineSeedInFlight = null;
     }
-  }
+  })();
+
+  return baselineSeedInFlight;
 }
 
 async function writeAuditLog(
@@ -990,9 +1009,22 @@ const PUBLIC_STATE_CACHE_TTL_MS = 3_500;
 const publicStateCache = new Map<string, { value: PublicChampionshipStateResult; expiresAt: number }>();
 const publicStateInFlight = new Map<string, Promise<PublicChampionshipStateResult>>();
 
+const ADMIN_STATE_CACHE_TTL_MS = 2_000;
+let adminFullStateCache: {
+  value: AdminFullStateResult;
+  expiresAt: number;
+} | null = null;
+let adminFullStateInFlight: Promise<AdminFullStateResult> | null = null;
+
+export function invalidateAdminStateCache(): void {
+  adminFullStateCache = null;
+  adminFullStateInFlight = null;
+}
+
 export function invalidatePublicStateCache(): void {
   publicStateCache.clear();
   publicStateInFlight.clear();
+  invalidateAdminStateCache();
 }
 
 export async function getPublicChampionshipState(
@@ -1369,6 +1401,7 @@ export async function submitVoteInDb(params: {
       });
 
     invalidateAiContextCache();
+    invalidateAdminStateCache();
 
     return {
       id: compositeId,
@@ -2452,7 +2485,7 @@ export interface AdminDbCounts {
   auditLogs: number;
 }
 
-export async function getAdminFullState(): Promise<{
+type AdminFullStateResult = {
   state: Awaited<ReturnType<typeof getPublicChampionshipState>>;
   votesByContest: Record<string, Record<string, number>>;
   totalVotesByContest: Record<string, number>;
@@ -2468,88 +2501,106 @@ export async function getAdminFullState(): Promise<{
   admins: AdminUser[];
   auditLogs: AdminAuditLog[];
   dbCounts: AdminDbCounts;
-}> {
+};
+
+export async function getAdminFullState(): Promise<AdminFullStateResult> {
   if (!isDatabaseConfigured()) {
     throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
   }
 
-  const state = await getPublicChampionshipState(true);
-  const db = getDb();
+  const now = Date.now();
+  if (adminFullStateCache && adminFullStateCache.expiresAt > now) {
+    return adminFullStateCache.value;
+  }
+  if (adminFullStateInFlight) {
+    return adminFullStateInFlight;
+  }
 
-  const countOf = async (
-    table: Parameters<ReturnType<typeof db.select>['from']>[0],
-  ): Promise<number> => {
-    const rows = await db.select({ total: sql<number>`count(*)::int` }).from(table);
-    return Number(rows[0]?.total || 0);
-  };
+  const loader = (async (): Promise<AdminFullStateResult> => {
+    const state = await getPublicChampionshipState(true);
+    const db = getDb();
+    const pool = getPool();
 
-  const [
-    voteAggRows,
-    recentVoteRows,
-    regRows,
-    preRegRows,
-    registryRows,
-    annRows,
-    msgRows,
-    roleRows,
-    userRows,
-    userRoleRows,
-    punishmentRows,
-    msgCountRows,
-    adminRows,
-    auditRows,
-    votesCount,
-    voterReceiptsCount,
-    annLikesCount,
-    chatMsgTotalCount,
-    chatUsersTotalCount,
-    chatPunishmentsTotalCount,
-    chatNameHistoryTotalCount,
-    auditLogsTotalCount,
-  ] = await Promise.all([
-    db
-      .select({
-        groupId: votesTable.groupId,
-        participantId: votesTable.participantId,
-        total: sql<number>`count(*)::int`,
-      })
-      .from(votesTable)
-      .groupBy(votesTable.groupId, votesTable.participantId),
-    db.select().from(votesTable).orderBy(desc(votesTable.updatedAt)).limit(60),
-    db.select().from(registrationsTable).orderBy(desc(registrationsTable.createdAt)),
-    db.select().from(preRegistrationsTable).orderBy(desc(preRegistrationsTable.createdAt)),
-    db.select().from(channelRegistryTable).orderBy(desc(channelRegistryTable.updatedAt)),
-    db
-      .select()
-      .from(liveAnnouncementsTable)
-      .orderBy(desc(liveAnnouncementsTable.pinned), desc(liveAnnouncementsTable.createdAt)),
-    db
-      .select()
-      .from(liveChatMessagesTable)
-      .orderBy(desc(liveChatMessagesTable.createdAt))
-      .limit(120),
-    db.select().from(chatRolesTable).orderBy(desc(chatRolesTable.priority), asc(chatRolesTable.name)),
-    db.select().from(chatUsersTable).orderBy(desc(chatUsersTable.lastSeenAt)).limit(200),
-    db.select().from(chatUserRolesTable),
-    db.select().from(chatPunishmentsTable).orderBy(desc(chatPunishmentsTable.createdAt)).limit(200),
-    db
-      .select({
-        userUuid: liveChatMessagesTable.userUuid,
-        total: sql<number>`count(*)::int`,
-      })
-      .from(liveChatMessagesTable)
-      .groupBy(liveChatMessagesTable.userUuid),
-    db.select().from(adminsTable).orderBy(asc(adminsTable.email)),
-    db.select().from(adminAuditLogsTable).orderBy(desc(adminAuditLogsTable.createdAt)).limit(120),
-    countOf(votesTable),
-    countOf(voterReceiptsTable),
-    countOf(liveAnnouncementLikesTable),
-    countOf(liveChatMessagesTable),
-    countOf(chatUsersTable),
-    countOf(chatPunishmentsTable),
-    countOf(chatNameHistoryTable),
-    countOf(adminAuditLogsTable),
-  ]);
+    const [
+      voteAggRows,
+      recentVoteRows,
+      regRows,
+      preRegRows,
+      registryRows,
+      annRows,
+      msgRows,
+      roleRows,
+      userRows,
+      userRoleRows,
+      punishmentRows,
+      msgCountRows,
+      adminRows,
+      auditRows,
+      combinedCountsRes,
+    ] = await Promise.all([
+      db
+        .select({
+          groupId: votesTable.groupId,
+          participantId: votesTable.participantId,
+          total: sql<number>`count(*)::int`,
+        })
+        .from(votesTable)
+        .groupBy(votesTable.groupId, votesTable.participantId),
+      db.select().from(votesTable).orderBy(desc(votesTable.updatedAt)).limit(60),
+      db.select().from(registrationsTable).orderBy(desc(registrationsTable.createdAt)),
+      db.select().from(preRegistrationsTable).orderBy(desc(preRegistrationsTable.createdAt)),
+      db.select().from(channelRegistryTable).orderBy(desc(channelRegistryTable.updatedAt)),
+      db
+        .select()
+        .from(liveAnnouncementsTable)
+        .orderBy(desc(liveAnnouncementsTable.pinned), desc(liveAnnouncementsTable.createdAt)),
+      db
+        .select()
+        .from(liveChatMessagesTable)
+        .orderBy(desc(liveChatMessagesTable.createdAt))
+        .limit(120),
+      db.select().from(chatRolesTable).orderBy(desc(chatRolesTable.priority), asc(chatRolesTable.name)),
+      db.select().from(chatUsersTable).orderBy(desc(chatUsersTable.lastSeenAt)).limit(200),
+      db.select().from(chatUserRolesTable),
+      db.select().from(chatPunishmentsTable).orderBy(desc(chatPunishmentsTable.createdAt)).limit(200),
+      db
+        .select({
+          userUuid: liveChatMessagesTable.userUuid,
+          total: sql<number>`count(*)::int`,
+        })
+        .from(liveChatMessagesTable)
+        .groupBy(liveChatMessagesTable.userUuid),
+      db.select().from(adminsTable).orderBy(asc(adminsTable.email)),
+      db.select().from(adminAuditLogsTable).orderBy(desc(adminAuditLogsTable.createdAt)).limit(120),
+      pool.query<{
+        votes_count: number;
+        voter_receipts_count: number;
+        ann_likes_count: number;
+        chat_msg_count: number;
+        chat_users_count: number;
+        chat_punishments_count: number;
+        chat_name_history_count: number;
+        audit_logs_count: number;
+      }>(`SELECT
+        (SELECT count(*)::int FROM votes) AS votes_count,
+        (SELECT count(*)::int FROM voter_receipts) AS voter_receipts_count,
+        (SELECT count(*)::int FROM live_announcement_likes) AS ann_likes_count,
+        (SELECT count(*)::int FROM live_chat_messages) AS chat_msg_count,
+        (SELECT count(*)::int FROM chat_users) AS chat_users_count,
+        (SELECT count(*)::int FROM chat_punishments) AS chat_punishments_count,
+        (SELECT count(*)::int FROM chat_name_history) AS chat_name_history_count,
+        (SELECT count(*)::int FROM admin_audit_logs) AS audit_logs_count`),
+    ]);
+
+    const cRow = combinedCountsRes.rows[0];
+    const votesCount = Number(cRow?.votes_count || 0);
+    const voterReceiptsCount = Number(cRow?.voter_receipts_count || 0);
+    const annLikesCount = Number(cRow?.ann_likes_count || 0);
+    const chatMsgTotalCount = Number(cRow?.chat_msg_count || 0);
+    const chatUsersTotalCount = Number(cRow?.chat_users_count || 0);
+    const chatPunishmentsTotalCount = Number(cRow?.chat_punishments_count || 0);
+    const chatNameHistoryTotalCount = Number(cRow?.chat_name_history_count || 0);
+    const auditLogsTotalCount = Number(cRow?.audit_logs_count || 0);
 
   const votesByContest: Record<string, Record<string, number>> = {};
   const totalVotesByContest: Record<string, number> = {};
@@ -2673,94 +2724,110 @@ export async function getAdminFullState(): Promise<{
     updatedAt: v.updatedAt.toISOString(),
   }));
 
-  return {
-    state,
-    votesByContest,
-    totalVotesByContest,
-    recentVotes,
-    registrations: regRows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      channelUrl: r.channelUrl,
-      channelHandle: r.channelHandle,
-      avatarUrl: r.avatarUrl,
-      contactInfo: r.contactInfo,
-      notes: r.notes,
-      status: (r.status as RegistrationRecord['status']) || 'pending',
-      assignedGroupId: r.assignedGroupId,
-      assignedParticipantId: r.assignedParticipantId,
-      reviewedBy: r.reviewedBy,
-      createdAt: r.createdAt.toISOString(),
-      updatedAt: r.updatedAt.toISOString(),
-    })),
-    preRegistrations: preRegRows.map((p) => ({
-      id: p.id,
-      name: p.name,
-      channelUrl: p.channelUrl,
-      channelHandle: p.channelHandle,
-      avatarUrl: p.avatarUrl,
-      notes: p.notes,
-      firstTimePriority: Boolean(p.firstTimePriority),
-      editionTag: p.editionTag,
-      status: (p.status as PreRegistrationRecord['status']) || 'waiting',
-      createdAt: p.createdAt.toISOString(),
-      updatedAt: p.updatedAt.toISOString(),
-    })),
-    channelRegistry: registryRows.map((c) => ({
-      id: c.id,
-      channelKey: c.channelKey,
-      channelUrl: c.channelUrl,
-      channelHandle: c.channelHandle,
-      editorName: c.editorName,
-      avatarUrl: c.avatarUrl,
-      editions: Array.isArray(c.editions) ? c.editions : [],
-      hasCompeted: Boolean(c.hasCompeted),
-      registeredCount: Number(c.registeredCount || 1),
-      firstRegisteredAt: c.firstRegisteredAt.toISOString(),
-      updatedAt: c.updatedAt.toISOString(),
-    })),
-    announcements,
-    chatMessages,
-    chatRoles,
-    chatUsers,
-    chatPunishments,
-    admins: adminRows.map((a) => ({
-      uid: a.uid || a.email,
-      email: a.email,
-      role: a.role === 'super_admin' ? 'super_admin' : 'admin',
-      createdAt: a.createdAt.toISOString(),
-    })),
-    auditLogs: auditRows.map((a) => ({
-      id: a.id,
-      actorEmail: a.actorEmail,
-      action: a.action,
-      entityType: a.entityType,
-      entityId: a.entityId,
-      summary: a.summary,
-      metadata: a.metadata || {},
-      createdAt: a.createdAt.toISOString(),
-    })),
-    dbCounts: {
-      groups: state.groups.length,
-      participants: state.participants.length,
-      matchups: state.matchups.length,
-      votes: votesCount,
-      voterReceipts: voterReceiptsCount,
-      publishedResults: state.publishedResults.length,
-      registrations: regRows.length,
-      preRegistrations: preRegRows.length,
-      channelRegistry: registryRows.length,
-      announcements: annRows.length,
-      announcementLikes: annLikesCount,
-      chatMessages: chatMsgTotalCount,
-      chatUsers: chatUsersTotalCount,
-      chatRoles: roleRows.length,
-      chatPunishments: chatPunishmentsTotalCount,
-      chatNameHistory: chatNameHistoryTotalCount,
-      admins: adminRows.length,
-      auditLogs: auditLogsTotalCount,
-    },
-  };
+    const payload: AdminFullStateResult = {
+      state,
+      votesByContest,
+      totalVotesByContest,
+      recentVotes,
+      registrations: regRows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        channelUrl: r.channelUrl,
+        channelHandle: r.channelHandle,
+        avatarUrl: r.avatarUrl,
+        contactInfo: r.contactInfo,
+        notes: r.notes,
+        status: (r.status as RegistrationRecord['status']) || 'pending',
+        assignedGroupId: r.assignedGroupId,
+        assignedParticipantId: r.assignedParticipantId,
+        reviewedBy: r.reviewedBy,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+      })),
+      preRegistrations: preRegRows.map((p) => ({
+        id: p.id,
+        name: p.name,
+        channelUrl: p.channelUrl,
+        channelHandle: p.channelHandle,
+        avatarUrl: p.avatarUrl,
+        notes: p.notes,
+        firstTimePriority: Boolean(p.firstTimePriority),
+        editionTag: p.editionTag,
+        status: (p.status as PreRegistrationRecord['status']) || 'waiting',
+        createdAt: p.createdAt.toISOString(),
+        updatedAt: p.updatedAt.toISOString(),
+      })),
+      channelRegistry: registryRows.map((c) => ({
+        id: c.id,
+        channelKey: c.channelKey,
+        channelUrl: c.channelUrl,
+        channelHandle: c.channelHandle,
+        editorName: c.editorName,
+        avatarUrl: c.avatarUrl,
+        editions: Array.isArray(c.editions) ? c.editions : [],
+        hasCompeted: Boolean(c.hasCompeted),
+        registeredCount: Number(c.registeredCount || 1),
+        firstRegisteredAt: c.firstRegisteredAt.toISOString(),
+        updatedAt: c.updatedAt.toISOString(),
+      })),
+      announcements,
+      chatMessages,
+      chatRoles,
+      chatUsers,
+      chatPunishments,
+      admins: adminRows.map((a) => ({
+        uid: a.uid || a.email,
+        email: a.email,
+        role: a.role === 'super_admin' ? 'super_admin' : 'admin',
+        createdAt: a.createdAt.toISOString(),
+      })),
+      auditLogs: auditRows.map((a) => ({
+        id: a.id,
+        actorEmail: a.actorEmail,
+        action: a.action,
+        entityType: a.entityType,
+        entityId: a.entityId,
+        summary: a.summary,
+        metadata: a.metadata || {},
+        createdAt: a.createdAt.toISOString(),
+      })),
+      dbCounts: {
+        groups: state.groups.length,
+        participants: state.participants.length,
+        matchups: state.matchups.length,
+        votes: votesCount,
+        voterReceipts: voterReceiptsCount,
+        publishedResults: state.publishedResults.length,
+        registrations: regRows.length,
+        preRegistrations: preRegRows.length,
+        channelRegistry: registryRows.length,
+        announcements: annRows.length,
+        announcementLikes: annLikesCount,
+        chatMessages: chatMsgTotalCount,
+        chatUsers: chatUsersTotalCount,
+        chatRoles: roleRows.length,
+        chatPunishments: chatPunishmentsTotalCount,
+        chatNameHistory: chatNameHistoryTotalCount,
+        admins: adminRows.length,
+        auditLogs: auditLogsTotalCount,
+      },
+    };
+
+    adminFullStateCache = {
+      value: payload,
+      expiresAt: Date.now() + ADMIN_STATE_CACHE_TTL_MS,
+    };
+    return payload;
+  })();
+
+  adminFullStateInFlight = loader;
+  try {
+    return await loader;
+  } finally {
+    if (adminFullStateInFlight === loader) {
+      adminFullStateInFlight = null;
+    }
+  }
 }
 
 export async function getUserHistoryForAdmin(userUuid: string): Promise<{
@@ -8002,6 +8069,146 @@ export async function getVoteForensicsForAdmin(params?: {
     scope: params?.scope,
     search: params?.search,
     maxLedgerRows: params?.maxLedgerRows,
+  });
+}
+
+export async function getDqDossierForAdmin(params?: {
+  scope?: string;
+  participantId?: string;
+}): Promise<DqDossierReport> {
+  if (!isDatabaseConfigured()) {
+    throw new HttpError(503, 'Banco de dados ainda não configurado (DATABASE_URL ausente).');
+  }
+  await ensureBaselineSeedIfEmpty();
+  const db = getDb();
+
+  const [state, voteRows, chatUserRows, chatHistoryRows, recentChatMsgRows] = await Promise.all([
+    getPublicChampionshipState(true),
+    db
+      .select({
+        id: votesTable.id,
+        groupId: votesTable.groupId,
+        participantId: votesTable.participantId,
+        voterId: votesTable.voterId,
+        voterIp: votesTable.voterIp,
+        voterIpPrefix: votesTable.voterIpPrefix,
+        voterUserAgent: votesTable.voterUserAgent,
+        userUuid: votesTable.userUuid,
+        createdAt: votesTable.createdAt,
+        updatedAt: votesTable.updatedAt,
+      })
+      .from(votesTable)
+      .orderBy(desc(votesTable.updatedAt)),
+    db
+      .select({
+        userUuid: chatUsersTable.userUuid,
+        currentName: chatUsersTable.currentName,
+        channelUrl: chatUsersTable.channelUrl,
+      })
+      .from(chatUsersTable)
+      .orderBy(desc(chatUsersTable.lastSeenAt))
+      .limit(1000),
+    db
+      .select({
+        userUuid: chatNameHistoryTable.userUuid,
+        previousName: chatNameHistoryTable.previousName,
+        newName: chatNameHistoryTable.newName,
+      })
+      .from(chatNameHistoryTable)
+      .orderBy(desc(chatNameHistoryTable.changedAt))
+      .limit(1000),
+    db
+      .select({
+        userUuid: liveChatMessagesTable.userUuid,
+        channelName: liveChatMessagesTable.channelName,
+        channelUrl: liveChatMessagesTable.channelUrl,
+      })
+      .from(liveChatMessagesTable)
+      .orderBy(desc(liveChatMessagesTable.createdAt))
+      .limit(600),
+  ]);
+
+  const identityMap = new Map<
+    string,
+    { currentName: string; channelUrl: string; previousNames: Set<string> }
+  >();
+
+  const ensureIdentity = (uuid: string) => {
+    let entry = identityMap.get(uuid);
+    if (!entry) {
+      entry = { currentName: '', channelUrl: '', previousNames: new Set<string>() };
+      identityMap.set(uuid, entry);
+    }
+    return entry;
+  };
+
+  for (const row of chatUserRows) {
+    const uuid = (row.userUuid || '').trim();
+    if (!uuid) continue;
+    const entry = ensureIdentity(uuid);
+    if (!entry.currentName && row.currentName) entry.currentName = row.currentName.trim();
+    if (!entry.channelUrl && row.channelUrl) entry.channelUrl = row.channelUrl.trim();
+  }
+
+  for (const h of chatHistoryRows) {
+    const uuid = (h.userUuid || '').trim();
+    if (!uuid) continue;
+    const entry = ensureIdentity(uuid);
+    if (h.previousName?.trim()) entry.previousNames.add(h.previousName.trim());
+    if (h.newName?.trim()) {
+      if (!entry.currentName) {
+        entry.currentName = h.newName.trim();
+      } else if (h.newName.trim() !== entry.currentName) {
+        entry.previousNames.add(h.newName.trim());
+      }
+    }
+  }
+
+  for (const m of recentChatMsgRows) {
+    const uuid = (m.userUuid || '').trim();
+    if (!uuid) continue;
+    const entry = ensureIdentity(uuid);
+    const msgName = (m.channelName || '').trim();
+    if (!entry.currentName && msgName) {
+      entry.currentName = msgName;
+    } else if (msgName && msgName !== entry.currentName) {
+      entry.previousNames.add(msgName);
+    }
+    if (!entry.channelUrl && m.channelUrl) {
+      entry.channelUrl = m.channelUrl.trim();
+    }
+  }
+
+  const chatUsers: ChatIdentitySnapshot[] = Array.from(identityMap.entries()).map(
+    ([userUuid, info]) => ({
+      userUuid,
+      currentName: info.currentName,
+      channelUrl: info.channelUrl,
+      previousNames: Array.from(info.previousNames),
+    }),
+  );
+
+  const votes: VoteRecord[] = voteRows.map((v) => ({
+    id: v.id,
+    groupId: v.groupId,
+    participantId: v.participantId,
+    voterId: v.voterId,
+    voterIp: v.voterIp || '',
+    voterIpPrefix: v.voterIpPrefix || '',
+    voterUserAgent: v.voterUserAgent || '',
+    userUuid: v.userUuid || '',
+    createdAt: v.createdAt.toISOString(),
+    updatedAt: v.updatedAt.toISOString(),
+  }));
+
+  return buildDisqualificationDossier({
+    votes,
+    groups: state.groups,
+    matchups: state.matchups,
+    participants: state.participants,
+    chatUsers,
+    scope: params?.scope,
+    participantIdFilter: params?.participantId,
   });
 }
 

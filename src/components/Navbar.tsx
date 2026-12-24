@@ -117,7 +117,7 @@ export function Navbar({ onSecretTrigger }: NavbarProps) {
                 {active && (
                   <motion.span
                     layoutId="nav-active-underline"
-                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    transition={{ type: 'spring', stiffness: 560, damping: 36, mass: 0.6 }}
                     aria-hidden="true"
                     className="absolute inset-x-0 -bottom-[21px] h-[2px] bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.75)] rounded-full"
                   />

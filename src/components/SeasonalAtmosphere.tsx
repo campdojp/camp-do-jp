@@ -56,6 +56,8 @@ const NEW_YEAR_PALETTES: string[][] = [
   ['#fbbf24', '#fed7aa', '#ffffff', '#f59e0b'],
 ];
 
+let fireworkAudioCtx: AudioContext | null = null;
+
 function playSubtleFireworkChime(enabled: boolean) {
   if (!enabled || typeof window === 'undefined') return;
   try {
@@ -63,7 +65,13 @@ function playSubtleFireworkChime(enabled: boolean) {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!fireworkAudioCtx || fireworkAudioCtx.state === 'closed') {
+      fireworkAudioCtx = new AudioCtx();
+    }
+    const ctx = fireworkAudioCtx;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
     const now = ctx.currentTime;
 
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
@@ -79,10 +87,6 @@ function playSubtleFireworkChime(enabled: boolean) {
       osc.start(now + i * 0.045);
       osc.stop(now + i * 0.045 + 0.45);
     });
-
-    window.setTimeout(() => {
-      void ctx.close().catch(() => {});
-    }, 800);
   } catch {
     // Ignore autoplay errors
   }
@@ -238,15 +242,36 @@ export function SeasonalAtmosphere() {
           }
         }
       }
+      if (document.visibilityState !== 'visible') {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(frame);
     };
 
+    const startNatalLoop = () => {
+      if (disposed || rafId || document.visibilityState !== 'visible') return;
+      frameTime = performance.now();
+      rafId = window.requestAnimationFrame(frame);
+    };
+
+    const handleNatalVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        startNatalLoop();
+      } else if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
     window.addEventListener('resize', resize);
-    rafId = window.requestAnimationFrame(frame);
+    document.addEventListener('visibilitychange', handleNatalVisibility);
+    startNatalLoop();
 
     return () => {
       disposed = true;
       window.removeEventListener('resize', resize);
+      document.removeEventListener('visibilitychange', handleNatalVisibility);
       if (rafId) window.cancelAnimationFrame(rafId);
       ctx.clearRect(0, 0, width, height);
     };
@@ -357,6 +382,7 @@ export function SeasonalAtmosphere() {
         trail: [],
         doubleBurst: Math.random() > 0.42,
       });
+      ensureAnimating();
     };
 
     const scheduleAutoLaunch = () => {
@@ -388,19 +414,6 @@ export function SeasonalAtmosphere() {
         }, i * 240);
       }
     };
-
-    trackTimeout(() => {
-      if (document.visibilityState === 'visible') {
-        launchRocket('left');
-        trackTimeout(() => {
-          launchRocket('right');
-        }, 320);
-      }
-    }, 350);
-
-    scheduleAutoLaunch();
-    window.addEventListener('resize', resize);
-    window.addEventListener(FIREWORKS_EVENT, handleManualBurst);
 
     const frame = () => {
       if (disposed) return;
@@ -462,10 +475,41 @@ export function SeasonalAtmosphere() {
         ctx.globalAlpha = 1;
       }
 
-      rafId = window.requestAnimationFrame(frame);
+      if (document.visibilityState === 'visible' && (rockets.length > 0 || sparks.length > 0)) {
+        rafId = window.requestAnimationFrame(frame);
+      } else {
+        rafId = 0;
+      }
     };
 
-    rafId = window.requestAnimationFrame(frame);
+    function ensureAnimating() {
+      if (disposed || rafId || document.visibilityState !== 'visible') return;
+      if (rockets.length === 0 && sparks.length === 0) return;
+      rafId = window.requestAnimationFrame(frame);
+    }
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        ensureAnimating();
+      } else if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    trackTimeout(() => {
+      if (document.visibilityState === 'visible') {
+        launchRocket('left');
+        trackTimeout(() => {
+          launchRocket('right');
+        }, 320);
+      }
+    }, 350);
+
+    scheduleAutoLaunch();
+    window.addEventListener('resize', resize);
+    window.addEventListener(FIREWORKS_EVENT, handleManualBurst);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       disposed = true;
@@ -473,6 +517,7 @@ export function SeasonalAtmosphere() {
       pendingTimers.clear();
       window.removeEventListener('resize', resize);
       window.removeEventListener(FIREWORKS_EVENT, handleManualBurst);
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (rafId) window.cancelAnimationFrame(rafId);
       ctx.clearRect(0, 0, width, height);
     };

@@ -140,6 +140,42 @@ export function AtmosphereCanvas({
     const palette = colorsKey.split('|').filter(Boolean);
     const glyphs = glyphsKey ? glyphsKey.split('\u0001').filter(Boolean) : ['✦'];
 
+    const expandHexToRgba = (hexColor: string, alpha: number) => {
+      const clean = hexColor.replace('#', '').trim();
+      const full =
+        clean.length === 3
+          ? `${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`
+          : clean.padEnd(6, 'f').slice(0, 6);
+      const r = parseInt(full.slice(0, 2), 16) || 251;
+      const g = parseInt(full.slice(2, 4), 16) || 191;
+      const b = parseInt(full.slice(4, 6), 16) || 36;
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    };
+
+    const glowSprites = new Map<string, HTMLCanvasElement>();
+    if (glow) {
+      const spriteDim = 48;
+      const half = spriteDim * 0.5;
+      for (const hex of palette) {
+        if (glowSprites.has(hex)) continue;
+        const off = document.createElement('canvas');
+        off.width = spriteDim;
+        off.height = spriteDim;
+        const oCtx = off.getContext('2d');
+        if (oCtx) {
+          const grad = oCtx.createRadialGradient(half, half, 0, half, half, half);
+          grad.addColorStop(0, expandHexToRgba(hex, 0.95));
+          grad.addColorStop(0.38, expandHexToRgba(hex, 0.42));
+          grad.addColorStop(1, expandHexToRgba(hex, 0));
+          oCtx.fillStyle = grad;
+          oCtx.beginPath();
+          oCtx.arc(half, half, half, 0, Math.PI * 2);
+          oCtx.fill();
+          glowSprites.set(hex, off);
+        }
+      }
+    }
+
     let width = embedded ? canvas.parentElement?.clientWidth || 320 : window.innerWidth;
     let height = embedded ? canvas.parentElement?.clientHeight || 180 : window.innerHeight;
     let rafId = 0;
@@ -335,14 +371,19 @@ export function AtmosphereCanvas({
 
           ctx.save();
           ctx.translate(p.x, p.y);
+          const safeAlpha = Math.max(0.05, Math.min(1, drawAlpha));
+          if (glow && shape !== 'ring') {
+            const glowSprite = glowSprites.get(p.color);
+            if (glowSprite) {
+              const haloRadius = Math.max(8, p.size * (shape === 'glyph' ? 1.55 : 2.6));
+              ctx.globalAlpha = safeAlpha * 0.45;
+              ctx.drawImage(glowSprite, -haloRadius, -haloRadius, haloRadius * 2, haloRadius * 2);
+            }
+          }
           if (p.angle !== 0 && shape !== 'orb' && shape !== 'ring') {
             ctx.rotate(p.angle);
           }
-          ctx.globalAlpha = Math.max(0.05, Math.min(1, drawAlpha));
-          if (glow) {
-            ctx.shadowBlur = Math.min(16, p.size * 1.6);
-            ctx.shadowColor = p.color;
-          }
+          ctx.globalAlpha = safeAlpha;
           ctx.fillStyle = p.color;
           ctx.strokeStyle = p.color;
 
@@ -374,10 +415,33 @@ export function AtmosphereCanvas({
         }
       }
 
+      if (!embedded && document.visibilityState !== 'visible') {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(render);
     };
 
-    rafId = window.requestAnimationFrame(render);
+    const startLoop = () => {
+      if (disposed || rafId) return;
+      if (!embedded && document.visibilityState !== 'visible') return;
+      frameTime = performance.now();
+      rafId = window.requestAnimationFrame(render);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        startLoop();
+      } else if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    if (!embedded) {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    startLoop();
 
     return () => {
       disposed = true;
@@ -385,6 +449,7 @@ export function AtmosphereCanvas({
       if (!embedded) {
         window.removeEventListener('resize', resize);
         window.removeEventListener(CUSTOM_ATMOSPHERE_BURST_EVENT, handleBurst);
+        document.removeEventListener('visibilitychange', handleVisibility);
       }
       if (rafId) window.cancelAnimationFrame(rafId);
       ctx.clearRect(0, 0, width, height);

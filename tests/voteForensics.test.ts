@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { prioritizeContextForPrompt } from '../src/server/geminiService.js';
-import type { Group, Matchup, Participant, VoteRecord } from '../src/types/championship.js';
+import type {
+  ChatIdentitySnapshot,
+  Group,
+  Matchup,
+  Participant,
+  VoteRecord,
+} from '../src/types/championship.js';
 import {
+  buildDisqualificationDossier,
   buildVoteForensicsReport,
   computeIpPrefix,
+  formatDqDossierForKroma,
   formatVoteForensicsForAiContext,
   normalizeClientIp,
+  parseDeviceFingerprint,
   summarizeUserAgent,
 } from '../src/utils/voteForensics.js';
 
@@ -263,4 +272,136 @@ test('prioritizeContextForPrompt keeps Block 7 Vote IP Forensics ahead of large 
   );
   assert.ok(prioritized.includes('[7. AUDITORIA FORENSE DE VOTOS & IPS]'));
   assert.ok(prioritized.includes('IP=187.44.10.22'));
+});
+
+test('parseDeviceFingerprint extracts OS version and distinct browser families', () => {
+  const chromeAndroid = parseDeviceFingerprint(
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/125.0.0.0 Mobile Safari/537.36',
+  );
+  assert.equal(chromeAndroid.os, 'Android');
+  assert.equal(chromeAndroid.osVersion, 'Android 14');
+  assert.equal(chromeAndroid.browserFamily, 'Chrome');
+
+  const samsungAndroid = parseDeviceFingerprint(
+    'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 SamsungBrowser/25.0 Chrome/121.0.0.0 Mobile Safari/537.36',
+  );
+  assert.equal(samsungAndroid.os, 'Android');
+  assert.equal(samsungAndroid.osVersion, 'Android 14');
+  assert.equal(samsungAndroid.browserFamily, 'Samsung Internet');
+
+  const edgeWin = parseDeviceFingerprint(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0',
+  );
+  assert.equal(edgeWin.os, 'Windows');
+  assert.equal(edgeWin.osVersion, 'Win10/11');
+  assert.equal(edgeWin.browserFamily, 'Edge');
+});
+
+test('buildDisqualificationDossier identifies same-OS multi-browser collisions, chat UUID matches, and high false-positive Wi-Fi cases', () => {
+  const participants: Participant[] = [
+    makeParticipant('p_tavin', 'Tavin'),
+    makeParticipant('p_tz', 'TZ'),
+    makeParticipant('p_fenja', 'Fenja'),
+    makeParticipant('p_rival', 'Rival'),
+  ];
+  const matchups: Matchup[] = [
+    makeQuarterfinal('q1', 'Quartas 1 — Tavin vs TZ', 1, 'p_tavin', 'p_tz'),
+    makeQuarterfinal('q2', 'Quartas 2 — Fenja vs Rival', 2, 'p_fenja', 'p_rival'),
+  ];
+  const chatUsers: ChatIdentitySnapshot[] = [
+    {
+      userUuid: 'uuid_tavin_chat',
+      currentName: 'Tavin',
+      channelUrl: 'https://youtube.com/@tavin',
+      previousNames: ['Tavin Old'],
+    },
+  ];
+
+  const baseMs = Date.parse('2026-07-02T21:00:00.000Z');
+  const votes: VoteRecord[] = [
+    // Case A: Same IP + Android 14 + Chrome & Samsung Internet voting twice for Tavin in q1 + matching chat UUID
+    {
+      id: 'q1_v_multi1',
+      groupId: 'q1',
+      participantId: 'p_tavin',
+      voterId: 'v_multi1',
+      voterIp: '190.10.20.30',
+      voterUserAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S918B) Chrome/125.0 Mobile Safari/537.36',
+      userUuid: 'uuid_tavin_chat',
+      createdAt: new Date(baseMs).toISOString(),
+      updatedAt: new Date(baseMs).toISOString(),
+    },
+    {
+      id: 'q1_v_multi2',
+      groupId: 'q1',
+      participantId: 'p_tavin',
+      voterId: 'v_multi2',
+      voterIp: '190.10.20.30',
+      voterUserAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S918B) SamsungBrowser/25.0 Chrome/121.0 Mobile Safari/537.36',
+      userUuid: 'uuid_other_browser',
+      createdAt: new Date(baseMs + 20_000).toISOString(),
+      updatedAt: new Date(baseMs + 20_000).toISOString(),
+    },
+
+    // Case B: Shared Wi-Fi / household (iPhone in q1 for TZ + Windows in q2 for Fenja -> 0 same-contest duplicates)
+    {
+      id: 'q1_v_wifi1',
+      groupId: 'q1',
+      participantId: 'p_tz',
+      voterId: 'v_wifi1',
+      voterIp: '200.50.60.70',
+      voterUserAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) Version/17.5 Mobile Safari/604.1',
+      userUuid: 'uuid_fan_1',
+      createdAt: new Date(baseMs + 60_000).toISOString(),
+      updatedAt: new Date(baseMs + 60_000).toISOString(),
+    },
+    {
+      id: 'q2_v_wifi2',
+      groupId: 'q2',
+      participantId: 'p_fenja',
+      voterId: 'v_wifi2',
+      voterIp: '200.50.60.70',
+      voterUserAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36 Edg/124.0',
+      userUuid: 'uuid_fan_2',
+      createdAt: new Date(baseMs + 300_000).toISOString(),
+      updatedAt: new Date(baseMs + 300_000).toISOString(),
+    },
+  ];
+
+  const dossier = buildDisqualificationDossier({
+    votes,
+    groups: [],
+    matchups,
+    participants,
+    chatUsers,
+    scope: 'quarterfinals',
+  });
+
+  const multiCluster = dossier.browserCollisionClusters.find((c) => c.ip === '190.10.20.30');
+  assert.ok(multiCluster);
+  assert.equal(multiCluster.sameOsDifferentBrowser, true);
+  assert.equal(multiCluster.sameOsVersionMatch, true);
+  assert.equal(multiCluster.sameContestDuplicates, 1);
+  assert.equal(multiCluster.falsePositiveRisk, 'baixo');
+  assert.equal(multiCluster.possibleEditorMatch?.participantId, 'p_tavin');
+  assert.equal(multiCluster.linkedChatIdentities.length, 1);
+  assert.equal(multiCluster.linkedChatIdentities[0].matchedParticipantName, 'Tavin');
+
+  const wifiCluster = dossier.browserCollisionClusters.find((c) => c.ip === '200.50.60.70');
+  assert.ok(wifiCluster);
+  assert.equal(wifiCluster.sameOsDifferentBrowser, false);
+  assert.equal(wifiCluster.sameContestDuplicates, 0);
+  assert.equal(wifiCluster.falsePositiveRisk, 'alto');
+
+  const tavinAssessment = dossier.editorAssessments.find((e) => e.participantId === 'p_tavin');
+  assert.ok(tavinAssessment);
+  assert.equal(tavinAssessment.multiBrowserCollisionVotes, 2);
+  assert.equal(tavinAssessment.linkedChatUserVotes, 1);
+  assert.ok(tavinAssessment.fairnessProtections.some((p) => p.includes('anti-injustiça')));
+
+  const formatted = formatDqDossierForKroma(dossier);
+  assert.ok(formatted.includes('[COLISOES DE IP + DISPOSITIVO SEMELHANTE / NAVEGADOR DIFERENTE]'));
+  assert.ok(formatted.includes('190.10.20.30'));
+  assert.ok(formatted.includes('mesmoSODifNav=true'));
+  assert.ok(formatted.includes('Tavin=EDITOR:Tavin'));
 });

@@ -11,8 +11,8 @@ import { VotingConfirmationModal } from '../components/VotingConfirmationModal';
 import { YouTubePlayer } from '../components/YouTubePlayer';
 import { useRouter } from '../context/RouterContext';
 import {
-  fetchAllVoterReceipts,
   getOrInitVoterSession,
+  subscribeVoterReceipts,
   type VoterSession,
 } from '../services/votingService';
 import type { ChampionshipConfig, Group, Participant, VoterReceipt } from '../types/championship';
@@ -60,34 +60,37 @@ export function GroupsPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [theaterParticipant]);
 
+  const groupIdsKey = groups.map((g) => g.id).join(',');
+
   useEffect(() => {
-    let active = true;
-    async function loadSessionAndReceipts() {
-      if (isPreviewDemo || groups.length === 0) return;
-      setLoadingReceipts(true);
-      try {
-        const [session, allReceipts] = await Promise.all([
-          getOrInitVoterSession(),
-          fetchAllVoterReceipts(),
-        ]);
-        if (!active) return;
-        setVoterSession(session);
-        const map: Record<string, VoterReceipt | null> = {};
-        for (const g of groups) {
-          map[g.id] = allReceipts[g.id] || null;
-        }
-        setReceiptsByGroup(map);
-      } catch (err) {
-        console.error('Erro ao carregar sessão de votação:', err);
-      } finally {
-        if (active) setLoadingReceipts(false);
-      }
+    if (isPreviewDemo || !groupIdsKey) {
+      setLoadingReceipts(false);
+      return;
     }
-    void loadSessionAndReceipts();
-    return () => {
-      active = false;
-    };
-  }, [groups, isPreviewDemo]);
+    const ids = groupIdsKey.split(',').filter(Boolean);
+    const unsubscribe = subscribeVoterReceipts((snap) => {
+      if (snap.session) setVoterSession(snap.session);
+      const map: Record<string, VoterReceipt | null> = {};
+      for (const id of ids) {
+        map[id] = snap.receipts[id] || null;
+      }
+      setReceiptsByGroup(map);
+      if (snap.synced) {
+        setLoadingReceipts(false);
+      }
+    });
+
+    setLoadingReceipts(true);
+    void getOrInitVoterSession()
+      .catch((err) => {
+        console.error('Erro ao carregar sessão de votação:', err);
+      })
+      .finally(() => {
+        setLoadingReceipts(false);
+      });
+
+    return unsubscribe;
+  }, [groupIdsKey, isPreviewDemo]);
 
   const nowMs = useNowTick(1000);
 

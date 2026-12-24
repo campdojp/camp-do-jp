@@ -31,8 +31,8 @@ import {
 import { useRouter } from '../context/RouterContext';
 import { useTheme } from '../context/ThemeContext';
 import {
-  fetchAllVoterReceipts,
   getOrInitVoterSession,
+  subscribeVoterReceipts,
   type VoterSession,
 } from '../services/votingService';
 import type {
@@ -197,44 +197,42 @@ export function BracketPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedStage, matchups.length]);
 
+  const trackedMatchupIdsKey = matchups
+    .filter((m) => m.stage === selectedStage || m.stage === 'tiebreaker')
+    .map((m) => m.id)
+    .join(',');
+
   useEffect(() => {
-    let active = true;
-    async function loadReceipts() {
-      if (!knockoutUnlocked || isPreviewDemo || !matchupsPersisted || stageMatchups.length === 0) {
-        return;
-      }
-      setLoadingReceipts(true);
-      try {
-        const [session, allReceipts] = await Promise.all([
-          getOrInitVoterSession(),
-          fetchAllVoterReceipts(),
-        ]);
-        if (!active) return;
-        setVoterSession(session);
-        setReceiptsByContest((prev) => {
-          const next = { ...prev };
-          for (const m of stageMatchups) {
-            next[m.id] = allReceipts[m.id] || null;
-          }
-          for (const m of matchups) {
-            if (m.stage === 'tiebreaker') {
-              next[m.id] = allReceipts[m.id] || null;
-            }
-          }
-          return next;
-        });
-      } catch (err) {
-        console.error('Erro ao carregar recibos do chaveamento:', err);
-      } finally {
-        if (active) setLoadingReceipts(false);
-      }
+    if (!knockoutUnlocked || isPreviewDemo || !matchupsPersisted || !trackedMatchupIdsKey) {
+      setLoadingReceipts(false);
+      return;
     }
-    void loadReceipts();
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [knockoutUnlocked, selectedStage, isPreviewDemo, matchupsPersisted, matchups.length]);
+    const ids = trackedMatchupIdsKey.split(',').filter(Boolean);
+    const unsubscribe = subscribeVoterReceipts((snap) => {
+      if (snap.session) setVoterSession(snap.session);
+      setReceiptsByContest((prev) => {
+        const next = { ...prev };
+        for (const id of ids) {
+          next[id] = snap.receipts[id] || null;
+        }
+        return next;
+      });
+      if (snap.synced) {
+        setLoadingReceipts(false);
+      }
+    });
+
+    setLoadingReceipts(true);
+    void getOrInitVoterSession()
+      .catch((err) => {
+        console.error('Erro ao carregar recibos do chaveamento:', err);
+      })
+      .finally(() => {
+        setLoadingReceipts(false);
+      });
+
+    return unsubscribe;
+  }, [knockoutUnlocked, isPreviewDemo, matchupsPersisted, trackedMatchupIdsKey]);
 
   const getMatchById = (id: string) => matchups.find((m) => m.id === id);
 

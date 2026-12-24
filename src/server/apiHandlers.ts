@@ -14,6 +14,7 @@ import {
   normalizeBeatSyncDifficultyFilter,
   getChatFastSnapshotInDb,
   getCommunityFeed,
+  getDqDossierForAdmin,
   getEnvAdminEmails,
   getKromaRuntimePayload,
   getPublicChampionshipState,
@@ -54,6 +55,7 @@ import {
   pingKromaModel,
   recordKromaAction,
   runAdminAiAssistant,
+  runKromaDqEvaluation,
   sanitizeAiHistory,
   sanitizeKromaOperatorProfile,
 } from './geminiService.js';
@@ -661,7 +663,6 @@ export async function handleVotingChallenge(req: ApiRequest, res: ApiResponse) {
       sendJson(res, 405, { error: 'Método não permitido.' });
       return;
     }
-    if (!verifySameOriginRequest(req, res)) return;
     if (!verifySameOriginRequest(req, res)) return;
 
     const secret = resolveHmacSecret();
@@ -1272,6 +1273,15 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
+    if (req.method === 'GET' && viewParam === 'sync-leaderboard') {
+      res.setHeader('Cache-Control', 'public, max-age=3, stale-while-revalidate=10');
+      const limitParam = Number(query.get('limit') || 15);
+      const difficultyParam = normalizeBeatSyncDifficultyFilter(query.get('difficulty'));
+      const leaderboard = await getBeatSyncLeaderboardInDb(limitParam, difficultyParam);
+      sendJson(res, 200, { ok: true, difficulty: difficultyParam, leaderboard });
+      return;
+    }
+
     const identity = await resolveOrCreateVisitorIdentity(req, res);
 
     if (req.method === 'GET') {
@@ -1279,13 +1289,6 @@ export async function handleCommunity(req: ApiRequest, res: ApiResponse) {
       if (viewParam === 'reminder-status') {
         const status = await getReminderStatusForDevice(identity.userUuid);
         sendJson(res, 200, status);
-        return;
-      }
-      if (viewParam === 'sync-leaderboard') {
-        const limitParam = Number(query.get('limit') || 15);
-        const difficultyParam = normalizeBeatSyncDifficultyFilter(query.get('difficulty'));
-        const leaderboard = await getBeatSyncLeaderboardInDb(limitParam, difficultyParam);
-        sendJson(res, 200, { ok: true, difficulty: difficultyParam, leaderboard });
         return;
       }
       if (query.get('view') === 'chat-fast') {
@@ -1540,6 +1543,13 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         sendJson(res, 200, report);
         return;
       }
+      if (query.get('view') === 'dq-dossier') {
+        const scope = query.get('scope') || 'all';
+        const participantId = query.get('participantId') || '';
+        const dossier = await getDqDossierForAdmin({ scope, participantId });
+        sendJson(res, 200, dossier);
+        return;
+      }
       if (query.get('view') === 'reminder-stats') {
         const stats = await getReminderStatsForAdmin();
         sendJson(res, 200, stats);
@@ -1725,6 +1735,68 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
           detail: `Limpo manualmente por ${admin.email}`,
         });
         sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (action === 'kroma-dq-evaluate') {
+        if (!isGeminiConfigured()) {
+          sendJson(res, 503, {
+            error:
+              'GEMINI_API_KEY não está configurada neste ambiente. Adicione a chave nos segredos do servidor para ativar a avaliação da Kroma.',
+          });
+          return;
+        }
+        const ip = getClientIp(req);
+        if (!checkRateLimit(ipRateMap, `kroma-dq:${ip}`, 15, 60_000)) {
+          sendJson(res, 429, {
+            error: 'Muitas avaliações de desclassificação seguidas. Aguarde um minuto.',
+            quotaExhausted: true,
+          });
+          return;
+        }
+        const scope = typeof body['scope'] === 'string' ? body['scope'] : 'all';
+        const participantId =
+          typeof body['participantId'] === 'string' ? body['participantId'] : '';
+        const focusLabel =
+          typeof body['focusLabel'] === 'string' ? body['focusLabel'] : '';
+        const notes = typeof body['notes'] === 'string' ? body['notes'] : '';
+        const profile = sanitizeKromaOperatorProfile(body['profile']);
+
+        const reqAbort = new AbortController();
+        const onClose = () => {
+          if (!res.writableEnded) {
+            reqAbort.abort();
+          }
+        };
+        req.on('close', onClose);
+        try {
+          const dossier = await getDqDossierForAdmin({ scope, participantId });
+          const verdict = await runKromaDqEvaluation({
+            dossier,
+            focusLabel,
+            notes,
+            profile,
+            signal: reqAbort.signal,
+          });
+          sendJson(res, 200, { ok: true, dossier, verdict });
+        } catch (err) {
+          if (reqAbort.signal.aborted) return;
+          if (err instanceof GeminiQuotaError) {
+            sendJson(res, 429, { error: err.message, quotaExhausted: true });
+            return;
+          }
+          if (err instanceof GeminiTimeoutError) {
+            sendJson(res, 504, { error: err.message });
+            return;
+          }
+          sendJson(res, 500, {
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Falha ao avaliar o dossiê de desclassificação.',
+          });
+        } finally {
+          req.off('close', onClose);
+        }
         return;
       }
       if (action === 'ai-assist') {
@@ -1962,7 +2034,7 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
       }
       invalidateAiContextCache();
       invalidatePublicStateCache();
-      // Automatically send reminders immediately when organizer updates matchups/groups/config
+      // Automatically dispatch due reminders asynchronously without blocking the admin response
       if (
         action.includes('matchup') ||
         action.includes('group') ||
@@ -1971,11 +2043,11 @@ export async function handleAdminEndpoint(req: ApiRequest, res: ApiResponse) {
         action.includes('bracket') ||
         action.includes('phase')
       ) {
-        await maybeAutoDispatchDueReminders({
+        void maybeAutoDispatchDueReminders({
           appBaseUrl: resolveRequestAppOrigin(req),
           force: true,
           timeoutMs: 5000,
-        });
+        }).catch(() => undefined);
       }
       sendJson(res, 200, result);
       return;

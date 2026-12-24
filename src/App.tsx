@@ -2,23 +2,16 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AppLoadingScreen, type BootPhase } from './components/AppLoadingScreen';
-import {
-  EasterEggSecretModals,
-  type UniqueSecretModalKind,
-} from './components/EasterEggSecretModals';
+import type { UniqueSecretModalKind } from './components/EasterEggSecretModals';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
-import { FrameRushSecretGame } from './components/FrameRushSecretGame';
-import { JpEditsEasterEgg, type EasterEggTab } from './components/JpEditsEasterEgg';
+import type { EasterEggTab } from './components/JpEditsEasterEgg';
 import { LiveAnnouncementToast } from './components/LiveAnnouncementToast';
-import { LiveBroadcastStageOverlay } from './components/LiveBroadcastStageOverlay';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { ScheduledCueCountdownBanner } from './components/ScheduledCueCountdownBanner';
 import { SeasonalAtmosphere, triggerFireworksBurst } from './components/SeasonalAtmosphere';
-import { ThemeSecretFeatures } from './components/ThemeSecretFeatures';
-import { QuickCenterSheet } from './components/QuickCenterSheet';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
@@ -28,7 +21,9 @@ import {
   clearBrowserCachesOnly,
   hardResetCacheAndReload,
 } from './lib/cacheRecovery';
-import { BracketPage } from './pages/BracketPage';
+import { HomePage } from './pages/HomePage';
+import { prewarmVoterSession } from './services/votingService';
+import { subscribeLiveSync } from './utils/liveSyncBus';
 
 function lazyWithRetry<T extends ComponentType<any>>(
   factory: () => Promise<{ default: T }>,
@@ -60,18 +55,55 @@ function lazyWithRetry<T extends ComponentType<any>>(
 const AdminPage = lazyWithRetry(() =>
   import('./pages/AdminPage').then((mod) => ({ default: mod.AdminPage })),
 );
-import { GroupDetailPage } from './pages/GroupDetailPage';
-import { GroupsPage } from './pages/GroupsPage';
-import { HomePage } from './pages/HomePage';
-import { ParticipantDetailPage } from './pages/ParticipantDetailPage';
-import { RegistrationPage } from './pages/RegistrationPage';
-import { RegulationPage } from './pages/RegulationPage';
-import { ResultsPage } from './pages/ResultsPage';
-import { SettingsPage } from './pages/SettingsPage';
+const BracketPage = lazyWithRetry(() =>
+  import('./pages/BracketPage').then((mod) => ({ default: mod.BracketPage })),
+);
+const GroupsPage = lazyWithRetry(() =>
+  import('./pages/GroupsPage').then((mod) => ({ default: mod.GroupsPage })),
+);
+const GroupDetailPage = lazyWithRetry(() =>
+  import('./pages/GroupDetailPage').then((mod) => ({ default: mod.GroupDetailPage })),
+);
+const ParticipantDetailPage = lazyWithRetry(() =>
+  import('./pages/ParticipantDetailPage').then((mod) => ({ default: mod.ParticipantDetailPage })),
+);
+const RegistrationPage = lazyWithRetry(() =>
+  import('./pages/RegistrationPage').then((mod) => ({ default: mod.RegistrationPage })),
+);
+const RegulationPage = lazyWithRetry(() =>
+  import('./pages/RegulationPage').then((mod) => ({ default: mod.RegulationPage })),
+);
+const ResultsPage = lazyWithRetry(() =>
+  import('./pages/ResultsPage').then((mod) => ({ default: mod.ResultsPage })),
+);
+const SettingsPage = lazyWithRetry(() =>
+  import('./pages/SettingsPage').then((mod) => ({ default: mod.SettingsPage })),
+);
+
+const JpEditsEasterEgg = lazyWithRetry(() =>
+  import('./components/JpEditsEasterEgg').then((mod) => ({ default: mod.JpEditsEasterEgg })),
+);
+const FrameRushSecretGame = lazyWithRetry(() =>
+  import('./components/FrameRushSecretGame').then((mod) => ({ default: mod.FrameRushSecretGame })),
+);
+const EasterEggSecretModals = lazyWithRetry(() =>
+  import('./components/EasterEggSecretModals').then((mod) => ({ default: mod.EasterEggSecretModals })),
+);
+const QuickCenterSheet = lazyWithRetry(() =>
+  import('./components/QuickCenterSheet').then((mod) => ({ default: mod.QuickCenterSheet })),
+);
+const LiveBroadcastStageOverlay = lazyWithRetry(() =>
+  import('./components/LiveBroadcastStageOverlay').then((mod) => ({ default: mod.LiveBroadcastStageOverlay })),
+);
+const ThemeSecretFeatures = lazyWithRetry(() =>
+  import('./components/ThemeSecretFeatures').then((mod) => ({ default: mod.ThemeSecretFeatures })),
+);
+
 import { subscribeAuthSession } from './services/authService';
 import {
   fetchChampionshipBundle,
   readCachedChampionshipBundle,
+  type LoadedChampionshipBundle,
 } from './services/championshipService';
 import {
   getBrowserNotificationSupport,
@@ -106,14 +138,8 @@ function AppShell() {
   const [hasLoadedOnce, setHasLoadedOnce] = useState(() => Boolean(cachedBoot));
   const [networkSyncedOnce, setNetworkSyncedOnce] = useState(false);
   const [bootAuthTimedOut, setBootAuthTimedOut] = useState(false);
-  const [bootMinElapsed, setBootMinElapsed] = useState(() => {
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      return true;
-    }
-    return false;
-  });
   const [bootSlow, setBootSlow] = useState(false);
-  const [bootDismissed, setBootDismissed] = useState(false);
+  const [bootDismissed, setBootDismissed] = useState(() => Boolean(cachedBoot));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isPreviewDemo, setIsPreviewDemo] = useState(() => Boolean(cachedBoot?.isPreviewDemo));
   const [matchupsPersisted, setMatchupsPersisted] = useState(() =>
@@ -244,6 +270,25 @@ function AppShell() {
 
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
 
+  const applyBundleToState = useCallback((bundle: LoadedChampionshipBundle) => {
+    if (typeof bundle.serverTimeMs === 'number' && bundle.serverTimeMs > 0) {
+      setServerClockOffsetMs(bundle.serverTimeMs - Date.now());
+    }
+    setIsPreviewDemo(bundle.isPreviewDemo);
+    setMatchupsPersisted(bundle.matchupsPersisted);
+    setDbConfigured(bundle.dbConfigured !== false);
+    setConfig(bundle.config);
+    setLiveSyncedCue(bundle.config.liveStageCue);
+    setGroups(bundle.groups);
+    setMatchups(bundle.matchups);
+    setParticipants(bundle.participants);
+    setPublishedResults(bundle.publishedResults);
+    setLoadError(null);
+    setBootSlow(false);
+    setNetworkSyncedOnce(true);
+    setHasLoadedOnce(true);
+  }, []);
+
   const refreshData = useCallback(
     async (options?: { silent?: boolean; forcePublic?: boolean }) => {
       const currentAuth = latestAuthRef.current;
@@ -270,22 +315,7 @@ function AppShell() {
       }
       try {
         const bundle = await fetchChampionshipBundle(latestAuthRef.current.isAdmin);
-        if (typeof bundle.serverTimeMs === 'number' && bundle.serverTimeMs > 0) {
-          setServerClockOffsetMs(bundle.serverTimeMs - Date.now());
-        }
-        setIsPreviewDemo(bundle.isPreviewDemo);
-        setMatchupsPersisted(bundle.matchupsPersisted);
-        setDbConfigured(bundle.dbConfigured !== false);
-        setConfig(bundle.config);
-        setLiveSyncedCue(bundle.config.liveStageCue);
-        setGroups(bundle.groups);
-        setMatchups(bundle.matchups);
-        setParticipants(bundle.participants);
-        setPublishedResults(bundle.publishedResults);
-        setLoadError(null);
-        setBootSlow(false);
-        setNetworkSyncedOnce(true);
-        setHasLoadedOnce(true);
+        applyBundleToState(bundle);
 
         const missingItems: Array<{ key: string; channelUrl?: string; youtubeUrl?: string }> = [];
         for (const p of bundle.participants) {
@@ -373,17 +403,34 @@ function AppShell() {
     [],
   );
 
-  // Instant public boot fetch so countdown updates without waiting for Firebase Auth
+  // Instant public boot fetch + non-blocking background voter session prewarm
   useEffect(() => {
     void refreshData({ forcePublic: true, silent: Boolean(cachedBoot) });
+    if (cleanPath !== '/admin') {
+      const prewarmTimer = window.setTimeout(() => prewarmVoterSession(), 280);
+      return () => window.clearTimeout(prewarmTimer);
+    }
+    return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Only re-fetch when admin status turns active (avoid duplicate /api/state on public startup)
   useEffect(() => {
-    if (!authSession.ready && !bootAuthTimedOut) return;
-    void refreshData({ silent: hasLoadedOnce });
+    if (!authSession.ready || !authSession.isAdmin) return;
+    void refreshData({ silent: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authSession.ready, authSession.isAdmin, bootAuthTimedOut]);
+  }, [authSession.ready, authSession.isAdmin]);
+
+  // Listen to cross-tab & same-tab admin/kroma mutations so every open tab reflects changes immediately
+  useEffect(() => {
+    return subscribeLiveSync((event) => {
+      if (event.type === 'state-changed') {
+        void refreshData({ forcePublic: !latestAuthRef.current.isAdmin, silent: true });
+      } else if (event.type === 'stage-cue') {
+        setLiveSyncedCue(event.cue);
+      }
+    });
+  }, [refreshData]);
 
   // Local browser notification watcher when user opted in to mobile alerts
   useEffect(() => {
@@ -454,23 +501,20 @@ function AppShell() {
   }, [authSession.ready, cleanPath, refreshData]);
 
   useEffect(() => {
-    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 1500);
-    const minEntranceTimer = window.setTimeout(() => setBootMinElapsed(true), cachedBoot ? 520 : 680);
+    const authSafetyTimer = window.setTimeout(() => setBootAuthTimedOut(true), 1400);
     const slowTimer = window.setTimeout(() => setBootSlow(true), 4200);
     return () => {
       window.clearTimeout(authSafetyTimer);
-      window.clearTimeout(minEntranceTimer);
       window.clearTimeout(slowTimer);
     };
-  }, [cachedBoot]);
+  }, []);
 
   const bootDataReady = hasLoadedOnce && (Boolean(cachedBoot) || networkSyncedOnce);
 
   useEffect(() => {
-    if (bootDismissed || !bootMinElapsed || !bootDataReady || (loadError && !hasLoadedOnce)) return;
-    const settleTimer = window.setTimeout(() => setBootDismissed(true), 160);
-    return () => window.clearTimeout(settleTimer);
-  }, [bootDismissed, bootMinElapsed, bootDataReady, loadError, hasLoadedOnce]);
+    if (bootDismissed || !bootDataReady || (loadError && !hasLoadedOnce)) return;
+    setBootDismissed(true);
+  }, [bootDismissed, bootDataReady, loadError, hasLoadedOnce]);
 
   const openEggModal = (tab: EasterEggTab = 'claquete') => {
     setEasterEggTab(tab);
@@ -498,96 +542,116 @@ function AppShell() {
 
     if (cleanPath === '/grupos') {
       return (
-        <GroupsPage
-          key="grupos"
-          config={config}
-          groups={groups}
-          participants={participants}
-          loading={loadingData}
-          isPreviewDemo={isPreviewDemo}
-        />
+        <Suspense fallback={null}>
+          <GroupsPage
+            key="grupos"
+            config={config}
+            groups={groups}
+            participants={participants}
+            loading={loadingData}
+            isPreviewDemo={isPreviewDemo}
+          />
+        </Suspense>
       );
     }
 
     if (cleanPath === '/chaveamento') {
       return (
-        <BracketPage
-          key="chaveamento"
-          config={config}
-          groups={groups}
-          matchups={matchups}
-          participants={participants}
-          publishedResults={publishedResults}
-          isPreviewDemo={isPreviewDemo}
-          matchupsPersisted={matchupsPersisted}
-          onRefreshData={() => refreshData({ silent: true })}
-        />
+        <Suspense fallback={null}>
+          <BracketPage
+            key="chaveamento"
+            config={config}
+            groups={groups}
+            matchups={matchups}
+            participants={participants}
+            publishedResults={publishedResults}
+            isPreviewDemo={isPreviewDemo}
+            matchupsPersisted={matchupsPersisted}
+            onRefreshData={() => refreshData({ silent: true })}
+          />
+        </Suspense>
       );
     }
 
     if (cleanPath === '/inscricao') {
       return (
-        <RegistrationPage
-          key="inscricao"
-          config={config}
-          groups={groups}
-          participants={participants}
-          onRefreshData={refreshData}
-        />
+        <Suspense fallback={null}>
+          <RegistrationPage
+            key="inscricao"
+            config={config}
+            groups={groups}
+            participants={participants}
+            onRefreshData={refreshData}
+          />
+        </Suspense>
       );
     }
 
     if (cleanPath.startsWith('/grupos/')) {
       const groupId = cleanPath.slice('/grupos/'.length).split('/')[0];
       return (
-        <GroupDetailPage
-          key={`grupo-${groupId}`}
-          groupId={groupId}
-          config={config}
-          groups={groups}
-          participants={participants}
-          publishedResults={publishedResults}
-          isPreviewDemo={isPreviewDemo}
-          onRefreshData={() => refreshData({ silent: true })}
-        />
+        <Suspense fallback={null}>
+          <GroupDetailPage
+            key={`grupo-${groupId}`}
+            groupId={groupId}
+            config={config}
+            groups={groups}
+            participants={participants}
+            publishedResults={publishedResults}
+            isPreviewDemo={isPreviewDemo}
+            onRefreshData={() => refreshData({ silent: true })}
+          />
+        </Suspense>
       );
     }
 
     if (cleanPath.startsWith('/participantes/')) {
       const participantId = cleanPath.slice('/participantes/'.length).split('/')[0];
       return (
-        <ParticipantDetailPage
-          key={`part-${participantId}`}
-          participantId={participantId}
-          config={config}
-          groups={groups}
-          matchups={matchups}
-          participants={participants}
-          publishedResults={publishedResults}
-        />
+        <Suspense fallback={null}>
+          <ParticipantDetailPage
+            key={`part-${participantId}`}
+            participantId={participantId}
+            config={config}
+            groups={groups}
+            matchups={matchups}
+            participants={participants}
+            publishedResults={publishedResults}
+          />
+        </Suspense>
       );
     }
 
     if (cleanPath === '/resultados') {
       return (
-        <ResultsPage
-          key="resultados"
-          config={config}
-          groups={groups}
-          matchups={matchups}
-          participants={participants}
-          publishedResults={publishedResults}
-          loading={loadingData}
-        />
+        <Suspense fallback={null}>
+          <ResultsPage
+            key="resultados"
+            config={config}
+            groups={groups}
+            matchups={matchups}
+            participants={participants}
+            publishedResults={publishedResults}
+            loading={loadingData}
+          />
+        </Suspense>
       );
     }
 
     if (cleanPath === '/regulamento') {
-      return <RegulationPage key="regulamento" config={config} />;
+      return (
+        <Suspense fallback={null}>
+          <RegulationPage key="regulamento" config={config} />
+        </Suspense>
+      );
     }
 
     if (cleanPath === '/configuracoes') {
-      return <SettingsPage key="configuracoes" />;
+      return (
+        <Suspense fallback={null}>
+          <SettingsPage key="configuracoes" />
+        </Suspense>
+      );
     }
 
     if (cleanPath === '/admin') {
@@ -610,6 +674,7 @@ function AppShell() {
             isPreviewDemo={isPreviewDemo}
             dbConfigured={dbConfigured}
             onRefreshData={refreshData}
+            onSyncBundle={applyBundleToState}
           />
         </Suspense>
       );
@@ -739,47 +804,65 @@ function AppShell() {
 
       {cleanPath !== '/admin' && <MobileBottomNav />}
 
-      <JpEditsEasterEgg
-        open={easterEggOpen}
-        initialTab={easterEggTab}
-        onClose={() => setEasterEggOpen(false)}
-      />
+      {easterEggOpen && (
+        <Suspense fallback={null}>
+          <JpEditsEasterEgg
+            open={easterEggOpen}
+            initialTab={easterEggTab}
+            onClose={() => setEasterEggOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <FrameRushSecretGame
-        open={frameRushOpen}
-        onClose={() => setFrameRushOpen(false)}
-      />
+      {frameRushOpen && (
+        <Suspense fallback={null}>
+          <FrameRushSecretGame
+            open={frameRushOpen}
+            onClose={() => setFrameRushOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <EasterEggSecretModals
-        activeModal={uniqueSecretModal}
-        config={config}
-        onClose={() => setUniqueSecretModal(null)}
-        onOpenArcade={() => openEggModal('beatsync')}
-        onOpenFrameRush={() => setFrameRushOpen(true)}
-      />
+      {uniqueSecretModal && (
+        <Suspense fallback={null}>
+          <EasterEggSecretModals
+            activeModal={uniqueSecretModal}
+            config={config}
+            onClose={() => setUniqueSecretModal(null)}
+            onOpenArcade={() => openEggModal('beatsync')}
+            onOpenFrameRush={() => setFrameRushOpen(true)}
+          />
+        </Suspense>
+      )}
 
       {cleanPath !== '/admin' && (
-        <QuickCenterSheet
-          isAdmin={authSession.isAdmin}
-          groups={groups}
-          matchups={matchups}
-          participants={participants}
-        />
+        <Suspense fallback={null}>
+          <QuickCenterSheet
+            isAdmin={authSession.isAdmin}
+            groups={groups}
+            matchups={matchups}
+            participants={participants}
+          />
+        </Suspense>
       )}
 
       {cleanPath !== '/admin' && <LiveAnnouncementToast />}
 
-      {cleanPath !== '/admin' && (
-        <LiveBroadcastStageOverlay cue={liveSyncedCue || config.liveStageCue} />
+      {cleanPath !== '/admin' && (liveSyncedCue?.active || config.liveStageCue?.active) && (
+        <Suspense fallback={null}>
+          <LiveBroadcastStageOverlay cue={liveSyncedCue || config.liveStageCue} />
+        </Suspense>
       )}
 
-      <ThemeSecretFeatures
-        config={config}
-        groups={groups}
-        matchups={matchups}
-        participants={participants}
-        isPreviewDemo={isPreviewDemo}
-      />
+      <Suspense fallback={null}>
+        <ThemeSecretFeatures
+          config={config}
+          groups={groups}
+          matchups={matchups}
+          participants={participants}
+          isPreviewDemo={isPreviewDemo}
+        />
+      </Suspense>
 
       <AnimatePresence>
         {activeToast && (

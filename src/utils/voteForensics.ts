@@ -1,4 +1,10 @@
 import type {
+  ChatIdentitySnapshot,
+  DeviceFingerprint,
+  DqBrowserCollisionCluster,
+  DqDossierReport,
+  DqEditorCandidateAssessment,
+  DqLinkedChatIdentity,
   Group,
   KnockoutStage,
   Matchup,
@@ -61,40 +67,83 @@ export function computeIpPrefix(ip: string): string {
   return '';
 }
 
-export function summarizeUserAgent(rawUa: string | null | undefined): string {
+export function parseDeviceFingerprint(rawUa: string | null | undefined): DeviceFingerprint {
   const ua = (rawUa || '').trim();
-  if (!ua) return 'Dispositivo não registrado';
+  if (!ua) {
+    return {
+      os: 'Desconhecido',
+      osVersion: '',
+      browserFamily: 'Desconhecido',
+      label: 'Dispositivo não registrado',
+    };
+  }
   const low = ua.toLowerCase();
 
   let os = 'Outro SO';
-  if (low.includes('iphone')) os = 'iPhone';
-  else if (low.includes('ipad')) os = 'iPad';
-  else if (low.includes('android')) os = 'Android';
-  else if (low.includes('windows nt')) os = 'Windows';
-  else if (low.includes('mac os x') || low.includes('macintosh')) os = 'macOS';
-  else if (low.includes('cros')) os = 'ChromeOS';
-  else if (low.includes('linux')) os = 'Linux';
-
-  let browser = 'Navegador';
-  if (low.includes('bot') || low.includes('crawler') || low.includes('spider') || low.includes('curl/') || low.includes('python-requests')) {
-    browser = 'Bot / Script';
-  } else if (low.includes('edg/') || low.includes('edga/') || low.includes('edgios/')) {
-    browser = 'Edge';
-  } else if (low.includes('opr/') || low.includes('opera')) {
-    browser = 'Opera';
-  } else if (low.includes('samsungbrowser/')) {
-    browser = 'Samsung Internet';
-  } else if (low.includes('wv)') || (low.includes('android') && low.includes('version/'))) {
-    browser = 'WebView';
-  } else if (low.includes('crios/') || low.includes('chrome/')) {
-    browser = 'Chrome';
-  } else if (low.includes('fxios/') || low.includes('firefox/')) {
-    browser = 'Firefox';
-  } else if (low.includes('safari/') && !low.includes('chrome/')) {
-    browser = 'Safari';
+  let osVersion = '';
+  if (low.includes('iphone')) {
+    os = 'iPhone';
+    const m = ua.match(/OS (\d+[_\d]*)/i);
+    osVersion = m ? `iOS ${m[1].replace(/_/g, '.')}` : 'iOS';
+  } else if (low.includes('ipad')) {
+    os = 'iPad';
+    const m = ua.match(/OS (\d+[_\d]*)/i);
+    osVersion = m ? `iPadOS ${m[1].replace(/_/g, '.')}` : 'iPadOS';
+  } else if (low.includes('android')) {
+    os = 'Android';
+    const m = ua.match(/Android (\d+(?:\.\d+)?)/i);
+    osVersion = m ? `Android ${m[1]}` : 'Android';
+  } else if (low.includes('windows nt')) {
+    os = 'Windows';
+    const m = ua.match(/Windows NT (\d+\.\d+)/i);
+    osVersion = m ? (m[1] === '10.0' ? 'Win10/11' : `WinNT ${m[1]}`) : 'Windows';
+  } else if (low.includes('mac os x') || low.includes('macintosh')) {
+    os = 'macOS';
+    const m = ua.match(/Mac OS X (\d+[_\d]*)/i);
+    osVersion = m ? `macOS ${m[1].replace(/_/g, '.')}` : 'macOS';
+  } else if (low.includes('cros')) {
+    os = 'ChromeOS';
+    osVersion = 'ChromeOS';
+  } else if (low.includes('linux')) {
+    os = 'Linux';
+    osVersion = 'Linux';
   }
 
-  return `${os} · ${browser}`;
+  let browserFamily = 'Navegador';
+  if (
+    low.includes('bot') ||
+    low.includes('crawler') ||
+    low.includes('spider') ||
+    low.includes('curl/') ||
+    low.includes('python-requests')
+  ) {
+    browserFamily = 'Bot / Script';
+  } else if (low.includes('edg/') || low.includes('edga/') || low.includes('edgios/')) {
+    browserFamily = 'Edge';
+  } else if (low.includes('opr/') || low.includes('opera')) {
+    browserFamily = 'Opera';
+  } else if (low.includes('samsungbrowser/')) {
+    browserFamily = 'Samsung Internet';
+  } else if (low.includes('wv)') || (low.includes('android') && low.includes('version/'))) {
+    browserFamily = 'WebView';
+  } else if (low.includes('crios/') || low.includes('chrome/')) {
+    browserFamily = 'Chrome';
+  } else if (low.includes('fxios/') || low.includes('firefox/')) {
+    browserFamily = 'Firefox';
+  } else if (low.includes('safari/') && !low.includes('chrome/')) {
+    browserFamily = 'Safari';
+  }
+
+  return {
+    os,
+    osVersion,
+    browserFamily,
+    label: `${os} · ${browserFamily}`,
+  };
+}
+
+export function summarizeUserAgent(rawUa: string | null | undefined): string {
+  return parseDeviceFingerprint(rawUa).label;
 }
 
 function toIsoAndMs(value: unknown): { iso: string; ms: number } {
@@ -894,4 +943,466 @@ export function formatVoteForensicsForAiContext(report: VoteForensicsReport): st
 
   return out.join('\n');
 }
+
+function normalizeHandleOrNameToken(raw: string | undefined | null): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/^@/, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function extractYoutubeHandleToken(rawUrl: string | undefined | null): string {
+  const clean = (rawUrl || '').trim();
+  if (!clean) return '';
+  const atMatch = clean.match(/@([a-zA-Z0-9_.-]{2,60})/);
+  if (atMatch) return normalizeHandleOrNameToken(atMatch[1]);
+  return '';
+}
+
+export function buildDisqualificationDossier(params: {
+  votes: VoteRecord[];
+  groups: Group[];
+  matchups: Matchup[];
+  participants: Participant[];
+  chatUsers?: ChatIdentitySnapshot[];
+  scope?: string;
+  participantIdFilter?: string;
+}): DqDossierReport {
+  const scope = (params.scope || 'all').trim() || 'all';
+  const participantIdFilter = (params.participantIdFilter || '').trim();
+  const forensics = buildVoteForensicsReport({
+    votes: params.votes,
+    groups: params.groups,
+    matchups: params.matchups,
+    participants: params.participants,
+    scope,
+    maxLedgerRows: 800,
+  });
+
+  const realParticipants = params.participants.filter((p) => !p.isDemo);
+  const participantById = new Map(realParticipants.map((p) => [p.id, p]));
+  const groupMap = new Map(params.groups.map((g) => [g.id, g]));
+  const matchupMap = new Map(params.matchups.map((m) => [m.id, m]));
+
+  // Match any chat user identity against participant names & YouTube handles
+  const matchChatToParticipant = (chat: ChatIdentitySnapshot): Participant | null => {
+    const chatUrlHandle = extractYoutubeHandleToken(chat.channelUrl);
+    const chatNames = [chat.currentName, ...chat.previousNames]
+      .map(normalizeHandleOrNameToken)
+      .filter((t) => t.length >= 3);
+
+    for (const p of realParticipants) {
+      const pHandle =
+        extractYoutubeHandleToken(p.channelUrl) || normalizeHandleOrNameToken(p.channelName);
+      const pName = normalizeHandleOrNameToken(p.name);
+      if (chatUrlHandle && pHandle && chatUrlHandle === pHandle) return p;
+      if (pName.length >= 3 && chatNames.some((n) => n === pName || n === pHandle)) return p;
+    }
+    return null;
+  };
+
+  const chatByUuid = new Map<string, ChatIdentitySnapshot>();
+  for (const cu of params.chatUsers || []) {
+    if (cu.userUuid) chatByUuid.set(cu.userUuid, cu);
+  }
+
+  const resolveContestLabel = (contestId: string): string => {
+    const g = groupMap.get(contestId);
+    if (g) return g.name;
+    const m = matchupMap.get(contestId);
+    if (m) return m.label || m.id.toUpperCase();
+    return contestId.toUpperCase();
+  };
+
+  const matchesStageScope = (contestId: string): boolean => {
+    if (scope === 'all') return true;
+    const g = groupMap.get(contestId);
+    if (g) return scope === 'groups' || scope === contestId;
+    const m = matchupMap.get(contestId);
+    if (!m) return scope === contestId;
+    if (scope === 'knockout') return true;
+    return m.stage === scope || contestId === scope;
+  };
+
+  const scopedVotes = params.votes.filter((v) => matchesStageScope(v.groupId));
+
+  // Group scoped votes by IP to inspect multi-browser same-device collisions & chat identity overlap
+  const votesByIp = new Map<string, VoteRecord[]>();
+  for (const v of scopedVotes) {
+    const ip = normalizeClientIp(v.voterIp);
+    if (!ip) continue;
+    if (!votesByIp.has(ip)) votesByIp.set(ip, []);
+    votesByIp.get(ip)!.push(v);
+  }
+
+  const multiBrowserVotesPerParticipant = new Map<string, number>(); // `${contestId}::${participantId}`
+  const linkedChatVotesPerParticipant = new Map<string, number>();
+
+  for (const v of scopedVotes) {
+    if (v.userUuid && chatByUuid.has(v.userUuid)) {
+      const k = `${v.groupId}::${v.participantId}`;
+      linkedChatVotesPerParticipant.set(k, (linkedChatVotesPerParticipant.get(k) || 0) + 1);
+    }
+  }
+
+  const browserCollisionClusters: DqBrowserCollisionCluster[] = [];
+
+  for (const [ip, rows] of votesByIp.entries()) {
+    const distinctVoterIds = new Set(rows.map((r) => r.voterId)).size;
+    const distinctUuids = new Set(rows.map((r) => r.userUuid).filter(Boolean)).size;
+
+    const perContestCount = new Map<string, number>();
+    const perBeneficiary = new Map<
+      string,
+      { participantId: string; participantName: string; contestLabel: string; count: number }
+    >();
+    const osSet = new Set<string>();
+    const browserSet = new Set<string>();
+    const browsersByOs = new Map<string, Set<string>>();
+    const browsersByOsVersion = new Map<string, Set<string>>();
+    const linkedChatMap = new Map<string, DqLinkedChatIdentity>();
+    const votePreviews: DqBrowserCollisionCluster['votes'] = [];
+    let minMs = Infinity;
+    let maxMs = 0;
+
+    for (const r of rows) {
+      perContestCount.set(r.groupId, (perContestCount.get(r.groupId) || 0) + 1);
+      const pName = participantById.get(r.participantId)?.name || r.participantId;
+      const cLabel = resolveContestLabel(r.groupId);
+
+      const bPrev = perBeneficiary.get(r.participantId) || {
+        participantId: r.participantId,
+        participantName: pName,
+        contestLabel: cLabel,
+        count: 0,
+      };
+      bPrev.count += 1;
+      perBeneficiary.set(r.participantId, bPrev);
+
+      const fp = parseDeviceFingerprint(r.voterUserAgent);
+      if (fp.os && fp.os !== 'Desconhecido') {
+        osSet.add(fp.os);
+        if (!browsersByOs.has(fp.os)) browsersByOs.set(fp.os, new Set());
+        if (fp.browserFamily !== 'Desconhecido') browsersByOs.get(fp.os)!.add(fp.browserFamily);
+      }
+      if (fp.osVersion) {
+        if (!browsersByOsVersion.has(fp.osVersion)) browsersByOsVersion.set(fp.osVersion, new Set());
+        if (fp.browserFamily !== 'Desconhecido') {
+          browsersByOsVersion.get(fp.osVersion)!.add(fp.browserFamily);
+        }
+      }
+      if (fp.browserFamily && fp.browserFamily !== 'Desconhecido') {
+        browserSet.add(fp.browserFamily);
+      }
+
+      if (r.userUuid && chatByUuid.has(r.userUuid) && !linkedChatMap.has(r.userUuid)) {
+        const chatSnap = chatByUuid.get(r.userUuid)!;
+        const matched = matchChatToParticipant(chatSnap);
+        linkedChatMap.set(r.userUuid, {
+          userUuid: chatSnap.userUuid,
+          currentName: chatSnap.currentName,
+          previousNames: chatSnap.previousNames,
+          channelUrl: chatSnap.channelUrl,
+          matchedParticipantId: matched?.id,
+          matchedParticipantName: matched?.name,
+        });
+      }
+
+      const isoObj = toIsoAndMs(r.updatedAt || r.createdAt);
+      if (isoObj.ms > 0) {
+        if (isoObj.ms < minMs) minMs = isoObj.ms;
+        if (isoObj.ms > maxMs) maxMs = isoObj.ms;
+      }
+
+      votePreviews.push({
+        contestId: r.groupId,
+        contestLabel: cLabel,
+        participantId: r.participantId,
+        participantName: pName,
+        voterIdShort: `····${r.voterId.slice(-6)}`,
+        userUuid: r.userUuid || '',
+        browserFamily: fp.browserFamily,
+        osLabel: fp.osVersion || fp.os,
+        updatedAt: isoObj.iso,
+      });
+    }
+
+    let sameContestDuplicates = 0;
+    for (const c of perContestCount.values()) {
+      if (c > 1) sameContestDuplicates += c - 1;
+    }
+
+    const sameOsDifferentBrowser = Array.from(browsersByOs.values()).some((set) => set.size >= 2);
+    const sameOsVersionMatch = Array.from(browsersByOsVersion.values()).some((set) => set.size >= 2);
+
+    const hasChatLink = linkedChatMap.size > 0;
+    if (rows.length < 2 && !hasChatLink) continue;
+    if (participantIdFilter && !rows.some((r) => r.participantId === participantIdFilter)) {
+      continue;
+    }
+
+    if (sameOsDifferentBrowser || sameContestDuplicates > 0) {
+      for (const r of rows) {
+        const k = `${r.groupId}::${r.participantId}`;
+        multiBrowserVotesPerParticipant.set(
+          k,
+          (multiBrowserVotesPerParticipant.get(k) || 0) + 1,
+        );
+      }
+    }
+
+    const topBeneficiary = Array.from(perBeneficiary.values()).sort((a, b) => b.count - a.count)[0];
+    const suspectedBeneficiary = topBeneficiary
+      ? {
+          participantId: topBeneficiary.participantId,
+          participantName: topBeneficiary.participantName,
+          contestLabel: topBeneficiary.contestLabel,
+          votesForBeneficiary: topBeneficiary.count,
+          concentrationPct: Math.round((topBeneficiary.count / rows.length) * 1000) / 10,
+        }
+      : null;
+
+    const linkedChatIdentities = Array.from(linkedChatMap.values());
+    const directMatchedChat = linkedChatIdentities.find((c) => Boolean(c.matchedParticipantId));
+
+    let possibleEditorMatch: DqBrowserCollisionCluster['possibleEditorMatch'] = null;
+    if (directMatchedChat?.matchedParticipantId && directMatchedChat.matchedParticipantName) {
+      possibleEditorMatch = {
+        participantId: directMatchedChat.matchedParticipantId,
+        participantName: directMatchedChat.matchedParticipantName,
+        matchReason: `Mesmo userUuid usou o perfil "${directMatchedChat.currentName}" no Chat ao Vivo`,
+      };
+    } else if (
+      suspectedBeneficiary &&
+      suspectedBeneficiary.concentrationPct >= 75 &&
+      (sameContestDuplicates >= 1 || sameOsDifferentBrowser)
+    ) {
+      possibleEditorMatch = {
+        participantId: suspectedBeneficiary.participantId,
+        participantName: suspectedBeneficiary.participantName,
+        matchReason: sameOsDifferentBrowser
+          ? `${suspectedBeneficiary.concentrationPct}% dos votos desse IP (${suspectedBeneficiary.votesForBeneficiary}/${rows.length}) foram para ${suspectedBeneficiary.participantName} trocando de navegador no mesmo sistema operacional`
+          : `${suspectedBeneficiary.concentrationPct}% dos votos repetidos desse IP foram concentrados em ${suspectedBeneficiary.participantName}`,
+      };
+    }
+
+    // False-positive fairness analysis
+    const falsePositiveReasons: string[] = [];
+    let falsePositiveRisk: 'baixo' | 'medio' | 'alto' = 'medio';
+
+    if (sameOsDifferentBrowser && sameContestDuplicates >= 1) {
+      falsePositiveRisk = 'baixo';
+      falsePositiveReasons.push(
+        `Mesmo IP + mesmo SO (${Array.from(osSet).join('/')}) trocando de navegador (${Array.from(browserSet).join(' vs ')}) na mesma disputa — padrão típico de mesma pessoa burlando bloqueio por navegador.`,
+      );
+      if (sameOsVersionMatch) {
+        falsePositiveReasons.push(
+          'Mesma versão exata do sistema operacional nos navegadores diferentes reforça ser o mesmo aparelho físico.',
+        );
+      }
+      falsePositiveReasons.push(
+        'Ressalva justa: ainda assim, confirme antes se não é fã tentando forçar votos para o editor sem o editor saber.',
+      );
+    } else if (osSet.size >= 2 && !sameOsDifferentBrowser) {
+      falsePositiveRisk = 'alto';
+      falsePositiveReasons.push(
+        `Sistemas operacionais distintos no mesmo IP (${Array.from(osSet).join(' + ')}) — pode ser Wi-Fi de casa, lan house, amigos ou rede móvel compartilhada (CGNAT).`,
+      );
+      if (sameContestDuplicates === 0) {
+        falsePositiveReasons.push(
+          'Não houve voto duplicado na mesma disputa a partir desse IP (votos em confrontos diferentes).',
+        );
+      }
+    } else if (sameContestDuplicates === 0) {
+      falsePositiveRisk = 'alto';
+      falsePositiveReasons.push(
+        'Esse IP não repetiu voto dentro da mesma disputa; avalie com cautela antes de punir.',
+      );
+    } else {
+      falsePositiveRisk = 'medio';
+      falsePositiveReasons.push(
+        'Mesmo IP votou mais de 1 vez na mesma disputa, mas sem troca explícita de navegador identificada no User-Agent.',
+      );
+    }
+
+    if (linkedChatIdentities.length > 0 && !directMatchedChat) {
+      falsePositiveReasons.push(
+        `Perfil(is) de chat ligados ao IP (${linkedChatIdentities.map((c) => c.currentName).join(', ')}) não batem diretamente com o nome do editor beneficiado — pode ser espectador/fã.`,
+      );
+    }
+
+    browserCollisionClusters.push({
+      ip,
+      ipPrefix: computeIpPrefix(ip),
+      totalVotes: rows.length,
+      distinctVoterIds,
+      distinctUuids,
+      sameContestDuplicates,
+      sameOsDifferentBrowser,
+      sameOsVersionMatch,
+      browsersDetected: Array.from(browserSet),
+      osDetected: Array.from(osSet),
+      suspectedBeneficiary,
+      linkedChatIdentities,
+      possibleEditorMatch,
+      falsePositiveRisk,
+      falsePositiveReasons,
+      firstSeenAt: Number.isFinite(minMs) ? new Date(minMs).toISOString() : '',
+      lastSeenAt: maxMs > 0 ? new Date(maxMs).toISOString() : '',
+      votes: votePreviews.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    });
+  }
+
+  browserCollisionClusters.sort(
+    (a, b) =>
+      Number(b.sameOsDifferentBrowser) - Number(a.sameOsDifferentBrowser) ||
+      b.sameContestDuplicates - a.sameContestDuplicates ||
+      b.totalVotes - a.totalVotes,
+  );
+
+  // Per-editor assessments combining IP collisions, bursts, isolated rate, and fairness protections
+  const editorAssessments: DqEditorCandidateAssessment[] = forensics.candidateSummaries
+    .filter((c) => !participantIdFilter || c.participantId === participantIdFilter)
+    .map((c) => {
+      const k = `${c.contestId}::${c.participantId}`;
+      const multiBrowserCollisionVotes = multiBrowserVotesPerParticipant.get(k) || 0;
+      const linkedChatUserVotes = linkedChatVotesPerParticipant.get(k) || 0;
+
+      const evidenceSummary: string[] = [...c.anomalyReasons];
+      const fairnessProtections: string[] = [];
+
+      if (multiBrowserCollisionVotes > 0) {
+        evidenceSummary.unshift(
+          `${multiBrowserCollisionVotes} voto(s) ligados a colisão de IP/navegador diferente`,
+        );
+      }
+
+      if (c.votesWithIp === 0) {
+        fairnessProtections.push(
+          'Votos gravados antes da ativação da coleta de IP (Sem IP histórico) — impossível provar mesmo IP/navegador apenas por esses registros.',
+        );
+      } else if (c.sharedIpVotes === 0 && multiBrowserCollisionVotes === 0) {
+        fairnessProtections.push(
+          `Todos os ${c.votesWithIp} voto(s) com IP registrado vieram de ${c.uniqueIps} IP(s) distintos sem colisão no mesmo confronto.`,
+        );
+      }
+
+      if (c.isolatedRatePct >= 55) {
+        fairnessProtections.push(
+          'Alta taxa de voto isolado pode vir de divulgação legítima do próprio editor no YouTube/Discord/Instagram (fãs que entram só para votar nele).',
+        );
+      }
+      if (multiBrowserCollisionVotes > 0 || c.sharedIpVotes > 0) {
+        fairnessProtections.push(
+          'Regra anti-injustiça: só desclassifique o competidor se houver vínculo direto de identidade ou reincidência comprovada; se houver dúvida de ser fã, anule apenas os votos duplicados.',
+        );
+      }
+      if (fairnessProtections.length === 0) {
+        fairnessProtections.push(
+          'Nenhum sinal forte de fraude detectado até o momento para este competidor.',
+        );
+      }
+
+      let suspicionLevel: DqEditorCandidateAssessment['suspicionLevel'] = 'limpo';
+      if (c.sharedIpVotes >= 3 && multiBrowserCollisionVotes >= 2) {
+        suspicionLevel = 'critico';
+      } else if (c.sharedIpVotes >= 1 || multiBrowserCollisionVotes >= 2 || c.anomalyScore >= 40) {
+        suspicionLevel = 'suspeito';
+      } else if (c.anomalyScore >= 18 || c.burstClusterCount > 0) {
+        suspicionLevel = 'atencao';
+      }
+
+      return {
+        participantId: c.participantId,
+        participantName: c.participantName,
+        contestId: c.contestId,
+        contestLabel: c.contestLabel,
+        stageLabel: c.stageLabel,
+        totalVotes: c.totalVotes,
+        sharePct: c.sharePct,
+        votesWithIp: c.votesWithIp,
+        multiBrowserCollisionVotes,
+        sameContestDuplicateIpVotes: c.sharedIpVotes,
+        isolatedVotesPct: c.isolatedRatePct,
+        burstClusterCount: c.burstClusterCount,
+        peak60sVotes: c.peak60sVotes,
+        linkedChatUserVotes,
+        suspicionLevel,
+        evidenceSummary,
+        fairnessProtections,
+      };
+    });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    scope,
+    participantIdFilter,
+    totalVotesInDb: forensics.totalVotesInDb,
+    votesWithIpCount: forensics.votesWithIpCount,
+    legacyVotesWithoutIpCount: forensics.legacyVotesWithoutIpCount,
+    browserCollisionClusters: browserCollisionClusters.slice(0, 40),
+    editorAssessments,
+    forensics,
+  };
+}
+
+export function formatDqDossierForKroma(dossier: DqDossierReport): string {
+  const lines: string[] = [];
+  lines.push(
+    `DOSSIE_DQ: escopo=${dossier.scope} | focoEditor=${dossier.participantIdFilter || 'todos'} | totalVotosDB=${dossier.totalVotesInDb} | votosComIP=${dossier.votesWithIpCount} | semIPHistorico=${dossier.legacyVotesWithoutIpCount}`,
+  );
+
+  lines.push('\n[COLISOES DE IP + DISPOSITIVO SEMELHANTE / NAVEGADOR DIFERENTE]:');
+  if (dossier.browserCollisionClusters.length === 0) {
+    lines.push('- Nenhuma colisão multi-navegador ou de IP repetido com IP salvo neste recorte.');
+  } else {
+    for (const c of dossier.browserCollisionClusters.slice(0, 15)) {
+      const benef = c.suspectedBeneficiary
+        ? `${c.suspectedBeneficiary.participantName} (${c.suspectedBeneficiary.votesForBeneficiary}/${c.totalVotes} = ${c.suspectedBeneficiary.concentrationPct}%)`
+        : 'nenhum único';
+      const chatStr =
+        c.linkedChatIdentities.length > 0
+          ? c.linkedChatIdentities
+              .map(
+                (ci) =>
+                  `${ci.currentName}${ci.matchedParticipantName ? `=EDITOR:${ci.matchedParticipantName}` : ''}`,
+              )
+              .join(', ')
+          : 'nenhum perfil de chat ligado';
+      lines.push(
+        `- IP=${c.ip} (${c.ipPrefix}) | votos=${c.totalVotes} | voterIds=${c.distinctVoterIds} | duplMesmaDisputa=${c.sameContestDuplicates} | mesmoSODifNav=${c.sameOsDifferentBrowser} (versaoMatch=${c.sameOsVersionMatch}) | SO=[${c.osDetected.join(',')}] | Navs=[${c.browsersDetected.join(',')}] | beneficiario=${benef} | chatMatch=${chatStr} | riscoFalsoPositivo=${c.falsePositiveRisk} | motivosFalsoPositivo=${c.falsePositiveReasons.join(' / ')}`,
+      );
+    }
+  }
+
+  lines.push('\n[AVALIACAO POR EDITOR]:');
+  for (const e of dossier.editorAssessments.slice(0, 16)) {
+    lines.push(
+      `- ${e.participantName} [${e.contestLabel} / ${e.stageLabel}] nivel=${e.suspicionLevel} | ${e.totalVotes}v(${e.sharePct}%) | comIP=${e.votesWithIp} | colisaoMultiNav=${e.multiBrowserCollisionVotes} | duplMesmoIP=${e.sameContestDuplicateIpVotes} | isolados=${e.isolatedVotesPct}% | rajadas=${e.burstClusterCount} | pico60s=${e.peak60sVotes} | evidencias=[${e.evidenceSummary.join('; ') || 'nenhuma'}] | cautelas=[${e.fairnessProtections.join('; ')}]`,
+    );
+  }
+
+  if (dossier.forensics.crossMatchupLinks.length > 0) {
+    lines.push('\n[CORRELACAO ENTRE CONFRONTOS]:');
+    for (const l of dossier.forensics.crossMatchupLinks.slice(0, 10)) {
+      lines.push(
+        `- ${l.sourceParticipantName}(${l.sourceContestLabel}) <-> ${l.targetParticipantName}(${l.targetContestLabel}): ${l.sharedVoterIds} voterIds comuns (${l.overlapPctOfSource}%), ${l.sharedIps} IPs comuns`,
+      );
+    }
+  }
+
+  if (dossier.forensics.burstEvents.length > 0) {
+    lines.push('\n[RAJADAS TEMPORAIS]:');
+    for (const b of dossier.forensics.burstEvents.slice(0, 10)) {
+      lines.push(
+        `- ${b.participantName} (${b.contestLabel}): ${b.voteCount} votos em ${b.durationSeconds}s | isolados=${b.isolatedVotersInBurst}/${b.voteCount} | IPs=${b.votesWithIpInBurst > 0 ? `${b.uniqueIpsInBurst}/${b.votesWithIpInBurst}` : 'historico'} | inicio=${b.startedAt}`,
+      );
+    }
+  }
+
+  return lines.join('\n');
+}
+
 

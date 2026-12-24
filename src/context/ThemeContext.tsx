@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import type { CustomSiteTheme } from '../types/championship';
+import { publishLiveSync, subscribeLiveSync } from '../utils/liveSyncBus';
 
 export type SiteThemeId =
   | 'dourado'
@@ -189,17 +190,32 @@ const DEFAULT_PREFS: UiPrefsState = {
   highContrastBorders: false,
 };
 
+let sharedAudioCtx: AudioContext | null = null;
+
+function getSharedAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (sharedAudioCtx && sharedAudioCtx.state !== 'closed') {
+    if (sharedAudioCtx.state === 'suspended') {
+      void sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  }
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  sharedAudioCtx = new AudioCtx();
+  return sharedAudioCtx;
+}
+
 export function playStudioTone(
   type: 'theme' | 'click' | 'egg' | 'shutter',
   enabled = true,
 ) {
   if (!enabled || typeof window === 'undefined') return;
   try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
     const now = ctx.currentTime;
 
     const osc = ctx.createOscillator();
@@ -247,10 +263,6 @@ export function playStudioTone(
       osc.start(now);
       osc.stop(now + 0.05);
     }
-
-    window.setTimeout(() => {
-      void ctx.close().catch(() => {});
-    }, 350);
   } catch {
     // Ignore browser audio autoplay restrictions
   }
@@ -569,6 +581,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       } catch {
         // Ignore storage errors
       }
+      publishLiveSync({ type: 'theme-changed', themeId: next });
       if (!silent) {
         playStudioTone(next === 'pb' ? 'shutter' : 'theme', prefs.soundEnabled);
       }
@@ -588,6 +601,41 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const unsub = subscribeLiveSync((event) => {
+      if (event.type === 'theme-changed' && event.themeId) {
+        setThemeState(event.themeId);
+      }
+    });
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === THEME_STORAGE_KEY && e.newValue?.trim()) {
+        setThemeState(e.newValue.trim());
+      } else if (e.key === PREFS_STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as Partial<UiPrefsState>;
+          setPrefs({
+            soundEnabled: parsed.soundEnabled !== false,
+            reducedEffects: Boolean(parsed.reducedEffects),
+            studioRecHud: Boolean(parsed.studioRecHud),
+            compactCards: Boolean(parsed.compactCards),
+            expandedTitles: Boolean(parsed.expandedTitles),
+            largeText: Boolean(parsed.largeText),
+            thumbMode: Boolean(parsed.thumbMode),
+            highContrastBorders: Boolean(parsed.highContrastBorders),
+          });
+        } catch {
+          // Ignore malformed preference JSON
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      unsub();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
   const resetVisualDefaults = useCallback(() => {
     setThemeState('dourado');
     setPrefs(DEFAULT_PREFS);
@@ -597,11 +645,16 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore storage errors
     }
+    publishLiveSync({ type: 'theme-changed', themeId: 'dourado' });
     playStudioTone('theme', true);
   }, []);
 
   const showNotice = useCallback((message: string) => {
     setActiveToast(message);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    setActiveToast(null);
   }, []);
 
   useEffect(() => {
@@ -610,35 +663,78 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(t);
   }, [activeToast]);
 
-  const value: ThemeContextValue = {
-    theme,
-    themeMeta,
-    availableThemes,
-    customThemes,
-    disabledThemeIds,
-    syncDynamicThemes,
-    setTheme,
-    soundEnabled: prefs.soundEnabled,
-    setSoundEnabled: (v) => updatePrefs({ soundEnabled: v }),
-    reducedEffects: prefs.reducedEffects,
-    setReducedEffects: (v) => updatePrefs({ reducedEffects: v }),
-    studioRecHud: prefs.studioRecHud,
-    setStudioRecHud: (v) => updatePrefs({ studioRecHud: v }),
-    compactCards: prefs.compactCards,
-    setCompactCards: (v) => updatePrefs({ compactCards: v }),
-    expandedTitles: prefs.expandedTitles,
-    setExpandedTitles: (v) => updatePrefs({ expandedTitles: v }),
-    largeText: prefs.largeText,
-    setLargeText: (v) => updatePrefs({ largeText: v }),
-    thumbMode: prefs.thumbMode,
-    setThumbMode: (v) => updatePrefs({ thumbMode: v }),
-    highContrastBorders: prefs.highContrastBorders,
-    setHighContrastBorders: (v) => updatePrefs({ highContrastBorders: v }),
-    resetVisualDefaults,
-    activeToast,
-    showNotice,
-    dismissToast: () => setActiveToast(null),
-  };
+  const setSoundEnabled = useCallback((v: boolean) => updatePrefs({ soundEnabled: v }), [updatePrefs]);
+  const setReducedEffects = useCallback((v: boolean) => updatePrefs({ reducedEffects: v }), [updatePrefs]);
+  const setStudioRecHud = useCallback((v: boolean) => updatePrefs({ studioRecHud: v }), [updatePrefs]);
+  const setCompactCards = useCallback((v: boolean) => updatePrefs({ compactCards: v }), [updatePrefs]);
+  const setExpandedTitles = useCallback((v: boolean) => updatePrefs({ expandedTitles: v }), [updatePrefs]);
+  const setLargeText = useCallback((v: boolean) => updatePrefs({ largeText: v }), [updatePrefs]);
+  const setThumbMode = useCallback((v: boolean) => updatePrefs({ thumbMode: v }), [updatePrefs]);
+  const setHighContrastBorders = useCallback(
+    (v: boolean) => updatePrefs({ highContrastBorders: v }),
+    [updatePrefs],
+  );
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      theme,
+      themeMeta,
+      availableThemes,
+      customThemes,
+      disabledThemeIds,
+      syncDynamicThemes,
+      setTheme,
+      soundEnabled: prefs.soundEnabled,
+      setSoundEnabled,
+      reducedEffects: prefs.reducedEffects,
+      setReducedEffects,
+      studioRecHud: prefs.studioRecHud,
+      setStudioRecHud,
+      compactCards: prefs.compactCards,
+      setCompactCards,
+      expandedTitles: prefs.expandedTitles,
+      setExpandedTitles,
+      largeText: prefs.largeText,
+      setLargeText,
+      thumbMode: prefs.thumbMode,
+      setThumbMode,
+      highContrastBorders: prefs.highContrastBorders,
+      setHighContrastBorders,
+      resetVisualDefaults,
+      activeToast,
+      showNotice,
+      dismissToast,
+    }),
+    [
+      theme,
+      themeMeta,
+      availableThemes,
+      customThemes,
+      disabledThemeIds,
+      syncDynamicThemes,
+      setTheme,
+      prefs.soundEnabled,
+      setSoundEnabled,
+      prefs.reducedEffects,
+      setReducedEffects,
+      prefs.studioRecHud,
+      setStudioRecHud,
+      prefs.compactCards,
+      setCompactCards,
+      prefs.expandedTitles,
+      setExpandedTitles,
+      prefs.largeText,
+      setLargeText,
+      prefs.thumbMode,
+      setThumbMode,
+      prefs.highContrastBorders,
+      setHighContrastBorders,
+      resetVisualDefaults,
+      activeToast,
+      showNotice,
+      dismissToast,
+    ],
+  );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

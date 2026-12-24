@@ -1,6 +1,7 @@
 import { parseApiJson } from '../lib/apiResponse';
 import { auth } from '../lib/firebase';
 import { adminAction } from './adminApiClient';
+import { subscribeLiveSync } from '../utils/liveSyncBus';
 import {
   getCachedVisitorUuidSync,
   getDeviceVoterIdSync,
@@ -276,9 +277,19 @@ function handleVisibilityChange() {
   }
 }
 
+let syncBusBound = false;
+
 function ensurePollerActive() {
   if (typeof window === 'undefined') return;
   ensureBroadcastChannel();
+  if (!syncBusBound) {
+    syncBusBound = true;
+    subscribeLiveSync((event) => {
+      if (event.type === 'community-changed' && feedListeners.size > 0) {
+        void refreshCommunityFeedNow().finally(scheduleNextPoll);
+      }
+    });
+  }
   if (!visibilityBound && typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange);
     visibilityBound = true;

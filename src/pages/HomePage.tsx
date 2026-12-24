@@ -40,8 +40,8 @@ import { triggerFireworksBurst } from '../components/SeasonalAtmosphere';
 import { resolveFocusCandidateIds, resolveFocusScope } from '../server/votingFocusRotation';
 import { saveChampionshipConfig } from '../services/championshipService';
 import {
-  fetchAllVoterReceipts,
   getOrInitVoterSession,
+  subscribeVoterReceipts,
   type VoterSession,
 } from '../services/votingService';
 import type {
@@ -198,66 +198,51 @@ export function HomePage({
   }, [theaterParticipant]);
 
   const groupIdsKey = groups.map((g) => g.id).join(',');
-
-  useEffect(() => {
-    let active = true;
-    async function checkReceipts() {
-      if (isPreviewDemo || groups.length === 0) return;
-      const receiptsMap = await fetchAllVoterReceipts();
-      if (!active) return;
-      const next: Record<string, boolean> = {};
-      for (const g of groups) {
-        next[g.id] = Boolean(receiptsMap[g.id]);
-      }
-      setVotedGroupIds(next);
-    }
-    void checkReceipts();
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void checkReceipts();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupIdsKey, isPreviewDemo]);
-
   const tiebreakerIdsKey = matchups
     .filter((m) => m.stage === 'tiebreaker')
     .map((m) => m.id)
     .join(',');
 
   useEffect(() => {
-    if (isPreviewDemo || !tiebreakerIdsKey) return;
-    let active = true;
-    const loadTbState = async () => {
-      const [session, receiptsMap] = await Promise.all([
-        getOrInitVoterSession().catch(() => null),
-        fetchAllVoterReceipts(),
-      ]);
-      if (!active) return;
-      if (session) setTbSession(session);
-      const next: Record<string, VoterReceipt | null> = {};
-      for (const id of tiebreakerIdsKey.split(',').filter(Boolean)) {
-        next[id] = receiptsMap[id] || null;
+    if (isPreviewDemo) return;
+    const gIds = groupIdsKey ? groupIdsKey.split(',').filter(Boolean) : [];
+    const tbIds = tiebreakerIdsKey ? tiebreakerIdsKey.split(',').filter(Boolean) : [];
+
+    const unsubscribe = subscribeVoterReceipts((snap) => {
+      if (snap.session) {
+        setTbSession(snap.session);
       }
-      setTbReceipts(next);
-    };
-    void loadTbState();
+      if (gIds.length > 0) {
+        const nextVoted: Record<string, boolean> = {};
+        for (const id of gIds) {
+          nextVoted[id] = Boolean(snap.receipts[id]);
+        }
+        setVotedGroupIds(nextVoted);
+      }
+      if (tbIds.length > 0) {
+        const nextTb: Record<string, VoterReceipt | null> = {};
+        for (const id of tbIds) {
+          nextTb[id] = snap.receipts[id] || null;
+        }
+        setTbReceipts(nextTb);
+      }
+    });
+
+    if (gIds.length > 0 || tbIds.length > 0) {
+      void getOrInitVoterSession().catch(() => null);
+    }
+
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void loadTbState();
+      if (document.visibilityState === 'visible' && (gIds.length > 0 || tbIds.length > 0)) {
+        void getOrInitVoterSession({ force: true }).catch(() => null);
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      active = false;
+      unsubscribe();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [tiebreakerIdsKey, isPreviewDemo]);
+  }, [groupIdsKey, tiebreakerIdsKey, isPreviewDemo]);
 
   const nowMs = useNowTick(1000);
   const syncedNowMs = nowMs + serverClockOffsetMs;

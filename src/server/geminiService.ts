@@ -11,8 +11,11 @@ import type {
   AtmosphereShape,
   CustomSiteTheme,
   CustomThemeAtmosphere,
+  DqDossierReport,
   KnockoutStage,
   KromaActionLogItem,
+  KromaDqSuspectCase,
+  KromaDqVerdict,
   KromaErrorLogItem,
   KromaHqSnapshot,
   KromaMemoryItem,
@@ -25,6 +28,7 @@ import type {
   StageCueTheme,
   VotingFocusScope,
 } from '../types/championship.js';
+import { formatDqDossierForKroma } from '../utils/voteForensics.js';
 
 // Verified live latency: gemini-helium responds ~2x faster than gemini-3.5-flash-lite
 export const GEMINI_MODEL = 'gemini-helium';
@@ -2349,5 +2353,259 @@ export async function runAdminAiAssistant(
       cacheHit: params.cacheHit,
       intent,
     },
+  };
+}
+
+export const DQ_EVALUATION_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    verdictLevel: {
+      type: 'string',
+      enum: [
+        'critico_desclassificar',
+        'revisar_anular_duplicados',
+        'inconclusivo_nao_punir',
+        'limpo',
+      ],
+    },
+    headline: { type: 'string' },
+    confidencePct: { type: 'integer', minimum: 0, maximum: 100 },
+    summaryMarkdown: { type: 'string' },
+    suspectBreakdown: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          suspectedEditor: { type: 'string' },
+          browserPattern: { type: 'string' },
+          verdict: { type: 'string' },
+          falsePositiveWarning: { type: 'string' },
+        },
+        required: [
+          'label',
+          'suspectedEditor',
+          'browserPattern',
+          'verdict',
+          'falsePositiveWarning',
+        ],
+      },
+    },
+  },
+  required: [
+    'verdictLevel',
+    'headline',
+    'confidencePct',
+    'summaryMarkdown',
+    'suspectBreakdown',
+  ],
+};
+
+const VALID_VERDICT_LEVELS = new Set<KromaDqVerdict['verdictLevel']>([
+  'critico_desclassificar',
+  'revisar_anular_duplicados',
+  'inconclusivo_nao_punir',
+  'limpo',
+]);
+
+export async function runKromaDqEvaluation(params: {
+  dossier: DqDossierReport;
+  focusLabel?: string;
+  notes?: string;
+  profile?: KromaOperatorProfile;
+  signal?: AbortSignal;
+}): Promise<KromaDqVerdict> {
+  if (!isGeminiConfigured()) {
+    throw new Error('GEMINI_API_KEY não configurada neste ambiente.');
+  }
+
+  const startedAt = Date.now();
+  const focusLabel = (params.focusLabel || '').trim() || `Escopo ${params.dossier.scope}`;
+  const cleanNotes = params.notes ? stripUnsafeChars(params.notes).trim().slice(0, 600) : '';
+  const operatorProfile = sanitizeKromaOperatorProfile(params.profile);
+  const formattedDossier = formatDqDossierForKroma(params.dossier);
+
+  const systemInstruction = [
+    'Você é a Juíza Forense de Desclassificação da Kroma no painel oficial do campeonato CAMP JP.',
+    `Responda em Português do Brasil para ${operatorProfile.operatorName}, de forma clara, cirúrgica e imparcial.`,
+    'REGRAS INEGOCIÁVEIS DE JUSTIÇA E PRECISÃO (para não cometer injustiças):',
+    '1. Nunca invente IPs, navegadores, vínculos de chat, nomes de editores ou votos que não estejam no DOSSIE_DQ abaixo.',
+    '2. Diferencie claramente:',
+    '   - MESMO IP + MESMO SISTEMA OPERACIONAL/VERSÃO + NAVEGADORES DIFERENTES (ex: Chrome + Edge ou Chrome + Samsung Internet no mesmo Android 14 / Win10/11 no mesmo confronto): forte indício de uma mesma pessoa trocando de navegador para burlar o bloqueio por cookie/localStorage.',
+    '   - MESMO IP + SISTEMAS OPERACIONAIS DISTINTOS (ex: iPhone + Windows) ou votos espaçados / em confrontos diferentes: PODE ser Wi-Fi compartilhada (casa, escola, trabalho) ou CGNAT de operadora — trate como risco ALTO de falso positivo e NÃO recomende desclassificar sem prova extra.',
+    '   - VOTOS SEM IP HISTÓRICO (semIPHistorico > 0): votos gravados antes da ativação do log de IP nunca podem embasar acusação de mesmo IP/navegador.',
+    '3. Identificação ("QUE EDITOR PODE SER"):',
+    '   - Só aponte possível identidade de editor se houver vínculo concreto de userUuid com perfil do chat ao vivo (chat_users/histórico) OU se o cluster multi-navegador concentrar votos repetidos para um editor específico.',
+    '   - Mesmo quando o IP beneficiar claramente o Editor X, lembre o administrador se pode ser um fã/espectador empolgado vs. o próprio editor (ou alguém a mando dele).',
+    '4. Escolha verdictLevel com rigor:',
+    '   - "critico_desclassificar": apenas quando houver prova forte de autoria/vínculo direto OU manipulação sistemática grave em mesmo dispositivo/navegadores no mesmo confronto.',
+    '   - "revisar_anular_duplicados": quando houver repetição real no mesmo IP + mesmo SO + navegadores distintos no mesmo confronto, recomendando anular apenas os excedentes ou investigar antes de punir o editor.',
+    '   - "inconclusivo_nao_punir": quando houver suspeita estatística (rajada, voto isolado, ou votos legados sem IP) mas sem prova técnica suficiente para punir sem risco de erro.',
+    '   - "limpo": quando não houver evidência relevante de fraude ou duplicação no recorte.',
+    '5. Em summaryMarkdown, organize em seções objetivas com Markdown limpo: Resumo dos IPs & Padrões Estranhos, Quem Essa Pessoa Pode Ser, e Alerta Anti-Injustiça / Ação Recomendada.',
+  ].join('\n');
+
+  const modelInput = [
+    `FOCO DA ANÁLISE: ${focusLabel}`,
+    cleanNotes ? `OBSERVAÇÃO DO ADMIN: ${cleanNotes}` : '',
+    '',
+    formattedDossier,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const attempts = [
+    { model: GEMINI_MODEL, timeoutMs: 17_000, thinkingLevel: 'low' as const },
+    { model: GEMINI_FAST_MODEL, timeoutMs: 11_000, thinkingLevel: 'minimal' as const },
+  ];
+
+  let parsed: Record<string, unknown> | null = null;
+  let modelUsed = GEMINI_MODEL;
+  let lastError: unknown = null;
+  let sawQuotaError = false;
+
+  for (let i = 0; i < attempts.length; i++) {
+    if (params.signal?.aborted) {
+      throw new Error('REQUEST_ABORTED');
+    }
+    const attempt = attempts[i];
+    const isFinalAttempt = i === attempts.length - 1;
+    trackCallStart();
+    try {
+      const result = await invokeAssistantModel({
+        model: attempt.model,
+        thinkingLevel: attempt.thinkingLevel,
+        systemInstruction,
+        modelInput,
+        timeoutMs: attempt.timeoutMs,
+        schema: DQ_EVALUATION_RESPONSE_SCHEMA,
+        signal: params.signal,
+      });
+      const summaryCandidate =
+        typeof result.parsed['summaryMarkdown'] === 'string'
+          ? result.parsed['summaryMarkdown'].trim()
+          : '';
+      if (summaryCandidate.length >= 16) {
+        parsed = result.parsed;
+        modelUsed = attempt.model;
+        trackCallSuccess(attempt.model, Date.now() - startedAt, i > 0);
+        break;
+      }
+      throw new Error('Resposta incompleta da avaliação de desclassificação.');
+    } catch (err) {
+      if (params.signal?.aborted || (err instanceof Error && err.message === 'REQUEST_ABORTED')) {
+        throw new Error('REQUEST_ABORTED');
+      }
+      lastError = err;
+      if (isQuotaLikeError(err)) {
+        trackCallError(attempt.model, err);
+        sawQuotaError = true;
+        break;
+      }
+      if (/GEMINI_API_KEY|API_KEY_INVALID|permission/i.test(err instanceof Error ? err.message : String(err))) {
+        trackCallError(attempt.model, err);
+        throw err;
+      }
+      if (isFinalAttempt) {
+        trackCallError(attempt.model, err);
+      }
+    }
+  }
+
+  if (!parsed) {
+    if (sawQuotaError) {
+      throw new GeminiQuotaError(
+        'O limite de uso da API Gemini foi atingido agora. Tente novamente em alguns minutos.',
+        429,
+      );
+    }
+    if (lastError instanceof GeminiTimeoutError) {
+      throw new GeminiTimeoutError(
+        'A análise de desclassificação ultrapassou o tempo limite seguro. Tente filtrar por um editor ou fase específica.',
+      );
+    }
+    throw (
+      lastError ||
+      new Error('Não foi possível concluir o parecer de desclassificação agora.')
+    );
+  }
+
+  const rawLevel =
+    typeof parsed['verdictLevel'] === 'string' ? parsed['verdictLevel'].trim() : '';
+  const verdictLevel: KromaDqVerdict['verdictLevel'] = VALID_VERDICT_LEVELS.has(
+    rawLevel as KromaDqVerdict['verdictLevel'],
+  )
+    ? (rawLevel as KromaDqVerdict['verdictLevel'])
+    : 'inconclusivo_nao_punir';
+
+  const rawConfidence = Number(parsed['confidencePct']);
+  const confidencePct = Number.isFinite(rawConfidence)
+    ? Math.max(0, Math.min(100, Math.round(rawConfidence)))
+    : 50;
+
+  const headline =
+    typeof parsed['headline'] === 'string' && parsed['headline'].trim()
+      ? stripUnsafeChars(parsed['headline']).trim().slice(0, 160)
+      : 'Parecer forense concluído com salvaguarda anti-falso positivo.';
+
+  const summaryMarkdown =
+    typeof parsed['summaryMarkdown'] === 'string' && parsed['summaryMarkdown'].trim()
+      ? parsed['summaryMarkdown'].trim()
+      : 'Sem detalhes adicionais gerados para este recorte.';
+
+  const rawCases = Array.isArray(parsed['suspectBreakdown']) ? parsed['suspectBreakdown'] : [];
+  const suspectBreakdown: KromaDqSuspectCase[] = rawCases
+    .slice(0, 12)
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const c = item as Record<string, unknown>;
+      const label = typeof c['label'] === 'string' ? stripUnsafeChars(c['label']).trim() : '';
+      const suspectedEditor =
+        typeof c['suspectedEditor'] === 'string'
+          ? stripUnsafeChars(c['suspectedEditor']).trim()
+          : 'Indeterminado';
+      const browserPattern =
+        typeof c['browserPattern'] === 'string'
+          ? stripUnsafeChars(c['browserPattern']).trim()
+          : '';
+      const verdict =
+        typeof c['verdict'] === 'string' ? stripUnsafeChars(c['verdict']).trim() : '';
+      const falsePositiveWarning =
+        typeof c['falsePositiveWarning'] === 'string'
+          ? stripUnsafeChars(c['falsePositiveWarning']).trim()
+          : '';
+      if (!label && !verdict) return null;
+      return {
+        label: label || 'Ocorrência detectada',
+        suspectedEditor: suspectedEditor || 'Não identificado',
+        browserPattern: browserPattern || 'Sem padrão multi-navegador confirmado',
+        verdict: verdict || 'Revisar manualmente',
+        falsePositiveWarning:
+          falsePositiveWarning || 'Verifique se há Wi-Fi compartilhado antes de punir.',
+      };
+    })
+    .filter((x): x is KromaDqSuspectCase => x !== null);
+
+  const elapsedMs = Date.now() - startedAt;
+
+  recordKromaAction({
+    kind: verdictLevel === 'critico_desclassificar' ? 'moderacao' : 'pergunta',
+    summary: `Auditoria DQ: ${focusLabel}`,
+    detail: `${verdictLevel} · ${confidencePct}% · ${modelUsed}`,
+    model: modelUsed,
+    elapsedMs,
+  });
+
+  return {
+    evaluatedAt: new Date().toISOString(),
+    scope: params.dossier.scope,
+    focusLabel,
+    modelUsed,
+    elapsedMs,
+    verdictLevel,
+    headline,
+    confidencePct,
+    summaryMarkdown,
+    suspectBreakdown,
   };
 }

@@ -44,7 +44,7 @@ export function AppLoadingScreen({
           key="camp-app-loading"
           initial={{ opacity: 1 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: prefersReducedMotion ? 0.12 : 0.34, ease: [0.22, 1, 0.36, 1] } }}
+          exit={{ opacity: 0, transition: { duration: prefersReducedMotion ? 0.08 : 0.18, ease: [0.22, 1, 0.36, 1] } }}
           role={error ? 'alert' : 'status'}
           aria-live={error ? 'assertive' : 'polite'}
           aria-label="Carregando CAMP JP"
@@ -62,10 +62,10 @@ export function AppLoadingScreen({
           </div>
 
           <motion.div
-            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0.4, scale: 0.96, y: 6 }}
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0.65, scale: 0.97, y: 4 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.02, y: -4 }}
-            transition={{ duration: prefersReducedMotion ? 0.12 : 0.42, ease: [0.22, 1, 0.36, 1] }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.01, y: -3 }}
+            transition={{ duration: prefersReducedMotion ? 0.08 : 0.2, ease: [0.22, 1, 0.36, 1] }}
             className="relative z-10 flex w-full max-w-sm flex-col items-center text-center"
           >
             {/* Cinema Aperture Ring & Brand Mark */}

@@ -39,14 +39,14 @@ export function MobileBottomNav() {
               {active && (
                 <motion.span
                   layoutId="mobile-nav-indicator"
-                  transition={{ type: 'spring', stiffness: 520, damping: 38 }}
+                  transition={{ type: 'spring', stiffness: 580, damping: 38, mass: 0.6 }}
                   aria-hidden="true"
                   className="absolute top-0 inset-x-3 h-[2px] bg-amber-400 rounded-b-full shadow-[0_0_12px_rgba(251,191,36,0.75)]"
                 />
               )}
               <motion.span
                 animate={{ scale: active ? 1.08 : 1, y: active ? -0.5 : 0 }}
-                transition={{ type: 'spring', stiffness: 450, damping: 30 }}
+                transition={{ type: 'spring', stiffness: 540, damping: 32, mass: 0.6 }}
                 className="inline-flex"
               >
                 <Icon className="w-4 h-4 shrink-0" />

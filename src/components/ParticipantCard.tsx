@@ -57,7 +57,7 @@ export function ParticipantCard({
   return (
     <motion.article
       whileHover={{ y: isExample ? 0 : -2 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
       className={`rounded-sm overflow-hidden flex flex-col justify-between transition-colors duration-150 ${
         isExample
           ? 'border border-dashed border-zinc-800/80 bg-[#08080a] hover:border-zinc-700'

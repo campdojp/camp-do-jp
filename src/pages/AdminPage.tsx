@@ -148,6 +148,17 @@ interface AdminPageProps {
   isPreviewDemo: boolean;
   dbConfigured?: boolean;
   onRefreshData: (options?: { silent?: boolean }) => Promise<void>;
+  onSyncBundle?: (bundle: {
+    isPreviewDemo: boolean;
+    matchupsPersisted: boolean;
+    dbConfigured: boolean;
+    serverTimeMs: number;
+    config: ChampionshipConfig;
+    groups: Group[];
+    matchups: Matchup[];
+    participants: Participant[];
+    publishedResults: import('../types/championship').PublishedResult[];
+  }) => void;
 }
 
 const EMPTY_DASHBOARD: AdminDashboardResponse = {
@@ -187,6 +198,7 @@ export function AdminPage({
   isPreviewDemo,
   dbConfigured = true,
   onRefreshData,
+  onSyncBundle,
 }: AdminPageProps) {
   const { navigate, search } = useRouter();
   const [activeTab, setActiveTab] = useState<AdminWorkspace>('overview');
@@ -314,20 +326,25 @@ export function AdminPage({
 
   const autoSaveBusyRef = useRef(false);
   const adminPollInFlightRef = useRef(false);
+  const pollCycleRef = useRef(0);
 
   const loadAdminRecords = useCallback(
-    async (options?: { silent?: boolean }) => {
+    async (options?: { silent?: boolean; forceSecondary?: boolean }) => {
       if (!authSession.isAdmin) return;
       if (options?.silent && adminPollInFlightRef.current) return;
       adminPollInFlightRef.current = true;
       if (!options?.silent) {
         setLoadingAdmin(true);
       }
+      const cycle = pollCycleRef.current;
+      pollCycleRef.current += 1;
+      const shouldFetchSecondary = !options?.silent || options?.forceSecondary || cycle % 3 === 0;
+
       try {
         const [dash, fbRes, aiRes] = await Promise.all([
           fetchAdminDashboard(),
-          fetchAdminFeedback().catch(() => null),
-          fetchAdminAiStatus().catch(() => null),
+          shouldFetchSecondary ? fetchAdminFeedback().catch(() => null) : Promise.resolve(null),
+          shouldFetchSecondary ? fetchAdminAiStatus().catch(() => null) : Promise.resolve(null),
         ]);
         const normalized = normalizeAdminDashboardResponse(
           dash as unknown as Record<string, unknown>,
@@ -335,6 +352,9 @@ export function AdminPage({
         setDashboard(normalized);
         setActorRole(normalized.actorRole || null);
         setDbConfiguredState(normalized.state?.dbConfigured !== false);
+        if (normalized.state) {
+          onSyncBundle?.(normalized.state);
+        }
         if (fbRes && Array.isArray(fbRes.items)) {
           setUnreadFeedbackCount(
             typeof fbRes.unreadCount === 'number'
@@ -367,7 +387,7 @@ export function AdminPage({
         }
       }
     },
-    [authSession.isAdmin],
+    [authSession.isAdmin, onSyncBundle],
   );
 
   useEffect(() => {
@@ -418,10 +438,7 @@ export function AdminPage({
       const isTyping =
         activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
       if (disposed || busyAction || autoSaveBusyRef.current || isTyping) return;
-      await Promise.allSettled([
-        onRefreshData({ silent: true }),
-        loadAdminRecords({ silent: true }),
-      ]);
+      await loadAdminRecords({ silent: true });
     };
 
     const scheduleNext = () => {

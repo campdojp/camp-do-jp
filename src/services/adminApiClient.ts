@@ -1,6 +1,7 @@
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from '../config/constants';
 import { extractErrorMessageFromResponse, safeParseResponseJson } from '../lib/apiResponse';
 import { adminAuthFetch } from '../lib/firebase';
+import { publishLiveSync } from '../utils/liveSyncBus';
 import { parseSseFrame, splitSseFrames } from '../utils/sseParser';
 import type {
   AdminAuditLog,
@@ -327,7 +328,38 @@ export async function adminAction<T = Record<string, unknown>>(
       data || undefined,
     );
   }
-  return (data || {}) as T;
+  const result = (data || {}) as T;
+  const silentReadOnly =
+    action === 'get-sandbox-votes' ||
+    action === 'run-system-self-tests' ||
+    action === 'kroma-ping' ||
+    action === 'kroma-clear-errors' ||
+    action === 'kroma-dq-evaluate' ||
+    action === 'ai-assist';
+  if (!silentReadOnly) {
+    if (action === 'trigger-stage-cue' || action === 'clear-stage-cue') {
+      const cue = (data as Record<string, unknown> | null)?.['liveStageCue'] as
+        | import('../types/championship').LiveStageCue
+        | undefined;
+      if (cue) {
+        publishLiveSync({ type: 'stage-cue', cue });
+      }
+      publishLiveSync({ type: 'state-changed', action });
+    } else if (
+      action.includes('chat') ||
+      action.includes('announcement') ||
+      action.includes('feedback') ||
+      action === 'resolve-ai-queue'
+    ) {
+      publishLiveSync({ type: 'community-changed', action });
+      if (action.includes('announcement')) {
+        publishLiveSync({ type: 'state-changed', action });
+      }
+    } else {
+      publishLiveSync({ type: 'state-changed', action });
+    }
+  }
+  return result;
 }
 
 export async function runAdminSelfTests(): Promise<SystemSelfTestReport> {
@@ -808,6 +840,124 @@ export async function askAdminAiAssistantStream(
     window.clearTimeout(timeoutId);
     if (options?.signal) {
       options.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+export async function fetchKromaDqDossier(params?: {
+  scope?: string;
+  participantId?: string;
+}): Promise<import('../types/championship').DqDossierReport> {
+  const qs = new URLSearchParams({ view: 'dq-dossier' });
+  if (params?.scope) qs.set('scope', params.scope);
+  if (params?.participantId) qs.set('participantId', params.participantId);
+  const res = await adminAuthFetch(`/api/admin?${qs.toString()}`);
+  const { data, rawText } = await safeParseResponseJson<
+    import('../types/championship').DqDossierReport
+  >(res);
+  if (!res.ok) {
+    throw new AdminApiError(
+      res.status,
+      extractErrorMessageFromResponse(
+        res.status,
+        data,
+        rawText,
+        'Falha ao carregar dossiê de desclassificação.',
+      ),
+    );
+  }
+  return data as import('../types/championship').DqDossierReport;
+}
+
+export async function evaluateKromaDisqualification(params: {
+  scope?: string;
+  participantId?: string;
+  focusLabel?: string;
+  notes?: string;
+  profile?: import('../types/championship').KromaOperatorProfile;
+  signal?: AbortSignal;
+}): Promise<{
+  ok: true;
+  dossier: import('../types/championship').DqDossierReport;
+  verdict: import('../types/championship').KromaDqVerdict;
+}> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 29_000);
+  const onExternalAbort = () => controller.abort();
+  if (params.signal) {
+    if (params.signal.aborted) {
+      window.clearTimeout(timeoutId);
+      throw new AdminApiError(499, 'Avaliação cancelada.');
+    }
+    params.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  try {
+    const res = await adminAuthFetch('/api/admin', {
+      method: 'POST',
+      signal: controller.signal,
+      body: JSON.stringify({
+        action: 'kroma-dq-evaluate',
+        scope: params.scope || 'all',
+        participantId: params.participantId || '',
+        focusLabel: params.focusLabel || '',
+        notes: params.notes || '',
+        ...(params.profile ? { profile: params.profile } : {}),
+      }),
+    });
+    const { data, rawText } = await safeParseResponseJson<{
+      ok?: boolean;
+      dossier?: import('../types/championship').DqDossierReport;
+      verdict?: import('../types/championship').KromaDqVerdict;
+      quotaExhausted?: boolean;
+    }>(res);
+    if (!res.ok) {
+      throw new AdminApiError(
+        res.status,
+        extractErrorMessageFromResponse(
+          res.status,
+          data,
+          rawText,
+          'Falha ao consultar a Kroma para avaliar desclassificação.',
+        ),
+        data ? { quotaExhausted: Boolean(data.quotaExhausted) } : undefined,
+      );
+    }
+    if (!data?.dossier || !data?.verdict) {
+      throw new AdminApiError(500, 'Resposta incompleta do parecer de desclassificação.');
+    }
+    return {
+      ok: true,
+      dossier: data.dossier,
+      verdict: data.verdict,
+    };
+  } catch (err) {
+    if (err instanceof AdminApiError) throw err;
+    if (
+      params.signal?.aborted ||
+      timedOut ||
+      controller.signal.aborted ||
+      (err instanceof DOMException && err.name === 'AbortError')
+    ) {
+      if (params.signal?.aborted) {
+        throw new AdminApiError(499, 'Avaliação cancelada.');
+      }
+      throw new AdminApiError(
+        504,
+        'A análise de desclassificação atingiu o tempo limite seguro. Tente filtrar por fase ou editor.',
+      );
+    }
+    throw new AdminApiError(
+      0,
+      err instanceof Error ? err.message : 'Sem conexão com a Kroma agora.',
+    );
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (params.signal) {
+      params.signal.removeEventListener('abort', onExternalAbort);
     }
   }
 }

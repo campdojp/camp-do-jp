@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from '../context/RouterContext';
-import { fetchAllVoterReceipts } from '../services/votingService';
+import { getOrInitVoterSession, subscribeVoterReceipts } from '../services/votingService';
 import type { Group, Matchup, Participant, VoterReceipt } from '../types/championship';
 import { loadOraclePicks, scoreOraclePredictions } from '../utils/bracketOracle';
 import {
@@ -46,21 +46,18 @@ export function FanPassportTab({
   }, []);
 
   useEffect(() => {
-    let active = true;
-    setLoadingReceipts(true);
-    fetchAllVoterReceipts()
-      .then((res) => {
-        if (active) setReceipts(res || {});
-      })
-      .catch(() => {
-        if (active) setReceipts({});
-      })
+    const unsubscribe = subscribeVoterReceipts((snap) => {
+      setReceipts(snap.receipts || {});
+      if (snap.synced) {
+        setLoadingReceipts(false);
+      }
+    });
+    void getOrInitVoterSession()
+      .catch(() => {})
       .finally(() => {
-        if (active) setLoadingReceipts(false);
+        setLoadingReceipts(false);
       });
-    return () => {
-      active = false;
-    };
+    return unsubscribe;
   }, []);
 
   const progress = useMemo(

@@ -1,5 +1,6 @@
 import { parseApiJson, safeParseResponseJson } from '../lib/apiResponse';
 import type { ContestTarget, VoterReceipt } from '../types/championship';
+import { publishLiveSync, subscribeLiveSync } from '../utils/liveSyncBus';
 import { getVotingStatusInfo } from '../utils/votingRules';
 
 export interface VoterSession {
@@ -15,9 +16,49 @@ const FALLBACK_VOTER_ID_KEY = 'campjp_voter_id_v3';
 const LEGACY_DEVICE_ID_KEY = 'campjp_device_id_v2';
 const LEGACY_DEVICE_COOKIE_KEY = 'campjp_device_id';
 const LEGACY_VOTER_ID_REGEX = /^v_[a-f0-9]{16,40}$/i;
+const RECEIPT_FRESH_WINDOW_MS = 2_500;
 
 let cachedSession: VoterSession | null = null;
 let cachedReceiptsByContest: Record<string, VoterReceipt> = {};
+let lastReceiptsSyncAt = 0;
+let hasSyncedReceiptsOnce = false;
+let inFlightSessionWithReceipts: Promise<VoterSession> | null = null;
+const inFlightContestQueries = new Map<string, Promise<VoterReceipt | null>>();
+
+export interface VoterStoreSnapshot {
+  session: VoterSession | null;
+  receipts: Record<string, VoterReceipt>;
+  synced: boolean;
+}
+
+const voterStoreListeners = new Set<(snap: VoterStoreSnapshot) => void>();
+let syncBusBound = false;
+
+function emitVoterStore() {
+  const snapshot: VoterStoreSnapshot = {
+    session: cachedSession,
+    receipts: { ...cachedReceiptsByContest },
+    synced: hasSyncedReceiptsOnce,
+  };
+  for (const listener of voterStoreListeners) {
+    listener(snapshot);
+  }
+}
+
+function ensureSyncBusBound() {
+  if (syncBusBound) return;
+  syncBusBound = true;
+  subscribeLiveSync((event) => {
+    if (event.type === 'receipt-changed' && event.contestId && event.receipt) {
+      cachedReceiptsByContest = {
+        ...cachedReceiptsByContest,
+        [event.contestId]: event.receipt,
+      };
+      hasSyncedReceiptsOnce = true;
+      emitVoterStore();
+    }
+  });
+}
 
 function readStoredString(key: string): string | null {
   try {
@@ -94,6 +135,38 @@ export function getCachedVisitorUuidSync(): string {
   return '';
 }
 
+export function getCachedVoterSessionSync(): VoterSession | null {
+  if (cachedSession) return cachedSession;
+  const sessionToken = readStoredString(VOTER_TOKEN_STORAGE_KEY) || undefined;
+  const uuidToken = readStoredString(UUID_TOKEN_STORAGE_KEY) || undefined;
+  if (!sessionToken) return null;
+  return {
+    voterId: getDeviceVoterIdSync(),
+    sessionToken,
+    userUuid: getCachedVisitorUuidSync() || undefined,
+    uuidToken,
+  };
+}
+
+export function getVoterReceiptsSnapshot(): Record<string, VoterReceipt> {
+  return { ...cachedReceiptsByContest };
+}
+
+export function subscribeVoterReceipts(
+  listener: (snap: VoterStoreSnapshot) => void,
+): () => void {
+  ensureSyncBusBound();
+  voterStoreListeners.add(listener);
+  listener({
+    session: getCachedVoterSessionSync(),
+    receipts: { ...cachedReceiptsByContest },
+    synced: hasSyncedReceiptsOnce,
+  });
+  return () => {
+    voterStoreListeners.delete(listener);
+  };
+}
+
 export function getVisitorIdentityHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   const voterToken = cachedSession?.sessionToken || readStoredString(VOTER_TOKEN_STORAGE_KEY);
@@ -112,9 +185,18 @@ export function updateCachedVisitorTokens(payload: {
   uuidToken?: string;
 }): void {
   const nextVoterId = payload.voterId || cachedSession?.voterId || getDeviceVoterIdSync();
-  const nextSessionToken = payload.sessionToken || cachedSession?.sessionToken || readStoredString(VOTER_TOKEN_STORAGE_KEY) || undefined;
-  const nextUuid = payload.userUuid || cachedSession?.userUuid || getCachedVisitorUuidSync() || undefined;
-  const nextUuidToken = payload.uuidToken || cachedSession?.uuidToken || readStoredString(UUID_TOKEN_STORAGE_KEY) || undefined;
+  const nextSessionToken =
+    payload.sessionToken ||
+    cachedSession?.sessionToken ||
+    readStoredString(VOTER_TOKEN_STORAGE_KEY) ||
+    undefined;
+  const nextUuid =
+    payload.userUuid || cachedSession?.userUuid || getCachedVisitorUuidSync() || undefined;
+  const nextUuidToken =
+    payload.uuidToken ||
+    cachedSession?.uuidToken ||
+    readStoredString(UUID_TOKEN_STORAGE_KEY) ||
+    undefined;
 
   cachedSession = {
     voterId: nextVoterId,
@@ -127,105 +209,146 @@ export function updateCachedVisitorTokens(payload: {
   if (nextVoterId) writeStoredString(FALLBACK_VOTER_ID_KEY, nextVoterId);
 }
 
-export async function getOrInitVoterSession(): Promise<VoterSession> {
-  try {
-    const res = await fetch('/api/voter/session?receipts=1', {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      headers: getVisitorIdentityHeaders(),
-    });
-    if (res.ok) {
-      const { data } = await safeParseResponseJson<{
-        voterId?: string;
-        sessionToken?: string;
-        userUuid?: string;
-        uuidToken?: string;
-        receiptsByContest?: Record<string, VoterReceipt>;
-      }>(res);
-      if (data) {
-        updateCachedVisitorTokens(data);
-        if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
-          cachedReceiptsByContest = { ...data.receiptsByContest };
-        }
-        if (cachedSession) return cachedSession;
-      }
-    }
-  } catch {
-    // Fallback below if offline temporarily
+export async function getOrInitVoterSession(options?: { force?: boolean }): Promise<VoterSession> {
+  ensureSyncBusBound();
+  const now = Date.now();
+  if (
+    !options?.force &&
+    cachedSession?.sessionToken &&
+    hasSyncedReceiptsOnce &&
+    now - lastReceiptsSyncAt < RECEIPT_FRESH_WINDOW_MS
+  ) {
+    return cachedSession;
   }
 
-  return {
-    voterId: getDeviceVoterIdSync(),
-    sessionToken: readStoredString(VOTER_TOKEN_STORAGE_KEY) || undefined,
-    userUuid: getCachedVisitorUuidSync() || undefined,
-    uuidToken: readStoredString(UUID_TOKEN_STORAGE_KEY) || undefined,
-  };
+  if (inFlightSessionWithReceipts) {
+    return inFlightSessionWithReceipts;
+  }
+
+  inFlightSessionWithReceipts = (async () => {
+    try {
+      const res = await fetch('/api/voter/session?receipts=1', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: getVisitorIdentityHeaders(),
+      });
+      if (res.ok) {
+        const { data } = await safeParseResponseJson<{
+          voterId?: string;
+          sessionToken?: string;
+          userUuid?: string;
+          uuidToken?: string;
+          receiptsByContest?: Record<string, VoterReceipt>;
+        }>(res);
+        if (data) {
+          updateCachedVisitorTokens(data);
+          if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
+            cachedReceiptsByContest = { ...cachedReceiptsByContest, ...data.receiptsByContest };
+            lastReceiptsSyncAt = Date.now();
+            hasSyncedReceiptsOnce = true;
+          }
+          emitVoterStore();
+          if (cachedSession) return cachedSession;
+        }
+      }
+    } catch {
+      // Fallback below if offline temporarily
+    }
+
+    const fallback: VoterSession = {
+      voterId: getDeviceVoterIdSync(),
+      sessionToken: readStoredString(VOTER_TOKEN_STORAGE_KEY) || undefined,
+      userUuid: getCachedVisitorUuidSync() || undefined,
+      uuidToken: readStoredString(UUID_TOKEN_STORAGE_KEY) || undefined,
+    };
+    return fallback;
+  })();
+
+  try {
+    return await inFlightSessionWithReceipts;
+  } finally {
+    inFlightSessionWithReceipts = null;
+  }
 }
 
-export async function fetchAllVoterReceipts(voterId?: string): Promise<Record<string, VoterReceipt>> {
-  try {
-    const qs = new URLSearchParams({ receipts: '1' });
-    if (voterId) qs.set('voterId', voterId);
-    const res = await fetch(`/api/voter/session?${qs.toString()}`, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      headers: getVisitorIdentityHeaders(),
-    });
-    if (!res.ok) return { ...cachedReceiptsByContest };
-    const { data } = await safeParseResponseJson<{
-      voterId?: string;
-      sessionToken?: string;
-      userUuid?: string;
-      uuidToken?: string;
-      receiptsByContest?: Record<string, VoterReceipt>;
-    }>(res);
-    if (data) {
-      updateCachedVisitorTokens(data);
-      if (data.receiptsByContest && typeof data.receiptsByContest === 'object') {
-        cachedReceiptsByContest = { ...data.receiptsByContest };
-      }
-    }
-    return { ...cachedReceiptsByContest };
-  } catch {
+export function prewarmVoterSession(): void {
+  if (typeof window === 'undefined') return;
+  if (hasSyncedReceiptsOnce && cachedSession?.sessionToken) return;
+  void getOrInitVoterSession();
+}
+
+export async function fetchAllVoterReceipts(
+  _voterId?: string,
+  options?: { force?: boolean },
+): Promise<Record<string, VoterReceipt>> {
+  const now = Date.now();
+  if (!options?.force && hasSyncedReceiptsOnce && now - lastReceiptsSyncAt < RECEIPT_FRESH_WINDOW_MS) {
     return { ...cachedReceiptsByContest };
   }
+  await getOrInitVoterSession(options);
+  return { ...cachedReceiptsByContest };
 }
 
 export async function fetchVoterReceipt(
   contestId: string,
   voterId?: string,
 ): Promise<VoterReceipt | null> {
-  try {
-    const qs = new URLSearchParams({ contestId, receipts: '1' });
-    if (voterId) qs.set('voterId', voterId);
-    const res = await fetch(`/api/voter/session?${qs.toString()}`, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      headers: getVisitorIdentityHeaders(),
-    });
-    if (!res.ok) return cachedReceiptsByContest[contestId] || null;
-    const { data } = await safeParseResponseJson<{
-      voterId?: string;
-      sessionToken?: string;
-      userUuid?: string;
-      uuidToken?: string;
-      receipt?: VoterReceipt | null;
-      receiptsByContest?: Record<string, VoterReceipt>;
-    }>(res);
-    if (data) {
-      updateCachedVisitorTokens(data);
-      if (data.receiptsByContest) {
-        cachedReceiptsByContest = { ...cachedReceiptsByContest, ...data.receiptsByContest };
-      }
-      return data.receipt || cachedReceiptsByContest[contestId] || null;
-    }
-    return cachedReceiptsByContest[contestId] || null;
-  } catch {
+  ensureSyncBusBound();
+  const now = Date.now();
+  if (hasSyncedReceiptsOnce && now - lastReceiptsSyncAt < RECEIPT_FRESH_WINDOW_MS) {
     return cachedReceiptsByContest[contestId] || null;
   }
+
+  if (inFlightSessionWithReceipts) {
+    await inFlightSessionWithReceipts;
+    if (cachedReceiptsByContest[contestId]) {
+      return cachedReceiptsByContest[contestId];
+    }
+  }
+
+  const existingQuery = inFlightContestQueries.get(contestId);
+  if (existingQuery) {
+    return existingQuery;
+  }
+
+  const queryPromise = (async () => {
+    try {
+      const qs = new URLSearchParams({ contestId, receipts: '1' });
+      if (voterId) qs.set('voterId', voterId);
+      const res = await fetch(`/api/voter/session?${qs.toString()}`, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: getVisitorIdentityHeaders(),
+      });
+      if (!res.ok) return cachedReceiptsByContest[contestId] || null;
+      const { data } = await safeParseResponseJson<{
+        voterId?: string;
+        sessionToken?: string;
+        userUuid?: string;
+        uuidToken?: string;
+        receipt?: VoterReceipt | null;
+        receiptsByContest?: Record<string, VoterReceipt>;
+      }>(res);
+      if (data) {
+        updateCachedVisitorTokens(data);
+        if (data.receiptsByContest) {
+          cachedReceiptsByContest = { ...cachedReceiptsByContest, ...data.receiptsByContest };
+        }
+        emitVoterStore();
+        return data.receipt || cachedReceiptsByContest[contestId] || null;
+      }
+      return cachedReceiptsByContest[contestId] || null;
+    } catch {
+      return cachedReceiptsByContest[contestId] || null;
+    } finally {
+      inFlightContestQueries.delete(contestId);
+    }
+  })();
+
+  inFlightContestQueries.set(contestId, queryPromise);
+  return queryPromise;
 }
 
 export async function submitDirectVote(params: {
@@ -234,6 +357,7 @@ export async function submitDirectVote(params: {
   session: VoterSession | null;
   isUpdate: boolean;
 }): Promise<VoterReceipt> {
+  ensureSyncBusBound();
   const { contest, participantId } = params;
   const statusInfo = getVotingStatusInfo(contest);
   if (statusInfo.effectiveStatus !== 'open') {
@@ -244,7 +368,7 @@ export async function submitDirectVote(params: {
     );
   }
 
-  let activeSession = params.session;
+  let activeSession = params.session || getCachedVoterSessionSync();
   if (!activeSession?.sessionToken) {
     activeSession = await getOrInitVoterSession();
   }
@@ -356,6 +480,17 @@ export async function submitDirectVote(params: {
     sessionToken: activeSession.sessionToken,
     userUuid: submitJson.userUuid,
   });
-  cachedReceiptsByContest[contest.id] = submitJson.receipt;
+  cachedReceiptsByContest = {
+    ...cachedReceiptsByContest,
+    [contest.id]: submitJson.receipt,
+  };
+  hasSyncedReceiptsOnce = true;
+  lastReceiptsSyncAt = Date.now();
+  emitVoterStore();
+  publishLiveSync({
+    type: 'receipt-changed',
+    contestId: contest.id,
+    receipt: submitJson.receipt,
+  });
   return submitJson.receipt;
 }

@@ -1024,3 +1024,125 @@ export interface VoteForensicsReport {
   ledger: VoteForensicsLedgerEntry[];
 }
 
+export interface DeviceFingerprint {
+  os: string;
+  osVersion: string;
+  browserFamily: string;
+  label: string;
+}
+
+export interface ChatIdentitySnapshot {
+  userUuid: string;
+  currentName: string;
+  channelUrl: string;
+  previousNames: string[];
+}
+
+export interface DqLinkedChatIdentity {
+  userUuid: string;
+  currentName: string;
+  previousNames: string[];
+  channelUrl: string;
+  matchedParticipantId?: string;
+  matchedParticipantName?: string;
+}
+
+export interface DqBrowserCollisionCluster {
+  ip: string;
+  ipPrefix: string;
+  totalVotes: number;
+  distinctVoterIds: number;
+  distinctUuids: number;
+  sameContestDuplicates: number;
+  sameOsDifferentBrowser: boolean;
+  sameOsVersionMatch: boolean;
+  browsersDetected: string[];
+  osDetected: string[];
+  suspectedBeneficiary: {
+    participantId: string;
+    participantName: string;
+    contestLabel: string;
+    votesForBeneficiary: number;
+    concentrationPct: number;
+  } | null;
+  linkedChatIdentities: DqLinkedChatIdentity[];
+  possibleEditorMatch: {
+    participantId: string;
+    participantName: string;
+    matchReason: string;
+  } | null;
+  falsePositiveRisk: 'baixo' | 'medio' | 'alto';
+  falsePositiveReasons: string[];
+  firstSeenAt: string;
+  lastSeenAt: string;
+  votes: Array<{
+    contestId: string;
+    contestLabel: string;
+    participantId: string;
+    participantName: string;
+    voterIdShort: string;
+    userUuid: string;
+    browserFamily: string;
+    osLabel: string;
+    updatedAt: string;
+  }>;
+}
+
+export interface DqEditorCandidateAssessment {
+  participantId: string;
+  participantName: string;
+  contestId: string;
+  contestLabel: string;
+  stageLabel: string;
+  totalVotes: number;
+  sharePct: number;
+  votesWithIp: number;
+  multiBrowserCollisionVotes: number;
+  sameContestDuplicateIpVotes: number;
+  isolatedVotesPct: number;
+  burstClusterCount: number;
+  peak60sVotes: number;
+  linkedChatUserVotes: number;
+  suspicionLevel: 'critico' | 'suspeito' | 'atencao' | 'limpo';
+  evidenceSummary: string[];
+  fairnessProtections: string[];
+}
+
+export interface DqDossierReport {
+  generatedAt: string;
+  scope: string;
+  participantIdFilter: string;
+  totalVotesInDb: number;
+  votesWithIpCount: number;
+  legacyVotesWithoutIpCount: number;
+  browserCollisionClusters: DqBrowserCollisionCluster[];
+  editorAssessments: DqEditorCandidateAssessment[];
+  forensics: VoteForensicsReport;
+}
+
+export interface KromaDqSuspectCase {
+  label: string;
+  suspectedEditor: string;
+  browserPattern: string;
+  verdict: string;
+  falsePositiveWarning: string;
+}
+
+export interface KromaDqVerdict {
+  evaluatedAt: string;
+  scope: string;
+  focusLabel: string;
+  modelUsed: string;
+  elapsedMs: number;
+  verdictLevel:
+    | 'critico_desclassificar'
+    | 'revisar_anular_duplicados'
+    | 'inconclusivo_nao_punir'
+    | 'limpo';
+  headline: string;
+  confidencePct: number;
+  summaryMarkdown: string;
+  suspectBreakdown: KromaDqSuspectCase[];
+}
+
+

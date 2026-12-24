@@ -95,7 +95,7 @@ export function VotingConfirmationModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.14 }}
+          transition={{ duration: 0.12 }}
           onClick={(e) => {
             if (e.target === e.currentTarget && !submitting) onClose();
           }}
@@ -103,10 +103,10 @@ export function VotingConfirmationModal({
         >
           <motion.div
             data-preserve-dark="true"
-            initial={{ opacity: 0, y: 14, scale: 0.96 }}
+            initial={{ opacity: 0, y: 10, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.97 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+            exit={{ opacity: 0, y: 8, scale: 0.97 }}
+            transition={{ type: 'spring', stiffness: 540, damping: 36, mass: 0.65 }}
             className="w-full max-w-md border border-zinc-800 bg-[#0b0b0f] text-zinc-100 rounded-2xl shadow-2xl overflow-hidden max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)] flex flex-col"
           >
             <div className="h-[2px] shrink-0 w-full bg-gradient-to-r from-transparent via-amber-400/80 to-transparent" />
