@@ -49,12 +49,19 @@ import type {
   AuthSessionState,
   ChampionshipConfig,
   ChampionshipStatus,
+  Group,
+  Matchup,
+  Participant,
+  PreRegistrationRecord,
   RegistrationMode,
+  RegistrationRecord,
 } from '../../types/championship';
 import { resolveRegistrationMode } from '../../utils/votingRules';
+import { Admin64SlotPrepCard } from './Admin64SlotPrepCard';
 import { AdminPartnersTab } from './AdminAnnouncementsPartnersTabs';
 import { AdminAuditTab } from './AdminAuditTab';
 import { AdminEasterEggsGuide } from './AdminEasterEggsGuide';
+import { AdminHolidayGreetingsCard } from './AdminHolidayGreetingsCard';
 import { AdminStageCueControl } from './AdminStageCueControl';
 import {
   type AdminActionRunner,
@@ -73,6 +80,11 @@ interface AdminSettingsTabProps {
   admins: AdminUser[];
   auditLogs?: AdminAuditLog[];
   systemStatus?: AdminSystemStatus;
+  groups?: Group[];
+  participants?: Participant[];
+  matchups?: Matchup[];
+  registrations?: RegistrationRecord[];
+  preRegistrations?: PreRegistrationRecord[];
   isPreviewDemo: boolean;
   busyAction: string | null;
   runAction: AdminActionRunner;
@@ -132,10 +144,11 @@ const SETTING_CATEGORIES: SettingCategoryDef[] = [
   {
     id: 'estrutura',
     group: 'torneio',
-    label: 'Formato e chaves',
-    shortDesc: '32 ou 64 vagas, grupos e liberar mata-mata',
+    label: 'Formato, preparo e chaves',
+    shortDesc: '32 ou 64 vagas, pré-aquecimento seguro e liberar mata-mata',
     icon: Layers,
-    keywords: 'formato 32 64 vagas grupos 8x4 8x8 16-avos chaveamento ordenacao mata-mata',
+    keywords:
+      'formato 32 64 vagas preparo seguro pre-aquecer grupos 8x4 8x8 16-avos chaveamento ordenacao mata-mata',
   },
   {
     id: 'inscricoes',
@@ -181,10 +194,11 @@ const SETTING_CATEGORIES: SettingCategoryDef[] = [
   {
     id: 'comunidade',
     group: 'sistema',
-    label: 'Chat e avisos',
-    shortDesc: 'Chat ao vivo, modo lento, parceiros visíveis e manutenção',
+    label: 'Chat, avisos & Natal/Ano Novo',
+    shortDesc: 'Banners programados de Natal/Ano Novo, chat ao vivo e manutenção',
     icon: MessageSquare,
-    keywords: 'chat lento slow mode bloqueio travar parceiros mostrar esconder manutencao aviso topo',
+    keywords:
+      'natal feliz natal ano novo boas festas datas festivo banner chat lento slow mode bloqueio travar parceiros mostrar esconder manutencao aviso topo',
   },
   {
     id: 'sistema',
@@ -305,6 +319,13 @@ const SETTING_INDEX: SettingIndexItem[] = [
     keywords: 'manutencao aviso topo faixa parceiros mostrar esconder',
   },
   {
+    id: 'seasonal-greetings',
+    title: 'Mensagens de Feliz Natal e Feliz Ano Novo por data',
+    hint: 'Agendar banners especiais automáticos com data e fogos',
+    section: 'comunidade',
+    keywords: 'natal feliz natal ano novo boas festas datas banner programado fogos',
+  },
+  {
     id: 'admins-backup',
     title: 'Administradores, easter eggs e backup JSON',
     hint: 'Permissões Google, guia de segredos e auditoria',
@@ -412,6 +433,11 @@ export function AdminSettingsTab({
   admins,
   auditLogs = [],
   systemStatus,
+  groups = [],
+  participants = [],
+  matchups = [],
+  registrations = [],
+  preRegistrations = [],
   isPreviewDemo,
   busyAction,
   runAction,
@@ -1389,6 +1415,24 @@ export function AdminSettingsTab({
                       </div>
                     )}
                   </section>
+
+                  <Admin64SlotPrepCard
+                    configDraft={configDraft}
+                    setConfigDraft={setConfigDraft}
+                    groups={groups}
+                    participants={participants}
+                    matchups={matchups}
+                    registrations={registrations}
+                    preRegistrations={preRegistrations}
+                    isPreviewDemo={isPreviewDemo}
+                    busyAction={busyAction}
+                    runAction={runAction}
+                    onJumpToSecretInvite={
+                      onNavigateTab
+                        ? () => onNavigateTab('participants', 'registrations')
+                        : () => jumpToSection('inscricoes')
+                    }
+                  />
                 </div>
               )}
 
@@ -2099,6 +2143,13 @@ export function AdminSettingsTab({
                       )}
                     </div>
                   </section>
+
+                  <AdminHolidayGreetingsCard
+                    configDraft={configDraft}
+                    setConfigDraft={setConfigDraft}
+                    busyAction={busyAction}
+                    runAction={runAction}
+                  />
                 </div>
               )}
 

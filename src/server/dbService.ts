@@ -4,6 +4,7 @@ import {
   DEFAULT_CHAMPIONSHIP_CONFIG,
   DEFAULT_LIVE_STAGE_CUE,
   DEFAULT_NEW_YEAR_TEASER,
+  DEFAULT_SEASONAL_GREETINGS,
   DEFAULT_STAGE_VIDEO_RULES,
   ROUND_OF_16_SEEDS,
   ROUND_OF_32_SEEDS,
@@ -85,6 +86,8 @@ import type {
   RegistrationRecord,
   SandboxTestVote,
   ScheduledStageCue,
+  SeasonalGreetingSlot,
+  SeasonalGreetingsConfig,
   StageCuePreset,
   StageCueTheme,
   StageVideoOverride,
@@ -98,6 +101,7 @@ import type {
 } from '../types/championship.js';
 import { DEFAULT_KROMA_PERMISSIONS, sanitizeCustomSiteTheme } from './geminiService.js';
 import { analyzeTournamentState } from '../utils/smartTournament.js';
+import { mergeSeasonalGreetingsConfig } from '../utils/seasonalGreetings.js';
 import {
   buildDisqualificationDossier,
   buildVoteForensicsReport,
@@ -536,6 +540,7 @@ export function mergeWithDefaultConfig(
         : input['tournamentFormat'] === '64_8x8'
           ? 4
           : 2,
+    prep64Staged: Boolean(input['prep64Staged']),
     secretNewYearRegEnabled: Boolean(input['secretNewYearRegEnabled']),
     secretNewYearRegToken:
       typeof input['secretNewYearRegToken'] === 'string' ? input['secretNewYearRegToken'].trim() : '',
@@ -556,6 +561,39 @@ export function mergeWithDefaultConfig(
       input['secretNewYearRegDescription'].trim()
         ? input['secretNewYearRegDescription']
         : DEFAULT_CHAMPIONSHIP_CONFIG.secretNewYearRegDescription,
+    seasonalGreetings: (() => {
+      const base = mergeSeasonalGreetingsConfig(
+        input['seasonalGreetings'] as Partial<SeasonalGreetingsConfig> | undefined,
+      );
+      const sanitizeSlot = (
+        slot: SeasonalGreetingSlot,
+        fallbackSlot: SeasonalGreetingSlot,
+      ): SeasonalGreetingSlot => {
+        const cleanIso = (rawIso: string): string => {
+          const trimmed = (rawIso || '').trim();
+          if (!trimmed) return '';
+          const parsed = Date.parse(trimmed);
+          return !Number.isNaN(parsed) && parsed > 0 ? new Date(parsed).toISOString() : '';
+        };
+        return {
+          enabled: Boolean(slot.enabled),
+          startsAtIso: cleanIso(slot.startsAtIso),
+          endsAtIso: cleanIso(slot.endsAtIso),
+          badge: (slot.badge || fallbackSlot.badge).trim().slice(0, 72),
+          title: (slot.title || '').trim().slice(0, 120),
+          message: (slot.message || '').trim().slice(0, 320),
+          ctaLabel: (slot.ctaLabel || '').trim().slice(0, 48),
+          ctaRoute: sanitizeSafeRouteOrUrl(slot.ctaRoute, fallbackSlot.ctaRoute || '/grupos'),
+          dismissible: slot.dismissible !== false,
+          showSparkles: slot.showSparkles !== false,
+        };
+      };
+      return {
+        christmas: sanitizeSlot(base.christmas, DEFAULT_SEASONAL_GREETINGS.christmas),
+        newYear: sanitizeSlot(base.newYear, DEFAULT_SEASONAL_GREETINGS.newYear),
+        autoCelebrateFireworks: base.autoCelebrateFireworks !== false,
+      };
+    })(),
     liveChatEnabled: input['liveChatEnabled'] !== false,
     liveChatOpen:
       typeof input['liveChatOpen'] === 'boolean'
@@ -5324,6 +5362,7 @@ export async function executeAdminAction(
             tournamentFormat: targetFormat,
             slotsPerGroup,
             qualifiedPerGroup,
+            totalParticipants: targetFormat === '64_8x8' ? 64 : 32,
           },
           nextVersion,
         );
@@ -6119,6 +6158,516 @@ export async function executeAdminAction(
       });
 
       return { ok: true, config: saved };
+    }
+
+    case 'prepare-64-slots-safe': {
+      const now = new Date();
+      const result = await db.transaction(async (tx) => {
+        const [cfgRows, allParts, allRegs, allPre] = await Promise.all([
+          tx.select().from(championshipConfigTable).where(eq(championshipConfigTable.id, 'main')).limit(1),
+          tx.select().from(participantsTable),
+          tx.select().from(registrationsTable),
+          tx.select().from(preRegistrationsTable),
+        ]);
+
+        const currentRow = cfgRows[0];
+        const currentVersion = currentRow?.version ?? 1;
+        const nextVersion = currentVersion + 1;
+        const currentCfg = mergeWithDefaultConfig(currentRow?.data, currentVersion);
+
+        const secretCount = allPre.filter(
+          (p) => p.editionTag === SECRET_NEW_YEAR_EDITION_TAG && p.status !== 'archived',
+        ).length;
+        const confirmedCount = allPre.filter((p) => p.status === 'confirmed').length;
+        const nextToken =
+          (currentCfg.secretNewYearRegToken || '').trim() ||
+          crypto.randomBytes(12).toString('base64url');
+
+        const normalized = mergeWithDefaultConfig(
+          {
+            ...(currentRow?.data || DEFAULT_CHAMPIONSHIP_CONFIG),
+            prep64Staged: true,
+            preRegistrationLimit: Math.max(64, Number(currentCfg.preRegistrationLimit) || 32),
+            preRegistrationCount: confirmedCount,
+            secretNewYearRegToken: nextToken,
+            secretNewYearRegLimit: Math.max(64, Number(currentCfg.secretNewYearRegLimit) || 64),
+            secretNewYearRegCount: secretCount,
+          },
+          nextVersion,
+        );
+
+        await tx
+          .insert(championshipConfigTable)
+          .values({
+            id: 'main',
+            version: nextVersion,
+            data: normalized as unknown as Record<string, unknown>,
+            updatedAt: now,
+            updatedBy: actorEmail,
+          })
+          .onConflictDoUpdate({
+            target: championshipConfigTable.id,
+            set: {
+              version: nextVersion,
+              data: normalized as unknown as Record<string, unknown>,
+              updatedAt: now,
+              updatedBy: actorEmail,
+            },
+          });
+
+        const editionLabel = currentCfg.edition || 'Edição Atual';
+        let syncedCount = 0;
+        const syncChannelSafe = async (
+          rawUrl: string,
+          editorName: string,
+          avatarUrl: string,
+          hasCompeted: boolean,
+        ) => {
+          if (!rawUrl?.trim()) return;
+          let norm;
+          try {
+            norm = normalizeChannelSlug(rawUrl);
+          } catch {
+            return;
+          }
+          const existing = await tx
+            .select()
+            .from(channelRegistryTable)
+            .where(eq(channelRegistryTable.id, norm.channelKey))
+            .limit(1);
+          const curEditions = existing[0]?.editions || [];
+          const nextEditions = curEditions.includes(editionLabel)
+            ? curEditions
+            : [...curEditions, editionLabel];
+          await tx
+            .insert(channelRegistryTable)
+            .values({
+              id: norm.channelKey,
+              channelKey: norm.channelKey,
+              channelUrl: norm.channelUrl,
+              channelHandle: norm.channelHandle,
+              editorName,
+              avatarUrl,
+              editions: nextEditions,
+              hasCompeted,
+              registeredCount: 1,
+              firstRegisteredAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: channelRegistryTable.id,
+              set: {
+                editorName: editorName || existing[0]?.editorName || '',
+                avatarUrl: avatarUrl || existing[0]?.avatarUrl || '',
+                hasCompeted: Boolean(existing[0]?.hasCompeted) || hasCompeted,
+                editions: nextEditions,
+                updatedAt: now,
+              },
+            });
+          syncedCount += 1;
+        };
+
+        for (const p of allParts) {
+          if (!p.isDemo && p.channelUrl) {
+            await syncChannelSafe(p.channelUrl, p.name, p.avatarUrl, true);
+          }
+        }
+        for (const r of allRegs) {
+          await syncChannelSafe(r.channelUrl, r.name, r.avatarUrl, r.status === 'approved');
+        }
+        for (const pr of allPre) {
+          await syncChannelSafe(pr.channelUrl, pr.name, pr.avatarUrl, false);
+        }
+
+        await tx.insert(adminAuditLogsTable).values({
+          actorEmail,
+          action: 'prepare_64_slots_safe',
+          entityType: 'championship_config',
+          entityId: 'main',
+          summary: `Infraestrutura de 64 vagas pré-aquecida em modo seguro (${syncedCount} canais no banco permanente). Edição atual mantida 100% intacta.`,
+          metadata: { syncedCount, secretCount, confirmedCount },
+        });
+
+        return {
+          config: { ...normalized, updatedAt: now.toISOString() },
+          syncedRegistryCount: syncedCount,
+        };
+      });
+
+      return { ok: true, ...result };
+    }
+
+    case 'batch-review-registrations': {
+      const rawIds = Array.isArray(payload['registrationIds'])
+        ? Array.from(
+            new Set(
+              (payload['registrationIds'] as unknown[])
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                .map((id) => id.trim()),
+            ),
+          ).slice(0, 100)
+        : [];
+      const decision = String(payload['decision'] || '');
+      if (rawIds.length === 0) {
+        throw new HttpError(400, 'Selecione pelo menos uma inscrição para a ação em lote.');
+      }
+      if (!['approved_waiting', 'approved_auto_group', 'rejected', 'pending', 'delete'].includes(decision)) {
+        throw new HttpError(400, 'Ação em lote inválida para inscrições.');
+      }
+
+      const now = new Date();
+      let affectedCount = 0;
+
+      await db.transaction(async (tx) => {
+        const targetRegs = await tx
+          .select()
+          .from(registrationsTable)
+          .where(inArray(registrationsTable.id, rawIds));
+        if (targetRegs.length === 0) return;
+
+        if (decision === 'delete') {
+          await tx.delete(registrationsTable).where(inArray(registrationsTable.id, rawIds));
+          affectedCount = targetRegs.length;
+        } else if (decision === 'rejected' || decision === 'pending') {
+          await tx
+            .update(registrationsTable)
+            .set({
+              status: decision,
+              ...(decision === 'rejected' ? { reviewedBy: actorEmail } : {}),
+              updatedAt: now,
+            })
+            .where(inArray(registrationsTable.id, rawIds));
+          affectedCount = targetRegs.length;
+        } else if (decision === 'approved_waiting') {
+          for (const reg of targetRegs) {
+            await tx
+              .update(registrationsTable)
+              .set({ status: 'approved', reviewedBy: actorEmail, updatedAt: now })
+              .where(eq(registrationsTable.id, reg.id));
+            try {
+              const norm = normalizeChannelSlug(reg.channelUrl);
+              await tx
+                .insert(channelRegistryTable)
+                .values({
+                  id: norm.channelKey,
+                  channelKey: norm.channelKey,
+                  channelUrl: norm.channelUrl,
+                  channelHandle: norm.channelHandle,
+                  editorName: reg.name,
+                  avatarUrl: reg.avatarUrl || '',
+                  editions: [],
+                  hasCompeted: true,
+                  registeredCount: 1,
+                  firstRegisteredAt: now,
+                  updatedAt: now,
+                })
+                .onConflictDoUpdate({
+                  target: channelRegistryTable.id,
+                  set: {
+                    hasCompeted: true,
+                    editorName: reg.name,
+                    avatarUrl: reg.avatarUrl || undefined,
+                    updatedAt: now,
+                  },
+                });
+            } catch {
+              // ignore malformed channel URL
+            }
+            affectedCount += 1;
+          }
+        } else if (decision === 'approved_auto_group') {
+          const [allGroups, allParticipants] = await Promise.all([
+            tx.select().from(groupsTable).orderBy(asc(groupsTable.sortOrder)),
+            tx.select().from(participantsTable),
+          ]);
+          const participantSet = new Set(allParticipants.map((p) => p.id));
+
+          for (const reg of targetRegs) {
+            if (reg.assignedParticipantId && participantSet.has(reg.assignedParticipantId)) {
+              await tx
+                .update(registrationsTable)
+                .set({ status: 'approved', reviewedBy: actorEmail, updatedAt: now })
+                .where(eq(registrationsTable.id, reg.id));
+              affectedCount += 1;
+              continue;
+            }
+
+            const sortedGroups = [...allGroups].sort((a, b) => {
+              const ca = allParticipants.filter((p) => p.groupId === a.id && !p.isDemo).length;
+              const cb = allParticipants.filter((p) => p.groupId === b.id && !p.isDemo).length;
+              return ca - cb || a.sortOrder - b.sortOrder;
+            });
+            const chosenGroupId = sortedGroups[0]?.id || 'a';
+            const groupDemos = allParticipants
+              .filter((p) => p.groupId === chosenGroupId && p.isDemo)
+              .sort((a, b) => a.slotOrder - b.slotOrder);
+            const groupReal = allParticipants.filter((p) => p.groupId === chosenGroupId && !p.isDemo);
+            const chosenDemo = groupDemos[0];
+            const slotOrder = chosenDemo ? chosenDemo.slotOrder : groupReal.length + 1;
+            const participantId = `part_${crypto.randomBytes(5).toString('hex')}`;
+
+            if (chosenDemo) {
+              await tx.delete(participantsTable).where(eq(participantsTable.id, chosenDemo.id));
+              const demoIdx = allParticipants.findIndex((p) => p.id === chosenDemo.id);
+              if (demoIdx >= 0) allParticipants.splice(demoIdx, 1);
+            }
+
+            await tx.insert(participantsTable).values({
+              id: participantId,
+              name: reg.name,
+              channelName: reg.channelHandle || reg.name,
+              channelUrl: reg.channelUrl,
+              groupId: chosenGroupId,
+              slotOrder,
+              avatarUrl: reg.avatarUrl || '',
+              bannerUrl: '',
+              youtubeUrl: '',
+              thumbnailUrl: '',
+              editTitle: `Edição de ${reg.name}`,
+              description: reg.notes || '',
+              isDemo: false,
+              qualified: false,
+              updatedAt: now,
+            });
+
+            allParticipants.push({
+              id: participantId,
+              name: reg.name,
+              channelName: reg.channelHandle || reg.name,
+              channelUrl: reg.channelUrl,
+              groupId: chosenGroupId,
+              slotOrder,
+              avatarUrl: reg.avatarUrl || '',
+              bannerUrl: '',
+              youtubeUrl: '',
+              thumbnailUrl: '',
+              editTitle: `Edição de ${reg.name}`,
+              description: reg.notes || '',
+              isDemo: false,
+              qualified: false,
+              updatedAt: now,
+            });
+            participantSet.add(participantId);
+
+            await tx
+              .update(registrationsTable)
+              .set({
+                status: 'approved',
+                assignedGroupId: chosenGroupId,
+                assignedParticipantId: participantId,
+                reviewedBy: actorEmail,
+                updatedAt: now,
+              })
+              .where(eq(registrationsTable.id, reg.id));
+
+            try {
+              const norm = normalizeChannelSlug(reg.channelUrl);
+              await tx
+                .insert(channelRegistryTable)
+                .values({
+                  id: norm.channelKey,
+                  channelKey: norm.channelKey,
+                  channelUrl: norm.channelUrl,
+                  channelHandle: norm.channelHandle,
+                  editorName: reg.name,
+                  avatarUrl: reg.avatarUrl || '',
+                  editions: [],
+                  hasCompeted: true,
+                  registeredCount: 1,
+                  firstRegisteredAt: now,
+                  updatedAt: now,
+                })
+                .onConflictDoUpdate({
+                  target: channelRegistryTable.id,
+                  set: {
+                    hasCompeted: true,
+                    editorName: reg.name,
+                    avatarUrl: reg.avatarUrl || undefined,
+                    updatedAt: now,
+                  },
+                });
+            } catch {
+              // ignore malformed channel URL
+            }
+            affectedCount += 1;
+          }
+        }
+
+        await tx.insert(adminAuditLogsTable).values({
+          actorEmail,
+          action: 'batch_review_registrations',
+          entityType: 'registration',
+          entityId: 'batch',
+          summary: `Ação em lote (${decision}) aplicada a ${affectedCount} inscrição(ões).`,
+          metadata: { decision, count: affectedCount },
+        });
+      });
+
+      return { ok: true, affectedCount, decision };
+    }
+
+    case 'batch-prereg-action': {
+      const rawIds = Array.isArray(payload['preRegistrationIds'])
+        ? Array.from(
+            new Set(
+              (payload['preRegistrationIds'] as unknown[])
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                .map((id) => id.trim()),
+            ),
+          ).slice(0, 100)
+        : [];
+      const actionType = String(payload['action'] || '');
+      if (rawIds.length === 0) {
+        throw new HttpError(400, 'Selecione pelo menos um item da pré-lista.');
+      }
+      const validActions = new Set([
+        'confirm',
+        'prioritize',
+        'invite',
+        'wait',
+        'archive',
+        'promote_to_registration',
+        'delete',
+      ]);
+      if (!validActions.has(actionType)) {
+        throw new HttpError(400, 'Ação em lote inválida para pré-inscrição.');
+      }
+
+      const now = new Date();
+      const result = await db.transaction(async (tx) => {
+        const targetPre = await tx
+          .select()
+          .from(preRegistrationsTable)
+          .where(inArray(preRegistrationsTable.id, rawIds));
+
+        let promotedCount = 0;
+        let skippedDuplicates = 0;
+        let affectedCount = 0;
+
+        if (actionType === 'delete') {
+          await tx.delete(preRegistrationsTable).where(inArray(preRegistrationsTable.id, rawIds));
+          affectedCount = targetPre.length;
+        } else if (actionType === 'promote_to_registration') {
+          const existingRegs = await tx.select().from(registrationsTable);
+          const existingChannelKeys = new Set<string>();
+          for (const er of existingRegs) {
+            try {
+              existingChannelKeys.add(normalizeChannelSlug(er.channelUrl).channelKey);
+            } catch {
+              // skip malformed
+            }
+          }
+
+          for (const pre of targetPre) {
+            let norm;
+            try {
+              norm = normalizeChannelSlug(pre.channelUrl);
+            } catch {
+              skippedDuplicates += 1;
+              continue;
+            }
+            if (existingChannelKeys.has(norm.channelKey)) {
+              skippedDuplicates += 1;
+              continue;
+            }
+            const newRegId = `reg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+            await tx.insert(registrationsTable).values({
+              id: newRegId,
+              name: pre.name,
+              channelUrl: norm.channelUrl,
+              channelHandle: norm.channelHandle,
+              avatarUrl: pre.avatarUrl || '',
+              contactInfo: '',
+              notes: pre.notes || `Promovido da lista (${pre.editionTag})`,
+              status: 'pending',
+              assignedGroupId: '',
+              assignedParticipantId: '',
+              reviewedBy: '',
+              createdAt: now,
+              updatedAt: now,
+            });
+            existingChannelKeys.add(norm.channelKey);
+            if (pre.status === 'waiting' || pre.status === 'prioritized') {
+              await tx
+                .update(preRegistrationsTable)
+                .set({ status: 'invited', updatedAt: now })
+                .where(eq(preRegistrationsTable.id, pre.id));
+            }
+            promotedCount += 1;
+            affectedCount += 1;
+          }
+        } else {
+          const statusMap: Record<string, string> = {
+            confirm: 'confirmed',
+            prioritize: 'prioritized',
+            invite: 'invited',
+            wait: 'waiting',
+            archive: 'archived',
+          };
+          const targetStatus = statusMap[actionType] || 'waiting';
+          await tx
+            .update(preRegistrationsTable)
+            .set({ status: targetStatus, updatedAt: now })
+            .where(inArray(preRegistrationsTable.id, rawIds));
+          affectedCount = targetPre.length;
+        }
+
+        const remainingPre = await tx.select().from(preRegistrationsTable);
+        const confirmedCount = remainingPre.filter((p) => p.status === 'confirmed').length;
+        const secretCount = remainingPre.filter(
+          (p) => p.editionTag === SECRET_NEW_YEAR_EDITION_TAG && p.status !== 'archived',
+        ).length;
+
+        const cfgRows = await tx
+          .select()
+          .from(championshipConfigTable)
+          .where(eq(championshipConfigTable.id, 'main'))
+          .limit(1);
+        const currentRow = cfgRows[0];
+        const nextVersion = (currentRow?.version ?? 1) + 1;
+        const normalizedCfg = mergeWithDefaultConfig(
+          {
+            ...(currentRow?.data || DEFAULT_CHAMPIONSHIP_CONFIG),
+            preRegistrationCount: confirmedCount,
+            secretNewYearRegCount: secretCount,
+          },
+          nextVersion,
+        );
+        await tx
+          .insert(championshipConfigTable)
+          .values({
+            id: 'main',
+            version: nextVersion,
+            data: normalizedCfg as unknown as Record<string, unknown>,
+            updatedAt: now,
+            updatedBy: actorEmail,
+          })
+          .onConflictDoUpdate({
+            target: championshipConfigTable.id,
+            set: {
+              version: nextVersion,
+              data: normalizedCfg as unknown as Record<string, unknown>,
+              updatedAt: now,
+              updatedBy: actorEmail,
+            },
+          });
+
+        await tx.insert(adminAuditLogsTable).values({
+          actorEmail,
+          action: 'batch_prereg_action',
+          entityType: 'pre_registration',
+          entityId: 'batch',
+          summary:
+            actionType === 'promote_to_registration'
+              ? `${promotedCount} pré-inscrito(s) promovidos para a fila oficial (${skippedDuplicates} já estavam na fila).`
+              : `Ação em lote (${actionType}) aplicada em ${affectedCount} pré-inscrito(s).`,
+          metadata: { actionType, affectedCount, promotedCount, skippedDuplicates, confirmedCount },
+        });
+
+        return { affectedCount, promotedCount, skippedDuplicates, confirmedCount, secretCount };
+      });
+
+      return { ok: true, ...result };
     }
 
     default:

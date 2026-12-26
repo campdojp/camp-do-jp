@@ -3128,6 +3128,7 @@ export function AdminPage({
               setConfigDraft={setConfigDraft}
               busyAction={busyAction}
               runAction={runAction}
+              nowMs={nowMs}
             />
           )}
 
@@ -3340,6 +3341,7 @@ export function AdminPage({
                   configDraft={configDraft}
                   setConfigDraft={setConfigDraft}
                   groups={safeGroups}
+                  matchups={safeMatchups}
                   participants={safeParticipants}
                   registrations={safeRegistrations}
                   preRegistrations={safePreRegistrations}
@@ -3571,6 +3573,11 @@ export function AdminPage({
               admins={Array.isArray(dashboard?.admins) ? dashboard.admins : []}
               auditLogs={Array.isArray(dashboard?.auditLogs) ? dashboard.auditLogs : []}
               systemStatus={dashboard?.systemStatus}
+              groups={safeGroups}
+              participants={safeParticipants}
+              matchups={safeMatchups}
+              registrations={safeRegistrations}
+              preRegistrations={safePreRegistrations}
               isPreviewDemo={isPreviewDemo}
               busyAction={busyAction}
               runAction={runAction}

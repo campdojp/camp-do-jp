@@ -191,6 +191,25 @@ export interface StageVideoRules {
   inheritPreviousStageEdit: boolean;
 }
 
+export interface SeasonalGreetingSlot {
+  enabled: boolean;
+  startsAtIso: string;
+  endsAtIso: string;
+  badge: string;
+  title: string;
+  message: string;
+  ctaLabel?: string;
+  ctaRoute?: string;
+  dismissible: boolean;
+  showSparkles: boolean;
+}
+
+export interface SeasonalGreetingsConfig {
+  christmas: SeasonalGreetingSlot;
+  newYear: SeasonalGreetingSlot;
+  autoCelebrateFireworks: boolean;
+}
+
 export interface ChampionshipConfig {
   id?: string;
   version?: number;
@@ -231,6 +250,7 @@ export interface ChampionshipConfig {
   tournamentFormat?: TournamentFormat;
   slotsPerGroup?: number;
   qualifiedPerGroup?: number;
+  prep64Staged?: boolean;
   secretNewYearRegEnabled?: boolean;
   secretNewYearRegToken?: string;
   secretNewYearRegLimit?: number;
@@ -239,6 +259,7 @@ export interface ChampionshipConfig {
   secretNewYearRegDescription?: string;
   knockoutUnlocked?: boolean;
   announcement?: ChampionshipAnnouncement;
+  seasonalGreetings?: SeasonalGreetingsConfig;
   liveStageCue?: LiveStageCue;
   scheduledStageCues?: ScheduledStageCue[];
   newYearTeaser?: NewYearTeaserConfig;

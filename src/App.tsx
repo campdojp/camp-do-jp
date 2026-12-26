@@ -12,6 +12,7 @@ import { Navbar } from './components/Navbar';
 import { PartnerCornerWidget } from './components/PartnerCornerWidget';
 import { ScheduledCueCountdownBanner } from './components/ScheduledCueCountdownBanner';
 import { SeasonalAtmosphere, triggerFireworksBurst } from './components/SeasonalAtmosphere';
+import { SeasonalHolidayBanner } from './components/SeasonalHolidayBanner';
 import { DEFAULT_CHAMPIONSHIP_CONFIG } from './config/constants';
 import { RouterProvider, useRouter } from './context/RouterContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
@@ -768,6 +769,13 @@ function AppShell() {
 
       {cleanPath !== '/admin' && (
         <AnnouncementBanner announcement={config.announcement} />
+      )}
+
+      {cleanPath !== '/admin' && (
+        <SeasonalHolidayBanner
+          config={config}
+          nowMs={Date.now() + serverClockOffsetMs}
+        />
       )}
 
       {cleanPath !== '/admin' && (

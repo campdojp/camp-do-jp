@@ -620,3 +620,64 @@ export async function batchUpdatePreRegistrationAvatars(
   await adminAction('update-avatars-batch', { preRegistrationUpdates: updates });
   return updates.length;
 }
+
+export async function prepare64SlotsSafely(): Promise<{
+  config: ChampionshipConfig;
+  syncedRegistryCount: number;
+}> {
+  const res = await adminAction<{
+    ok: boolean;
+    config: ChampionshipConfig;
+    syncedRegistryCount: number;
+  }>('prepare-64-slots-safe', {});
+  return {
+    config: res.config,
+    syncedRegistryCount: Number(res.syncedRegistryCount || 0),
+  };
+}
+
+export async function batchReviewRegistrations(params: {
+  registrationIds: string[];
+  decision: 'approved_waiting' | 'approved_auto_group' | 'rejected' | 'pending' | 'delete';
+}): Promise<{ affectedCount: number; decision: string }> {
+  const res = await adminAction<{ ok: boolean; affectedCount: number; decision: string }>(
+    'batch-review-registrations',
+    params,
+  );
+  return {
+    affectedCount: Number(res.affectedCount || 0),
+    decision: res.decision || params.decision,
+  };
+}
+
+export async function batchPreRegistrationAction(params: {
+  preRegistrationIds: string[];
+  action:
+    | 'confirm'
+    | 'prioritize'
+    | 'invite'
+    | 'wait'
+    | 'archive'
+    | 'promote_to_registration'
+    | 'delete';
+}): Promise<{
+  affectedCount: number;
+  promotedCount: number;
+  skippedDuplicates: number;
+  confirmedCount: number;
+}> {
+  const res = await adminAction<{
+    ok: boolean;
+    affectedCount: number;
+    promotedCount: number;
+    skippedDuplicates: number;
+    confirmedCount: number;
+  }>('batch-prereg-action', params);
+  return {
+    affectedCount: Number(res.affectedCount || 0),
+    promotedCount: Number(res.promotedCount || 0),
+    skippedDuplicates: Number(res.skippedDuplicates || 0),
+    confirmedCount: Number(res.confirmedCount || 0),
+  };
+}
+

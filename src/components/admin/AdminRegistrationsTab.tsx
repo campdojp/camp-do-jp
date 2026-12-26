@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
@@ -10,14 +11,16 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   KeyRound,
+  Layers,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
   Youtube,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { isSafeHttpUrl } from '../../config/constants';
 import { useRouter } from '../../context/RouterContext';
 import {
@@ -30,6 +33,8 @@ import {
   approveRegistrationOnly,
   approveRegistrationToGroup,
   archiveClosedRegistrationsToRegistry,
+  batchPreRegistrationAction,
+  batchReviewRegistrations,
   deletePreRegistration,
   deleteRegistration,
   pickRandomAvailableGroupId,
@@ -46,6 +51,7 @@ import type {
   ChampionshipConfig,
   ChannelRegistryRecord,
   Group,
+  Matchup,
   Participant,
   PreRegistrationRecord,
   PreRegistrationStatus,
@@ -60,6 +66,7 @@ import {
   resolveRegistrationMode,
 } from '../../utils/votingRules';
 import { ParticipantAvatar } from '../ParticipantAvatar';
+import { Admin64SlotPrepCard } from './Admin64SlotPrepCard';
 import {
   type AdminActionRunner,
   formatTimestamp,
@@ -67,12 +74,35 @@ import {
   toDatetimeLocalValue,
 } from './adminUtils';
 
+function sanitizeCsvCell(raw: unknown): string {
+  const str = String(raw ?? '').replace(/\r?\n/g, ' ').trim();
+  const guarded = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${guarded.replace(/"/g, '""')}"`;
+}
+
+function downloadCsvRows(filename: string, headers: string[], rows: unknown[][]): void {
+  const lines = [
+    headers.map(sanitizeCsvCell).join(','),
+    ...rows.map((r) => r.map(sanitizeCsvCell).join(',')),
+  ];
+  const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 interface AdminRegistrationsTabProps {
   authSession: AuthSessionState;
   config: ChampionshipConfig;
   configDraft: ChampionshipConfig;
   setConfigDraft: React.Dispatch<React.SetStateAction<ChampionshipConfig>>;
   groups: Group[];
+  matchups?: Matchup[];
   participants: Participant[];
   registrations: RegistrationRecord[];
   preRegistrations: PreRegistrationRecord[];
@@ -96,6 +126,7 @@ export function AdminRegistrationsTab({
   configDraft,
   setConfigDraft,
   groups,
+  matchups = [],
   participants,
   registrations,
   preRegistrations,
@@ -113,7 +144,9 @@ export function AdminRegistrationsTab({
   setRegCustomAvatarMap,
 }: AdminRegistrationsTabProps) {
   const { navigate } = useRouter();
-  const [regSubView, setRegSubView] = useState<'current' | 'new_year' | 'registry'>('current');
+  const [regSubView, setRegSubView] = useState<'current' | 'new_year' | 'prep64' | 'registry'>(
+    'current',
+  );
   const [regFilter, setRegFilter] = useState<RegistrationStatus | 'approved_waiting' | 'all'>(
     'pending',
   );
@@ -131,6 +164,44 @@ export function AdminRegistrationsTab({
   const [editingRegChannel, setEditingRegChannel] = useState('');
   const [editingRegNotes, setEditingRegNotes] = useState('');
   const [confirmArchiveOldRegs, setConfirmArchiveOldRegs] = useState(false);
+  const [selectedRegIds, setSelectedRegIds] = useState<string[]>([]);
+  const [confirmBatchRegDelete, setConfirmBatchRegDelete] = useState(false);
+  const [selectedPreIds, setSelectedPreIds] = useState<string[]>([]);
+  const [confirmBatchPreDelete, setConfirmBatchPreDelete] = useState(false);
+
+  const regKeyCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of registrations) {
+      const k = toChannelRegistryKey(r.channelUrl || r.channelHandle);
+      if (!k) continue;
+      map.set(k, (map.get(k) || 0) + 1);
+    }
+    return map;
+  }, [registrations]);
+
+  const realParticipantByKey = useMemo(() => {
+    const map = new Map<string, Participant>();
+    for (const p of participants) {
+      if (p.isDemo) continue;
+      const k = toChannelRegistryKey(p.channelUrl || p.channelName || p.name);
+      if (k) map.set(k, p);
+    }
+    return map;
+  }, [participants]);
+
+  const toggleSelectReg = (id: string) => {
+    setConfirmBatchRegDelete(false);
+    setSelectedRegIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const toggleSelectPre = (id: string) => {
+    setConfirmBatchPreDelete(false);
+    setSelectedPreIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
 
   const SECRET_NEW_YEAR_EDITION_TAG = 'Ano Novo · 64 Vagas (Geral Secreta)';
   const approvedWaitingCount = registrations.filter(
@@ -241,8 +312,7 @@ export function AdminRegistrationsTab({
           <div className="space-y-1">
             <h2 className="font-display text-lg font-semibold text-white">Central de Inscrições</h2>
             <p className="text-xs text-zinc-400">
-              Três áreas separadas: fila da edição atual, pré-inscrição de Ano Novo e histórico
-              permanente de canais.
+              Fila da edição atual com ações em lote, pré-inscrição de Ano Novo, preparo seguro para 64 vagas e histórico permanente de canais.
             </p>
           </div>
 
@@ -303,7 +373,7 @@ export function AdminRegistrationsTab({
           </div>
         </div>
 
-        {/* 3-Tab Clean Underline Switcher */}
+        {/* 4-Tab Clean Underline Switcher */}
         <div className="flex items-center gap-2 overflow-x-auto border-t border-white/[0.06] text-xs">
           <button
             type="button"
@@ -338,6 +408,26 @@ export function AdminRegistrationsTab({
 
           <button
             type="button"
+            onClick={() => setRegSubView('prep64')}
+            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2.5 border-b-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              regSubView === 'prep64'
+                ? 'border-amber-400 text-amber-300'
+                : 'border-transparent text-zinc-400 hover:text-amber-200'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>
+              Preparo 64 Vagas
+              {configDraft.tournamentFormat === '64_8x8'
+                ? ' · Ao vivo'
+                : configDraft.prep64Staged
+                  ? ' · Pronto'
+                  : ''}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setRegSubView('registry')}
             className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2.5 border-b-2 font-semibold transition-colors whitespace-nowrap shrink-0 ${
               regSubView === 'registry'
@@ -351,15 +441,29 @@ export function AdminRegistrationsTab({
         </div>
       </div>
 
-      {regSubView === 'current' ? (
+      {regSubView === 'prep64' ? (
+        <Admin64SlotPrepCard
+          configDraft={configDraft}
+          setConfigDraft={setConfigDraft}
+          groups={groups}
+          participants={participants}
+          matchups={matchups}
+          registrations={registrations}
+          preRegistrations={preRegistrations}
+          isPreviewDemo={isPreviewDemo}
+          busyAction={busyAction}
+          runAction={runAction}
+          onJumpToSecretInvite={() => setRegSubView('new_year')}
+        />
+      ) : regSubView === 'current' ? (
         <>
           {/* Current Edition Quick Status + Scheduled Reopen */}
-          <div className="rounded-xl border border-white/[0.07] bg-[#0c0e13] p-4 sm:p-5 space-y-4 text-xs">
+          <div className="rounded-xl border border-white/[0.08] bg-[#0c0e13] p-4 sm:p-5 space-y-4 text-xs">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div
                 role="group"
                 aria-label="Status das inscrições atuais"
-                className="inline-flex flex-wrap items-center p-0.5 border border-zinc-800 bg-[#050506] rounded-sm self-start"
+                className="inline-flex flex-wrap items-center p-1 border border-white/[0.08] bg-[#07090d] rounded-xl self-start gap-1"
               >
                 {(
                   [
@@ -550,9 +654,9 @@ export function AdminRegistrationsTab({
             </div>
           </div>
 
-          {/* Filter Strip + Search + Bulk Verify */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm text-xs">
+          {/* Filter Strip + Search + CSV Export + Bulk Verify */}
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-white/[0.08] bg-[#0c0e13] rounded-xl text-xs">
               {(
                 [
                   ['pending', `Pendentes (${pendingCount})`],
@@ -571,10 +675,14 @@ export function AdminRegistrationsTab({
                 <button
                   key={st}
                   type="button"
-                  onClick={() => setRegFilter(st)}
-                  className={`min-h-[36px] px-3.5 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap ${
+                  onClick={() => {
+                    setRegFilter(st);
+                    setSelectedRegIds([]);
+                    setConfirmBatchRegDelete(false);
+                  }}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg font-medium transition-colors whitespace-nowrap ${
                     regFilter === st
-                      ? 'bg-zinc-100 text-zinc-950'
+                      ? 'bg-zinc-100 text-zinc-950 font-semibold'
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
@@ -583,14 +691,59 @@ export function AdminRegistrationsTab({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <input
                 type="search"
                 value={regSearchTerm}
                 onChange={(e) => setRegSearchTerm(e.target.value)}
                 placeholder="Buscar inscrito por nome, @ ou estilo..."
-                className="w-full sm:w-64 min-h-[40px] px-3.5 py-2 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white focus:border-zinc-500"
+                className="w-full sm:w-64 min-h-[40px] px-3.5 py-2 bg-[#0c0e13] border border-white/[0.09] rounded-xl text-white focus:border-amber-400/50 focus:outline-none"
               />
+
+              {registrations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = regSearchTerm.trim().toLowerCase();
+                    const list = registrations.filter((r) => {
+                      if (regFilter === 'approved_waiting') {
+                        if (!(r.status === 'approved' && !r.assignedGroupId)) return false;
+                      } else if (regFilter !== 'all' && r.status !== regFilter) {
+                        return false;
+                      }
+                      if (!q) return true;
+                      return (
+                        r.name.toLowerCase().includes(q) ||
+                        r.channelUrl.toLowerCase().includes(q) ||
+                        r.channelHandle.toLowerCase().includes(q) ||
+                        (r.notes || '').toLowerCase().includes(q)
+                      );
+                    });
+                    downloadCsvRows(
+                      `campjp-inscricoes-${regFilter}.csv`,
+                      ['ID', 'Nome', 'Canal', 'URL', 'Status', 'Grupo', 'Notas', 'Enviado Em'],
+                      list.map((r) => [
+                        r.id,
+                        r.name,
+                        r.channelHandle,
+                        r.channelUrl,
+                        r.status,
+                        r.assignedGroupId || '',
+                        r.notes || '',
+                        r.createdAt,
+                      ]),
+                    );
+                    onNotify({
+                      type: 'success',
+                      text: `CSV exportado com ${list.length} inscrição(ões)!`,
+                    });
+                  }}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-white/[0.1] hover:border-amber-400/50 bg-[#0c0e13] text-zinc-200 rounded-xl whitespace-nowrap transition-colors"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Exportar CSV</span>
+                </button>
+              )}
 
               {registrations.some((r) => r.status === 'pending') && (
                 <button
@@ -643,7 +796,7 @@ export function AdminRegistrationsTab({
                       });
                     })();
                   }}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-zinc-700 hover:border-amber-400/60 bg-[#121216] text-zinc-100 rounded-sm disabled:opacity-45 whitespace-nowrap"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-white/[0.1] hover:border-amber-400/50 bg-[#0c0e13] text-zinc-100 rounded-xl disabled:opacity-45 whitespace-nowrap transition-colors"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${regBulkVerifying ? 'animate-spin' : ''}`} />
                   <span>
@@ -674,7 +827,7 @@ export function AdminRegistrationsTab({
 
             if (visibleRegs.length === 0) {
               return (
-                <div className="studio-panel rounded-sm p-10 text-center text-xs text-zinc-500">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0c0e13] p-10 text-center text-xs text-zinc-500">
                   Nenhum inscrito encontrado com esse filtro.
                 </div>
               );
@@ -687,8 +840,148 @@ export function AdminRegistrationsTab({
                 return countA - countB || a.order - b.order;
               })[0]?.id || 'a';
 
+            const allVisibleSelected =
+              visibleRegs.length > 0 && visibleRegs.every((r) => selectedRegIds.includes(r.id));
+
+            const runBatchReg = (
+              decision: 'approved_waiting' | 'approved_auto_group' | 'rejected' | 'pending' | 'delete',
+              label: string,
+            ) => {
+              const targetIds = selectedRegIds.filter((id) =>
+                registrations.some((r) => r.id === id),
+              );
+              if (targetIds.length === 0) return;
+              void runAction(
+                `batch-reg-${decision}`,
+                async () => {
+                  if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                  const res = await batchReviewRegistrations({
+                    registrationIds: targetIds,
+                    decision,
+                  });
+                  setSelectedRegIds([]);
+                  setConfirmBatchRegDelete(false);
+                  if (res.affectedCount === 0) {
+                    throw new Error('Nenhuma inscrição elegível foi alterada.');
+                  }
+                },
+                `${label}: ${targetIds.length} inscrição(ões) atualizada(s) em lote!`,
+              );
+            };
+
             return (
               <div className="space-y-4">
+                {/* Selection & Sticky Batch Action Toolbar */}
+                <div className="rounded-xl border border-white/[0.08] bg-[#0c0e13] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-200 font-medium select-none">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={() => {
+                          setConfirmBatchRegDelete(false);
+                          if (allVisibleSelected) {
+                            setSelectedRegIds([]);
+                          } else {
+                            setSelectedRegIds(visibleRegs.map((r) => r.id));
+                          }
+                        }}
+                        className="accent-amber-400 w-4 h-4 rounded"
+                      />
+                      <span>
+                        {allVisibleSelected
+                          ? `Todos os ${visibleRegs.length} visíveis selecionados`
+                          : `Selecionar visíveis (${visibleRegs.length})`}
+                      </span>
+                    </label>
+                    {selectedRegIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedRegIds([]);
+                          setConfirmBatchRegDelete(false);
+                        }}
+                        className="text-zinc-400 hover:text-white underline underline-offset-4"
+                      >
+                        Limpar seleção ({selectedRegIds.length})
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedRegIds.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() =>
+                          runBatchReg('approved_waiting', 'Aprovados para aguardar sorteio')
+                        }
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 disabled:opacity-45"
+                      >
+                        Aprovar p/ Sorteio ({selectedRegIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() =>
+                          runBatchReg(
+                            'approved_auto_group',
+                            'Aprovados e distribuídos automaticamente (A–H)',
+                          )
+                        }
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-semibold bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-45"
+                      >
+                        Aprovar + Alocar Auto (A–H)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => runBatchReg('rejected', 'Marcados como recusados')}
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-medium border border-rose-500/35 text-rose-300 hover:bg-rose-500/10 disabled:opacity-45"
+                      >
+                        Recusar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => runBatchReg('pending', 'Movidos para pendentes')}
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-medium border border-white/[0.1] text-zinc-200 hover:border-white/25 disabled:opacity-45"
+                      >
+                        Pendentes
+                      </button>
+                      {confirmBatchRegDelete ? (
+                        <div className="inline-flex items-center gap-1.5 border border-rose-500/60 bg-rose-950/30 px-2 py-1 rounded-lg">
+                          <button
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => runBatchReg('delete', 'Excluídos da fila')}
+                            className="px-2.5 py-1 rounded font-semibold bg-rose-600 hover:bg-rose-500 text-white"
+                          >
+                            Confirmar Exclusão ({selectedRegIds.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmBatchRegDelete(false)}
+                            className="px-2 py-1 text-zinc-300 hover:text-white"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => setConfirmBatchRegDelete(true)}
+                          className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] text-zinc-300 hover:text-rose-300 hover:border-rose-500/40"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Excluir</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {visibleRegs.map((reg) => {
                   const verified = regVerifyMap[reg.id];
                   const verifyErr = regVerifyErr[reg.id];
@@ -747,15 +1040,39 @@ export function AdminRegistrationsTab({
                     setEditingRegNotes(reg.notes || '');
                   };
 
+                  const regKey = toChannelRegistryKey(reg.channelUrl || reg.channelHandle);
+                  const duplicateCount = regKey ? regKeyCounts.get(regKey) || 0 : 0;
+                  const existingParticipantConflict = regKey
+                    ? realParticipantByKey.get(regKey)
+                    : undefined;
+                  const isAlreadyParticipantDifferentId = Boolean(
+                    existingParticipantConflict &&
+                      existingParticipantConflict.id !== reg.assignedParticipantId,
+                  );
+                  const isSelected = selectedRegIds.includes(reg.id);
+
                   return (
                     <div
                       key={reg.id}
-                      className={`studio-panel rounded-sm p-5 space-y-4 ${
-                        isWaitingGroupAnnouncement ? 'border-amber-400/50' : ''
+                      className={`rounded-xl border p-5 space-y-4 transition-colors ${
+                        isSelected
+                          ? 'border-amber-400/70 bg-[#10131a]'
+                          : isWaitingGroupAnnouncement
+                            ? 'border-amber-400/45 bg-[#0c0e13]'
+                            : 'border-white/[0.08] bg-[#0c0e13]'
                       }`}
                     >
-                      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-zinc-800/80 pb-4">
+                      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 border-b border-white/[0.07] pb-4">
                         <div className="flex items-start gap-3.5 min-w-0">
+                          <label className="pt-1 cursor-pointer shrink-0">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSelectReg(reg.id)}
+                              aria-label={`Selecionar inscrição de ${reg.name}`}
+                              className="accent-amber-400 w-4 h-4 rounded"
+                            />
+                          </label>
                           <ParticipantAvatar
                             name={reg.name}
                             channelName={verified?.channelName || reg.channelHandle}
@@ -787,6 +1104,17 @@ export function AdminRegistrationsTab({
                                       ? 'Recusado'
                                       : 'Aguardando verificação'}
                               </span>
+                              {duplicateCount > 1 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono-tabular font-semibold bg-amber-400/15 border border-amber-400/35 text-amber-200 rounded-md">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  <span>Canal repetido ({duplicateCount}x)</span>
+                                </span>
+                              )}
+                              {isAlreadyParticipantDifferentId && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono-tabular font-semibold bg-rose-500/15 border border-rose-500/35 text-rose-200 rounded-md">
+                                  <span>Já no Grupo {existingParticipantConflict?.groupId.toUpperCase()}</span>
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
@@ -1936,15 +2264,18 @@ export function AdminRegistrationsTab({
             </div>
           </div>
 
-          {/* Filter Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-zinc-800 bg-[#0b0b0e] rounded-sm">
+          {/* Filter Bar + CSV Export */}
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 border border-white/[0.08] bg-[#0c0e13] rounded-xl">
               <button
                 type="button"
-                onClick={() => setPreRegPriorityFilter('all')}
-                className={`px-3 py-1.5 rounded-sm font-medium ${
+                onClick={() => {
+                  setPreRegPriorityFilter('all');
+                  setSelectedPreIds([]);
+                }}
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
                   preRegPriorityFilter === 'all'
-                    ? 'bg-zinc-100 text-zinc-950'
+                    ? 'bg-zinc-100 text-zinc-950 font-semibold'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
@@ -1952,8 +2283,11 @@ export function AdminRegistrationsTab({
               </button>
               <button
                 type="button"
-                onClick={() => setPreRegPriorityFilter('confirmed_only')}
-                className={`px-3 py-1.5 rounded-sm font-medium ${
+                onClick={() => {
+                  setPreRegPriorityFilter('confirmed_only');
+                  setSelectedPreIds([]);
+                }}
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
                   preRegPriorityFilter === 'confirmed_only'
                     ? 'bg-emerald-400 text-zinc-950 font-semibold'
                     : 'text-zinc-400 hover:text-white'
@@ -1963,8 +2297,11 @@ export function AdminRegistrationsTab({
               </button>
               <button
                 type="button"
-                onClick={() => setPreRegPriorityFilter('priority_only')}
-                className={`px-3 py-1.5 rounded-sm font-medium ${
+                onClick={() => {
+                  setPreRegPriorityFilter('priority_only');
+                  setSelectedPreIds([]);
+                }}
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
                   preRegPriorityFilter === 'priority_only'
                     ? 'bg-amber-400 text-zinc-950 font-semibold'
                     : 'text-zinc-400 hover:text-white'
@@ -1974,8 +2311,11 @@ export function AdminRegistrationsTab({
               </button>
               <button
                 type="button"
-                onClick={() => setPreRegPriorityFilter('ny64_only')}
-                className={`px-3 py-1.5 rounded-sm font-medium ${
+                onClick={() => {
+                  setPreRegPriorityFilter('ny64_only');
+                  setSelectedPreIds([]);
+                }}
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
                   preRegPriorityFilter === 'ny64_only'
                     ? 'bg-amber-400 text-zinc-950 font-semibold'
                     : 'text-zinc-400 hover:text-white'
@@ -1985,13 +2325,45 @@ export function AdminRegistrationsTab({
               </button>
             </div>
 
-            <input
-              type="search"
-              value={regSearchTerm}
-              onChange={(e) => setRegSearchTerm(e.target.value)}
-              placeholder="Buscar pré-inscrito..."
-              className="w-full sm:w-64 px-3.5 py-2 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={regSearchTerm}
+                onChange={(e) => setRegSearchTerm(e.target.value)}
+                placeholder="Buscar pré-inscrito..."
+                className="w-full sm:w-64 min-h-[38px] px-3.5 py-2 bg-[#0c0e13] border border-white/[0.09] rounded-xl text-white focus:border-amber-400/50 focus:outline-none"
+              />
+              {preRegistrations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadCsvRows(
+                      `campjp-pre-inscricoes-${preRegPriorityFilter}.csv`,
+                      ['ID', 'Nome', 'Canal', 'URL', 'Status', 'Edicao', 'Prioridade', 'Notas', 'Data'],
+                      preRegistrations.map((p) => [
+                        p.id,
+                        p.name,
+                        p.channelHandle,
+                        p.channelUrl,
+                        p.status,
+                        p.editionTag || '',
+                        p.firstTimePriority ? 'Sim' : 'Geral',
+                        p.notes || '',
+                        p.createdAt,
+                      ]),
+                    );
+                    onNotify({
+                      type: 'success',
+                      text: `CSV exportado com ${preRegistrations.length} pré-inscrição(ões)!`,
+                    });
+                  }}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-white/[0.1] hover:border-amber-400/50 bg-[#0c0e13] text-zinc-200 rounded-xl whitespace-nowrap transition-colors"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Exportar CSV</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {(() => {
@@ -2028,28 +2400,196 @@ export function AdminRegistrationsTab({
 
             if (enriched.length === 0) {
               return (
-                <div className="studio-panel rounded-sm p-10 text-center text-xs text-zinc-500">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0c0e13] p-10 text-center text-xs text-zinc-500">
                   Nenhuma pré-inscrição encontrada com este filtro.
                 </div>
               );
             }
 
+            const allVisiblePreSelected =
+              enriched.length > 0 && enriched.every(({ pre }) => selectedPreIds.includes(pre.id));
+
+            const runBatchPre = (
+              action:
+                | 'confirm'
+                | 'prioritize'
+                | 'invite'
+                | 'wait'
+                | 'archive'
+                | 'promote_to_registration'
+                | 'delete',
+              label: string,
+            ) => {
+              const targetIds = selectedPreIds.filter((id) =>
+                preRegistrations.some((p) => p.id === id),
+              );
+              if (targetIds.length === 0) return;
+              void runAction(
+                `batch-pre-${action}`,
+                async () => {
+                  if (isPreviewDemo) await ensureChampionshipInitialized(false);
+                  const res = await batchPreRegistrationAction({
+                    preRegistrationIds: targetIds,
+                    action,
+                  });
+                  setSelectedPreIds([]);
+                  setConfirmBatchPreDelete(false);
+                  if (action === 'promote_to_registration') {
+                    onNotify({
+                      type: 'success',
+                      text: `Promovido(s) para Fila Oficial: ${res.promotedCount} novo(s) pendente(s) (${res.skippedDuplicates} já estavam na fila).`,
+                    });
+                  }
+                },
+                `${label}: ${targetIds.length} registro(s) processado(s)!`,
+              );
+            };
+
             return (
               <div className="space-y-3">
+                {/* Pre-registration Selection & Batch Toolbar */}
+                <div className="rounded-xl border border-white/[0.08] bg-[#0c0e13] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-200 font-medium select-none">
+                      <input
+                        type="checkbox"
+                        checked={allVisiblePreSelected}
+                        onChange={() => {
+                          setConfirmBatchPreDelete(false);
+                          if (allVisiblePreSelected) {
+                            setSelectedPreIds([]);
+                          } else {
+                            setSelectedPreIds(enriched.map(({ pre }) => pre.id));
+                          }
+                        }}
+                        className="accent-amber-400 w-4 h-4 rounded"
+                      />
+                      <span>
+                        {allVisiblePreSelected
+                          ? `Todos os ${enriched.length} visíveis selecionados`
+                          : `Selecionar visíveis (${enriched.length})`}
+                      </span>
+                    </label>
+                    {selectedPreIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPreIds([]);
+                          setConfirmBatchPreDelete(false);
+                        }}
+                        className="text-zinc-400 hover:text-white underline underline-offset-4"
+                      >
+                        Limpar seleção ({selectedPreIds.length})
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedPreIds.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => runBatchPre('confirm', 'Confirmados na pré-lista')}
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-semibold bg-emerald-400 hover:bg-emerald-300 text-zinc-950 disabled:opacity-45"
+                      >
+                        Confirmar ({selectedPreIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => runBatchPre('prioritize', 'Marcados com prioridade')}
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950 disabled:opacity-45"
+                      >
+                        Priorizar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => runBatchPre('invite', 'Marcados como convidados')}
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-medium border border-white/[0.12] text-zinc-100 hover:border-amber-400/50 disabled:opacity-45"
+                      >
+                        Convidado
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() =>
+                          runBatchPre(
+                            'promote_to_registration',
+                            'Promovidos para a Fila Oficial (Pendentes)',
+                          )
+                        }
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-semibold bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-45"
+                      >
+                        Promover p/ Fila Oficial
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => runBatchPre('archive', 'Arquivados em lote')}
+                        className="min-h-[34px] px-3 py-1.5 rounded-lg font-medium border border-white/[0.1] text-zinc-300 hover:border-white/25 disabled:opacity-45"
+                      >
+                        Arquivar
+                      </button>
+                      {confirmBatchPreDelete ? (
+                        <div className="inline-flex items-center gap-1.5 border border-rose-500/60 bg-rose-950/30 px-2 py-1 rounded-lg">
+                          <button
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={() => runBatchPre('delete', 'Excluídos da pré-lista')}
+                            className="px-2.5 py-1 rounded font-semibold bg-rose-600 hover:bg-rose-500 text-white"
+                          >
+                            Confirmar Exclusão ({selectedPreIds.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmBatchPreDelete(false)}
+                            className="px-2 py-1 text-zinc-300 hover:text-white"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={Boolean(busyAction)}
+                          onClick={() => setConfirmBatchPreDelete(true)}
+                          className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-white/[0.1] text-zinc-300 hover:text-rose-300 hover:border-rose-500/40"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Excluir</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {enriched.map(({ pre, alreadyParticipated, effectivePriority }) => {
                   const isConfirmed = pre.status === 'confirmed';
+                  const isPreSelected = selectedPreIds.includes(pre.id);
                   return (
                     <div
                       key={pre.id}
-                      className={`border rounded-sm p-4 bg-[#0b0b0e] flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
-                        isConfirmed
-                          ? 'border-emerald-400/70 bg-[#0d1310]'
-                          : effectivePriority
-                            ? 'border-amber-400/45'
-                            : 'border-zinc-800/80'
+                      className={`border rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+                        isPreSelected
+                          ? 'border-amber-400/75 bg-[#10131a]'
+                          : isConfirmed
+                            ? 'border-emerald-400/60 bg-[#0d1310]'
+                            : effectivePriority
+                              ? 'border-amber-400/40 bg-[#0c0e13]'
+                              : 'border-white/[0.08] bg-[#0c0e13]'
                       }`}
                     >
                       <div className="flex items-start gap-3.5 min-w-0">
+                        <label className="pt-1 cursor-pointer shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={isPreSelected}
+                            onChange={() => toggleSelectPre(pre.id)}
+                            aria-label={`Selecionar pré-inscrição de ${pre.name}`}
+                            className="accent-amber-400 w-4 h-4 rounded"
+                          />
+                        </label>
                         <ParticipantAvatar
                           name={pre.name}
                           channelName={pre.channelHandle}
@@ -2202,7 +2742,7 @@ export function AdminRegistrationsTab({
       ) : (
         /* PERSISTENT CHANNEL REGISTRY SUB-VIEW */
         <div className="space-y-5">
-          <div className="studio-panel p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+          <div className="rounded-xl border border-white/[0.08] bg-[#0c0e13] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-emerald-400 font-medium">
                 <Database className="w-4 h-4" />
@@ -2231,7 +2771,7 @@ export function AdminRegistrationsTab({
                   'Todos os participantes, inscritos e pré-inscritos atuais foram gravados no Banco Permanente de Canais!',
                 )
               }
-              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 font-semibold bg-emerald-400/15 hover:bg-emerald-400/25 text-emerald-200 border border-emerald-500/40 rounded-sm shrink-0"
+              className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 font-semibold bg-emerald-400/15 hover:bg-emerald-400/25 text-emerald-200 border border-emerald-500/40 rounded-xl shrink-0"
             >
               <Database className="w-3.5 h-3.5" />
               <span>Sincronizar Canais Agora</span>
@@ -2244,7 +2784,7 @@ export function AdminRegistrationsTab({
               value={regSearchTerm}
               onChange={(e) => setRegSearchTerm(e.target.value)}
               placeholder="Filtrar canal salvo..."
-              className="w-full sm:w-72 px-3.5 py-2 bg-[#0b0b0e] border border-zinc-800 rounded-sm text-white text-xs"
+              className="w-full sm:w-72 px-3.5 py-2 bg-[#0c0e13] border border-white/[0.09] rounded-xl text-white text-xs"
             />
           </div>
 
@@ -2261,7 +2801,7 @@ export function AdminRegistrationsTab({
 
             if (visibleRegistry.length === 0) {
               return (
-                <div className="studio-panel rounded-sm p-10 text-center text-xs text-zinc-500">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0c0e13] p-10 text-center text-xs text-zinc-500">
                   Nenhum canal encontrado no banco permanente. Clique em &quot;Sincronizar Canais
                   Agora&quot; acima para importar todos os canais atuais.
                 </div>
@@ -2273,7 +2813,7 @@ export function AdminRegistrationsTab({
                 {visibleRegistry.map((rec) => (
                   <div
                     key={rec.id}
-                    className="studio-panel p-4 rounded-sm flex items-center justify-between gap-3 text-xs"
+                    className="rounded-xl border border-white/[0.08] bg-[#0c0e13] p-4 flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <ParticipantAvatar

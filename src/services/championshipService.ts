@@ -5,6 +5,7 @@ import {
   buildInitialMatchups,
 } from '../config/constants';
 import { parseApiJson } from '../lib/apiResponse';
+import { mergeSeasonalGreetingsConfig } from '../utils/seasonalGreetings';
 import { adminAction, fetchAdminDashboard } from './adminApiClient';
 import type {
   AdminUser,
@@ -71,6 +72,8 @@ function mergeChampionshipConfig(raw: unknown): ChampionshipConfig {
     scheduledStageCues: Array.isArray(obj.scheduledStageCues)
       ? obj.scheduledStageCues.filter((c) => Boolean(c && typeof c === 'object'))
       : [],
+    prep64Staged: Boolean(obj.prep64Staged),
+    seasonalGreetings: mergeSeasonalGreetingsConfig(obj.seasonalGreetings),
   };
 }
 
@@ -250,6 +253,8 @@ export function buildChampionshipConfigPayload(config: ChampionshipConfig): Cham
     qualifiedPerGroup: Number(
       config.qualifiedPerGroup || (config.tournamentFormat === '64_8x8' ? 4 : 2),
     ),
+    prep64Staged: Boolean(config.prep64Staged),
+    seasonalGreetings: mergeSeasonalGreetingsConfig(config.seasonalGreetings),
     secretNewYearRegEnabled: Boolean(config.secretNewYearRegEnabled),
     secretNewYearRegToken: (config.secretNewYearRegToken || '').trim(),
     secretNewYearRegLimit: Math.max(1, Number(config.secretNewYearRegLimit) || 64),

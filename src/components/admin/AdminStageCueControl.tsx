@@ -2,6 +2,7 @@ import {
   CalendarClock,
   Clapperboard,
   Eye,
+  PartyPopper,
   Plus,
   PowerOff,
   Radio,
@@ -23,8 +24,10 @@ import type {
   StageCuePreset,
   StageCueTheme,
 } from '../../types/championship';
+import { resolveActiveSeasonalGreeting } from '../../utils/seasonalGreetings';
 import { formatDateTimeBR } from '../../utils/votingRules';
 import { LiveBroadcastStageOverlay } from '../LiveBroadcastStageOverlay';
+import { AdminHolidayGreetingsCard } from './AdminHolidayGreetingsCard';
 import type { AdminActionRunner } from './adminUtils';
 
 interface AdminStageCueControlProps {
@@ -33,6 +36,7 @@ interface AdminStageCueControlProps {
   busyAction: string | null;
   runAction: AdminActionRunner;
   compact?: boolean;
+  nowMs?: number;
 }
 
 function isoToLocalInput(iso: string): string {
@@ -96,10 +100,14 @@ export function AdminStageCueControl({
   busyAction,
   runAction,
   compact = false,
+  nowMs: propNowMs,
 }: AdminStageCueControlProps) {
   const currentCue = configDraft.liveStageCue;
-  const [mode, setMode] = useState<'schedule' | 'live'>(compact ? 'live' : 'schedule');
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [mode, setMode] = useState<'schedule' | 'live' | 'holidays'>(
+    compact ? 'live' : 'schedule',
+  );
+  const [localNowMs, setLocalNowMs] = useState(() => Date.now());
+  const effectiveNowMs = typeof propNowMs === 'number' ? propNowMs : localNowMs;
   const [scheduledList, setScheduledList] = useState<ScheduledStageCue[]>(
     () => configDraft.scheduledStageCues || [],
   );
@@ -126,9 +134,10 @@ export function AdminStageCueControl({
   }, [configDraft.scheduledStageCues, dirtySchedule]);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    if (typeof propNowMs === 'number') return;
+    const id = window.setInterval(() => setLocalNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [propNowMs]);
 
   const applyPreset = (presetId: StageCuePreset) => {
     setSelectedPreset(presetId);
@@ -219,19 +228,22 @@ export function AdminStageCueControl({
   const sortedSchedule = [...scheduledList].sort(
     (a, b) => (a.scheduledAtMs || Infinity) - (b.scheduledAtMs || Infinity),
   );
-  const activeScheduledCount = scheduledList.filter((c) => c.enabled && c.scheduledAtMs > nowMs).length;
+  const activeScheduledCount = scheduledList.filter(
+    (c) => c.enabled && c.scheduledAtMs > effectiveNowMs,
+  ).length;
   const isLiveNow = Boolean(currentCue?.active);
+  const activeHoliday = resolveActiveSeasonalGreeting(configDraft, effectiveNowMs);
 
   return (
-    <div className="studio-panel-accent rounded-sm p-4 sm:p-5 space-y-4 text-xs">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800/80 pb-3.5">
+    <div className="rounded-xl border border-white/[0.08] bg-[#0c0e13] p-4 sm:p-5 space-y-4 text-xs">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/[0.07] pb-3.5">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
             <Radio className="w-4 h-4 shrink-0" />
-            <span>Telão &amp; Anúncios Programados</span>
+            <span>Telão, Anúncios &amp; Natal / Ano Novo</span>
           </div>
           <p className="text-zinc-400 leading-relaxed">
-            Programe contagens regressivas para Oitavas, Quartas, Semis e Final — ou solte uma animação ao vivo agora.
+            Programe contagens regressivas, solte animações ao vivo ou agende mensagens de Feliz Natal e Ano Novo por data.
           </p>
         </div>
 
@@ -241,17 +253,17 @@ export function AdminStageCueControl({
               type="button"
               disabled={Boolean(busyAction)}
               onClick={() => void handleClearLive()}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 font-semibold bg-red-600 hover:bg-red-500 text-white rounded-sm whitespace-nowrap disabled:opacity-45"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 font-semibold bg-red-600 hover:bg-red-500 text-white rounded-lg whitespace-nowrap disabled:opacity-45"
             >
               <PowerOff className="w-3.5 h-3.5" />
               <span>Encerrar No Ar</span>
             </button>
           )}
-          <div className="inline-flex rounded-sm border border-zinc-800 bg-[#0b0b0e] p-0.5">
+          <div className="inline-flex flex-wrap rounded-xl border border-white/[0.08] bg-[#07090d] p-1 gap-1">
             <button
               type="button"
               onClick={() => setMode('schedule')}
-              className={`min-h-[36px] px-3 py-1.5 rounded-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 mode === 'schedule'
                   ? 'bg-amber-400 text-zinc-950'
                   : 'text-zinc-300 hover:text-white'
@@ -263,7 +275,7 @@ export function AdminStageCueControl({
             <button
               type="button"
               onClick={() => setMode('live')}
-              className={`min-h-[36px] px-3 py-1.5 rounded-sm font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 mode === 'live'
                   ? 'bg-amber-400 text-zinc-950'
                   : 'text-zinc-300 hover:text-white'
@@ -272,11 +284,33 @@ export function AdminStageCueControl({
               <Clapperboard className="w-3.5 h-3.5" />
               <span>Disparar Agora</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setMode('holidays')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                mode === 'holidays'
+                  ? 'bg-emerald-400 text-zinc-950'
+                  : activeHoliday
+                    ? 'text-emerald-300 hover:text-white'
+                    : 'text-zinc-300 hover:text-white'
+              }`}
+            >
+              <PartyPopper className="w-3.5 h-3.5" />
+              <span>Natal &amp; Ano Novo{activeHoliday ? ' · No ar' : ''}</span>
+            </button>
           </div>
         </div>
       </div>
 
-      {mode === 'schedule' ? (
+      {mode === 'holidays' ? (
+        <AdminHolidayGreetingsCard
+          configDraft={configDraft}
+          setConfigDraft={setConfigDraft}
+          busyAction={busyAction}
+          runAction={runAction}
+          nowMs={effectiveNowMs}
+        />
+      ) : mode === 'schedule' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -350,17 +384,17 @@ export function AdminStageCueControl({
           ) : (
             <div className="space-y-3">
               {sortedSchedule.map((item) => {
-                const isPast = item.scheduledAtMs > 0 && item.scheduledAtMs <= nowMs;
+                const isPast = item.scheduledAtMs > 0 && item.scheduledAtMs <= effectiveNowMs;
                 return (
                   <div
                     key={item.id}
-                    className={`rounded-sm border p-3.5 sm:p-4 space-y-3 ${
+                    className={`rounded-xl border p-3.5 sm:p-4 space-y-3 ${
                       item.enabled
-                        ? 'border-zinc-800 bg-[#0b0b0e]'
-                        : 'border-zinc-800/60 bg-[#070709] opacity-75'
+                        ? 'border-white/[0.08] bg-[#07090d]'
+                        : 'border-white/[0.05] bg-[#050609] opacity-75'
                     }`}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800/70 pb-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.07] pb-2.5">
                       <div className="flex flex-wrap items-center gap-2.5">
                         <label className="inline-flex items-center gap-2 cursor-pointer">
                           <input
@@ -383,7 +417,7 @@ export function AdminStageCueControl({
                                 : 'text-amber-300'
                           }`}
                         >
-                          · {!item.enabled ? 'Pausado' : formatTimeDelta(item.scheduledAtMs, nowMs)}
+                          · {!item.enabled ? 'Pausado' : formatTimeDelta(item.scheduledAtMs, effectiveNowMs)}
                         </span>
                       </div>
 

@@ -74,6 +74,11 @@ import {
   type SmartNextAction,
   analyzeTournamentState,
 } from '../../utils/smartTournament';
+import {
+  evaluateSeasonalSlotSchedule,
+  mergeSeasonalGreetingsConfig,
+  resolveActiveSeasonalGreeting,
+} from '../../utils/seasonalGreetings';
 import { getKnockoutStageLabel, getVotingStatusInfo } from '../../utils/votingRules';
 import { AdminReminderCard } from './AdminReminderCard';
 import {
@@ -1505,7 +1510,7 @@ export function AdminOverviewTab({
             <div className="flex items-center gap-2 min-w-0">
               <CalendarClock className="w-4 h-4 text-zinc-400 shrink-0" />
               <h2 className="font-display text-sm sm:text-base font-bold text-white truncate">
-                Ano Novo &amp; Sigilo
+                Ano Novo, Festas &amp; 64 Vagas
               </h2>
             </div>
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 shrink-0">
@@ -1514,61 +1519,116 @@ export function AdminOverviewTab({
             </span>
           </div>
 
-          <div className="divide-y divide-white/[0.06]">
-            <div className="px-5 py-3 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-medium text-zinc-100">Estrutura 64 vagas (8×8)</p>
-                <p className="text-[11px] text-zinc-500">Oculta até ativação manual</p>
-              </div>
-              <span className="text-[11px] font-medium text-amber-300 shrink-0">
-                {config.tournamentFormat === '64_8x8' ? 'Ativa' : 'Pronta'}
-              </span>
-            </div>
+          {(() => {
+            const greetings = mergeSeasonalGreetingsConfig(config.seasonalGreetings);
+            const activeHoliday = resolveActiveSeasonalGreeting(greetings, effectiveNowMs);
+            const xmasState = evaluateSeasonalSlotSchedule(greetings.christmas, effectiveNowMs);
+            const nyState = evaluateSeasonalSlotSchedule(greetings.newYear, effectiveNowMs);
+            const scheduledHolidayCount = [xmasState, nyState].filter(
+              (s) => s === 'active' || s === 'scheduled',
+            ).length;
+            return (
+              <div className="divide-y divide-white/[0.06]">
+                <div className="px-5 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-zinc-100">Estrutura 64 vagas (8×8)</p>
+                    <p className="text-[11px] text-zinc-500">
+                      Edição atual intacta até ativação manual
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium shrink-0 ${
+                      config.tournamentFormat === '64_8x8' || config.prep64Staged
+                        ? 'text-emerald-400'
+                        : 'text-amber-300'
+                    }`}
+                  >
+                    {config.tournamentFormat === '64_8x8'
+                      ? 'Ativa'
+                      : config.prep64Staged
+                        ? 'Pré-aquecida'
+                        : 'Pronta'}
+                  </span>
+                </div>
 
-            <div className="px-5 py-3 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-medium text-zinc-100">Spoilers na página inicial</p>
-                <p className="text-[11px] text-zinc-500">Sem vazar 64 vagas ou 16-avos</p>
-              </div>
-              <span
-                className={`text-[11px] font-medium shrink-0 ${
-                  teaserOn ? 'text-emerald-400' : 'text-zinc-500'
-                }`}
-              >
-                {teaserOn ? 'Ativo' : 'Pausado'}
-              </span>
-            </div>
+                <div className="px-5 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-zinc-100">Mensagens Natal &amp; Ano Novo</p>
+                    <p className="text-[11px] text-zinc-500">
+                      Banners automáticos com data e horário
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium shrink-0 ${
+                      activeHoliday
+                        ? 'text-emerald-400'
+                        : scheduledHolidayCount > 0
+                          ? 'text-amber-300'
+                          : 'text-zinc-500'
+                    }`}
+                  >
+                    {activeHoliday
+                      ? `${activeHoliday.kind === 'christmas' ? 'Natal' : 'Ano Novo'} no ar`
+                      : scheduledHolidayCount > 0
+                        ? `${scheduledHolidayCount} agendada(s)`
+                        : 'Opcional'}
+                  </span>
+                </div>
 
-            <div className="px-5 py-3 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-medium text-zinc-100">Convite privado</p>
-                <p className="text-[11px] font-mono-tabular text-zinc-500">
-                  {secretNewYearCount}/{secretLimit} vagas usadas
-                </p>
-              </div>
-              <span
-                className={`text-[11px] font-medium shrink-0 ${
-                  config.secretNewYearRegEnabled ? 'text-emerald-400' : 'text-zinc-400'
-                }`}
-              >
-                {config.secretNewYearRegEnabled ? 'Aberto' : 'Seguro'}
-              </span>
-            </div>
-          </div>
+                <div className="px-5 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-zinc-100">Spoilers na página inicial</p>
+                    <p className="text-[11px] text-zinc-500">Sem vazar 64 vagas ou 16-avos</p>
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium shrink-0 ${
+                      teaserOn ? 'text-emerald-400' : 'text-zinc-500'
+                    }`}
+                  >
+                    {teaserOn ? 'Ativo' : 'Pausado'}
+                  </span>
+                </div>
 
-          <div className="p-4 border-t border-white/[0.06] grid grid-cols-2 gap-2">
+                <div className="px-5 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-zinc-100">Convite privado</p>
+                    <p className="text-[11px] font-mono-tabular text-zinc-500">
+                      {secretNewYearCount}/{secretLimit} vagas usadas
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[11px] font-medium shrink-0 ${
+                      config.secretNewYearRegEnabled ? 'text-emerald-400' : 'text-zinc-400'
+                    }`}
+                  >
+                    {config.secretNewYearRegEnabled ? 'Aberto' : 'Seguro'}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="p-4 border-t border-white/[0.06] grid grid-cols-3 gap-2">
             <button
               type="button"
-              onClick={() => onNavigateTab('settings', 'inscricoes')}
-              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold whitespace-nowrap transition-colors"
+              onClick={() => onNavigateTab('broadcast')}
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-semibold whitespace-nowrap transition-colors"
             >
-              <Radio className="w-3.5 h-3.5" />
-              <span>Spoilers</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Festas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('settings', 'estrutura')}
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100 font-medium whitespace-nowrap transition-colors"
+            >
+              <Radio className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Prep 64</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigateTab('participants', 'registrations')}
-              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100 font-medium whitespace-nowrap transition-colors"
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-100 font-medium whitespace-nowrap transition-colors"
             >
               <KeyRound className="w-3.5 h-3.5 text-amber-400" />
               <span>Link 64</span>

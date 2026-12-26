@@ -8,6 +8,7 @@ import type {
   Participant,
   RegulationSections,
   ScheduledStageCue,
+  SeasonalGreetingsConfig,
   StageCuePreset,
   StageCueTheme,
   StageRecord,
@@ -226,6 +227,36 @@ export const DEFAULT_STAGE_VIDEO_RULES: StageVideoRules = {
   inheritPreviousStageEdit: true,
 };
 
+export const DEFAULT_SEASONAL_GREETINGS: SeasonalGreetingsConfig = {
+  christmas: {
+    enabled: false,
+    startsAtIso: '',
+    endsAtIso: '',
+    badge: 'Boas Festas · Natal CAMP JP',
+    title: 'Feliz Natal, editores e comunidade!',
+    message:
+      'Que a criatividade e o ritmo estejam presentes em cada corte neste Natal. Obrigado por fazerem parte do CAMP JP!',
+    ctaLabel: 'Explorar o Camp',
+    ctaRoute: '/grupos',
+    dismissible: true,
+    showSparkles: true,
+  },
+  newYear: {
+    enabled: false,
+    startsAtIso: '',
+    endsAtIso: '',
+    badge: 'Virada de Ano · CAMP JP',
+    title: 'Feliz Ano Novo! Que venha a próxima temporada!',
+    message:
+      'Obrigado por cada voto, edição e torcida neste ano. Estamos preparando novidades e mais vagas para a nova temporada!',
+    ctaLabel: 'Ver Pré-Lista',
+    ctaRoute: '/inscricao?anonovo=1',
+    dismissible: true,
+    showSparkles: true,
+  },
+  autoCelebrateFireworks: true,
+};
+
 export const STAGE_CUE_PRESETS: Array<{
   preset: StageCuePreset;
   shortLabel: string;
@@ -373,6 +404,7 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
   tournamentFormat: '32_8x4',
   slotsPerGroup: 4,
   qualifiedPerGroup: 2,
+  prep64Staged: false,
   secretNewYearRegEnabled: false,
   secretNewYearRegToken: '',
   secretNewYearRegLimit: 64,
@@ -393,6 +425,7 @@ export const DEFAULT_CHAMPIONSHIP_CONFIG: ChampionshipConfig = {
     ctaRoute: '/grupos',
     updatedAtIso: '',
   },
+  seasonalGreetings: DEFAULT_SEASONAL_GREETINGS,
   liveStageCue: DEFAULT_LIVE_STAGE_CUE,
   scheduledStageCues: [] as ScheduledStageCue[],
   newYearTeaser: DEFAULT_NEW_YEAR_TEASER,
